@@ -49,7 +49,9 @@ jobs:
             --jq '.[].filename')"
 
           # An empty list means the API told us nothing, so assume code.
-          if [[ -n "$files" && -z "$(sed '/\.md$/d' <<< "$files")" ]]; then
+          # Anything under docs/ is documentation whatever its extension: the
+          # books carry .toml, .py, .svg and .gitignore alongside their markdown.
+          if [[ -n "$files" && -z "$(sed -e '/\.md$/d' -e '\|^docs/|d' <<< "$files")" ]]; then
             echo "Documentation-only pull request; skipping the code jobs."
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
