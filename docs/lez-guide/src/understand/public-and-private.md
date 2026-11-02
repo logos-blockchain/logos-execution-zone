@@ -33,7 +33,7 @@ Private does not mean invisible. A short and honest list of what an observer get
 
 That a transaction happened, and when.
 
-Roughly how many private accounts it touched. The wallet pads every private transaction to seven private actions, which is the accounts it touches plus one for a message being collected, so one private action and six are indistinguishable, but more than seven cannot be padded and reveals its exact count.
+Roughly how many private accounts it touched. The wallet pads every private transaction to seven private actions, so one and six are indistinguishable. Eight is the protocol's hard cap, rejected above it, so a count of eight is the only one that shows as itself. The count is not just the accounts touched: it also covers a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
 
 Every effect it had on a public account, in full. If your private transaction pays a public address, the amount and the recipient are public. This is the single largest source of leaks in practice, and the designs in Part III are mostly about managing it.
 
@@ -41,7 +41,9 @@ Not which private accounts, in the normal case. A private action's nullifier, co
 
 Which programs it used. Each program a private handler ran is named in the clear, by account id and image id, because the sequencer has to resolve the image to check the proof. A program whose header is immutable can instead be proven undisclosed, but that is a choice the prover makes per transaction and `Disclosed` is the default, the anonymity set is only the immutable programs on chain, and one transaction that takes the default publishes the id for good. [Program identity](../build/programs.md) has the detail.
 
-The fact of the proof, which is a fixed size and so says nothing about how much work it covered.
+The fact of the proof, which is a fixed size. The proof itself says nothing about how much work it covered, but the fee reserve does: it crosses to the fee inbox as a public amount, and it is priced from the work, so it bounds it.
+
+Where a fee surplus is refunded, if the transaction names a public account for it rather than taking the payer's blinded alias. The wallet warns when that account is not one the transaction already credits publicly, because then the refund is what links the two.
 
 [What a private transaction reveals](../privacy/what-leaks.md) is the exhaustive version, written from the published object field by field.
 

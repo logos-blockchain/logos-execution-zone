@@ -13,6 +13,10 @@ Sources: `lee/state_machine/core/src/execution_state.rs` and `lee/state_machine/
 | `UnboundAsyncDestination` | an `AsyncMessage` **from a public actor** to an address with no recovery binding on chain and none introduced by the same transaction, so it cannot be stored |
 | `UnadmittedPublicActor` | a public actor the transaction touched without admitting it |
 | `MissingFeeDeclaration` | a user public transaction built with the fee-exempt `try_new` instead of `try_new_with_fees` |
+| `MissingPrivateFee` | a privacy-preserving transaction with no fee reserve crossing to the fee inbox |
+| `TooManyPrivateActions` | more than eight private actions in one transaction |
+| `InvalidFeeFallback` | the fallback a proof names does not pay exactly the reserve priced for it |
+| `InvalidRefundTarget` | a refund aimed at a restricted account: the clock, the fee program or the bridge |
 | `OutOfGas` | the transaction exceeded its declared `gas_limit` |
 | `OutOfValidityWindow` | the block or timestamp fell outside the window the handler set |
 | `UnknownProgram` | a deferred public effect naming a program the sequencer cannot load, which is what a shadow program's public effect does |

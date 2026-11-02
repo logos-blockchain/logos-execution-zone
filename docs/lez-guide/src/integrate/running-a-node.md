@@ -50,6 +50,36 @@ cd lez/explorer_service && cargo leptos serve --release
 
 The directory matters: the leptos configuration lives in that crate's manifest, not the workspace root. `just run-explorer` does the same thing. The explorer is also a service in the root compose file, which is the easier route if you are already running the stack that way.
 
+## Or all of it in one container stack
+
+A single `docker-compose.yml` at the repository root runs the whole thing: a development Bedrock node, a four-sequencer committee, the indexer and the explorer, with `--profile monitoring` adding Prometheus and Grafana. Copy `.env.local` to `.env` first; every port, image, key and cross-service URL in the compose file is a variable with a default, so that file is where you change any of them.
+
+State lives in named volumes, so the stack resumes across restarts. `docker compose down -v` is what gives you a fresh chain, and note that it discards the L1 chain too.
+
+## Watching it
+
+The sequencer serves `/ping`, `/health` and `/metrics` from one ops server, on a port separate from the RPC so it can be firewalled on its own. It defaults to `0.0.0.0:9000`.
+
+That server binds before the sequencer starts, which is deliberate: `/ping` and `/metrics` answer during startup, while `/health` returns 503 with `"starting"` until the sequencer is up, then 503 with `"failing"` if any of its tasks dies. Gossip is excluded from health on purpose, because a node that has lost gossip still runs on L1 alone.
+
+The indexer has no HTTP health route. Its equivalent is the `checkHealth` JSON-RPC method, and a caller has to check that the response carries a `result`, because a JSON-RPC error still arrives as HTTP 200.
+
+## Stopping it
+
+Both services shut down on Ctrl-C or SIGTERM, the latter being what a container runtime sends first. The sequencer then stops the ops server, the watchers, the publisher, the block loop and the RPC server and waits for each one, rather than dropping the handles and exiting. That matters because the store stays open for an unbounded stretch after a drop, so a quick restart can find its own home locked, and a watcher killed mid-delivery can lose one. `Sequencer shutdown complete` is the line that says it finished properly.
+
+## Every flag is also an environment variable
+
+Each `start` option reads `SEQUENCER_<OPTION>` as well. A flag wins over its environment variable, and both win over the config file. There is a test that checks the mapping for every argument, so the list cannot drift: `SEQUENCER_HOME`, `_CONFIG`, `_CREATE_CHANNEL`, `_WAIT_FOR_CHANNEL`, `_CHANNEL_SIGNING_KEY_FILE`, `_FUNDING_PUBLIC_KEY`, `_BEDROCK_NODE_URL`, `_CHANNEL_ID`, `_RPC_LISTEN_ADDRESS`, `_METRICS_LISTEN_ADDRESS`, `_GOSSIP_LISTEN_ADDR` and `_GOSSIP_BOOTSTRAP_PEER`.
+
+Two of those are worth knowing by name. `--wait-for-channel` makes a node with no genesis poll until the channel's creator opens it instead of failing, which is why startup order no longer has to be exact; a node that finds the channel already there drops its own genesis and replays the channel's, so a restarting creator cannot diverge from it. And the RPC has no caller authentication, so `--rpc-listen-address` should only be widened past `127.0.0.1` behind a firewall.
+
+## Which network
+
+`lez/sequencer/service/networks/` holds `local.json`, `devnet.json` and `testnet.json`, and a network is chosen by pointing `setup --config` or `start --config` at one of them. There is no `--network` flag; one existed briefly and was removed in favour of taking the network from the config.
+
+Only `local.json` carries funded genesis accounts and a small minimum stake, which is what makes it the one to develop against.
+
 ## Starting clean
 
 Three directories hold state, and leaving any of them behind gives a confusing half-restart:
