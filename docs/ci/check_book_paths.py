@@ -103,8 +103,16 @@ def cited_paths(src):
             full = os.path.join(root, name)
             chapter = os.path.relpath(full, src)
             with open(full, encoding="utf-8") as handle:
+                fenced = False
                 for number, line in enumerate(handle, 1):
-                    for span in re.findall(r"`([^`]+)`", line):
+                    if line.lstrip().startswith("```"):
+                        fenced = not fenced
+                        continue
+                    # A fence has no backticks to find, and the commands inside it are
+                    # what a reader actually runs, so each whitespace-separated token
+                    # gets the same treatment a backticked span would get.
+                    spans = line.split() if fenced else re.findall(r"`([^`]+)`", line)
+                    for span in spans:
                         for path in candidates(span.strip()):
                             yield path, "%s:%d" % (chapter, number)
 
