@@ -40,6 +40,17 @@ On first run it asks for a password twice. An empty password leaves the store un
 | `wallet restore-keys` | restore keys from a mnemonic at a given depth |
 | `wallet check-health` | confirm the wallet is connected to a node |
 
+Four flags are global, so they work on any subcommand:
+
+| Flag | What it does |
+|---|---|
+| `--dry-run` | simulate the transaction the command would send and report its cost instead of sending it |
+| `--fee-headroom BLOCKS` | reserve a private transaction's fee at the base fees this many blocks of the steepest climb past the quote, instead of the configured headroom |
+| `--fee-payer ACCOUNT_ID` | pay a private transaction's fee from this owned private account, whether or not the transaction mentions it |
+| `--refund-to ACCOUNT_ID` | refund the surplus to this public account instead of the payer's blinded alias |
+
+The two that take an account want a bare base58 id, with no `Public/` or `Private/` prefix and no label, unlike `--to`. And `--refund-to` is meant for a transaction that already credits that account publicly, such as a deshield: any other target links the transaction to it, which the wallet warns about.
+
 `wallet help`, and `--help` on any subcommand, prints the authoritative arguments. Shell completions are in the repository's `completions/` directory.
 
 ## Where to go next
