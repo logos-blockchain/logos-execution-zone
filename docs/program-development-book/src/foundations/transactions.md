@@ -108,7 +108,7 @@ Nothing in step 4 depends on what the prover saw. That is what makes a private t
 
 ### Fees, today
 
-Private transactions are **fee-exempt** under the interim policy (`lez/chain_state/src/classify.rs`) and excluded from gas metering. The `FeeTxView::Private { payer }` shape and the private verification gas constant exist for a future private-payer design. Until then a refused private transaction costs its sender nothing on chain and can be resubmitted; the proof is the only cost.
+Private transactions are **fee-exempt** as released (`lez/chain_state/src/classify.rs`) and excluded from gas metering, so a refused one costs its sender nothing on chain and can be resubmitted; the proof is the only cost. The `FeeTxView::Private { payer }` shape and the private verification gas constant anticipated the private payer, which arrived with actors: there a reserve crosses to the fee inbox and the payer is the sender of that crossing.
 
 ## Choosing the form
 

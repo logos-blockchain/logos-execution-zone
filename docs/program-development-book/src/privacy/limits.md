@@ -60,7 +60,7 @@ Consequences: a private "balance" is really a set of notes; sweeping them into o
 
 ## Economics
 
-**Private transactions are fee-exempt today.** Current, and marked as interim in `classify.rs`. This is a denial-of-service surface the protocol accepts for now, and it also means there is no private fee payer to design around yet. When private fees arrive, a payer will have to be named, which will create a new linkage to think about.
+**Private transactions are fee-exempt.** As released, and marked interim in `classify.rs`. Under actors they pay through a reserve proven inside the transaction, so this and the payer linkage below are settled there. This is a denial-of-service surface the protocol accepts for now, and it also means there is no private fee payer to design around yet. When private fees arrive, a payer will have to be named, which will create a new linkage to think about.
 
 **A refused private transaction costs nothing on chain.** Current. Good for prepared offers, bad for spam analysis. Proving cost is the only rate limit.
 

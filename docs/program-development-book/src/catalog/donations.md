@@ -67,7 +67,7 @@ The private→private row is the strongest privacy the protocol offers: a native
 
 - The charity cannot be paid twice into the same slot; every donation is a new account. This is a feature (unlinkability) and a cost (one sync entry per donation, seven-per-transaction sweeps).
 - A donor who loses the transaction has no receipt. Add the program below for that.
-- Private transactions are fee-exempt today, so a donation costs the donor only proving time. When private fees arrive, a fee payer will appear in the transaction and the private→private row will need re-reading.
+- Private transactions are fee-exempt as released, so a donation costs the donor only proving time. Under actors a reserve crosses to the fee inbox and its sender is the payer, so the private→private row wants re-reading there.
 
 ## A donation program
 

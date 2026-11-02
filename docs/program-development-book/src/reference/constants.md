@@ -28,4 +28,4 @@
 
 Sequencer stake: an `UnstakeRequest` names `requested_at` (a block at most `UNSTAKE_REQUEST_WINDOW` = 16 blocks ahead) and `FinalizeUnstake` may land only after `ChannelParams::exit_delay` blocks (`DEFAULT_SEQUENCER_EXIT_DELAY` = 100).
 
-Interim policies to re-check when they change: private transactions are fee-exempt (`lez/chain_state/src/classify.rs`); bridge withdrawals are disabled (`lez/programs/bridge/src/main.rs`); the AMM charges no swap fee.
+Interim policies to re-check when they change: private transactions are fee-exempt as released, and pay a proven reserve under actors (`lez/chain_state/src/classify.rs`); bridge withdrawals are disabled (`lez/programs/bridge/src/main.rs`); the AMM charges no swap fee.
