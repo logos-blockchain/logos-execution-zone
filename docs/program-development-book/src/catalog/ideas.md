@@ -96,6 +96,6 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 | Program that hides its identity and touches public state | effects name the program | split: shadow logic + a disclosed public-side program |
 | More than seven private accounts hidden per tx | wallet padding bound | batch across transactions |
 | Notes larger than 8 KiB that are uniform | protocol pad cap | keep private shards small |
-| Fee-paying private transactions | not implemented (exempt) | wait; design for a future payer link |
+| Fee-paying private transactions | exempt as released, a proven reserve under actors | design for the payer link the reserve's crossing creates |
 | Event emission from private execution | events dropped | write a shard |
 | Cross-zone private messages | inbox is public | none today |

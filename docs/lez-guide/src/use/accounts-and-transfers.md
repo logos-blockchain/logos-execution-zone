@@ -6,8 +6,6 @@ The transcripts below come from a local devnet, so your ids and block heights wi
 
 The flag table below is the surface of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
 
-> **Set a password.** On the current `dev` tree, an unencrypted wallet store cannot be read back once it holds a synced private account, because a private account's nonce does not survive the round trip. Every later command then fails with `Failed to parse storage file`, including the one that would set a password. This walkthrough was run with a password set, and so should yours.
-
 ## Making accounts
 
 ```

@@ -77,7 +77,7 @@ If a public account in the transaction is authorized by signature, its id and no
 - **Timing.** When a transaction lands, and how it correlates with others.
 - **Network.** Who submitted it, unless the user takes care.
 - **Patterns.** A pseudonym used twice is linkable to itself.
-- **Fees.** Private transactions are currently exempt. When they are not, the payer will be a new thing to hide.
+- **Fees.** A private transaction carries a reserve proven inside itself, which crosses to the fee inbox. The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee, since the unused part is refunded.
 
 ## Worked example: a private voter
 
