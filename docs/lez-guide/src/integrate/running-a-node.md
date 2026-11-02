@@ -45,18 +45,22 @@ Optionally the explorer:
 
 ```bash
 cargo install cargo-leptos
-cargo leptos build --release && cargo leptos serve --release
+cd lez/explorer_service && cargo leptos serve --release
 ```
+
+The directory matters: the leptos configuration lives in that crate's manifest, not the workspace root. `just run-explorer` does the same thing. The explorer is also a service in the root compose file, which is the easier route if you are already running the stack that way.
 
 ## Starting clean
 
 Three directories hold state, and leaving any of them behind gives a confusing half-restart:
 
-- `state` in the `logos-blockchain` checkout, unless running the node in Docker
+- the L1 node's state: a `state` directory in the `logos-blockchain` checkout, or a named Docker volume if you ran it from compose
 - `lez/sequencer/service/sequencer_home`
-- `lez/indexer/service/rocksdb-<channel id>`
+- `rocksdb-<channel id>`, under whatever directory you started the indexer from. That is the repository root for the command above, because `--data-dir` defaults to the working directory; it is `lez/indexer/service/` only if you used `just run-indexer`
 
-`just clean` handles the LEZ side.
+`just clean` removes the LEZ side and now also takes the Docker stack down with its volumes, so it resets the Dockerised L1 chain too.
+
+One upgrade trap: the genesis fingerprint now hashes commitments and nullifiers as well as the account set, so a sequencer home or indexer store created before that change fingerprints differently. The indexer does not stop, it logs that the stored fingerprint does not match and keeps running on its own genesis, which is exactly the confusing half-restart this section is about. Wipe both stores when you cross that change.
 
 ## What this chapter is not
 

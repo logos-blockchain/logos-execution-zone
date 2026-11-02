@@ -13,13 +13,13 @@ Fifteen methods and two subscriptions.
 | `getAccount(account_id)` | the account's full state, or null |
 | `getAccountAtBlock(account_id, block_id)` | the same, as of a height |
 | `getAccountSummary(account_id)` | a cheaper read for list views |
-| `getAccountView(account_id)` | a projected view rather than raw actor states |
-| `getAccountViewAtBlock(account_id, block_id)` | the same, as of a height |
+| `getAccountView(actor)` | one program's actor state, projected out of the account. Takes an `Actor`, which is an account id and a program account id, because it needs to know which program's state to return |
+| `getAccountViewAtBlock(actor, block_id)` | the same, as of a height |
 | `getBlockById(block_id)` | a block |
 | `getBlockByHash(hash)` | a block |
-| `getBlocks(range)` | a range of blocks |
+| `getBlocks(before, limit)` | blocks paging backwards from a cursor, newest first. Not a range |
 | `getTransaction(hash)` | a transaction |
-| `getTransactionsByAccount(account_id)` | an account's transaction history |
+| `getTransactionsByAccount(account_id, offset, limit)` | an account's transaction history, paged |
 | `getEvents(filter)` | program events; see [Events](events.md) |
 | `getLastFinalizedBlockId()` | the finality watermark; see [Finality](finality.md) |
 | `getStatus()` | node status |
@@ -28,7 +28,7 @@ Fifteen methods and two subscriptions.
 
 | Subscription | Streams |
 |---|---|
-| `subscribeToFinalizedBlocks` | blocks as they become irreversible |
+| `subscribeToFinalizedBlocks` | block ids as they become irreversible, not the blocks. Fetch the body with `getBlockById` if you need it |
 | `subscribeToEvents(filter)` | `EventRecord` as events are indexed |
 
 `getSchema` is worth calling once during development rather than transcribing shapes from this page: it is generated from the same types the server uses, so it cannot drift.

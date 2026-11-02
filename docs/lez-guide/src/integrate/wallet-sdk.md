@@ -15,9 +15,10 @@ let nonces = wallet_core.get_accounts_nonces(&[account_id]).await?;
 wallet_core.store_persistent_data()?;
 
 // reading
-wallet_core.get_account(account_id).await?;
+wallet_core.get_account(AccountIdWithPrivacy::Public(account_id)).await?;
+wallet_core.get_account_public(account_id).await?;   // or this, for a bare id
 wallet_core.get_account_balance(account_id).await?;
-wallet_core.get_account_view(account_id).await?;
+wallet_core.get_account_view(Actor::new(program_account_id, account_id)).await?;
 wallet_core.get_last_block_id().await?;
 wallet_core.get_block(block_id).await?;
 wallet_core.get_transaction(tx_hash).await?;
@@ -76,14 +77,14 @@ Proving happens in process and takes from tens of seconds to a few minutes depen
 The examples' helper is the shortest correct deployment, and it differs from the CLI in one way worth knowing: it creates the accounts.
 
 ```rust
-pub async fn deploy_program(
-    wallet_core: &mut WalletCore,
+pub async fn deploy_program<C: WalletSequencerClient>(
+    wallet_core: &mut WalletCore<C>,
     bytecode: Vec<u8>,
     payer: AccountId,
 ) -> anyhow::Result<AccountId>
 ```
 
-It computes `bytecode.len().div_ceil(MAX_SEGMENT_DATA_LEN)`, creates a header account and that many segment accounts, and calls `ProgramLoader(wallet_core).deploy(header, &segments, bytecode, true, Some(payer))`, hardcoding immutable. `wallet program-loader deploy` does none of the account creation, which is why the CLI needs the accounts to exist first.
+`WalletCore` is generic over its sequencer client, so a function taking one needs that parameter, and a struct holding one has to name the client type. `WalletCore::from_env()` infers it. It computes `bytecode.len().div_ceil(MAX_SEGMENT_DATA_LEN)`, creates a header account and that many segment accounts, and calls `ProgramLoader(wallet_core).deploy(header, &segments, bytecode, true, Some(payer))`, hardcoding immutable. `wallet program-loader deploy` does none of the account creation, which is why the CLI needs the accounts to exist first.
 
 `payer` must already be funded: a freshly claimed account cannot pay for its own claim.
 
