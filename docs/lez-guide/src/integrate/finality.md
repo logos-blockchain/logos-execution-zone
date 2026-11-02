@@ -12,9 +12,9 @@ LEZ does not decide its own finality. It is a channel on the Logos blockchain, a
 
 The L1 runs Cryptarchia, a proof-of-stake consensus whose finality is probabilistic rather than absolute. Its `Config` carries a `security_param`, documented in the code as "the `k` parameter in the Common Prefix property. Blocks deeper than k are generally considered stable and forks deeper than that trigger the additional fork selection rule, which is however only expected to be used during bootstrapping" (`logos-blockchain/logos-blockchain: consensus/cryptarchia-engine/src/config.rs`).
 
-The latest immutable block is computed from exactly that parameter. In the online state it is the `k`-deep ancestor of the local chain tip, `branches.nth_ancestor(&local_chain, security_param)` (`logos-blockchain/logos-blockchain: consensus/cryptarchia-engine/src/lib.rs`).
+The latest immutable block is computed from exactly that parameter. The engine walks from the current immutable block towards the tip and takes the first block the tip is no more than `security_param` ahead of, `lib_to_tip_blocks` (`logos-blockchain/logos-blockchain: consensus/cryptarchia-engine/src/lib.rs`).
 
-So `k` is the whole answer, and it is a deployment parameter rather than a constant:
+So `k` is the whole answer. It is not a constant, and it is not even one value per deployment: the parameter is read from the era schedule at the block's own slot, so it can differ between eras of the same chain. The values each deployment starts from:
 
 | Deployment | `security_param` |
 |---|---|
@@ -45,7 +45,7 @@ Read the watermark, or subscribe to it:
 
 ```
 getLastFinalizedBlockId      -> Option<BlockId>
-subscribeToFinalizedBlocks   -> stream of finalized blocks
+subscribeToFinalizedBlocks   -> stream of finalized block ids
 ```
 
 The honest pattern for anything with value attached: show the transaction as soon as it is included, label it as pending, and only treat it as done once its block id is at or below the watermark. The wait is `k` L1 blocks plus however long the channel takes to carry the zone block, which on a 120-deep testnet is substantial.

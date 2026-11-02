@@ -8,7 +8,13 @@ Install it from the repository root:
 cargo install --path lez/wallet --force
 ```
 
-Check it can reach a node:
+Point it at a node first. A wallet with no configuration writes one pointing at `https://testnet.lez.logos.co`, which is what you want for the public testnet and not what you want for a local devnet:
+
+```bash
+wallet change-network local
+```
+
+`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. Then check it can reach the node:
 
 ```bash
 wallet check-health

@@ -12,7 +12,10 @@ Install the wallet from the repository root:
 
 ```bash
 cargo install --path lez/wallet --force
+wallet change-network local
 ```
+
+The second command matters. A wallet with no configuration writes one pointing at `https://testnet.lez.logos.co`, so without it every command below runs against the public testnet rather than the node you are about to start. `local` means `http://127.0.0.1:3040`; `change-network` also takes `testnet` or any sequencer URL. Alternatively `just run-wallet <args>` uses the repository's debug configuration, which already points at the local node.
 
 Now start the stack. It is three processes, each in its own terminal, and they must start in this order.
 

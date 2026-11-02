@@ -33,9 +33,19 @@ pub struct EventRecord {
 }
 ```
 
-Query them with `getEvents`, or stream them with `subscribeToEvents`. Both take the same filter, and every field is optional:
+> **The indexer keeps no events by default.** `event_filter` defaults to keeping nothing, and a query or subscription naming a program or selector the filter does not cover is refused as uncovered rather than returning an empty list. The indexer says so at startup: "Configured event filter keeps no events". Set `"event_filter": "archival"` to keep everything, as the debug configuration does, or name the sources you want. Coverage is tracked per block range, so changing the filter later splits history into segments a ranged query has to sit inside.
+
+Query them with `getEvents`, or stream them with `subscribeToEvents`. The two take different filters, because a live stream has no block range:
 
 ```rust
+pub struct GetEventsFilter {
+    pub from_block: Option<BlockId>,
+    pub to_block: Option<BlockId>,
+    pub tx_hash: Option<HashType>,
+    pub program_account_id: Option<AccountId>,
+    pub selector: Option<Selector>,
+}
+
 pub struct EventSubscriptionFilter {
     pub tx_hash: Option<HashType>,
     pub program_account_id: Option<AccountId>,
@@ -43,7 +53,9 @@ pub struct EventSubscriptionFilter {
 }
 ```
 
-Filtering on `program_account_id` plus `selector` is the normal case: one program's one event type. Ranged queries can fail with `FromPastTip`, `ToPastTip` or `Inverted` if the range does not make sense against the current tip.
+Every field is optional with one exception: a `getEvents` call must carry either `tx_hash` or `from_block`, and is rejected otherwise. Filtering on `program_account_id` plus `selector` is the normal case: one program's one event type.
+
+A ranged query fails with `FromPastTip`, `ToPastTip` or `Inverted` if the range does not make sense against the current tip, and with `SpanExceeded` if it asks for more than 1000 blocks at once. The response is separately capped at 8 MiB. Both caps mean a client reading history pages through it rather than asking for all of it.
 
 Source: `lez/indexer/service/protocol/src/lib.rs`.
 
