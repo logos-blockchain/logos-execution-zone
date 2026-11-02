@@ -30,7 +30,7 @@ Public/CbgR6tj5kWx5oziiFptM7jMvrQeYY3Mzaao6ciuhSr2r
 
 The leading token is the derivation path the account came from, and it is blank for an imported key. A label is unique across the wallet and usable anywhere an account id is, including `--to` and `--account-id`.
 
-New accounts are uninitialized until something writes to them. The payer of a transfer must already hold tokens, because a fresh account cannot fund its own first transaction. On a local devnet, start from the genesis-funded key in `lez/sequencer/service/configs/debug/sequencer_config.json`:
+New accounts are uninitialized until something writes to them. The payer of a transfer must already hold tokens, because a fresh account cannot fund its own first transaction. On a local devnet, start from one of the genesis-funded keys the `wallet-import-test-accounts` recipe in the `Justfile` imports:
 
 ```
 $ wallet account import public --private-key 7f273098f25b71e6c005a9519f2678da8d1c7f01f6a27778e2d9948abdf901fb
