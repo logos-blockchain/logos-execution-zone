@@ -7846,7 +7846,6 @@ dependencies = [
 name = "mempool"
 version = "0.1.0"
 dependencies = [
- "futures",
  "tokio",
 ]
 
