@@ -24,9 +24,9 @@ pub enum BlockIngestError {
     },
     #[error("Block has no transactions")]
     EmptyBlock,
-    #[error("Last transaction must be the public clock invocation for the block timestamp")]
+    #[error("First transaction must be the public clock invocation for the block timestamp")]
     InvalidClockTransaction,
-    #[error("Second-to-last transaction must be the canonical public fee invocation")]
+    #[error("Last transaction must be the canonical public fee invocation")]
     InvalidFeeTransaction,
     #[error("Block reward target is not a spendable account: {reason}")]
     InvalidRewardTarget {
@@ -74,7 +74,7 @@ pub enum BlockIngestError {
     #[error("Transaction {tx_index} is listed with receipt {listed:?}, but settled to {settled:?}")]
     ReceiptMismatch {
         tx_index: u64,
-        /// `None` when the block lists fewer receipts than it has user transactions.
+        /// `None` when the block lists fewer receipts than it has transactions before its fee.
         listed: Option<Box<TransactionReceipt>>,
         /// `None` when the block lists more.
         settled: Option<Box<TransactionReceipt>>,

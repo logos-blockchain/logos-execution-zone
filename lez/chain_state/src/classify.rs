@@ -128,7 +128,7 @@ fn private_fee_reserve(message: &PrivateMessage) -> Option<(AccountId, Balance, 
 /// Classifies `tx` at its turn in the block.
 ///
 /// `is_genesis` covers the genesis block's config/supply transactions. The
-/// forced fee and clock transactions never reach this classifier: the
+/// forced clock and fee transactions never reach this classifier: the
 /// transition strips them positionally before the user-transaction loop.
 ///
 /// # Errors

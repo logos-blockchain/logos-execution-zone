@@ -19,8 +19,8 @@ const SLASH_SINK_SEED_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/SlashedStakeSink/00000";
 pub const SEQUENCER_STAKE_NAME: lee_core::program::SystemProgramName =
     lee_core::program::SystemProgramName::new(b"sequencer_stake");
 
-/// Smallest `max_block_size` the program accepts, leaving room for the header and the fee and
-/// clock transactions.
+/// Smallest `max_block_size` the program accepts, leaving room for the header and the clock and
+/// fee transactions.
 pub const MIN_MAX_BLOCK_SIZE: u64 = 4 * 1024;
 
 /// Largest `max_block_size` the program accepts: the most one Bedrock inscription carries.
