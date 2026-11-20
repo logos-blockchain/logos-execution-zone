@@ -355,6 +355,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
                 Rejected::Occupied => {
                     Error::PendingSlot(anyhow::anyhow!("a slot is already pending"))
                 }
+                Rejected::Underpriced => Error::MempoolUnderpriced,
                 Rejected::Cycle => Error::MempoolNonceCycle,
             })?;
         Ok(())
