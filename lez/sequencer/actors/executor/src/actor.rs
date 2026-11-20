@@ -26,7 +26,7 @@ use sequencer_bedrock_actor::{
 };
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{
-    StakeConfigUpdate,
+    Rejected, StakeConfigUpdate,
     config::SequencerConfig,
     storage::{
         CoreStorage,
@@ -338,7 +338,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
         // (see `Error::is_definitive`); the rest depend on this node's head and
         // mempool. An identical re-send is already pending.
         let admission = online
-            .sequencer_mut()
+            .sequencer()
             .admit(&transaction)
             .await
             .map_err(admission_error)?;
@@ -349,9 +349,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
         online
             .sequencer_mut()
             .mempool_mut()
-            .insert((origin.into(), transaction.clone()))
-            .map_err(|_item| Error::MempoolIsFull)?;
-        online.sequencer_mut().record_pending(&transaction);
+            .insert((origin.into(), transaction))
+            .map_err(|rejected| match rejected {
+                Rejected::Full => Error::MempoolIsFull,
+                Rejected::Occupied => {
+                    Error::PendingSlot(anyhow::anyhow!("a slot is already pending"))
+                }
+                Rejected::Cycle => Error::MempoolNonceCycle,
+            })?;
         Ok(())
     }
 }
