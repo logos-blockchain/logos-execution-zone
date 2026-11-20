@@ -48,7 +48,6 @@ use logos_blockchain_zone_sdk::{
     key_management_system_service::keys::{Ed25519Key, Ed25519PublicKey, ZkPublicKey},
     sequencer::DepositInfo,
 };
-use mempool::MemPoolHandle;
 use sequencer_bedrock_actor::{
     mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
     protocol::{ChannelUpdate, L1Order, LiveChannelConfig, PublishOutcome, ViewChange},
@@ -130,10 +129,7 @@ fn test_sequencer_key(seed: u8) -> sequencer_stake_core::SequencerKey {
 
 async fn start_sequencer(
     config: SequencerConfig,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>> {
     start_sequencer_on(config, CannedChannel::empty().share()).await
 }
 
@@ -142,11 +138,8 @@ async fn start_sequencer(
 async fn start_sequencer_on(
     config: SequencerConfig,
     channel: SharedChannel,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
-    let (mut sequencer, mempool_handle) = start_sequencer_bare_on(config, channel).await;
+) -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>> {
+    let mut sequencer = start_sequencer_bare_on(config, channel).await;
     if sequencer.chain().lock().await.head_tip().is_none() {
         let genesis = block_at(&sequencer, GENESIS_BLOCK_ID)
             .await
@@ -169,16 +162,13 @@ async fn start_sequencer_on(
         })
         .await
         .expect("the channel-signing actor should accept a view");
-    (sequencer, mempool_handle)
+    sequencer
 }
 
 /// A sequencer whose channel reports nothing.
 async fn start_sequencer_bare(
     config: SequencerConfig,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>> {
     start_sequencer_bare_on(config, CannedChannel::empty().share()).await
 }
 
@@ -189,10 +179,7 @@ async fn start_sequencer_bare(
 async fn start_sequencer_bare_on(
     config: SequencerConfig,
     channel: SharedChannel,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>> {
     let storage =
         StorageActor::new(&config.db_path(), SCHEMA, &[]).expect("Failed to open database");
     let storage_ref = StorageActor::spawn(storage);
@@ -261,8 +248,6 @@ async fn start_sequencer_bare_on(
     let channel_signing_key =
         crate::load_or_create_signing_key(&config.home.join(crate::CHANNEL_SIGNING_KEY_FILE))
             .unwrap();
-    let mempool = crate::new_mempool(config.mempool_max_size);
-    let mempool_handle = mempool.handle().clone();
     let slasher_ref = SlasherActor::spawn(
         SlasherActor::load(
             storage_ref.clone(),
@@ -277,7 +262,8 @@ async fn start_sequencer_bare_on(
         crate::inscribed_block_deposits,
     ));
 
-    let sequencer = SequencerCore::new(
+    let mempool = crate::new_mempool(config.mempool_max_size);
+    SequencerCore::new(
         config,
         mempool,
         chain,
@@ -290,8 +276,7 @@ async fn start_sequencer_bare_on(
         channel_signer,
     )
     .await
-    .expect("Failed to start the sequencer");
-    (sequencer, mempool_handle)
+    .expect("Failed to start the sequencer")
 }
 
 /// The stored block at `block_id`.
@@ -434,7 +419,7 @@ fn a_genesis_without_a_salt_draws_one_into_its_home_and_keeps_it() {
 #[tokio::test]
 async fn an_unsalted_genesis_records_the_salt_its_home_holds() {
     let home = tempdir().unwrap();
-    let (sequencer, _mempool_handle) = start_sequencer(unsalted_config_in(&home)).await;
+    let sequencer = start_sequencer(unsalted_config_in(&home)).await;
 
     let salt = sequencer
         .with_state(crate::committee_discovery::read_config, None)
@@ -556,30 +541,26 @@ async fn head_zone(
     sequencer.with_state(lee::V03State::zone, None).await
 }
 
-async fn common_setup() -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+async fn common_setup() -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>
+{
     let config = setup_sequencer_config();
     common_setup_with_config(config).await
 }
 
 async fn common_setup_with_config(
     config: SequencerConfig,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+) -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>> {
+    let mut sequencer = start_sequencer(config).await;
 
     let tx = common::test_utils::produce_dummy_empty_transaction();
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
 
     sequencer.run_production_turn().await.unwrap();
 
-    (sequencer, mempool_handle)
+    sequencer
 }
 
 fn tx_is_bridge_deposit(
@@ -665,7 +646,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     // the builder drops any user-submitted deposit before settling.
     let config = setup_sequencer_config();
 
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     let payer_key = create_signing_key_for_account1();
     let recipient_id = initial_public_user_accounts()[1].account_id;
@@ -688,8 +669,9 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     assert!(!receipt.success);
     assert!(!deposit_already_minted(&state, HashType(op_id)));
 
-    mempool_handle
-        .try_push((TransactionOrigin::User, forged))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, forged))
         .unwrap();
 
     let block_id = sequencer.run_production_turn().await.unwrap();
@@ -719,7 +701,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
 
 #[tokio::test]
 async fn a_reverted_withdraw_releases_nothing_on_l1() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
     let payer = &initial_pub_accounts_private_keys()[0];
     let payer_signer = TestSigner::from(&payer.secret);
@@ -744,8 +726,9 @@ async fn a_reverted_withdraw_releases_nothing_on_l1() {
     .unwrap();
     let witness_set = witness_for_zone(&message, &zone, &[&payer_signer]);
     let withdraw = LeeTransaction::Public(PublicTransaction::new(message, witness_set));
-    mempool_handle
-        .try_push((TransactionOrigin::User, withdraw.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, withdraw.clone()))
         .unwrap();
 
     let built = sequencer.build_block_from_mempool().await.unwrap();
@@ -758,7 +741,7 @@ async fn a_reverted_withdraw_releases_nothing_on_l1() {
 
 #[tokio::test]
 async fn the_builder_orders_by_tip_without_breaking_a_nonce_sequence() {
-    let (mut sequencer, mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
 
     let accounts = initial_pub_accounts_private_keys();
     let transfer = |from: usize, nonce: u128, tip: u64| {
@@ -779,8 +762,9 @@ async fn the_builder_orders_by_tip_without_breaking_a_nonce_sequence() {
     let bob = transfer(1, 0, 3);
 
     for tx in [&alice_first, &alice_second, &bob] {
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx.clone()))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
             .unwrap();
     }
 
@@ -810,7 +794,7 @@ async fn an_exempt_public_bridge_deposit_is_dropped_by_the_builder_bridge_guard(
     // public deposit straight through (the consensus replay gap is #809).
     let config = setup_sequencer_config();
 
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     let recipient = DepositRecipient::Identified(create_signing_key_for_account2().evidence());
     let op_id = [0x7c_u8; 32];
@@ -822,8 +806,9 @@ async fn an_exempt_public_bridge_deposit_is_dropped_by_the_builder_bridge_guard(
     })
     .expect("bridge deposit tx builds");
 
-    mempool_handle
-        .try_push((TransactionOrigin::User, forged))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, forged))
         .unwrap();
 
     let block_id = sequencer.run_production_turn().await.unwrap();
@@ -861,7 +846,7 @@ async fn a_mempool_transaction_too_large_for_any_block_is_dropped() {
         .unwrap()
         .channel_params
         .max_block_size = 4 * 1024;
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let zone = head_zone(&sequencer).await;
 
     let segment = Actor::new(
@@ -891,8 +876,9 @@ async fn a_mempool_transaction_too_large_for_any_block_is_dropped() {
         &create_signing_key_for_account1(),
     );
     for tx in [oversized.clone(), user_tx.clone()] {
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx))
             .unwrap();
     }
 
@@ -913,7 +899,7 @@ async fn unused_declared_gas_is_recredited_after_settlement() {
     // Room for every transfer within the build loop's deadline, however loaded the machine.
     let mut config = setup_sequencer_config();
     config.block_create_timeout = Duration::from_secs(10);
-    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
+    let mut sequencer = common_setup_with_config(config).await;
     let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
@@ -931,8 +917,9 @@ async fn unused_declared_gas_is_recredited_after_settlement() {
         })
         .collect();
     for tx in &transfers {
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx.clone()))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
             .unwrap();
     }
 
@@ -952,7 +939,7 @@ async fn a_block_full_of_charged_gas_defers_the_rest() {
     // Room for every transfer within the build loop's deadline, however loaded the machine.
     let mut config = setup_sequencer_config();
     config.block_create_timeout = Duration::from_secs(10);
-    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
+    let mut sequencer = common_setup_with_config(config).await;
     let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
@@ -983,8 +970,9 @@ async fn a_block_full_of_charged_gas_defers_the_rest() {
         ),
     ];
     for tx in &transfers {
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx.clone()))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
             .unwrap();
     }
 
@@ -1022,7 +1010,7 @@ async fn an_over_cap_transaction_is_dropped_not_deferred() {
     // ingest does not, so the builder must DROP it — deferring it would stall
     // every subsequent block behind it. A normal transfer queued after it must
     // still make the block.
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
@@ -1043,11 +1031,13 @@ async fn an_over_cap_transaction_is_dropped_not_deferred() {
         &zone, acc1, 0, acc2, 10, &sign_key,
     );
 
-    mempool_handle
-        .try_push((TransactionOrigin::Gossip, over_cap))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::Gossip, over_cap))
         .unwrap();
-    mempool_handle
-        .try_push((TransactionOrigin::User, normal.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, normal.clone()))
         .unwrap();
 
     // The over-cap tx is dropped and the normal transfer still makes the block:
@@ -1084,7 +1074,7 @@ fn transaction_pre_check_pass() {
 
 #[tokio::test]
 async fn transaction_pre_check_native_transfer_valid() {
-    let (_sequencer, _mempool_handle) = common_setup().await;
+    let _sequencer = common_setup().await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
@@ -1100,7 +1090,7 @@ async fn transaction_pre_check_native_transfer_valid() {
 
 #[tokio::test]
 async fn transaction_pre_check_native_transfer_other_signature() {
-    let (sequencer, _mempool_handle) = common_setup().await;
+    let sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -1130,7 +1120,7 @@ async fn transaction_pre_check_native_transfer_other_signature() {
 
 #[tokio::test]
 async fn transaction_pre_check_native_transfer_sent_too_much() {
-    let (sequencer, _mempool_handle) = common_setup().await;
+    let sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -1168,7 +1158,7 @@ async fn transaction_pre_check_native_transfer_sent_too_much() {
 
 #[tokio::test]
 async fn transaction_execute_native_transfer() {
-    let (sequencer, _mempool_handle) = common_setup().await;
+    let sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -1208,36 +1198,59 @@ async fn push_tx_into_mempool_fails_until_a_turn_frees_it() {
         mempool_max_size: 1,
         ..setup_sequencer_config()
     };
-    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
+    let mut sequencer = common_setup_with_config(config).await;
 
     let tx = common::test_utils::produce_dummy_empty_transaction();
 
     // Fill the mempool
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
     assert!(
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx.clone()))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
             .is_err()
     );
 
     // Empty the mempool by producing a block
     sequencer.run_production_turn().await.unwrap();
 
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
+}
+
+/// Orphaned transactions were included once, so a full mempool does not drop them.
+#[tokio::test]
+async fn orphaned_transactions_are_requeued_past_a_full_mempool() {
+    let config = SequencerConfig {
+        mempool_max_size: 1,
+        ..setup_sequencer_config()
+    };
+    let mut sequencer = start_sequencer(config).await;
+    let tx = common::test_utils::produce_dummy_empty_transaction();
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
+        .unwrap();
+
+    sequencer.resubmit_orphaned(vec![tx]);
+
+    assert_eq!(sequencer.mempool.len(), 2);
 }
 
 #[tokio::test]
 async fn build_block_from_mempool() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let genesis_height = sequencer.chain_height().await.unwrap_or(0);
 
     let tx = common::test_utils::produce_dummy_empty_transaction();
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
 
     let result = sequencer.build_block_from_mempool().await;
@@ -1261,7 +1274,7 @@ fn live_channel(keys: Vec<Ed25519PublicKey>) -> LiveChannelConfig {
 #[tokio::test]
 async fn a_stake_only_moves_the_committee_once_it_has_finalized() {
     // Genesis stakes the bootstrap key, so the head wants it accredited already.
-    let (mut sequencer, _mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let chain = sequencer.chain();
     let finalized = MsgId::root();
 
@@ -1311,7 +1324,7 @@ async fn a_stake_only_moves_the_committee_once_it_has_finalized() {
 
 #[tokio::test]
 async fn replay_transactions_are_rejected_in_the_same_block() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -1326,11 +1339,13 @@ async fn replay_transactions_are_rejected_in_the_same_block() {
     let tx_original = tx.clone();
     let tx_replay = tx.clone();
     // Pushing two copies of the same tx to the mempool
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx_original))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx_original))
         .unwrap();
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx_replay))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx_replay))
         .unwrap();
 
     // Create block
@@ -1351,7 +1366,7 @@ async fn replay_transactions_are_rejected_in_the_same_block() {
 
 #[tokio::test]
 async fn replay_transactions_are_rejected_in_different_blocks() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -1364,8 +1379,9 @@ async fn replay_transactions_are_rejected_in_different_blocks() {
     );
 
     // The transaction should be included the first time
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block = sequencer
@@ -1380,8 +1396,9 @@ async fn replay_transactions_are_rejected_in_different_blocks() {
     assert_block_tail(&block, std::slice::from_ref(&tx));
 
     // Add same transaction should fail
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block = sequencer
@@ -1408,7 +1425,7 @@ async fn restart_from_storage() {
     // from `acc_1` to `acc_2`. The block created with that transaction will be kept stored in
     // the temporary directory for the block storage of this test.
     let storage_weak = {
-        let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+        let mut sequencer = start_sequencer(config.clone()).await;
         let zone = head_zone(&sequencer).await;
         let signing_key = create_signing_key_for_account1();
 
@@ -1421,8 +1438,9 @@ async fn restart_from_storage() {
             &signing_key,
         );
 
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx.clone()))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
             .unwrap();
         sequencer.run_production_turn().await.unwrap();
         let block = sequencer
@@ -1441,7 +1459,7 @@ async fn restart_from_storage() {
 
     // Instantiating a new sequencer from the same config. This should load the existing block
     // with the above transaction and update the state to reflect that.
-    let (sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+    let sequencer = start_sequencer(config.clone()).await;
     let balance_acc_1 = sequencer
         .with_state(
             |s| {
@@ -1477,7 +1495,7 @@ async fn restart_from_storage() {
 #[tokio::test]
 async fn get_pending_blocks() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     sequencer.run_production_turn().await.unwrap();
     sequencer.run_production_turn().await.unwrap();
     sequencer.run_production_turn().await.unwrap();
@@ -1492,7 +1510,7 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
 
     // Step 1: Create initial database with some block metadata
     let (storage_weak, expected_prev_meta) = {
-        let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+        let mut sequencer = start_sequencer(config.clone()).await;
         let zone = head_zone(&sequencer).await;
 
         let signing_key = create_signing_key_for_account1();
@@ -1507,8 +1525,9 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
             &signing_key,
         );
 
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx))
             .unwrap();
         sequencer.run_production_turn().await.unwrap();
 
@@ -1525,7 +1544,7 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
     storage_weak.wait_for_shutdown_with_result(|_| ()).await;
 
     // Step 2: Restart sequencer from the same storage
-    let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+    let mut sequencer = start_sequencer(config.clone()).await;
     let zone = head_zone(&sequencer).await;
 
     // Step 3: Submit a new transaction
@@ -1539,8 +1558,9 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
         &signing_key,
     );
 
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
 
     // Step 4: Produce new block
@@ -1566,7 +1586,7 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
 
 #[tokio::test]
 async fn user_tx_that_chain_calls_clock_reverts() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
 
     let clock_reader = test_programs::clock_reader();
@@ -1612,8 +1632,9 @@ async fn user_tx_that_chain_calls_clock_reverts() {
         segment_message,
         segment_witness_set,
     ));
-    mempool_handle
-        .try_push((TransactionOrigin::User, segment_tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, segment_tx))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
 
@@ -1649,8 +1670,9 @@ async fn user_tx_that_chain_calls_clock_reverts() {
         header_message,
         header_witness_set,
     ));
-    mempool_handle
-        .try_push((TransactionOrigin::User, deploy_tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, deploy_tx))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
 
@@ -1680,8 +1702,9 @@ async fn user_tx_that_chain_calls_clock_reverts() {
         },
         2,
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tick.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tick.clone()))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block = block_at(&sequencer, tick_block_id)
@@ -1698,8 +1721,9 @@ async fn user_tx_that_chain_calls_clock_reverts() {
     // The same transaction with a read-only message is included, so the setup is sound. The
     // revert spent nonce 2.
     let read = user_tx(&clock_core::Message::ReadBlockId { granularity: 1 }, 3);
-    mempool_handle
-        .try_push((TransactionOrigin::User, read.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, read.clone()))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block = block_at(&sequencer, tick_block_id + 1)
@@ -1710,7 +1734,7 @@ async fn user_tx_that_chain_calls_clock_reverts() {
 
 #[tokio::test]
 async fn block_production_aborts_when_clock_account_data_is_corrupted() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
 
     // Corrupt the clock account's clock actor state so deserialization fails.
     let clock_program_id = programs::clock_account_id();
@@ -1730,8 +1754,9 @@ async fn block_production_aborts_when_clock_account_data_is_corrupted() {
 
     // Push a dummy transaction so the mempool is non-empty.
     let tx = common::test_utils::produce_dummy_empty_transaction();
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
 
     // Block production must fail because the appended clock tx cannot execute.
@@ -2128,7 +2153,7 @@ fn resubmittable_txs_of_blocks_without_user_txs_is_empty() {
 #[tokio::test]
 async fn follow_update_persists_the_blocks_it_adopts() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let genesis_meta = sequencer
         .storage_ref
         .ask(GetLast::<BlockRecord>::new())
@@ -2155,7 +2180,7 @@ async fn follow_update_persists_the_blocks_it_adopts() {
 async fn a_failed_publish_leaves_the_head_and_the_pin_alone() {
     let config = setup_sequencer_config();
     let channel = CannedChannel::empty().share();
-    let (mut sequencer, mempool_handle) = start_sequencer_on(config, channel.clone()).await;
+    let mut sequencer = start_sequencer_on(config, channel.clone()).await;
     let zone = head_zone(&sequencer).await;
 
     let first = sequencer.run_production_turn().await.unwrap();
@@ -2165,8 +2190,9 @@ async fn a_failed_publish_leaves_the_head_and_the_pin_alone() {
         publish_fails: true,
         ..CannedChannel::empty()
     });
-    mempool_handle
-        .try_push((
+    sequencer
+        .mempool
+        .insert((
             TransactionOrigin::User,
             common::test_utils::create_transaction_native_token_transfer_in(
                 &zone,
@@ -2192,7 +2218,7 @@ async fn a_failed_publish_leaves_the_head_and_the_pin_alone() {
 async fn a_block_is_refused_when_the_channel_tip_moved_under_it() {
     let config = setup_sequencer_config();
     let channel = CannedChannel::empty().share();
-    let (mut sequencer, _mempool_handle) = start_sequencer_on(config, channel.clone()).await;
+    let mut sequencer = start_sequencer_on(config, channel.clone()).await;
 
     let first = sequencer.run_production_turn().await.unwrap();
 
@@ -2221,7 +2247,7 @@ async fn a_block_is_refused_when_the_channel_tip_moved_under_it() {
 async fn production_chains_on_a_garbage_entry_at_the_tip() {
     let config = setup_sequencer_config();
     let channel = CannedChannel::empty().share();
-    let (mut sequencer, _mempool_handle) = start_sequencer_on(config, channel.clone()).await;
+    let mut sequencer = start_sequencer_on(config, channel.clone()).await;
 
     let first = sequencer.run_production_turn().await.unwrap();
 
@@ -2263,7 +2289,7 @@ async fn production_chains_on_a_garbage_entry_at_the_tip() {
 async fn a_conflict_dropping_our_newest_block_rewinds_the_head_and_the_pin() {
     let config = setup_sequencer_config();
     let channel = CannedChannel::empty().share();
-    let (mut sequencer, _mempool_handle) = start_sequencer_on(config, channel.clone()).await;
+    let mut sequencer = start_sequencer_on(config, channel.clone()).await;
 
     sequencer.run_production_turn().await.unwrap();
     let dropped = sequencer.run_production_turn().await.unwrap();
@@ -2298,7 +2324,7 @@ async fn a_conflict_dropping_our_newest_block_rewinds_the_head_and_the_pin() {
 #[tokio::test]
 async fn a_conflict_dropping_a_garbage_entry_rewinds_only_the_pin() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     let first = sequencer.run_production_turn().await.unwrap();
     let kept = sequencer.chain().lock().await.view().to_vec();
@@ -2341,7 +2367,7 @@ async fn a_conflict_dropping_a_garbage_entry_rewinds_only_the_pin() {
 #[tokio::test]
 async fn the_pin_stays_on_a_finalized_entry() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     sequencer.run_production_turn().await.unwrap();
     let block2 = block_at(&sequencer, 2).await.unwrap();
@@ -2374,7 +2400,7 @@ async fn the_pin_stays_on_a_finalized_entry() {
 #[tokio::test]
 async fn follow_update_records_deposits_for_the_production_drain() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     let recipient = DepositRecipient::Identified(create_signing_key_for_account1().evidence());
     let metadata = borsh::to_vec(&DepositMetadata { recipient }).unwrap();
@@ -2461,8 +2487,7 @@ async fn an_observed_deposit_mints_in_a_block_pinned_on_its_notes() {
         ..CannedChannel::empty()
     };
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x5d; 32];
     sequencer
@@ -2489,7 +2514,6 @@ async fn an_observed_deposit_mints_in_a_block_pinned_on_its_notes() {
 /// that deposit and block.
 async fn sequencer_minting_an_observed_deposit() -> (
     SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
     DepositInfo,
     Block,
 ) {
@@ -2498,8 +2522,7 @@ async fn sequencer_minting_an_observed_deposit() -> (
         channel_notes: HashSet::from([note]),
         ..CannedChannel::empty()
     };
-    let (mut sequencer, mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     let deposit = deposit_info([0x5d; 32], 5, &[note]);
     sequencer
         .on_observed_deposits(std::slice::from_ref(&deposit))
@@ -2509,7 +2532,7 @@ async fn sequencer_minting_an_observed_deposit() -> (
         .await
         .expect("produced block is stored");
 
-    (sequencer, mempool_handle, deposit, block)
+    (sequencer, deposit, block)
 }
 
 /// Whether this node signs a peer's pin of `block` on `deposit`'s notes.
@@ -2588,8 +2611,7 @@ async fn signs_peer_pin(
 
 #[tokio::test]
 async fn a_peer_pin_of_an_observed_deposit_is_signed() {
-    let (sequencer, _mempool_handle, deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (sequencer, deposit, block) = sequencer_minting_an_observed_deposit().await;
 
     assert!(signs_peer_pin(&sequencer, &block, &deposit).await);
 }
@@ -2598,8 +2620,7 @@ async fn a_peer_pin_of_an_observed_deposit_is_signed() {
 /// finalize.
 #[tokio::test]
 async fn a_peer_pin_of_a_deposit_final_on_l1_is_still_signed() {
-    let (mut sequencer, _mempool_handle, deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (mut sequencer, deposit, block) = sequencer_minting_an_observed_deposit().await;
     sequencer
         .on_channel_update(&ChannelUpdate {
             deposits: vec![(EARLY, deposit.clone())],
@@ -2612,8 +2633,7 @@ async fn a_peer_pin_of_a_deposit_final_on_l1_is_still_signed() {
 
 #[tokio::test]
 async fn a_peer_pin_of_a_deposit_minted_in_a_final_block_is_not_signed() {
-    let (mut sequencer, _mempool_handle, deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (mut sequencer, deposit, block) = sequencer_minting_an_observed_deposit().await;
     // The pin rides in the inscription's L1 tx, so the deposit is final with the block.
     sequencer
         .on_channel_update(&ChannelUpdate {
@@ -2629,8 +2649,7 @@ async fn a_peer_pin_of_a_deposit_minted_in_a_final_block_is_not_signed() {
 /// The final tip after a block minting a deposit finalizes at slot 10 with the deposit just before
 /// or just after it, delivered in one update, in two, or the same update twice.
 async fn final_tip_after(deposit_first: bool, delivery: Delivery) -> Option<u64> {
-    let (mut sequencer, _mempool_handle, deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (mut sequencer, deposit, block) = sequencer_minting_an_observed_deposit().await;
     let mut entry = finalized_as_held(&sequencer.chain(), &block).await;
     entry.final_slot = Some(10);
     entry.final_index = Some(1);
@@ -2704,8 +2723,7 @@ async fn head_tip_with_peer_mint(
 
 #[tokio::test]
 async fn our_pinned_block_minting_an_observed_deposit_enters_our_head() {
-    let (sequencer, _mempool_handle, _deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (sequencer, _deposit, block) = sequencer_minting_an_observed_deposit().await;
 
     let head_tip = sequencer.chain().lock().await.head_tip();
     assert_eq!(
@@ -2718,8 +2736,7 @@ async fn our_pinned_block_minting_an_observed_deposit_enters_our_head() {
 /// unpinned mint, so this node's head matches one that never saw it.
 #[tokio::test]
 async fn an_unpinned_mint_of_an_unfinal_deposit_stays_out_of_the_head() {
-    let (mut sequencer, _mempool_handle, deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (mut sequencer, deposit, block) = sequencer_minting_an_observed_deposit().await;
 
     assert_eq!(
         head_tip_with_peer_mint(&mut sequencer, &deposit, &block, false).await,
@@ -2729,8 +2746,7 @@ async fn an_unpinned_mint_of_an_unfinal_deposit_stays_out_of_the_head() {
 
 #[tokio::test]
 async fn a_mint_pinned_on_its_deposit_notes_enters_the_head() {
-    let (mut sequencer, _mempool_handle, deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (mut sequencer, deposit, block) = sequencer_minting_an_observed_deposit().await;
 
     assert_eq!(
         head_tip_with_peer_mint(&mut sequencer, &deposit, &block, true).await,
@@ -2740,8 +2756,7 @@ async fn a_mint_pinned_on_its_deposit_notes_enters_the_head() {
 
 #[tokio::test]
 async fn an_unpinned_mint_enters_the_head_once_its_deposit_is_final() {
-    let (mut sequencer, _mempool_handle, deposit, block) =
-        sequencer_minting_an_observed_deposit().await;
+    let (mut sequencer, deposit, block) = sequencer_minting_an_observed_deposit().await;
     head_tip_with_peer_mint(&mut sequencer, &deposit, &block, false).await;
 
     sequencer
@@ -2785,8 +2800,7 @@ async fn a_pin_short_of_signatures_leaves_its_deposit_to_finality() {
         ..CannedChannel::empty()
     };
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     let zone = head_zone(&sequencer).await;
     let silent_peer = Ed25519Key::from_bytes(&[8; 32]).public_key();
     sequencer
@@ -2807,8 +2821,9 @@ async fn a_pin_short_of_signatures_leaves_its_deposit_to_finality() {
         10,
         &create_signing_key_for_account1(),
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, user_tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, user_tx.clone()))
         .unwrap();
 
     let op_id = [0x6a; 32];
@@ -2862,8 +2877,7 @@ async fn deposits_past_the_pin_input_limit_mint_in_the_next_block() {
         ..CannedChannel::empty()
     };
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let (first, second) = ([0x6b; 32], [0x6c; 32]);
     sequencer
@@ -2902,8 +2916,7 @@ async fn assert_failed_pin_leaves_its_deposit_to_finality(channel: CannedChannel
         ..channel
     };
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x6d; 32];
     sequencer
@@ -2947,8 +2960,7 @@ async fn a_pin_that_fails_to_publish_leaves_its_deposit_to_finality() {
 async fn an_observed_deposit_off_the_branch_is_not_minted() {
     let channel = CannedChannel::empty();
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x5e; 32];
     sequencer
@@ -2975,8 +2987,7 @@ async fn a_pinned_deposit_is_not_minted_again_once_final() {
         ..CannedChannel::empty()
     };
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x5f; 32];
     let deposit = deposit_info(op_id, 5, &[note]);
@@ -3094,7 +3105,7 @@ async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
         ([0x62; 32], fee_core::fee_inbox_seed()),
         ([0x63; 32], fee_core::fee_escrow_seed()),
     ] {
-        let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+        let mut sequencer = start_sequencer(setup_sequencer_config()).await;
         let mut state = sequencer.with_state(Clone::clone, None).await;
         let recipient = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
             program: programs::fee_account_id(),
@@ -3124,7 +3135,7 @@ async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
 
 #[tokio::test]
 async fn a_final_deposit_mints_in_the_next_block_and_not_again() {
-    let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
 
     let op_id = [0x61; 32];
     sequencer
@@ -3164,8 +3175,7 @@ async fn an_observed_deposit_is_not_minted_again_next_turn() {
         ..CannedChannel::empty()
     };
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x62; 32];
     sequencer
@@ -3197,8 +3207,7 @@ async fn an_observed_deposit_with_a_note_off_the_branch_is_not_minted() {
         ..CannedChannel::empty()
     };
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x66; 32];
     sequencer
@@ -3225,8 +3234,7 @@ async fn an_observed_deposit_with_a_note_off_the_branch_is_not_minted() {
 async fn an_observed_deposit_without_notes_is_minted_only_once_final() {
     let channel = CannedChannel::empty();
     let pins = Arc::clone(&channel.pins);
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x67; 32];
     let deposit = deposit_info(op_id, 5, &[]);
@@ -3260,8 +3268,7 @@ async fn an_observed_deposit_without_notes_is_minted_only_once_final() {
 #[tokio::test]
 async fn an_orphaned_final_deposit_mint_is_minted_again_once() {
     let channel = CannedChannel::empty().share();
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
     let balance_before = native_balance(&sequencer, deposit_recipient()).await;
 
     let op_id = [0x63; 32];
@@ -3303,8 +3310,7 @@ async fn an_orphaned_pinned_deposit_is_minted_again_pinned_on_its_notes() {
     };
     let pins = Arc::clone(&channel.pins);
     let shared = channel.clone().share();
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), shared.clone()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), shared.clone()).await;
     let balance_before = native_balance(&sequencer, deposit_recipient()).await;
 
     let op_id = [0x64; 32];
@@ -3344,8 +3350,7 @@ async fn an_orphaned_pinned_deposit_whose_notes_left_the_branch_is_not_minted_ag
     };
     let pins = Arc::clone(&channel.pins);
     let shared = channel.share();
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), shared.clone()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), shared.clone()).await;
     let balance_before = native_balance(&sequencer, deposit_recipient()).await;
 
     let op_id = [0x65; 32];
@@ -3385,7 +3390,7 @@ async fn an_orphaned_pinned_deposit_whose_notes_left_the_branch_is_not_minted_ag
 #[tokio::test]
 async fn a_node_that_does_not_produce_forgets_a_deposit_a_reorg_dropped() {
     let note = channel_note(1);
-    let (mut sequencer, _mempool_handle) =
+    let mut sequencer =
         start_sequencer_on(setup_sequencer_config(), CannedChannel::empty().share()).await;
     let op_id = [0x6f; 32];
     sequencer
@@ -3407,8 +3412,7 @@ async fn a_deposit_still_on_l1_survives_the_prune_of_each_update() {
         channel_notes: HashSet::from([note]),
         ..CannedChannel::empty()
     };
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     let op_id = [0x70; 32];
     sequencer
         .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
@@ -3429,8 +3433,7 @@ async fn a_minted_deposit_whose_notes_its_pin_spent_stays_observed() {
     };
     let pins = Arc::clone(&channel.pins);
     let shared = channel.clone().share();
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), shared.clone()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), shared.clone()).await;
 
     let op_id = [0x6e; 32];
     sequencer
@@ -3464,7 +3467,7 @@ async fn a_minted_deposit_whose_notes_its_pin_spent_stays_observed() {
 #[tokio::test]
 async fn follow_adopted_peer_block_applies_and_persists() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+    let mut sequencer = start_sequencer(config.clone()).await;
     let zone = head_zone(&sequencer).await;
     let genesis_meta = sequencer
         .storage_ref
@@ -3519,7 +3522,7 @@ async fn follow_adopted_peer_block_applies_and_persists() {
 #[tokio::test]
 async fn an_extension_repeating_our_own_entry_is_deduped() {
     let config = setup_sequencer_config();
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -3532,8 +3535,9 @@ async fn an_extension_repeating_our_own_entry_is_deduped() {
         10,
         &create_signing_key_for_account1(),
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let view_msgs =
@@ -3572,7 +3576,7 @@ async fn an_extension_repeating_our_own_entry_is_deduped() {
 #[tokio::test]
 async fn a_conflict_dropping_our_block_reverts_it_and_requeues_its_user_txs() {
     let config = setup_sequencer_config();
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -3585,8 +3589,9 @@ async fn a_conflict_dropping_our_block_reverts_it_and_requeues_its_user_txs() {
         10,
         &create_signing_key_for_account1(),
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let kept = sequencer.chain().lock().await.view()[..1].to_vec();
@@ -3612,6 +3617,7 @@ async fn a_conflict_dropping_our_block_reverts_it_and_requeues_its_user_txs() {
         initial_public_user_accounts()[0].balance,
         "the dropped transfer must be reverted from the head"
     );
+    sequencer.mempool.unpark();
     let (origin, requeued) = sequencer
         .mempool
         .pop()
@@ -3629,7 +3635,7 @@ async fn a_conflict_after_finalization_requeues_nothing() {
     // A finalized block is below the view, so a conflict that no longer names
     // it reverts nothing and requeues nothing.
     let config = setup_sequencer_config();
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -3642,8 +3648,9 @@ async fn a_conflict_after_finalization_requeues_nothing() {
         10,
         &create_signing_key_for_account1(),
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block2 = block_at(&sequencer, 2).await.unwrap();
@@ -3680,6 +3687,7 @@ async fn a_conflict_after_finalization_requeues_nothing() {
         initial_public_user_accounts()[1].balance + 10,
         "the finalized transfer stands"
     );
+    sequencer.mempool.unpark();
     assert!(
         sequencer.mempool.pop().is_none(),
         "a transaction that is already irreversible must not be requeued"
@@ -3689,11 +3697,12 @@ async fn a_conflict_after_finalization_requeues_nothing() {
 #[tokio::test]
 async fn follow_finalized_own_block_moves_final_tier_and_marks_store() {
     let config = setup_sequencer_config();
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     let tx = common::test_utils::produce_dummy_empty_transaction();
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block2 = block_at(&sequencer, 2).await.unwrap();
@@ -3725,7 +3734,7 @@ async fn follow_finalized_own_block_moves_final_tier_and_marks_store() {
 #[tokio::test]
 async fn follow_finalized_backfill_block_is_applied_and_marked_finalized() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let genesis_meta = sequencer
         .storage_ref
         .ask(GetLast::<BlockRecord>::new())
@@ -3766,7 +3775,7 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
 
     // Produce block 2 (a user transfer), then "crash" before it finalizes.
     let (storage_weak, tx, genesis_entry) = {
-        let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+        let mut sequencer = start_sequencer(config.clone()).await;
         let zone = head_zone(&sequencer).await;
         let tx = common::test_utils::create_transaction_native_token_transfer_in(
             &zone,
@@ -3776,8 +3785,9 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
             10,
             &create_signing_key_for_account1(),
         );
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx.clone()))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
             .unwrap();
         sequencer.run_production_turn().await.unwrap();
         let genesis_entry = sequencer.chain().lock().await.view()[0].clone();
@@ -3787,7 +3797,7 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
 
     // Restart: nothing is finalized, so block 2 must come back in the view,
     // not final — the L1 can still drop it.
-    let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+    let mut sequencer = start_sequencer(config.clone()).await;
     assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
 
     // The channel replaces block 2 with a competing empty block 2'.
@@ -3827,6 +3837,7 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
     );
     let stored = block_at(&sequencer, 2).await.unwrap();
     assert_eq!(stored.header.hash, block2_prime.header.hash);
+    sequencer.mempool.unpark();
     let (origin, requeued) = sequencer
         .mempool
         .pop()
@@ -3842,7 +3853,7 @@ async fn a_conflict_keeping_our_block_requeues_nothing() {
     let config = setup_sequencer_config();
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     let tx = common::test_utils::create_transaction_native_token_transfer(
         acc1,
@@ -3851,8 +3862,9 @@ async fn a_conflict_keeping_our_block_requeues_nothing() {
         10,
         &create_signing_key_for_account1(),
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block2 = block_at(&sequencer, 2).await.unwrap();
@@ -3882,6 +3894,7 @@ async fn a_conflict_keeping_our_block_requeues_nothing() {
         head_tip.hash, block2.header.hash,
         "the block stays on the head"
     );
+    sequencer.mempool.unpark();
     assert!(
         sequencer.mempool.pop().is_none(),
         "a kept block must not requeue its transactions"
@@ -3895,10 +3908,11 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
     // Produce block 2 and follow its finalization, which persists the final
     // snapshot; then "crash".
     let (zone, storage_weak) = {
-        let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+        let mut sequencer = start_sequencer(config.clone()).await;
         let tx = common::test_utils::produce_dummy_empty_transaction();
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx))
             .unwrap();
         sequencer.run_production_turn().await.unwrap();
         let block2 = block_at(&sequencer, 2).await.unwrap();
@@ -3918,7 +3932,7 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
 
     // Restart: the final tier re-anchors on the snapshot instead of treating
     // the whole stored chain as final.
-    let (sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+    let sequencer = start_sequencer(config.clone()).await;
     let chain = sequencer.chain();
     let chain = chain.lock().await;
     assert_eq!(chain.final_tip().expect("final tip set").block_id, 2);
@@ -3939,7 +3953,7 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
 #[tokio::test]
 async fn a_publish_on_a_pin_the_view_moved_past_is_dropped() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let genesis_meta = sequencer
         .storage_ref
         .ask(GetLast::<BlockRecord>::new())
@@ -3984,7 +3998,7 @@ async fn a_publish_on_a_pin_the_view_moved_past_is_dropped() {
 #[tokio::test]
 async fn a_published_block_that_does_not_apply_moves_only_the_pin() {
     let config = setup_sequencer_config();
-    let (sequencer, _mempool_handle) = start_sequencer(config).await;
+    let sequencer = start_sequencer(config).await;
     let pin = sequencer.chain().lock().await.pin();
 
     // The head moved under us: our block's parent is no longer the tip.
@@ -4010,7 +4024,7 @@ async fn a_published_block_that_does_not_apply_moves_only_the_pin() {
 #[tokio::test]
 async fn follow_update_persists_blocks_meta_and_state_atomically() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+    let mut sequencer = start_sequencer(config.clone()).await;
     let zone = head_zone(&sequencer).await;
     let genesis_meta = sequencer
         .storage_ref
@@ -4100,7 +4114,7 @@ async fn follow_update_persists_blocks_meta_and_state_atomically() {
 #[tokio::test]
 async fn a_foreign_block_below_the_final_tip_settles_no_deposit_record() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     // Final tier at block 2.
     sequencer.run_production_turn().await.unwrap();
@@ -4166,7 +4180,7 @@ async fn a_foreign_block_below_the_final_tip_settles_no_deposit_record() {
 #[tokio::test]
 async fn a_finalized_competitor_requeues_the_user_txs_of_our_block() {
     let config = setup_sequencer_config();
-    let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
     let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
@@ -4179,8 +4193,9 @@ async fn a_finalized_competitor_requeues_the_user_txs_of_our_block() {
         10,
         &create_signing_key_for_account1(),
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let genesis = sequencer.chain().lock().await.view()[0].clone();
@@ -4201,6 +4216,7 @@ async fn a_finalized_competitor_requeues_the_user_txs_of_our_block() {
 
     let head_tip = sequencer.chain().lock().await.head_tip().unwrap();
     assert_eq!(head_tip.hash, peer_block.header.hash);
+    sequencer.mempool.unpark();
     let (origin, requeued) = sequencer
         .mempool
         .pop()
@@ -4214,7 +4230,7 @@ async fn a_finalized_competitor_requeues_the_user_txs_of_our_block() {
 #[tokio::test]
 async fn a_block_back_on_the_head_is_stored_again() {
     let config = setup_sequencer_config();
-    let (mut sequencer, _mempool_handle) = start_sequencer(config).await;
+    let mut sequencer = start_sequencer(config).await;
 
     sequencer.run_production_turn().await.unwrap();
     let view = sequencer.chain().lock().await.view().to_vec();
@@ -4252,7 +4268,7 @@ async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
 
     let config = setup_sequencer_config();
     let (storage_weak, view) = {
-        let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+        let mut sequencer = start_sequencer(config.clone()).await;
         sequencer.run_production_turn().await.unwrap();
         let view = sequencer.chain().lock().await.view().to_vec();
         let block = view[1].block.clone().unwrap();
@@ -4271,7 +4287,7 @@ async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
     };
     storage_weak.wait_for_shutdown_with_result(|_| ()).await;
 
-    let (mut sequencer, _mempool_handle) = start_sequencer_bare(config).await;
+    let mut sequencer = start_sequencer_bare(config).await;
     {
         let chain = sequencer.chain();
         let chain = chain.lock().await;
@@ -6132,7 +6148,7 @@ fn a_private_genesis_allocation_is_a_pending_credit_its_owner_receives_once() {
 #[tokio::test]
 async fn a_slash_lands_over_a_pending_partial_unstake() {
     // The release is due in the block the slash is proposed for; it must not pre-empt it.
-    let (mut sequencer, _mempool_handle) = common_setup_with_config(setup_sequencer_config()).await;
+    let mut sequencer = common_setup_with_config(setup_sequencer_config()).await;
     let amount = 2 * system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
     let offender = test_sequencer_key(0x44);
     let (offender_id, offender_key) = committee_ownership(0x44);
@@ -6230,14 +6246,10 @@ async fn a_slash_lands_over_a_pending_partial_unstake() {
 async fn sequencer_with_a_full_exit(
     channel: CannedChannel,
     seed: u8,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
-    let (sequencer, mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+) -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>> {
+    let sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     set_up_a_full_exit(&sequencer, seed).await;
-    (sequencer, mempool_handle)
+    sequencer
 }
 
 /// Gives the head `seed`'s key with its whole stake pending release.
@@ -6283,7 +6295,7 @@ async fn a_full_exit_is_left_out_until_its_removal_is_final() {
         pending_removals: [test_sequencer_key(0x46)].into(),
         ..CannedChannel::empty()
     };
-    let (mut sequencer, _mempool_handle) = sequencer_with_a_full_exit(channel, 0x46).await;
+    let mut sequencer = sequencer_with_a_full_exit(channel, 0x46).await;
 
     let built = sequencer.build_block_from_mempool().await.unwrap();
 
@@ -6299,7 +6311,7 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
         pending_removals: [test_sequencer_key(0x46)].into(),
         ..CannedChannel::empty()
     };
-    let (mut sequencer, mempool_handle) = sequencer_with_a_full_exit(channel, 0x46).await;
+    let mut sequencer = sequencer_with_a_full_exit(channel, 0x46).await;
     let zone = head_zone(&sequencer).await;
     let payer = &initial_pub_accounts_private_keys()[0];
     let payer_signer = TestSigner::from(&payer.secret);
@@ -6334,8 +6346,9 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
         sequencer.admit(&early).await.unwrap(),
         crate::pending::Admission::New
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, early.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, early.clone()))
         .unwrap();
     sequencer.record_pending(&early);
 
@@ -6359,8 +6372,7 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
 
 #[tokio::test]
 async fn a_full_exit_lands_once_its_removal_is_final() {
-    let (mut sequencer, _mempool_handle) =
-        sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
+    let mut sequencer = sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
 
     let built = sequencer.build_block_from_mempool().await.unwrap();
 
@@ -6372,8 +6384,7 @@ async fn a_full_exit_lands_once_its_removal_is_final() {
 
 #[tokio::test]
 async fn a_block_releasing_a_stake_before_its_removal_is_final_is_invalid() {
-    let (mut sequencer, _mempool_handle) =
-        sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
+    let mut sequencer = sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
     let built = sequencer.build_block_from_mempool().await.unwrap();
     let mut state = sequencer.chain().lock().await.head_state().clone();
 
@@ -6401,8 +6412,7 @@ async fn a_block_releasing_a_stake_before_its_removal_is_final_is_invalid() {
 async fn a_held_block_finalized_by_its_child_is_judged_from_final_blocks() {
     let leaving = test_sequencer_key(0x46);
     let channel = CannedChannel::empty().share();
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
     // Finalized first, so the stake below is on the final state too.
     let bootstrap = sequencer.chain().lock().await.view().to_vec();
     sequencer
@@ -6451,8 +6461,7 @@ async fn a_slash_of_a_fully_pending_stake_is_not_a_release() {
         pending_removals: [test_sequencer_key(0x44)].into(),
         ..CannedChannel::empty()
     };
-    let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     let amount = 2 * system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
     let offender = test_sequencer_key(0x44);
     let (offender_id, offender_key) = committee_ownership(0x44);
@@ -6835,7 +6844,7 @@ async fn finalize_genesis(
 
 #[tokio::test]
 async fn a_finalized_block_that_does_not_apply_is_reported() {
-    let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
     let (genesis, genesis_entry) = finalize_genesis(&mut sequencer).await;
 
     // The final tip again is a re-delivery, not an offence.
@@ -6854,7 +6863,7 @@ async fn a_finalized_block_that_does_not_apply_is_reported() {
 
 #[tokio::test]
 async fn a_finalized_block_with_a_wrong_id_is_reported() {
-    let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
     let (genesis, genesis_entry) = finalize_genesis(&mut sequencer).await;
 
     let skips_ahead = common::test_utils::produce_dummy_block(
@@ -6868,7 +6877,7 @@ async fn a_finalized_block_with_a_wrong_id_is_reported() {
 
 #[tokio::test]
 async fn a_finalized_block_off_the_lineage_is_not_reported() {
-    let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
     let (genesis, _) = finalize_genesis(&mut sequencer).await;
 
     // Chained on an entry that is neither final nor held: a re-delivery.
@@ -6896,7 +6905,7 @@ async fn adopt(
 
 #[tokio::test]
 async fn a_stale_adopted_entry_finalized_below_the_tier_is_not_reported() {
-    let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
     let (_, genesis_entry) = finalize_genesis(&mut sequencer).await;
     sequencer.run_production_turn().await.unwrap();
     let block2 = block_at(&sequencer, 2).await.unwrap();
@@ -6917,7 +6926,7 @@ async fn a_stale_adopted_entry_finalized_below_the_tier_is_not_reported() {
 
 #[tokio::test]
 async fn a_held_finalized_block_with_a_wrong_id_is_reported() {
-    let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
     let (genesis, genesis_entry) = finalize_genesis(&mut sequencer).await;
 
     let skips_ahead = common::test_utils::produce_dummy_block(
@@ -6933,7 +6942,7 @@ async fn a_held_finalized_block_with_a_wrong_id_is_reported() {
 
 #[tokio::test]
 async fn the_first_finalized_block_is_not_reported() {
-    let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
 
     // Nothing is final yet, so there is no tip it failed to follow.
     let invalid = common::test_utils::produce_dummy_block(
@@ -7122,7 +7131,7 @@ fn a_genesis_supply_names_its_recipient_in_the_deposit_form() {
 #[tokio::test]
 async fn a_turn_on_a_view_with_a_hole_is_skipped() {
     let config = setup_sequencer_config();
-    let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+    let mut sequencer = start_sequencer(config.clone()).await;
     let genesis_meta = sequencer
         .storage_ref
         .ask(GetLast::<BlockRecord>::new())
@@ -7142,8 +7151,9 @@ async fn a_turn_on_a_view_with_a_hole_is_skipped() {
         })
         .await;
     let pin = sequencer.chain().lock().await.pin();
-    mempool_handle
-        .try_push((
+    sequencer
+        .mempool
+        .insert((
             TransactionOrigin::User,
             common::test_utils::create_transaction_native_token_transfer(
                 initial_public_user_accounts()[0].account_id,
@@ -7301,7 +7311,7 @@ async fn an_approved_change_has_room_in_a_full_block() {
         .unwrap()
         .channel_params
         .max_block_size = sequencer_stake_core::MIN_MAX_BLOCK_SIZE;
-    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
+    let mut sequencer = common_setup_with_config(config).await;
     let zone = head_zone(&sequencer).await;
 
     // `clock`'s upgrade is pending, so a Cancel of it applies; a second accredited member joins
@@ -7410,8 +7420,9 @@ async fn an_approved_change_has_room_in_a_full_block() {
         })
         .collect();
     for tx in &transfers {
-        mempool_handle
-            .try_push((TransactionOrigin::User, tx.clone()))
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
             .unwrap();
     }
 
@@ -7447,7 +7458,7 @@ async fn an_approved_change_has_room_in_a_full_block() {
 
 #[tokio::test]
 async fn a_transaction_dropped_at_build_time_frees_its_nonce() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
@@ -7474,8 +7485,9 @@ async fn a_transaction_dropped_at_build_time_frees_its_nonce() {
         sequencer.admit(&first).await.unwrap(),
         crate::pending::Admission::New
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, first.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, first.clone()))
         .unwrap();
     sequencer.record_pending(&first);
 
@@ -7496,8 +7508,7 @@ async fn a_transaction_dropped_at_build_time_frees_its_nonce() {
 #[tokio::test]
 async fn an_orphaned_transaction_holds_its_nonce_again() {
     let channel = CannedChannel::empty().share();
-    let (mut sequencer, mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
@@ -7516,8 +7527,9 @@ async fn an_orphaned_transaction_holds_its_nonce_again() {
         sequencer.admit(&included).await.unwrap(),
         crate::pending::Admission::New
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, included.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, included.clone()))
         .unwrap();
     sequencer.record_pending(&included);
     sequencer.run_production_turn().await.unwrap();
@@ -7540,13 +7552,13 @@ async fn an_orphaned_transaction_holds_its_nonce_again() {
 }
 
 #[tokio::test]
-async fn an_orphaned_transaction_that_finds_the_mempool_full_frees_its_nonce() {
+async fn an_orphaned_transaction_that_finds_the_mempool_full_keeps_its_nonce() {
     let channel = CannedChannel::empty().share();
     let config = SequencerConfig {
         mempool_max_size: 1,
         ..setup_sequencer_config()
     };
-    let (mut sequencer, mempool_handle) = start_sequencer_on(config, channel.clone()).await;
+    let mut sequencer = start_sequencer_on(config, channel.clone()).await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
@@ -7565,14 +7577,15 @@ async fn an_orphaned_transaction_that_finds_the_mempool_full_frees_its_nonce() {
         sequencer.admit(&included).await.unwrap(),
         crate::pending::Admission::New
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, included.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, included.clone()))
         .unwrap();
     sequencer.record_pending(&included);
     // Its slot is not pruned until the next build.
     sequencer.run_production_turn().await.unwrap();
 
-    // Another account's transaction fills the mempool, so the orphan cannot go back.
+    // Another account's transaction fills the mempool; the orphan goes back past the bound.
     let other = TestSigner::from(&accounts[1].secret);
     let filler = common::test_utils::create_transaction_native_token_transfer_in(
         &zone,
@@ -7582,21 +7595,27 @@ async fn an_orphaned_transaction_that_finds_the_mempool_full_frees_its_nonce() {
         1,
         &other,
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, filler))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, filler))
         .unwrap();
     reorg_to_genesis(&mut sequencer, &channel, CannedChannel::empty()).await;
 
-    assert_eq!(
-        sequencer.admit(&transfer_at(0, 2)).await.unwrap(),
-        crate::pending::Admission::New,
-        "the dropped orphan frees its nonce"
+    assert_eq!(sequencer.mempool.len(), 2);
+    assert!(
+        matches!(
+            sequencer.admit(&transfer_at(0, 2)).await,
+            Err(crate::AdmissionError::Pending(
+                crate::pending::PendingRefusal::NoncePending { .. }
+            ))
+        ),
+        "the requeued orphan keeps its nonce"
     );
 }
 
 #[tokio::test]
 async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
@@ -7612,8 +7631,9 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
         sequencer.admit(&tx).await.unwrap(),
         crate::pending::Admission::New
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
     sequencer.record_pending(&tx);
 
@@ -7640,7 +7660,7 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
 async fn the_build_loop_takes_no_candidate_past_its_deadline() {
     let mut config = setup_sequencer_config();
     config.block_create_timeout = Duration::ZERO;
-    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
+    let mut sequencer = common_setup_with_config(config).await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let tx = common::test_utils::create_transaction_native_token_transfer_in(
@@ -7651,8 +7671,9 @@ async fn the_build_loop_takes_no_candidate_past_its_deadline() {
         1,
         &TestSigner::from(&accounts[0].secret),
     );
-    mempool_handle
-        .try_push((TransactionOrigin::User, tx.clone()))
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, tx.clone()))
         .unwrap();
 
     let built = sequencer.build_block_from_mempool().await.unwrap();
@@ -7671,7 +7692,7 @@ async fn the_build_loop_takes_no_candidate_past_its_deadline() {
 
 #[tokio::test]
 async fn a_privacy_transaction_under_a_root_the_head_lacks_reaches_its_proof() {
-    let (mut sequencer, _mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
@@ -7710,7 +7731,7 @@ async fn a_privacy_transaction_under_a_root_the_head_lacks_reaches_its_proof() {
 
 #[tokio::test]
 async fn a_replayed_privacy_transaction_is_refused_as_seen_before_its_fee() {
-    let (mut sequencer, _mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let binding = lee::RecoveryBinding {
         address: lee::AccountId::new([7; 32]),
         note: lee::EncryptedNote::default(),
@@ -7745,7 +7766,7 @@ async fn a_replayed_privacy_transaction_is_refused_as_seen_before_its_fee() {
 
 #[tokio::test]
 async fn a_privacy_transaction_with_an_invalid_proof_takes_no_slot() {
-    let (mut sequencer, _mempool_handle) = common_setup().await;
+    let mut sequencer = common_setup().await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);

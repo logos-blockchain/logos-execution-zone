@@ -145,7 +145,7 @@ impl DeclaredGasBudget {
 }
 
 /// The origin of a transaction.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum TransactionOrigin {
     /// Basic transactions submitted by users via RPC.
     User,
@@ -534,30 +534,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         }
     }
 
-    /// Returns orphaned user txs to the mempool so the next on-turn production
-    /// re-includes them on the new head.
-    ///
-    /// TODO: a full mempool still drops the transaction; a durable resubmit
-    /// queue is a follow-up.
+    /// Gives orphaned user txs back to the mempool, ahead of their signers' later ones, so the
+    /// next on-turn production re-includes them on the new head. They were included once, so
+    /// they go back past the size bound rather than being dropped.
     fn resubmit_orphaned(&mut self, txs: Vec<LeeTransaction>) {
-        for tx in txs {
-            let tx_hash = tx.hash();
-            match self
-                .mempool
-                .handle()
-                .try_push((TransactionOrigin::User, tx.clone()))
-            {
-                // Its slots may have been freed once it was included.
-                Ok(()) => self.record_pending(&tx),
-                Err(err) => {
-                    self.pending.remove(&tx);
-                    warn!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(err)),
-                        "Dropping orphaned transaction on resubmit"
-                    );
-                }
-            }
+        for tx in txs.into_iter().rev() {
+            // Its slots may have been freed once it was included.
+            self.record_pending(&tx);
+            self.mempool.give_back((TransactionOrigin::User, tx));
         }
     }
 
@@ -790,7 +774,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         if publish_res.is_err() {
             // Nothing was inscribed, so the block's transactions go back in front.
             for (origin, tx) in mempool_transactions.into_iter().rev() {
-                self.mempool.push_front((origin, tx));
+                self.mempool.give_back((origin, tx));
             }
         }
         let outcome = match publish_res {
@@ -920,7 +904,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         });
         // Nothing was inscribed, so the block's transactions go back in front.
         for (origin, tx) in mempool_transactions.into_iter().rev() {
-            self.mempool.push_front((origin, tx));
+            self.mempool.give_back((origin, tx));
         }
 
         let observed_deposits = std::mem::take(&mut self.observed_deposits);
@@ -1220,6 +1204,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         }
     }
 
+    /// Builds a block, giving back what it took from the mempool if it fails.
     async fn build_block_from_mempool(&mut self) -> Result<BlockWithMeta> {
         let mut taken = Taken::default();
         let built = self.build_block_from(&mut taken).await;
@@ -1239,7 +1224,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             // No block was built, so what it would have included goes back in front, still holding
             // its slots.
             for (origin, tx) in included.into_iter().rev() {
-                self.mempool.push_front((origin, tx));
+                self.mempool.give_back((origin, tx));
             }
         }
         built
@@ -1247,6 +1232,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
 
     async fn build_block_from(&mut self, taken: &mut Taken) -> Result<BlockWithMeta> {
         let now = Instant::now();
+        self.mempool.unpark();
 
         // Build on the head: its tip is the parent, its state the validation
         // base.
@@ -1347,7 +1333,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             !extract_bridge_deposit_recipient(tx).is_some_and(is_restricted_recipient)
         });
         let mut pinned_deposit_notes = Vec::new();
-        let mut deferred_withdrawals = Vec::new();
 
         let max_block_size = usize::try_from(
             committee_discovery::channel_params(&working_state)
@@ -1446,7 +1431,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             // A block pinning deposits publishes on an explicit parent, which
             // cannot carry withdrawals.
             if !pinned_deposit_notes.is_empty() && extract_bridge_withdraw_data(&tx).is_some() {
-                deferred_withdrawals.push((origin, tx));
+                taken.requeued.insert(tx_hash);
+                self.mempool.give_back((origin, tx));
                 continue;
             }
 
@@ -1512,7 +1498,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 // stays there and is drained again on the next turn.
                 if !from_store {
                     taken.requeued.insert(tx_hash);
-                    self.mempool.push_front((origin, tx));
+                    self.mempool.give_back((origin, tx));
                 }
                 break;
             }
@@ -1558,7 +1544,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 // stays there and is drained again on the next turn.
                 if !from_store {
                     taken.requeued.insert(tx_hash);
-                    self.mempool.push_front((origin, tx));
+                    self.mempool.give_back((origin, tx));
                 }
                 break;
             }
@@ -1640,10 +1626,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 break;
             }
         }
-        for (origin, tx) in deferred_withdrawals.into_iter().rev() {
-            taken.requeued.insert(tx.hash());
-            self.mempool.push_front((origin, tx));
-        }
 
         // At most one `system_upgrader` transaction, directly before the fee: the due `Apply`
         // first, then changes a threshold of collected approvals carries, then approved changes a
@@ -1691,7 +1673,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 );
                 if !matches!(origin, TransactionOrigin::Sequencer) {
                     taken.requeued.insert(tx.hash());
-                    self.mempool.push_front((origin, tx));
+                    self.mempool.give_back((origin, tx));
                 }
                 continue;
             }
@@ -1724,7 +1706,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         for (origin, tx, _) in candidates {
             if !matches!(origin, TransactionOrigin::Sequencer) {
                 taken.requeued.insert(tx.hash());
-                self.mempool.push_front((origin, tx));
+                self.mempool.give_back((origin, tx));
             }
         }
         #[cfg(test)]
@@ -1840,6 +1822,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     pub fn record_pending(&mut self, tx: &LeeTransaction) {
         self.pending.insert(tx);
         sequencer_core_metrics::record_mempool_pending_slots(self.pending.len());
+    }
+
+    pub const fn mempool_mut(&mut self) -> &mut SequencerMemPool {
+        &mut self.mempool
     }
 
     #[must_use]
