@@ -7751,9 +7751,6 @@ dependencies = [
 [[package]]
 name = "mempool"
 version = "0.1.0"
-dependencies = [
- "tokio",
-]
 
 [[package]]
 name = "merlin"
@@ -11033,7 +11030,6 @@ dependencies = [
  "lee_core",
  "logging",
  "logos-blockchain-zone-sdk",
- "mempool",
  "mockall",
  "num-traits",
  "programs",
@@ -11101,7 +11097,6 @@ dependencies = [
  "lee_core",
  "libp2p",
  "logos-blockchain-zone-sdk",
- "mempool",
  "sequencer_channel_signing_actor",
  "sequencer_core",
  "sequencer_gossip_actor_metrics",
