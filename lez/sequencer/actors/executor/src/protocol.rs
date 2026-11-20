@@ -12,6 +12,9 @@ pub use sequencer_bedrock_actor::protocol::{ChannelId, MsgId, Slot};
 /// The widest range a [`GetBlockRange`] may span.
 pub const MAX_BLOCK_RANGE_LEN: usize = 1024;
 
+/// Most transactions one [`GetAccountTransactions`] returns; each can cost a whole block read.
+pub const MAX_ACCOUNT_TRANSACTIONS_PAGE: u64 = 100;
+
 #[derive(Copy, Clone)]
 pub struct ProduceBlock;
 
