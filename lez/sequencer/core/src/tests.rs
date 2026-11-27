@@ -55,7 +55,7 @@ use sequencer_bedrock_actor::{
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_slasher_actor::SlasherActor;
 use sequencer_storage_actor::{
-    StorageActor,
+    StorageActor, Writes,
     encoding::{BigEndian, BorshArc},
     protocol::{Get, GetFirst, GetLast, Store, WriteBatch},
 };
@@ -92,6 +92,14 @@ const TIPS: u128 = 7;
 /// always matches what's actually on disk.
 /// A final L1 position before any entry a test finalizes.
 const EARLY: L1Order = L1Order { slot: 0, index: 0 };
+
+/// The genesis block a test store is seeded with, with its events and state.
+#[derive(Writes)]
+struct GenesisWrites {
+    events: Store<BlockEventsRecord>,
+    block: Store<BlockRecord>,
+    head_state: Store<HeadStateRecord>,
+}
 
 /// How a test delivers the same L1 history.
 #[derive(Clone, Copy, Debug)]
@@ -197,18 +205,18 @@ async fn start_sequencer_bare_on(
         let (genesis, genesis_state, genesis_events) =
             sequencer_genesis::genesis_block_and_state(&genesis_spec);
         let genesis_id = genesis.header.block_id;
-        let writes = (
-            Store::new(
+        let writes = GenesisWrites {
+            events: Store::new(
                 BigEndian::new(&genesis_id),
                 BlockEventsRecord {
                     events: genesis_events,
                 },
             ),
-            Store::new(BigEndian::new(&genesis_id), BlockRecord { block: genesis }),
-            Store::from_value(HeadStateRecord {
+            block: Store::new(BigEndian::new(&genesis_id), BlockRecord { block: genesis }),
+            head_state: Store::from_value(HeadStateRecord {
                 state: BorshArc(Arc::new(genesis_state)),
             }),
-        );
+        };
         storage_ref.ask(WriteBatch(writes)).await.unwrap();
     }
 
@@ -4180,22 +4188,29 @@ async fn a_block_back_on_the_head_is_stored_again() {
 /// and takes its blocks back as the channel finalizes them.
 #[tokio::test]
 async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
+    #[derive(Writes)]
+    struct UnreadableViewWrites {
+        view: Store<ChannelViewRecord>,
+        block: Store<BlockRecord>,
+        head_state: Store<HeadStateRecord>,
+    }
+
     let config = setup_sequencer_config();
     let (storage_weak, view) = {
         let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
         sequencer.run_production_turn().await.unwrap();
         let view = sequencer.chain().lock().await.view().to_vec();
         let block = view[1].block.clone().unwrap();
-        let writes = (
-            Store::from_value(ChannelViewRecord { bytes: vec![0xff] }),
-            Store::new(
+        let writes = UnreadableViewWrites {
+            view: Store::from_value(ChannelViewRecord { bytes: vec![0xff] }),
+            block: Store::new(
                 BigEndian::new(&block.header.block_id),
                 BlockRecord { block },
             ),
-            Store::from_value(HeadStateRecord {
+            head_state: Store::from_value(HeadStateRecord {
                 state: BorshArc(sequencer.chain().lock().await.share_head_state()),
             }),
-        );
+        };
         sequencer.storage_ref.ask(WriteBatch(writes)).await.unwrap();
         (sequencer.storage_ref.downgrade(), view)
     };
