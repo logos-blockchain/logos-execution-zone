@@ -100,13 +100,11 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         let Some(head_tip) = self.chain.head_tip() else {
             return Ok(State::Bootstrapping(self));
         };
-        if !self.chain.view().is_empty() {
-            info!(
-                head_tip = head_tip.block_id,
-                final_tip = self.chain.final_tip().map(|tip| tip.block_id),
-                "Going online with unfinalized blocks"
-            );
-        }
+        info!(
+            head_tip = head_tip.block_id,
+            final_tip = self.chain.final_tip().map(|tip| tip.block_id),
+            "Bootstrapping done, going online"
+        );
         Ok(State::Online(
             online::OnlineState::from_bootstrapping(self).await?,
         ))
