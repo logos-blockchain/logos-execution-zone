@@ -42,6 +42,8 @@ pub struct BootstrappingState<S: StorageActorTrait, B: BedrockActorTrait> {
     /// The followed channel's unfinalized view, as the updates report it. Adopted on going online,
     /// as zone-sdk reports the online state only what it adopts from then on.
     pub(super) view: Vec<ChannelEntry>,
+    /// Whether `view` moved since it was last adopted.
+    pub(super) view_moved: bool,
     pub(super) actors: ActorsBundle<S, B>,
 }
 
@@ -64,6 +66,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             replayed_up_to: None,
             ready: false,
             view: Vec::new(),
+            view_moved: false,
             actors,
         }
     }
@@ -171,6 +174,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         sequencer_core::log_recorded_deposits(&outcome);
         sequencer_core::log_unmatched_withdrawals(&outcome);
 
+        let view_before = self.view.len();
         match view {
             ViewChange::Extension(adopted) => {
                 for entry in adopted {
@@ -179,10 +183,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                     }
                 }
             }
-            ViewChange::Conflict { canonical, .. } => self.view.clone_from(canonical),
+            ViewChange::Conflict { canonical, .. } => {
+                self.view.clone_from(canonical);
+                self.view_moved = true;
+            }
         }
         self.view
             .retain(|held| finalized.iter().all(|entry| entry.msg != held.msg));
+        self.view_moved |= self.view.len() != view_before || !finalized.is_empty();
 
         self.finalized_config = *finalized_config;
         self.replayed_up_to = Some(*lib_slot);
@@ -201,6 +209,9 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
     ///
     /// Each block is checked once it finalizes, as any held block is.
     async fn adopt_unfinalized_view(&mut self) -> Result<()> {
+        if !std::mem::take(&mut self.view_moved) {
+            return Ok(());
+        }
         let channel_id = self.config.bedrock_config.channel_id;
         let final_msg = self.chain.final_msg();
         let Some(start) = self.view.iter().position(|entry| entry.parent == final_msg) else {

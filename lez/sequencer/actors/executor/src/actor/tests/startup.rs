@@ -387,7 +387,8 @@ fn view_update(channel_id: ChannelId, view: ViewChange) -> ChannelEvent {
 
 /// A node holding no block joins a channel whose genesis is not final yet from the view the
 /// updates report, as the channel's creator does, rather than waiting for it to finalize, and
-/// holds the blocks the view carries past it.
+/// holds the blocks the view carries past it. zone-sdk reports that view only once it is caught
+/// up, in the first update after `Ready`.
 #[test]
 async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -402,27 +403,22 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     .share();
     let executor = start(&config, &SharedStore::default(), &channel).await?;
 
-    feed(
-        &executor,
-        [
-            view_update(
-                channel_id,
-                ViewChange::Extension(vec![view_entry(&genesis, MsgId::root())]),
-            ),
-            view_update(
-                channel_id,
-                ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
-            ),
-        ],
-    )
-    .await?;
+    executor.ask(ready(channel_id)).await?;
     let bootstrapping = executor.ask(GetStatus).await?;
     assert!(
         matches!(bootstrapping, ExecutorStatus::Bootstrapping { .. }),
         "{bootstrapping:?}"
     );
 
-    executor.ask(ready(channel_id)).await?;
+    executor
+        .ask(view_update(
+            channel_id,
+            ViewChange::Extension(vec![
+                view_entry(&genesis, MsgId::root()),
+                view_entry(&second, mock_msg_of(&genesis)),
+            ]),
+        ))
+        .await?;
     let online = executor.ask(GetStatus).await?;
     assert!(
         matches!(online, ExecutorStatus::Online { height: 2, .. }),
@@ -441,14 +437,64 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     Ok(())
 }
 
-/// A conflict reported while bootstrapping replaces the view tracked so far, so the node goes
-/// online on the canonical branch, not the orphaned one.
+/// The adopted view is persisted: a restart over it goes online at `Ready` on the blocks it
+/// adopted, though zone-sdk reports none of them again.
 #[test]
-async fn a_conflict_while_bootstrapping_replaces_the_tracked_view() -> Result<()> {
+async fn a_restart_goes_online_on_the_adopted_view() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
-    let orphaned = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    {
+        let executor = start(&config, &store, &channel).await?;
+        feed(
+            &executor,
+            [
+                ready(channel_id),
+                view_update(
+                    channel_id,
+                    ViewChange::Extension(vec![
+                        view_entry(&genesis, MsgId::root()),
+                        view_entry(&second, mock_msg_of(&genesis)),
+                    ]),
+                ),
+            ],
+        )
+        .await?;
+        assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+    }
+
+    let executor = start(&config, &store, &channel).await?;
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 2, .. }),
+        "{online:?}"
+    );
+    Ok(())
+}
+
+/// A node waiting on a view that holds no block takes the canonical view a conflict reports,
+/// and goes online on it.
+#[test]
+async fn a_conflict_while_waiting_replaces_the_tracked_view() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let blockless = ChannelEntry {
+        msg: MsgId::from([7; 32]),
+        block: None,
+        ..view_entry(&genesis, MsgId::root())
+    };
     let channel = CannedChannel {
         tip_slot: Some(Slot::from(5)),
         tip: Some(mock_msg_of(&genesis)),
@@ -460,24 +506,26 @@ async fn a_conflict_while_bootstrapping_replaces_the_tracked_view() -> Result<()
     feed(
         &executor,
         [
-            view_update(
-                channel_id,
-                ViewChange::Extension(vec![
-                    view_entry(&genesis, MsgId::root()),
-                    view_entry(&orphaned, mock_msg_of(&genesis)),
-                ]),
-            ),
-            view_update(
-                channel_id,
-                ViewChange::Conflict {
-                    canonical: vec![view_entry(&genesis, MsgId::root())],
-                    orphaned: vec![view_entry(&orphaned, mock_msg_of(&genesis))],
-                },
-            ),
             ready(channel_id),
+            view_update(channel_id, ViewChange::Extension(vec![blockless.clone()])),
         ],
     )
     .await?;
+    let waiting = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(waiting, ExecutorStatus::Bootstrapping { .. }),
+        "{waiting:?}"
+    );
+
+    executor
+        .ask(view_update(
+            channel_id,
+            ViewChange::Conflict {
+                canonical: vec![view_entry(&genesis, MsgId::root())],
+                orphaned: vec![blockless],
+            },
+        ))
+        .await?;
     let online = executor.ask(GetStatus).await?;
     assert!(
         matches!(online, ExecutorStatus::Online { height: 1, .. }),
@@ -486,10 +534,10 @@ async fn a_conflict_while_bootstrapping_replaces_the_tracked_view() -> Result<()
     Ok(())
 }
 
-/// The finalized history is replayed, and the view above it adopted: entries that finalize leave
-/// the tracked view, and the rest go online on the final tier.
+/// An update that finalizes the genesis and extends the view past it goes online on both: the
+/// finalized entry leaves the tracked view, and the rest is adopted above the final tier.
 #[test]
-async fn the_unfinalized_view_is_adopted_above_the_replayed_history() -> Result<()> {
+async fn the_view_is_adopted_above_what_the_same_update_finalizes() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -502,23 +550,24 @@ async fn the_unfinalized_view_is_adopted_above_the_replayed_history() -> Result<
     .share();
     let executor = start(&config, &SharedStore::default(), &channel).await?;
 
-    feed(
-        &executor,
-        [view_update(
-            channel_id,
-            ViewChange::Extension(vec![
-                view_entry(&genesis, MsgId::root()),
-                view_entry(&second, mock_msg_of(&genesis)),
-            ]),
-        )],
-    )
-    .await?;
-    feed(
-        &executor,
-        finalized_updates(channel_id, [finalized_at(&genesis, 4)]),
-    )
-    .await?;
     executor.ask(ready(channel_id)).await?;
+    executor
+        .ask(ChannelEvent {
+            channel_id,
+            event: ChannelEventKind::Update(Box::new(ChannelUpdate {
+                lib_slot: Slot::from(4),
+                view: ViewChange::Extension(vec![
+                    view_entry(&genesis, MsgId::root()),
+                    view_entry(&second, mock_msg_of(&genesis)),
+                ]),
+                finalized: vec![ChannelEntry {
+                    final_slot: Some(4),
+                    ..view_entry(&genesis, MsgId::root())
+                }],
+                ..empty_channel_update()
+            })),
+        })
+        .await?;
     let online = executor.ask(GetStatus).await?;
     assert!(
         matches!(online, ExecutorStatus::Online { height: 2, .. }),
@@ -527,10 +576,10 @@ async fn the_unfinalized_view_is_adopted_above_the_replayed_history() -> Result<
     Ok(())
 }
 
-/// An unfinalized first message that carries no block is no genesis: the node waits for the
-/// channel's first block to finalize.
+/// A view that holds no block is no genesis: the node waits for the channel's first block to
+/// finalize, through the events that move nothing as well.
 #[test]
-async fn an_unfinalized_first_message_without_a_block_is_not_adopted() -> Result<()> {
+async fn a_view_without_a_block_is_not_adopted() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -545,6 +594,7 @@ async fn an_unfinalized_first_message_without_a_block_is_not_adopted() -> Result
     feed(
         &executor,
         [
+            ready(channel_id),
             view_update(
                 channel_id,
                 ViewChange::Extension(vec![ChannelEntry {
@@ -552,7 +602,7 @@ async fn an_unfinalized_first_message_without_a_block_is_not_adopted() -> Result
                     ..view_entry(&genesis, MsgId::root())
                 }]),
             ),
-            ready(channel_id),
+            view_update(channel_id, ViewChange::Extension(Vec::new())),
         ],
     )
     .await?;
