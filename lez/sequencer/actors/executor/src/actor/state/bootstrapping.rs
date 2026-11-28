@@ -165,17 +165,16 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         store_update
             .blocks
             .extend(sequencer_core::new_head_blocks(&self.chain, &head_before));
-        let pin = self.chain.pin();
         let unfinalized = self.chain.view().len();
-        if pin != pin_before && unfinalized > 0 {
-            let head_tip = self.chain.head_tip().map(|tip| tip.block_id);
-            debug!(%pin, head_tip, unfinalized, "Channel pin moved");
-            if self.ready && head_tip.is_none() {
-                warn!(
-                    unfinalized,
-                    "The unfinalized view holds no block that applies, waiting for one to finalize"
-                );
-            }
+        if self.ready
+            && self.chain.pin() != pin_before
+            && unfinalized > 0
+            && self.chain.head_tip().is_none()
+        {
+            warn!(
+                unfinalized,
+                "The unfinalized view holds no block that applies, waiting for one to finalize"
+            );
         }
 
         let AtomicUpdate {
@@ -241,9 +240,6 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         slot: Slot,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) {
-        if self.chain.view().is_empty() {
-            return;
-        }
         let depth = release_finality::finality_depth(self.chain.final_state());
         let mut held_keys = vec![(entry.msg, finally_absent_keys.clone())];
         for held in self.chain.held_lineage(entry.parent) {
