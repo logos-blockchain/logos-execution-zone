@@ -176,11 +176,12 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         Ok(())
     }
 
-    /// Applies the followed view's unfinalized lineage beyond what the chain holds, and persists
-    /// it, as zone-sdk reports to the online state only entries it adopts from here on, never
-    /// those it restored from its checkpoint. On a chain holding no block that lineage starts
-    /// with the channel's genesis, so the node goes online on it before it finalizes, as the
-    /// channel's creator does.
+    /// Takes the followed view's unfinalized lineage as the chain's view, and persists it, as
+    /// zone-sdk reports to the online state only entries it adopts from here on, never those it
+    /// restored from its checkpoint. On a chain holding no block that lineage starts with the
+    /// channel's genesis, so the node goes online on it before it finalizes, as the channel's
+    /// creator does. A stored view the channel moved past is replaced from where they part, as a
+    /// conflict does online; the entries both hold keep their folds.
     ///
     /// Each block is checked once it finalizes, as any held block is.
     async fn adopt_unfinalized_view(&mut self) -> Result<()> {
@@ -190,7 +191,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             .bedrock_pool_ref
             .ask(sequencer_bedrock_actor::protocol::GetUnfinalizedView {
                 channel_id,
-                from: self.chain.pin(),
+                from: self.chain.final_msg(),
             })
             .await
             .map_err(SendErrorExt::flatten)?;
@@ -218,7 +219,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             .collect();
         let tip_before = self.chain.head_tip().map(|tip| tip.block_id);
         let adopted = entries.len();
-        self.chain.apply_extension(entries);
+        self.chain.apply_conflict(entries);
         let tip_after = self.chain.head_tip().map(|tip| tip.block_id);
         info!(
             adopted,

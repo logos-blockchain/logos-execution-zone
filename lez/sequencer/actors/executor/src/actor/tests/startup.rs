@@ -420,6 +420,49 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     Ok(())
 }
 
+/// A restart over a stored view the channel moved past takes the channel's view instead, rather
+/// than going online on a stale pin, every block it produces on which would be dropped.
+#[test]
+async fn a_restart_takes_the_unfinalized_view_over_a_stale_stored_one() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let orphaned = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&orphaned)),
+        unfinalized_view: vec![
+            view_entry(&genesis, MsgId::root()),
+            view_entry(&orphaned, mock_msg_of(&genesis)),
+        ],
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    {
+        let executor = start(&config, &store, &channel).await?;
+        executor.ask(ready(channel_id)).await?;
+        assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+    }
+
+    // L1 orphaned block 2 while the node was down.
+    {
+        let mut channel = channel.lock();
+        channel.tip = Some(mock_msg_of(&genesis));
+        channel.unfinalized_view = vec![view_entry(&genesis, MsgId::root())];
+    }
+    let executor = start(&config, &store, &channel).await?;
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 1, .. }),
+        "{online:?}"
+    );
+    Ok(())
+}
+
 /// An unfinalized first message that carries no block is no genesis: the node waits for the
 /// channel's first block to finalize.
 #[test]
