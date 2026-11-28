@@ -619,10 +619,7 @@ async fn the_view_is_held_above_what_the_same_update_finalizes() -> Result<()> {
             channel_id,
             event: ChannelEventKind::Update(Box::new(ChannelUpdate {
                 lib_slot: Slot::from(4),
-                view: ViewChange::Extension(vec![
-                    view_entry(&genesis, MsgId::root()),
-                    view_entry(&second, mock_msg_of(&genesis)),
-                ]),
+                view: ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
                 finalized: vec![ChannelEntry {
                     final_slot: Some(4),
                     ..view_entry(&genesis, MsgId::root())

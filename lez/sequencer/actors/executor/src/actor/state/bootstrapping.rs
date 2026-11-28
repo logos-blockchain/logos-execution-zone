@@ -157,7 +157,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 .await?;
         }
 
-        match self.judged_view(view, finalized).await {
+        match self.judged_view(view).await {
             ViewChange::Extension(adopted) => self.chain.apply_extension(adopted),
             ViewChange::Conflict { canonical, .. } => self.chain.apply_conflict(canonical),
         }
@@ -210,14 +210,13 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         Ok(())
     }
 
-    /// `view` with its entries' `finally_absent_keys` judged, less those `finalized` holds.
-    async fn judged_view(&self, view: &ViewChange, finalized: &[ChannelEntry]) -> ViewChange {
+    /// `view` with its entries' `finally_absent_keys` judged.
+    async fn judged_view(&self, view: &ViewChange) -> ViewChange {
         let mut view = view.clone();
         let (ViewChange::Extension(entries)
         | ViewChange::Conflict {
             canonical: entries, ..
         }) = &mut view;
-        entries.retain(|entry| finalized.iter().all(|settled| settled.msg != entry.msg));
         let depth = release_finality::finality_depth(self.chain.final_state());
         for entry in entries {
             if let Some(block) = &entry.block {
