@@ -1,4 +1,7 @@
-use std::collections::{BTreeSet, HashSet};
+use std::{
+    collections::{BTreeSet, HashSet},
+    slice,
+};
 
 use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState};
 use common::{HashType, block::BlockMeta};
@@ -6,7 +9,7 @@ use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{
         ChannelEntry, ChannelEventKind, ChannelUpdate, Ed25519Key, Ed25519PublicKey, FollowStart,
-        L1Position, MsgId, SequencerKey, Slot, ViewChange,
+        L1Position, MsgId, Slot, ViewChange,
     },
 };
 use sequencer_core::{config::SequencerConfig, faults, release_finality};
@@ -149,7 +152,15 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 .await?;
         }
 
-        match self.with_release_keys(view).await {
+        let mut view = view.clone();
+        release_finality::judge_view(
+            &self.actors.bedrock_pool_ref,
+            self.config.bedrock_config.channel_id,
+            &mut view,
+            release_finality::finality_depth(self.chain.final_state()),
+        )
+        .await;
+        match view {
             ViewChange::Extension(adopted) => self.chain.apply_extension(adopted),
             ViewChange::Conflict { canonical, .. } => self.chain.apply_conflict(canonical),
         }
@@ -197,58 +208,6 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         Ok(())
     }
 
-    /// `view` with `finally_absent_keys` set on each block, as the online state does.
-    async fn with_release_keys(&self, view: &ViewChange) -> ViewChange {
-        let mut view = view.clone();
-        let (ViewChange::Extension(entries)
-        | ViewChange::Conflict {
-            canonical: entries, ..
-        }) = &mut view;
-        let depth = release_finality::finality_depth(self.chain.final_state());
-        for entry in entries {
-            if let Some(block) = &entry.block {
-                entry.finally_absent_keys = release_finality::finally_absent_keys(
-                    &self.actors.bedrock_pool_ref,
-                    self.config.bedrock_config.channel_id,
-                    L1Position::Msg(entry.msg),
-                    block,
-                    depth,
-                )
-                .await;
-            }
-        }
-        view
-    }
-
-    /// Sets the final `finally_absent_keys` on `entry` and the held entries below it, so
-    /// `apply_finalized` can reuse their folds.
-    async fn set_final_release_keys(
-        &mut self,
-        entry: &ChannelEntry,
-        slot: Slot,
-        finally_absent_keys: &BTreeSet<SequencerKey>,
-    ) {
-        let depth = release_finality::finality_depth(self.chain.final_state());
-        let mut keys = vec![(entry.msg, finally_absent_keys.clone())];
-        for held in self.chain.held_lineage(entry.parent) {
-            if let Some(block) = &held.block {
-                let held_keys = release_finality::finally_absent_keys(
-                    &self.actors.bedrock_pool_ref,
-                    self.config.bedrock_config.channel_id,
-                    L1Position::FinalAncestor {
-                        msg: held.msg,
-                        descendant_slot: slot.into_inner(),
-                    },
-                    block,
-                    depth,
-                )
-                .await;
-                keys.push((held.msg, held_keys));
-            }
-        }
-        self.chain.set_finally_absent_keys(keys);
-    }
-
     /// Hands the slasher an offence the replay proves.
     async fn report_offence(&self, offence: ReportedOffence) -> Result<()> {
         self.actors
@@ -292,21 +251,29 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             return Err(Error::StoreAndChannelDivergence(mismatch.clone()));
         }
 
+        let pool = &self.actors.bedrock_pool_ref;
+        let channel_id = self.config.bedrock_config.channel_id;
+        let depth = release_finality::finality_depth(self.chain.final_state());
         let finally_absent_keys = match entry_block {
             Some(block) => {
                 release_finality::finally_absent_keys(
-                    &self.actors.bedrock_pool_ref,
-                    self.config.bedrock_config.channel_id,
+                    pool,
+                    channel_id,
                     L1Position::FinalSlot(slot.into_inner()),
                     block,
-                    release_finality::finality_depth(self.chain.final_state()),
+                    depth,
                 )
                 .await
             }
             None => BTreeSet::new(),
         };
-        self.set_final_release_keys(entry, slot, &finally_absent_keys)
-            .await;
+        // Set before the apply, which finalizes the held entries `entry` chains on, so it can
+        // reuse their folds.
+        let held =
+            release_finality::held_entries_finalized_with(&self.chain, slice::from_ref(entry));
+        let mut held_keys = vec![(msg, finally_absent_keys.clone())];
+        held_keys.extend(release_finality::judge_held_entries(pool, channel_id, held, depth).await);
+        self.chain.set_finally_absent_keys(held_keys);
         let storage_ref = &self.actors.storage_ref;
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
