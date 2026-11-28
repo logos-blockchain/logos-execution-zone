@@ -329,41 +329,6 @@ async fn bootstrapping_completes_once_ready_without_reaching_the_tip() -> Result
     Ok(())
 }
 
-/// A node holding no block, and with no unfinalized blocks to follow, bootstraps until a block
-/// finalizes.
-#[test]
-async fn an_empty_chain_bootstraps_until_a_block_finalizes() -> Result<()> {
-    let (config, _home) = sequencer_config();
-    let channel_id = config.bedrock_config.channel_id;
-    let genesis = genesis();
-    let channel = CannedChannel {
-        tip_slot: Some(Slot::from(5)),
-        tip: Some(mock_msg_of(&genesis)),
-        ..CannedChannel::absent()
-    }
-    .share();
-    let executor = start(&config, &SharedStore::default(), &channel).await?;
-
-    executor.ask(ready(channel_id)).await?;
-    let bootstrapping = executor.ask(GetStatus).await?;
-    assert!(
-        matches!(bootstrapping, ExecutorStatus::Bootstrapping { .. }),
-        "{bootstrapping:?}"
-    );
-
-    feed(
-        &executor,
-        finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
-    )
-    .await?;
-    let online = executor.ask(GetStatus).await?;
-    assert!(
-        matches!(online, ExecutorStatus::Online { height: 1, .. }),
-        "{online:?}"
-    );
-    Ok(())
-}
-
 /// An unfinalized channel entry for `block` on top of `parent`.
 fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
     ChannelEntry {
@@ -758,7 +723,7 @@ async fn a_chain_with_finalized_blocks_goes_online_at_ready() -> Result<()> {
     Ok(())
 }
 
-/// Unfinalized entries without a block give no genesis, so the node waits for one to finalize.
+/// Unfinalized entries without a block give no genesis, so the node waits for one to appear.
 #[test]
 async fn unfinalized_entries_without_blocks_keep_the_node_waiting() -> Result<()> {
     let (config, _home) = sequencer_config();

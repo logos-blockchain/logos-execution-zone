@@ -165,7 +165,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             .blocks
             .extend(sequencer_core::new_head_blocks(&self.chain, &head_before));
         if !self.chain.view().is_empty() && self.chain.head_tip().is_none() {
-            warn!("No unfinalized block applies, waiting for one to finalize");
+            warn!("No genesis among the unfinalized blocks, not going online yet");
         }
 
         let AtomicUpdate {
