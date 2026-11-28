@@ -328,7 +328,8 @@ async fn bootstrapping_completes_once_ready_without_reaching_the_tip() -> Result
     Ok(())
 }
 
-/// A node holding no block, with no view to follow either, bootstraps until a block finalizes.
+/// A node holding no block, and with no unfinalized blocks to follow, bootstraps until a block
+/// finalizes.
 #[test]
 async fn an_empty_chain_bootstraps_until_a_block_finalizes() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -362,7 +363,7 @@ async fn an_empty_chain_bootstraps_until_a_block_finalizes() -> Result<()> {
     Ok(())
 }
 
-/// `block` in the followed view, chained on `parent`.
+/// An unfinalized channel entry for `block` on top of `parent`.
 fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
     ChannelEntry {
         msg: mock_msg_of(block),
@@ -373,7 +374,7 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
     }
 }
 
-/// The block the stored final tier ends at.
+/// The last finalized block in the store.
 fn final_height(store: &SharedStore) -> Option<BlockId> {
     store
         .lock()
@@ -382,8 +383,8 @@ fn final_height(store: &SharedStore) -> Option<BlockId> {
         .map(|(_, meta)| meta.id)
 }
 
-/// The messages of the stored view, oldest first.
-fn held_view(store: &SharedStore) -> Vec<MsgId> {
+/// The stored unfinalized entries, oldest first.
+fn stored_view(store: &SharedStore) -> Vec<MsgId> {
     let mut chain = chain_state::ChainState::new(sequencer_genesis::build_initial_state());
     if let Some(view) = &store.lock().channel_view {
         chain.restore_view(view).expect("the stored view decodes");
@@ -391,7 +392,7 @@ fn held_view(store: &SharedStore) -> Vec<MsgId> {
     chain.view().iter().map(|entry| entry.msg).collect()
 }
 
-/// An update moving the view by `view`.
+/// A channel update carrying only `view`.
 fn view_update(channel_id: ChannelId, view: ViewChange) -> ChannelEvent {
     ChannelEvent {
         channel_id,
@@ -403,9 +404,9 @@ fn view_update(channel_id: ChannelId, view: ViewChange) -> ChannelEvent {
 }
 
 /// A node holding no block goes online on an unfinalized genesis, as the creator does. zone-sdk
-/// reports the view in the first update after `Ready`.
+/// sends the unfinalized blocks in the first update after `Ready`.
 #[test]
-async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
+async fn an_empty_chain_goes_online_on_an_unfinalized_genesis() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -442,7 +443,7 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     assert_eq!(executor.ask(GetLastBlockId).await?, 2);
     assert_eq!(channel.lock().publisher_inits, 1);
 
-    // Finalizing the held genesis later leaves the head it already holds.
+    // Finalizing the genesis later keeps the head where it is.
     feed(
         &executor,
         finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
@@ -452,9 +453,10 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     Ok(())
 }
 
-/// A restart goes online at `Ready` on the stored view, which zone-sdk does not report again.
+/// A restart goes online at `Ready` on its stored unfinalized blocks, which zone-sdk does not
+/// send again.
 #[test]
-async fn a_restart_goes_online_on_the_stored_view() -> Result<()> {
+async fn a_restart_goes_online_on_stored_unfinalized_blocks() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -497,9 +499,9 @@ async fn a_restart_goes_online_on_the_stored_view() -> Result<()> {
     Ok(())
 }
 
-/// A view reported again over the stored one adds nothing to it.
+/// Unfinalized entries reported again are not stored twice.
 #[test]
-async fn a_restart_holds_once_the_view_reported_again() -> Result<()> {
+async fn reported_again_entries_are_not_stored_twice() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -529,7 +531,7 @@ async fn a_restart_holds_once_the_view_reported_again() -> Result<()> {
     let stored_view = store.lock().channel_view.clone();
     assert!(
         stored_view.is_some(),
-        "the view is stored while bootstrapping"
+        "unfinalized entries are stored while bootstrapping"
     );
 
     let executor = start(&config, &store, &channel).await?;
@@ -546,9 +548,10 @@ async fn a_restart_holds_once_the_view_reported_again() -> Result<()> {
     Ok(())
 }
 
-/// A conflict replaces a view holding no block, and the node goes online on the canonical one.
+/// A conflict replaces unfinalized entries holding no block, and the node goes online on the new
+/// branch.
 #[test]
-async fn a_conflict_while_waiting_replaces_the_held_view() -> Result<()> {
+async fn a_conflict_while_waiting_replaces_the_unfinalized_entries() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -596,10 +599,9 @@ async fn a_conflict_while_waiting_replaces_the_held_view() -> Result<()> {
     Ok(())
 }
 
-/// An update finalizing the genesis and extending the view past it holds the rest above the
-/// final tier.
+/// An update that finalizes the genesis keeps the new blocks above it unfinalized.
 #[test]
-async fn the_view_is_held_above_what_the_same_update_finalizes() -> Result<()> {
+async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -633,16 +635,20 @@ async fn the_view_is_held_above_what_the_same_update_finalizes() -> Result<()> {
         matches!(online, ExecutorStatus::Online { height: 2, .. }),
         "{online:?}"
     );
-    assert_eq!(stored_ids(&store), [1, 2], "both tiers are stored");
+    assert_eq!(
+        stored_ids(&store),
+        [1, 2],
+        "finalized and unfinalized blocks are stored"
+    );
     assert_eq!(final_height(&store), Some(1));
-    assert_eq!(held_view(&store), [mock_msg_of(&second)]);
+    assert_eq!(stored_view(&store), [mock_msg_of(&second)]);
     Ok(())
 }
 
-/// A held genesis finalizing while bootstrapping moves to the final tier, the block above it
-/// staying in the view.
+/// An unfinalized genesis that finalizes while bootstrapping becomes final, and the block above
+/// it stays unfinalized.
 #[test]
-async fn a_held_genesis_finalizes_while_bootstrapping() -> Result<()> {
+async fn an_unfinalized_genesis_finalizes_while_bootstrapping() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -676,10 +682,10 @@ async fn a_held_genesis_finalizes_while_bootstrapping() -> Result<()> {
         ),
         "{holding:?}"
     );
-    assert_eq!(stored_ids(&store), [1, 2], "the view's blocks are stored");
+    assert_eq!(stored_ids(&store), [1, 2], "unfinalized blocks are stored");
     assert_eq!(final_height(&store), None);
     assert_eq!(
-        held_view(&store),
+        stored_view(&store),
         [mock_msg_of(&genesis), mock_msg_of(&second)]
     );
     let head_state = store.lock().head_state.clone();
@@ -702,12 +708,15 @@ async fn a_held_genesis_finalizes_while_bootstrapping() -> Result<()> {
     );
     assert_eq!(stored_ids(&store), [1, 2]);
     assert_eq!(final_height(&store), Some(1));
-    assert_eq!(held_view(&store), [mock_msg_of(&second)]);
-    assert!(store.lock().head_state == head_state, "the head moved");
+    assert_eq!(stored_view(&store), [mock_msg_of(&second)]);
+    assert!(
+        store.lock().head_state == head_state,
+        "finalizing the genesis does not change the head state"
+    );
     assert_eq!(
         store.lock().anchor.map(|anchor| anchor.block_id),
         Some(1),
-        "the anchor follows the final tier"
+        "the anchor moves to the finalized genesis"
     );
 
     executor.ask(ready(channel_id)).await?;
@@ -719,9 +728,9 @@ async fn a_held_genesis_finalizes_while_bootstrapping() -> Result<()> {
     Ok(())
 }
 
-/// A finalized entry takes the held genesis it chains on to the final tier with it.
+/// Finalizing a block also finalizes the unfinalized genesis below it.
 #[test]
-async fn a_finalized_entry_finalizes_the_held_genesis_it_chains_on() -> Result<()> {
+async fn finalizing_a_block_finalizes_the_unfinalized_genesis_below_it() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -759,7 +768,7 @@ async fn a_finalized_entry_finalizes_the_held_genesis_it_chains_on() -> Result<(
         .await?;
     assert_eq!(stored_ids(&store), [1, 2]);
     assert_eq!(final_height(&store), Some(2));
-    assert_eq!(held_view(&store), []);
+    assert_eq!(stored_view(&store), []);
 
     executor.ask(ready(channel_id)).await?;
     let online = executor.ask(GetStatus).await?;
@@ -770,9 +779,9 @@ async fn a_finalized_entry_finalizes_the_held_genesis_it_chains_on() -> Result<(
     Ok(())
 }
 
-/// A node holding a finalized block goes online at `Ready`, before any view is reported.
+/// A node holding a finalized block goes online at `Ready`, before any unfinalized block arrives.
 #[test]
-async fn a_finalized_chain_goes_online_at_ready_before_the_view() -> Result<()> {
+async fn a_chain_with_finalized_blocks_goes_online_at_ready() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -791,7 +800,7 @@ async fn a_finalized_chain_goes_online_at_ready_before_the_view() -> Result<()> 
         finalized_updates(channel_id, [finalized_at(&genesis, 4)]),
     )
     .await?;
-    assert_eq!(held_view(&store), [], "nothing is unfinalized");
+    assert_eq!(stored_view(&store), [], "nothing is unfinalized");
     executor.ask(ready(channel_id)).await?;
     let online = executor.ask(GetStatus).await?;
     assert!(
@@ -812,9 +821,9 @@ async fn a_finalized_chain_goes_online_at_ready_before_the_view() -> Result<()> 
     Ok(())
 }
 
-/// A view holding no block is no genesis: the node waits for one to finalize.
+/// Unfinalized entries without a block give no genesis, so the node waits for one to finalize.
 #[test]
-async fn a_view_without_a_block_keeps_the_node_bootstrapping() -> Result<()> {
+async fn unfinalized_entries_without_blocks_keep_the_node_waiting() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();

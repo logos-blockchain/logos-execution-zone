@@ -79,7 +79,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         &self.chain
     }
 
-    /// Replays the history `event` reports, going online once it is read up to the node's LIB.
+    /// Applies `event` to the chain, going online once caught up.
     pub async fn on_channel_event(mut self, event: &ChannelEventKind) -> Result<State<S, B>> {
         match event {
             ChannelEventKind::Update(update) => self.on_channel_update(update).await?,
@@ -91,10 +91,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         self.go_online_if_caught_up().await
     }
 
-    /// Goes online once the finalized history is read up to the node's LIB.
-    ///
-    /// A chain holding no block yet waits for the channel's first one, finalized or not, as it has
-    /// nothing to follow the channel from.
+    /// Goes online once the finalized history is read up to the node's LIB and the chain holds a
+    /// block, finalized or not.
     async fn go_online_if_caught_up(self) -> Result<State<S, B>> {
         if !self.ready {
             return Ok(State::Bootstrapping(self));
@@ -102,14 +100,11 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         let Some(head_tip) = self.chain.head_tip() else {
             return Ok(State::Bootstrapping(self));
         };
-        let unfinalized = self.chain.view().len();
-        if unfinalized > 0 {
+        if !self.chain.view().is_empty() {
             info!(
                 head_tip = head_tip.block_id,
                 final_tip = self.chain.final_tip().map(|tip| tip.block_id),
-                unfinalized,
-                pin = %self.chain.pin(),
-                "Going online on the followed channel's unfinalized view"
+                "Going online with unfinalized blocks"
             );
         }
         Ok(State::Online(
@@ -117,8 +112,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         ))
     }
 
-    /// Applies and persists the finalized entries, deposits, withdrawals and view change of
-    /// `update`, as the online state does.
+    /// Applies and persists `update`: finalized entries, view change, deposits and withdrawals.
     async fn on_channel_update(&mut self, update: &ChannelUpdate) -> Result<()> {
         let ChannelUpdate {
             lib_slot,
@@ -139,7 +133,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             .collect();
         let pin_before = self.chain.pin();
 
-        // Finalized first: the view below is what lies above it.
+        // Finalized entries first, the view sits on top of them.
         let mut store_update = sequencer_core::chain_update(&self.chain);
         for entry in finalized {
             let signer = |signed: &[(MsgId, Ed25519PublicKey)]| {
@@ -157,24 +151,20 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 .await?;
         }
 
-        match self.judged_view(view).await {
+        match self.with_release_keys(view).await {
             ViewChange::Extension(adopted) => self.chain.apply_extension(adopted),
             ViewChange::Conflict { canonical, .. } => self.chain.apply_conflict(canonical),
         }
-        // Above the final tier, so disjoint from the finalized blocks.
+        // Head blocks sit above the final tier, so they never overlap the finalized ones.
         store_update
             .blocks
             .extend(sequencer_core::new_head_blocks(&self.chain, &head_before));
-        let unfinalized = self.chain.view().len();
         if self.ready
             && self.chain.pin() != pin_before
-            && unfinalized > 0
+            && !self.chain.view().is_empty()
             && self.chain.head_tip().is_none()
         {
-            warn!(
-                unfinalized,
-                "The unfinalized view holds no block that applies, waiting for one to finalize"
-            );
+            warn!("No unfinalized block applies, waiting for one to finalize");
         }
 
         let AtomicUpdate {
@@ -209,8 +199,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         Ok(())
     }
 
-    /// `view` with its entries' `finally_absent_keys` judged.
-    async fn judged_view(&self, view: &ViewChange) -> ViewChange {
+    /// `view` with `finally_absent_keys` set on each block, as the online state does.
+    async fn with_release_keys(&self, view: &ViewChange) -> ViewChange {
         let mut view = view.clone();
         let (ViewChange::Extension(entries)
         | ViewChange::Conflict {
@@ -232,19 +222,19 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         view
     }
 
-    /// Judges, as final, the keys of `entry` and the held entries it chains on, so the final tier
-    /// reuses their folds.
-    async fn judge_held_entries(
+    /// Sets the final `finally_absent_keys` on `entry` and the held entries below it, so
+    /// `apply_finalized` can reuse their folds.
+    async fn set_final_release_keys(
         &mut self,
         entry: &ChannelEntry,
         slot: Slot,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) {
         let depth = release_finality::finality_depth(self.chain.final_state());
-        let mut held_keys = vec![(entry.msg, finally_absent_keys.clone())];
+        let mut keys = vec![(entry.msg, finally_absent_keys.clone())];
         for held in self.chain.held_lineage(entry.parent) {
             if let Some(block) = &held.block {
-                let keys = release_finality::finally_absent_keys(
+                let held_keys = release_finality::finally_absent_keys(
                     &self.actors.bedrock_pool_ref,
                     self.config.bedrock_config.channel_id,
                     L1Position::FinalAncestor {
@@ -255,10 +245,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                     depth,
                 )
                 .await;
-                held_keys.push((held.msg, keys));
+                keys.push((held.msg, held_keys));
             }
         }
-        self.chain.set_finally_absent_keys(held_keys);
+        self.chain.set_finally_absent_keys(keys);
     }
 
     /// Hands the slasher an offence the replay proves.
@@ -317,8 +307,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             }
             None => BTreeSet::new(),
         };
-        // Before the apply, which finalizes these held entries.
-        self.judge_held_entries(entry, slot, &finally_absent_keys)
+        self.set_final_release_keys(entry, slot, &finally_absent_keys)
             .await;
         let storage_ref = &self.actors.storage_ref;
         let was_empty = self.chain.final_tip().is_none();
@@ -329,8 +318,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 .apply_finalized(msg, entry.parent, entry_block, &finally_absent_keys);
 
         // The channel's first finalized block is its genesis: one that is not
-        // ours means a different chain, not an offence to step over. Read after
-        // the apply, as a held genesis finalizes with its child.
+        // ours means a different chain, not an offence to step over. Checked
+        // after the apply, which may finalize a held genesis along with its child.
         if self.chain.final_tip().is_none()
             && let Some(block) = entry_block
             && let Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) =
