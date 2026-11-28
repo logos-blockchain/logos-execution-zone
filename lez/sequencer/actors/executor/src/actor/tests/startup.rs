@@ -351,7 +351,7 @@ fn final_height(store: &SharedStore) -> Option<BlockId> {
 
 /// The stored unfinalized entries, oldest first.
 fn stored_view(store: &SharedStore) -> Vec<MsgId> {
-    let mut chain = chain_state::ChainState::new(sequencer_genesis::build_initial_state());
+    let mut chain = chain_state::ChainState::new(sequencer_genesis::build_initial_state([0; 32]));
     if let Some(view) = &store.lock().channel_view {
         chain.restore_view(view).expect("the stored view decodes");
     }
