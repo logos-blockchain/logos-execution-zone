@@ -21,9 +21,9 @@ use crate::{
         AccreditedKeys, ChangeChannelConfig, ChannelEntry, ChannelId, CheckChannelExists,
         CheckIsOurTurn, CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart,
         GetAccreditedKeys, GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot,
-        GetUnfinalizedGenesis, InitializeChannelPublisher, MsgId, NoteId, PendingBlock,
-        PrepareConfig, PreparePin, PreparedConfig, PreparedPin, PublishBlock, PublishOutcome,
-        PublishPin, SequencerKey, Slot,
+        GetUnfinalizedView, InitializeChannelPublisher, MsgId, NoteId, PendingBlock, PrepareConfig,
+        PreparePin, PreparedConfig, PreparedPin, PublishBlock, PublishOutcome, PublishPin,
+        SequencerKey, Slot,
     },
 };
 
@@ -147,11 +147,11 @@ mockall::mock! {
             ctx: &mut Context<Self, Result<Option<MsgId>>>
         ) -> Result<Option<MsgId>>;
 
-        pub fn handle_get_unfinalized_genesis(
+        pub fn handle_get_unfinalized_view(
             &mut self,
-            msg: GetUnfinalizedGenesis,
-            ctx: &mut Context<Self, Result<Option<ChannelEntry>>>
-        ) -> Result<Option<ChannelEntry>>;
+            msg: GetUnfinalizedView,
+            ctx: &mut Context<Self, Result<Vec<ChannelEntry>>>
+        ) -> Result<Vec<ChannelEntry>>;
 
         pub fn handle_filter_finally_absent(
             &mut self,
@@ -368,15 +368,15 @@ impl Message<GetChannelTipMessageId> for MockBedrockActor {
     }
 }
 
-impl Message<GetUnfinalizedGenesis> for MockBedrockActor {
-    type Reply = Result<Option<ChannelEntry>>;
+impl Message<GetUnfinalizedView> for MockBedrockActor {
+    type Reply = Result<Vec<ChannelEntry>>;
 
     async fn handle(
         &mut self,
-        msg: GetUnfinalizedGenesis,
+        msg: GetUnfinalizedView,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.handle_get_unfinalized_genesis(msg, ctx)
+        self.handle_get_unfinalized_view(msg, ctx)
     }
 }
 

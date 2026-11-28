@@ -51,8 +51,8 @@ pub struct CannedChannel {
     pub publisher_inits: u32,
     /// What an initialized publisher reports zone-sdk holds as pending.
     pub pending_blocks: Vec<PendingBlock>,
-    /// The channel's first message the followed view holds while it is not final.
-    pub unfinalized_genesis: Option<ChannelEntry>,
+    /// The followed view's unfinalized lineage, in channel order.
+    pub unfinalized_view: Vec<ChannelEntry>,
 }
 
 impl CannedChannel {
@@ -101,9 +101,17 @@ impl SharedChannel {
                     Ok(channel.pending_blocks.clone())
                 }
             });
-        mock.expect_handle_get_unfinalized_genesis().returning({
+        mock.expect_handle_get_unfinalized_view().returning({
             let channel = self.clone();
-            move |_msg, _ctx| Ok(channel.lock().unfinalized_genesis.clone())
+            move |msg, _ctx| {
+                let view = channel.lock().unfinalized_view.clone();
+                // The lineage after `msg.from`: all of it from the root.
+                let skip = view
+                    .iter()
+                    .position(|entry| entry.msg == msg.from)
+                    .map_or(0, |at| at.saturating_add(1));
+                Ok(view.into_iter().skip(skip).collect())
+            }
         });
         mock.expect_handle_follow_channel().returning({
             let channel = self.clone();

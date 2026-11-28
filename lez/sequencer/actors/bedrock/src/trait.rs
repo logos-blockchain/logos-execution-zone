@@ -8,7 +8,7 @@ use crate::{
     protocol::{
         AccreditedKeys, ChangeChannelConfig, ChannelEntry, CheckChannelExists, CheckIsOurTurn,
         CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart, GetAccreditedKeys,
-        GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot, GetUnfinalizedGenesis,
+        GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot, GetUnfinalizedView,
         InitializeChannelPublisher, MsgId, NoteId, PendingBlock, PrepareConfig, PreparePin,
         PreparedConfig, PreparedPin, PublishBlock, PublishOutcome, PublishPin, SequencerKey, Slot,
     },
@@ -30,7 +30,7 @@ pub trait BedrockActorTrait:
     + Message<GetChannelNotes, Reply = Result<HashSet<NoteId>>>
     + Message<GetChannelTipSlot, Reply = Result<Option<Slot>>>
     + Message<GetChannelTipMessageId, Reply = Result<Option<MsgId>>>
-    + Message<GetUnfinalizedGenesis, Reply = Result<Option<ChannelEntry>>>
+    + Message<GetUnfinalizedView, Reply = Result<Vec<ChannelEntry>>>
     + Message<FilterFinallyAbsent, Reply = Result<BTreeSet<SequencerKey>>>
 {
 }

@@ -363,23 +363,33 @@ async fn an_empty_chain_bootstraps_until_a_block_finalizes() -> Result<()> {
     Ok(())
 }
 
+/// `block` in the followed view, chained on `parent`.
+fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
+    ChannelEntry {
+        msg: mock_msg_of(block),
+        parent,
+        block: Some(block.clone()),
+        finally_absent_keys: BTreeSet::new(),
+        final_slot: None,
+    }
+}
+
 /// A node holding no block joins a channel whose genesis is not final yet from the followed view,
-/// as the channel's creator does, rather than waiting for it to finalize.
+/// as the channel's creator does, rather than waiting for it to finalize, and holds the blocks the
+/// view carries past it.
 #[test]
-async fn an_empty_chain_goes_online_from_the_unfinalized_genesis() -> Result<()> {
+async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
     let channel = CannedChannel {
         tip_slot: Some(Slot::from(5)),
         tip: Some(mock_msg_of(&genesis)),
-        unfinalized_genesis: Some(ChannelEntry {
-            msg: mock_msg_of(&genesis),
-            parent: MsgId::root(),
-            block: Some(genesis.clone()),
-            finally_absent_keys: BTreeSet::new(),
-            final_slot: None,
-        }),
+        unfinalized_view: vec![
+            view_entry(&genesis, MsgId::root()),
+            view_entry(&second, mock_msg_of(&genesis)),
+        ],
         ..CannedChannel::absent()
     }
     .share();
@@ -394,19 +404,19 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_genesis() -> Result<()>
     executor.ask(ready(channel_id)).await?;
     let online = executor.ask(GetStatus).await?;
     assert!(
-        matches!(online, ExecutorStatus::Online { height: 1, .. }),
+        matches!(online, ExecutorStatus::Online { height: 2, .. }),
         "{online:?}"
     );
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
     assert_eq!(channel.lock().publisher_inits, 1);
 
-    // Finalizing the adopted genesis later is a re-delivery of the head it already holds.
+    // Finalizing the adopted genesis later leaves the head it already holds.
     feed(
         &executor,
         finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
     )
     .await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
     Ok(())
 }
 
@@ -420,13 +430,10 @@ async fn an_unfinalized_first_message_without_a_block_is_not_adopted() -> Result
     let channel = CannedChannel {
         tip_slot: Some(Slot::from(5)),
         tip: Some(mock_msg_of(&genesis)),
-        unfinalized_genesis: Some(ChannelEntry {
-            msg: mock_msg_of(&genesis),
-            parent: MsgId::root(),
+        unfinalized_view: vec![ChannelEntry {
             block: None,
-            finally_absent_keys: BTreeSet::new(),
-            final_slot: None,
-        }),
+            ..view_entry(&genesis, MsgId::root())
+        }],
         ..CannedChannel::absent()
     }
     .share();

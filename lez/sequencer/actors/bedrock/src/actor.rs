@@ -39,7 +39,7 @@ use crate::{
         AccreditedKeys, ChangeChannelConfig, ChannelEntry, ChannelId, CheckChannelExists,
         CheckIsOurTurn, CreateChannel, DeserializeOp as _, Ed25519PublicKey, FilterFinallyAbsent,
         FollowChannel, FollowStart, GetAccreditedKeys, GetChannelNotes, GetChannelTipMessageId,
-        GetChannelTipSlot, GetUnfinalizedGenesis, HeaderId, InitializeChannelPublisher,
+        GetChannelTipSlot, GetUnfinalizedView, HeaderId, InitializeChannelPublisher,
         LiveChannelConfig, MsgId, PendingBlock, PrepareConfig, PreparePin, PreparedConfig,
         PreparedPin, PublishBlock, PublishOutcome, PublishPin, SequencerCheckpoint, SequencerKey,
         SerializeOp as _, Slot, UnverifiedEd25519PublicKey,
@@ -611,12 +611,12 @@ impl<S: StorageActorTrait> Message<GetChannelTipMessageId> for BedrockActor<S> {
     }
 }
 
-impl<S: StorageActorTrait> Message<GetUnfinalizedGenesis> for BedrockActor<S> {
-    type Reply = Result<Option<ChannelEntry>>;
+impl<S: StorageActorTrait> Message<GetUnfinalizedView> for BedrockActor<S> {
+    type Reply = Result<Vec<ChannelEntry>>;
 
     async fn handle(
         &mut self,
-        GetUnfinalizedGenesis { channel_id }: GetUnfinalizedGenesis,
+        GetUnfinalizedView { channel_id, from }: GetUnfinalizedView,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.assert_channel_id(channel_id);
@@ -624,7 +624,8 @@ impl<S: StorageActorTrait> Message<GetUnfinalizedGenesis> for BedrockActor<S> {
         Ok(self
             .channel
             .as_ref()
-            .and_then(|channel| channel.followed().unfinalized_genesis()))
+            .map(|channel| channel.followed().unfinalized_view(from))
+            .unwrap_or_default())
     }
 }
 

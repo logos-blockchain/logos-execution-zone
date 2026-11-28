@@ -40,8 +40,6 @@ pub struct BootstrappingState<S: StorageActorTrait, B: BedrockActorTrait> {
     pub(super) replayed_up_to: Option<Slot>,
     /// Whether the finalized history is read up to the node's LIB.
     pub(super) ready: bool,
-    /// The unfinalized genesis last found not to apply, so it is not tried again.
-    pub(super) rejected_genesis: Option<MsgId>,
     pub(super) actors: ActorsBundle<S, B>,
 }
 
@@ -63,7 +61,6 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             bootstrap_to: follow_start.lib_slot,
             replayed_up_to: None,
             ready: false,
-            rejected_genesis: None,
             actors,
         }
     }
@@ -101,16 +98,13 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
 
     /// Goes online once the finalized history is read up to the node's LIB.
     ///
-    /// A chain holding no block yet has nothing to follow the channel from, so it first adopts
-    /// the channel's genesis from the view, before it finalizes, as the channel's creator holds it.
-    /// It keeps bootstrapping while the view holds none.
+    /// The unfinalized view is adopted first, which gives a chain holding no block the channel's
+    /// genesis to follow it from. One the view holds no applying block for keeps bootstrapping.
     async fn go_online_if_caught_up(mut self) -> Result<State<S, B>> {
         if !self.ready {
             return Ok(State::Bootstrapping(self));
         }
-        if self.chain.head_tip().is_none() {
-            self.adopt_unfinalized_genesis().await?;
-        }
+        self.adopt_unfinalized_view().await?;
         if self.chain.head_tip().is_none() {
             return Ok(State::Bootstrapping(self));
         }
@@ -182,62 +176,60 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         Ok(())
     }
 
-    /// Applies the channel's genesis from the view to a chain holding no block, and persists it.
+    /// Applies the followed view's unfinalized lineage beyond what the chain holds, and persists
+    /// it, as zone-sdk reports to the online state only entries it adopts from here on, never
+    /// those it restored from its checkpoint. On a chain holding no block that lineage starts
+    /// with the channel's genesis, so the node goes online on it before it finalizes, as the
+    /// channel's creator does.
     ///
-    /// The genesis is checked once it finalizes, as any held block is: one the channel finalizes
-    /// differently fails the replay, and one L1 orphans leaves the view.
-    async fn adopt_unfinalized_genesis(&mut self) -> Result<()> {
+    /// Each block is checked once it finalizes, as any held block is.
+    async fn adopt_unfinalized_view(&mut self) -> Result<()> {
         let channel_id = self.config.bedrock_config.channel_id;
-        let Some(mut entry) = self
+        let mut entries = self
             .actors
             .bedrock_pool_ref
-            .ask(sequencer_bedrock_actor::protocol::GetUnfinalizedGenesis { channel_id })
+            .ask(sequencer_bedrock_actor::protocol::GetUnfinalizedView {
+                channel_id,
+                from: self.chain.pin(),
+            })
             .await
-            .map_err(SendErrorExt::flatten)?
-        else {
-            return Ok(());
-        };
-        if self.rejected_genesis == Some(entry.msg) {
+            .map_err(SendErrorExt::flatten)?;
+        if entries.is_empty() {
             return Ok(());
         }
-        let Some(block) = &entry.block else {
-            self.rejected_genesis = Some(entry.msg);
-            warn!(
-                msg_id = %entry.msg,
-                "The channel's first message carries no block, waiting for it to finalize"
-            );
-            return Ok(());
-        };
-        let block_id = block.header.block_id;
-        entry.finally_absent_keys = release_finality::finally_absent_keys(
-            &self.actors.bedrock_pool_ref,
-            channel_id,
-            L1Position::Msg(entry.msg),
-            block,
-            release_finality::finality_depth(self.chain.final_state()),
-        )
-        .await;
+        let depth = release_finality::finality_depth(self.chain.final_state());
+        for entry in &mut entries {
+            if let Some(block) = &entry.block {
+                entry.finally_absent_keys = release_finality::finally_absent_keys(
+                    &self.actors.bedrock_pool_ref,
+                    channel_id,
+                    L1Position::Msg(entry.msg),
+                    block,
+                    depth,
+                )
+                .await;
+            }
+        }
 
         let head_before: HashSet<HashType> = self
             .chain
             .head_blocks()
             .map(|held| held.header.hash)
             .collect();
-        self.chain.apply_extension(vec![entry.clone()]);
-        if self.chain.head_tip().is_none() {
-            self.rejected_genesis = Some(entry.msg);
-            warn!(
-                msg_id = %entry.msg,
-                block_id,
-                "The channel's unfinalized genesis does not apply, waiting for it to finalize"
-            );
-            return Ok(());
-        }
+        let tip_before = self.chain.head_tip().map(|tip| tip.block_id);
+        let adopted = entries.len();
+        self.chain.apply_extension(entries);
+        let tip_after = self.chain.head_tip().map(|tip| tip.block_id);
         info!(
-            msg_id = %entry.msg,
-            block_id,
-            "Adopted the channel's genesis before it finalized"
+            adopted,
+            head_tip_before = tip_before,
+            head_tip = tip_after,
+            pin = %self.chain.pin(),
+            "Adopted the followed channel's unfinalized view"
         );
+        if tip_after.is_none() {
+            warn!("The unfinalized view holds no block that applies, waiting for one to finalize");
+        }
         self.actors
             .storage_ref
             .ask(AtomicUpdate {

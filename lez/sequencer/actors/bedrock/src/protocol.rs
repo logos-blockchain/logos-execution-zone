@@ -530,13 +530,14 @@ impl ShardingKey for GetChannelTipMessageId {
     }
 }
 
-/// The channel's first message while it is not final yet, if the followed view holds it.
+/// The followed channel's unfinalized message lineage chained on `from`, in channel order.
 #[derive(Debug, Clone)]
-pub struct GetUnfinalizedGenesis {
+pub struct GetUnfinalizedView {
     pub channel_id: ChannelId,
+    pub from: MsgId,
 }
 
-impl ShardingKey for GetUnfinalizedGenesis {
+impl ShardingKey for GetUnfinalizedView {
     type Key = ChannelId;
 
     fn sharding_key(&self) -> Self::Key {
