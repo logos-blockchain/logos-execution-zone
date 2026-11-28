@@ -18,12 +18,11 @@ use crate::{
     BedrockActorTrait, Result,
     error::Error,
     protocol::{
-        AccreditedKeys, ChangeChannelConfig, ChannelEntry, ChannelId, CheckChannelExists,
-        CheckIsOurTurn, CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart,
-        GetAccreditedKeys, GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot,
-        GetUnfinalizedView, InitializeChannelPublisher, MsgId, NoteId, PendingBlock, PrepareConfig,
-        PreparePin, PreparedConfig, PreparedPin, PublishBlock, PublishOutcome, PublishPin,
-        SequencerKey, Slot,
+        AccreditedKeys, ChangeChannelConfig, ChannelId, CheckChannelExists, CheckIsOurTurn,
+        CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart, GetAccreditedKeys,
+        GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot, InitializeChannelPublisher,
+        MsgId, NoteId, PendingBlock, PrepareConfig, PreparePin, PreparedConfig, PreparedPin,
+        PublishBlock, PublishOutcome, PublishPin, SequencerKey, Slot,
     },
 };
 
@@ -146,12 +145,6 @@ mockall::mock! {
             msg: GetChannelTipMessageId,
             ctx: &mut Context<Self, Result<Option<MsgId>>>
         ) -> Result<Option<MsgId>>;
-
-        pub fn handle_get_unfinalized_view(
-            &mut self,
-            msg: GetUnfinalizedView,
-            ctx: &mut Context<Self, Result<Vec<ChannelEntry>>>
-        ) -> Result<Vec<ChannelEntry>>;
 
         pub fn handle_filter_finally_absent(
             &mut self,
@@ -365,18 +358,6 @@ impl Message<GetChannelTipMessageId> for MockBedrockActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_channel_tip_message_id(msg, ctx)
-    }
-}
-
-impl Message<GetUnfinalizedView> for MockBedrockActor {
-    type Reply = Result<Vec<ChannelEntry>>;
-
-    async fn handle(
-        &mut self,
-        msg: GetUnfinalizedView,
-        ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.handle_get_unfinalized_view(msg, ctx)
     }
 }
 

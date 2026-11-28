@@ -2,12 +2,11 @@ use std::collections::{BTreeSet, HashSet};
 
 use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState};
 use common::{HashType, block::BlockMeta};
-use sequencer_actors_common::SendErrorExt;
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{
         ChannelEntry, ChannelEventKind, ChannelUpdate, Ed25519Key, Ed25519PublicKey, FollowStart,
-        L1Position, MsgId, Slot,
+        L1Position, MsgId, Slot, ViewChange,
     },
 };
 use sequencer_core::{config::SequencerConfig, faults, release_finality};
@@ -40,6 +39,9 @@ pub struct BootstrappingState<S: StorageActorTrait, B: BedrockActorTrait> {
     pub(super) replayed_up_to: Option<Slot>,
     /// Whether the finalized history is read up to the node's LIB.
     pub(super) ready: bool,
+    /// The followed channel's unfinalized view, as the updates report it. Adopted on going online,
+    /// as zone-sdk reports the online state only what it adopts from then on.
+    pub(super) view: Vec<ChannelEntry>,
     pub(super) actors: ActorsBundle<S, B>,
 }
 
@@ -61,6 +63,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             bootstrap_to: follow_start.lib_slot,
             replayed_up_to: None,
             ready: false,
+            view: Vec::new(),
             actors,
         }
     }
@@ -80,11 +83,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         &self.chain
     }
 
-    /// Replays the finalized history `event` reports, going online once it is read up to the
-    /// node's LIB.
-    ///
-    /// The view is left to the online state, which zone-sdk reports it to again once the
-    /// publisher is initialized.
+    /// Replays the finalized history `event` reports and tracks the unfinalized view, going online
+    /// once the history is read up to the node's LIB.
     pub async fn on_channel_event(mut self, event: &ChannelEventKind) -> Result<State<S, B>> {
         match event {
             ChannelEventKind::Update(update) => self.on_channel_update(update).await?,
@@ -118,7 +118,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         let ChannelUpdate {
             lib_slot,
             finalized_config,
-            view: _,
+            view,
             finalized,
             deposits,
             pending_deposits: _,
@@ -171,33 +171,42 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         sequencer_core::log_recorded_deposits(&outcome);
         sequencer_core::log_unmatched_withdrawals(&outcome);
 
+        match view {
+            ViewChange::Extension(adopted) => {
+                for entry in adopted {
+                    if !self.view.iter().any(|held| held.msg == entry.msg) {
+                        self.view.push(entry.clone());
+                    }
+                }
+            }
+            ViewChange::Conflict { canonical, .. } => self.view.clone_from(canonical),
+        }
+        self.view
+            .retain(|held| finalized.iter().all(|entry| entry.msg != held.msg));
+
         self.finalized_config = *finalized_config;
         self.replayed_up_to = Some(*lib_slot);
         Ok(())
     }
 
-    /// Takes the followed view's unfinalized lineage as the chain's view, and persists it, as
-    /// zone-sdk reports to the online state only entries it adopts from here on, never those it
-    /// restored from its checkpoint. On a chain holding no block that lineage starts with the
-    /// channel's genesis, so the node goes online on it before it finalizes, as the channel's
-    /// creator does. A stored view the channel moved past is replaced from where they part, as a
-    /// conflict does online; the entries both hold keep their folds.
+    /// Takes the unfinalized view the updates reported as the chain's view, and persists it, as
+    /// zone-sdk reports to the online state only entries it adopts from here on. On a chain holding
+    /// no block that view starts with the channel's genesis, so the node goes online on it before
+    /// it finalizes, as the channel's creator does. The view is applied as a conflict is online:
+    /// the entries a stored view also holds keep their folds, the rest are replaced.
+    ///
+    /// zone-sdk reports only entries it was not already tracking, so a node restarted over its
+    /// checkpoint is reported none of the view it restored: it starts with its store and
+    /// checkpoint wiped to join from the unfinalized view, and otherwise waits for finality.
     ///
     /// Each block is checked once it finalizes, as any held block is.
     async fn adopt_unfinalized_view(&mut self) -> Result<()> {
         let channel_id = self.config.bedrock_config.channel_id;
-        let mut entries = self
-            .actors
-            .bedrock_pool_ref
-            .ask(sequencer_bedrock_actor::protocol::GetUnfinalizedView {
-                channel_id,
-                from: self.chain.final_msg(),
-            })
-            .await
-            .map_err(SendErrorExt::flatten)?;
-        if entries.is_empty() {
+        let final_msg = self.chain.final_msg();
+        let Some(start) = self.view.iter().position(|entry| entry.parent == final_msg) else {
             return Ok(());
-        }
+        };
+        let mut entries = self.view[start..].to_vec();
         let depth = release_finality::finality_depth(self.chain.final_state());
         for entry in &mut entries {
             if let Some(block) = &entry.block {

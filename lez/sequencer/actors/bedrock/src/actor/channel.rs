@@ -101,67 +101,9 @@ impl Channel {
             Self::Publishing(publishing) => &mut publishing.followed,
         }
     }
-
-    pub const fn followed(&self) -> &FollowedChannel {
-        match self {
-            Self::Followed(followed) => followed,
-            Self::Publishing(publishing) => &publishing.followed,
-        }
-    }
 }
 
 impl FollowedChannel {
-    /// The unfinalized message lineage chained on `from`, in channel order, as the txs zone-sdk
-    /// last checkpointed hold it. Those are its whole view, the entries it restored as well as
-    /// the ones it adopted, while it reports only the latter. Where two entries chain on the same
-    /// one, the longer branch is taken.
-    pub fn unfinalized_view(&self, from: MsgId) -> Vec<ChannelEntry> {
-        let Some(checkpoint) = &self.last_checkpoint else {
-            return Vec::new();
-        };
-        let mut children: HashMap<MsgId, Vec<InscriptionInfo>> = HashMap::new();
-        for inscription in checkpoint
-            .pending_txs
-            .iter()
-            .flat_map(|(_, tx)| channel_inscriptions(tx, self.channel_id))
-        {
-            children
-                .entry(inscription.parent_msg)
-                .or_default()
-                .push(inscription);
-        }
-
-        // Lineage length from each entry on, for the entries a fork leaves to choose from.
-        fn depth(
-            msg: MsgId,
-            children: &HashMap<MsgId, Vec<InscriptionInfo>>,
-            memo: &mut HashMap<MsgId, usize>,
-        ) -> usize {
-            if let Some(&known) = memo.get(&msg) {
-                return known;
-            }
-            let below = children.get(&msg).map_or(0, |next| {
-                next.iter()
-                    .map(|child| depth(child.this_msg, children, memo))
-                    .max()
-                    .unwrap_or(0)
-            });
-            memo.insert(msg, below.saturating_add(1));
-            below.saturating_add(1)
-        }
-        let mut memo = HashMap::new();
-        let mut lineage = Vec::new();
-        let mut at = from;
-        while let Some(next) = children.get(&at).and_then(|next| {
-            next.iter()
-                .max_by_key(|child| depth(child.this_msg, &children, &mut memo))
-        }) {
-            lineage.push(channel_entry(next, None));
-            at = next.this_msg;
-        }
-        lineage
-    }
-
     /// Starts following the channel from `initial_checkpoint`.
     pub async fn follow(
         channel_id: ChannelId,

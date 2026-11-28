@@ -6,11 +6,11 @@ use crate::{
     Result,
     error::Error,
     protocol::{
-        AccreditedKeys, ChangeChannelConfig, ChannelEntry, CheckChannelExists, CheckIsOurTurn,
-        CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart, GetAccreditedKeys,
-        GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot, GetUnfinalizedView,
-        InitializeChannelPublisher, MsgId, NoteId, PendingBlock, PrepareConfig, PreparePin,
-        PreparedConfig, PreparedPin, PublishBlock, PublishOutcome, PublishPin, SequencerKey, Slot,
+        AccreditedKeys, ChangeChannelConfig, CheckChannelExists, CheckIsOurTurn, CreateChannel,
+        FilterFinallyAbsent, FollowChannel, FollowStart, GetAccreditedKeys, GetChannelNotes,
+        GetChannelTipMessageId, GetChannelTipSlot, InitializeChannelPublisher, MsgId, NoteId,
+        PendingBlock, PrepareConfig, PreparePin, PreparedConfig, PreparedPin, PublishBlock,
+        PublishOutcome, PublishPin, SequencerKey, Slot,
     },
 };
 
@@ -30,7 +30,6 @@ pub trait BedrockActorTrait:
     + Message<GetChannelNotes, Reply = Result<HashSet<NoteId>>>
     + Message<GetChannelTipSlot, Reply = Result<Option<Slot>>>
     + Message<GetChannelTipMessageId, Reply = Result<Option<MsgId>>>
-    + Message<GetUnfinalizedView, Reply = Result<Vec<ChannelEntry>>>
     + Message<FilterFinallyAbsent, Reply = Result<BTreeSet<SequencerKey>>>
 {
 }

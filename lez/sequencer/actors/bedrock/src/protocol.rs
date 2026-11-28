@@ -530,21 +530,6 @@ impl ShardingKey for GetChannelTipMessageId {
     }
 }
 
-/// The followed channel's unfinalized message lineage chained on `from`, in channel order.
-#[derive(Debug, Clone)]
-pub struct GetUnfinalizedView {
-    pub channel_id: ChannelId,
-    pub from: MsgId,
-}
-
-impl ShardingKey for GetUnfinalizedView {
-    type Key = ChannelId;
-
-    fn sharding_key(&self) -> Self::Key {
-        self.channel_id
-    }
-}
-
 /// Where on L1 a block to judge sits, as far as the asker knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum L1Position {

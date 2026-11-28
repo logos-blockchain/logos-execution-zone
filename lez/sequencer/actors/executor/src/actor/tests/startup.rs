@@ -16,8 +16,8 @@ use logos_blockchain_zone_sdk::core::{
 use sequencer_bedrock_actor::{
     mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
     protocol::{
-        ChannelEntry, ChannelEvent, ChannelEventKind, ChannelUpdate, DepositInfo, FollowStart,
-        MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
+        ChannelEntry, ChannelEvent, ChannelEventKind, ChannelId, ChannelUpdate, DepositInfo,
+        FollowStart, MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
     },
 };
 use sequencer_core::config::SequencerConfig;
@@ -374,9 +374,20 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
     }
 }
 
-/// A node holding no block joins a channel whose genesis is not final yet from the followed view,
-/// as the channel's creator does, rather than waiting for it to finalize, and holds the blocks the
-/// view carries past it.
+/// An update reporting `view` as how the unfinalized view moved.
+fn view_update(channel_id: ChannelId, view: ViewChange) -> ChannelEvent {
+    ChannelEvent {
+        channel_id,
+        event: ChannelEventKind::Update(Box::new(ChannelUpdate {
+            view,
+            ..empty_channel_update()
+        })),
+    }
+}
+
+/// A node holding no block joins a channel whose genesis is not final yet from the view the
+/// updates report, as the channel's creator does, rather than waiting for it to finalize, and
+/// holds the blocks the view carries past it.
 #[test]
 async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -385,16 +396,26 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
     let channel = CannedChannel {
         tip_slot: Some(Slot::from(5)),
-        tip: Some(mock_msg_of(&genesis)),
-        unfinalized_view: vec![
-            view_entry(&genesis, MsgId::root()),
-            view_entry(&second, mock_msg_of(&genesis)),
-        ],
+        tip: Some(mock_msg_of(&second)),
         ..CannedChannel::absent()
     }
     .share();
     let executor = start(&config, &SharedStore::default(), &channel).await?;
 
+    feed(
+        &executor,
+        [
+            view_update(
+                channel_id,
+                ViewChange::Extension(vec![view_entry(&genesis, MsgId::root())]),
+            ),
+            view_update(
+                channel_id,
+                ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
+            ),
+        ],
+    )
+    .await?;
     let bootstrapping = executor.ask(GetStatus).await?;
     assert!(
         matches!(bootstrapping, ExecutorStatus::Bootstrapping { .. }),
@@ -420,44 +441,87 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     Ok(())
 }
 
-/// A restart over a stored view the channel moved past takes the channel's view instead, rather
-/// than going online on a stale pin, every block it produces on which would be dropped.
+/// A conflict reported while bootstrapping replaces the view tracked so far, so the node goes
+/// online on the canonical branch, not the orphaned one.
 #[test]
-async fn a_restart_takes_the_unfinalized_view_over_a_stale_stored_one() -> Result<()> {
+async fn a_conflict_while_bootstrapping_replaces_the_tracked_view() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
     let orphaned = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
     let channel = CannedChannel {
         tip_slot: Some(Slot::from(5)),
-        tip: Some(mock_msg_of(&orphaned)),
-        unfinalized_view: vec![
-            view_entry(&genesis, MsgId::root()),
-            view_entry(&orphaned, mock_msg_of(&genesis)),
-        ],
+        tip: Some(mock_msg_of(&genesis)),
         ..CannedChannel::absent()
     }
     .share();
-    let store = SharedStore::default();
-    {
-        let executor = start(&config, &store, &channel).await?;
-        executor.ask(ready(channel_id)).await?;
-        assert_eq!(executor.ask(GetLastBlockId).await?, 2);
-        executor.stop_gracefully().await?;
-        executor.wait_for_shutdown().await;
-    }
+    let executor = start(&config, &SharedStore::default(), &channel).await?;
 
-    // L1 orphaned block 2 while the node was down.
-    {
-        let mut channel = channel.lock();
-        channel.tip = Some(mock_msg_of(&genesis));
-        channel.unfinalized_view = vec![view_entry(&genesis, MsgId::root())];
-    }
-    let executor = start(&config, &store, &channel).await?;
-    executor.ask(ready(channel_id)).await?;
+    feed(
+        &executor,
+        [
+            view_update(
+                channel_id,
+                ViewChange::Extension(vec![
+                    view_entry(&genesis, MsgId::root()),
+                    view_entry(&orphaned, mock_msg_of(&genesis)),
+                ]),
+            ),
+            view_update(
+                channel_id,
+                ViewChange::Conflict {
+                    canonical: vec![view_entry(&genesis, MsgId::root())],
+                    orphaned: vec![view_entry(&orphaned, mock_msg_of(&genesis))],
+                },
+            ),
+            ready(channel_id),
+        ],
+    )
+    .await?;
     let online = executor.ask(GetStatus).await?;
     assert!(
         matches!(online, ExecutorStatus::Online { height: 1, .. }),
+        "{online:?}"
+    );
+    Ok(())
+}
+
+/// The finalized history is replayed, and the view above it adopted: entries that finalize leave
+/// the tracked view, and the rest go online on the final tier.
+#[test]
+async fn the_unfinalized_view_is_adopted_above_the_replayed_history() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let executor = start(&config, &SharedStore::default(), &channel).await?;
+
+    feed(
+        &executor,
+        [view_update(
+            channel_id,
+            ViewChange::Extension(vec![
+                view_entry(&genesis, MsgId::root()),
+                view_entry(&second, mock_msg_of(&genesis)),
+            ]),
+        )],
+    )
+    .await?;
+    feed(
+        &executor,
+        finalized_updates(channel_id, [finalized_at(&genesis, 4)]),
+    )
+    .await?;
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 2, .. }),
         "{online:?}"
     );
     Ok(())
@@ -473,16 +537,25 @@ async fn an_unfinalized_first_message_without_a_block_is_not_adopted() -> Result
     let channel = CannedChannel {
         tip_slot: Some(Slot::from(5)),
         tip: Some(mock_msg_of(&genesis)),
-        unfinalized_view: vec![ChannelEntry {
-            block: None,
-            ..view_entry(&genesis, MsgId::root())
-        }],
         ..CannedChannel::absent()
     }
     .share();
     let executor = start(&config, &SharedStore::default(), &channel).await?;
 
-    executor.ask(ready(channel_id)).await?;
+    feed(
+        &executor,
+        [
+            view_update(
+                channel_id,
+                ViewChange::Extension(vec![ChannelEntry {
+                    block: None,
+                    ..view_entry(&genesis, MsgId::root())
+                }]),
+            ),
+            ready(channel_id),
+        ],
+    )
+    .await?;
     let bootstrapping = executor.ask(GetStatus).await?;
     assert!(
         matches!(bootstrapping, ExecutorStatus::Bootstrapping { .. }),
