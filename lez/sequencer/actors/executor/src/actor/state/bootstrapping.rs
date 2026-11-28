@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeSet, HashSet},
-    slice,
-};
+use std::collections::{BTreeSet, HashSet};
 
 use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState};
 use common::{HashType, block::BlockMeta};
@@ -132,7 +129,6 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             .head_blocks()
             .map(|block| block.header.hash)
             .collect();
-        let pin_before = self.chain.pin();
 
         // Finalized entries first, the view sits on top of them.
         let mut store_update = sequencer_core::chain_update(&self.chain);
@@ -168,11 +164,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         store_update
             .blocks
             .extend(sequencer_core::new_head_blocks(&self.chain, &head_before));
-        if self.ready
-            && self.chain.pin() != pin_before
-            && !self.chain.view().is_empty()
-            && self.chain.head_tip().is_none()
-        {
+        if !self.chain.view().is_empty() && self.chain.head_tip().is_none() {
             warn!("No unfinalized block applies, waiting for one to finalize");
         }
 
@@ -251,29 +243,19 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             return Err(Error::StoreAndChannelDivergence(mismatch.clone()));
         }
 
-        let pool = &self.actors.bedrock_pool_ref;
-        let channel_id = self.config.bedrock_config.channel_id;
-        let depth = release_finality::finality_depth(self.chain.final_state());
         let finally_absent_keys = match entry_block {
             Some(block) => {
                 release_finality::finally_absent_keys(
-                    pool,
-                    channel_id,
+                    &self.actors.bedrock_pool_ref,
+                    self.config.bedrock_config.channel_id,
                     L1Position::FinalSlot(slot.into_inner()),
                     block,
-                    depth,
+                    release_finality::finality_depth(self.chain.final_state()),
                 )
                 .await
             }
             None => BTreeSet::new(),
         };
-        // Set before the apply, which finalizes the held entries `entry` chains on, so it can
-        // reuse their folds.
-        let held =
-            release_finality::held_entries_finalized_with(&self.chain, slice::from_ref(entry));
-        let mut held_keys = vec![(msg, finally_absent_keys.clone())];
-        held_keys.extend(release_finality::judge_held_entries(pool, channel_id, held, depth).await);
-        self.chain.set_finally_absent_keys(held_keys);
         let storage_ref = &self.actors.storage_ref;
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
@@ -283,9 +265,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 .apply_finalized(msg, entry.parent, entry_block, &finally_absent_keys);
 
         // The channel's first finalized block is its genesis: one that is not
-        // ours means a different chain, not an offence to step over. Checked
-        // after the apply, which may finalize a held genesis along with its child.
-        if self.chain.final_tip().is_none()
+        // ours means a different chain, not an offence to step over.
+        if was_empty
             && let Some(block) = entry_block
             && let Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) =
                 &outcome

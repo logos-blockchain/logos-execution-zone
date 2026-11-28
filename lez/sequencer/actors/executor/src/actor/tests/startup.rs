@@ -30,7 +30,8 @@ use tokio::test;
 
 use super::{
     channel_event, executor_args, feed, finalized_at, finalized_updates, ready, sequencer_config,
-    spawn_bedrock_pool, spawn_executor, stored_chain::genesis,
+    spawn_bedrock_pool, spawn_executor,
+    stored_chain::{block_at, genesis},
 };
 use crate::{
     ExecutorActor,
@@ -499,55 +500,6 @@ async fn a_restart_goes_online_on_stored_unfinalized_blocks() -> Result<()> {
     Ok(())
 }
 
-/// Unfinalized entries reported again are not stored twice.
-#[test]
-async fn reported_again_entries_are_not_stored_twice() -> Result<()> {
-    let (config, _home) = sequencer_config();
-    let channel_id = config.bedrock_config.channel_id;
-    let genesis = genesis();
-    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
-    let view = || {
-        view_update(
-            channel_id,
-            ViewChange::Extension(vec![
-                view_entry(&genesis, MsgId::root()),
-                view_entry(&second, mock_msg_of(&genesis)),
-            ]),
-        )
-    };
-    let channel = CannedChannel {
-        tip_slot: Some(Slot::from(5)),
-        tip: Some(mock_msg_of(&second)),
-        ..CannedChannel::absent()
-    }
-    .share();
-    let store = SharedStore::default();
-    {
-        let executor = start(&config, &store, &channel).await?;
-        executor.ask(view()).await?;
-        executor.stop_gracefully().await?;
-        executor.wait_for_shutdown().await;
-    }
-    let stored_view = store.lock().channel_view.clone();
-    assert!(
-        stored_view.is_some(),
-        "unfinalized entries are stored while bootstrapping"
-    );
-
-    let executor = start(&config, &store, &channel).await?;
-    executor.ask(view()).await?;
-    assert_eq!(store.lock().channel_view, stored_view);
-    assert_eq!(stored_ids(&store), [1, 2]);
-
-    executor.ask(ready(channel_id)).await?;
-    let online = executor.ask(GetStatus).await?;
-    assert!(
-        matches!(online, ExecutorStatus::Online { height: 2, .. }),
-        "{online:?}"
-    );
-    Ok(())
-}
-
 /// A conflict replaces unfinalized entries holding no block, and the node goes online on the new
 /// branch.
 #[test]
@@ -645,10 +597,10 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
     Ok(())
 }
 
-/// An unfinalized genesis that finalizes while bootstrapping becomes final, and the block above
-/// it stays unfinalized.
+/// A node restarted over an unfinalized genesis that finalized while it was down replays it
+/// from the finalized history before `Ready`, keeping the block above it unfinalized.
 #[test]
-async fn an_unfinalized_genesis_finalizes_while_bootstrapping() -> Result<()> {
+async fn a_stored_unfinalized_genesis_finalizes_on_restart() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -660,52 +612,34 @@ async fn an_unfinalized_genesis_finalizes_while_bootstrapping() -> Result<()> {
     }
     .share();
     let store = SharedStore::default();
-    let executor = start(&config, &store, &channel).await?;
-
-    executor
-        .ask(view_update(
-            channel_id,
-            ViewChange::Extension(vec![
-                view_entry(&genesis, MsgId::root()),
-                view_entry(&second, mock_msg_of(&genesis)),
-            ]),
-        ))
+    {
+        let executor = start(&config, &store, &channel).await?;
+        feed(
+            &executor,
+            [
+                ready(channel_id),
+                view_update(
+                    channel_id,
+                    ViewChange::Extension(vec![
+                        view_entry(&genesis, MsgId::root()),
+                        view_entry(&second, mock_msg_of(&genesis)),
+                    ]),
+                ),
+            ],
+        )
         .await?;
-    let holding = executor.ask(GetStatus).await?;
-    assert!(
-        matches!(
-            holding,
-            ExecutorStatus::Bootstrapping {
-                height: Some(2),
-                ..
-            }
-        ),
-        "{holding:?}"
-    );
-    assert_eq!(stored_ids(&store), [1, 2], "unfinalized blocks are stored");
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+    }
     assert_eq!(final_height(&store), None);
-    assert_eq!(
-        stored_view(&store),
-        [mock_msg_of(&genesis), mock_msg_of(&second)]
-    );
     let head_state = store.lock().head_state.clone();
 
+    let executor = start(&config, &store, &channel).await?;
     feed(
         &executor,
         finalized_updates(channel_id, [finalized_at(&genesis, 4)]),
     )
     .await?;
-    let finalized = executor.ask(GetStatus).await?;
-    assert!(
-        matches!(
-            finalized,
-            ExecutorStatus::Bootstrapping {
-                height: Some(2),
-                ..
-            }
-        ),
-        "{finalized:?}"
-    );
     assert_eq!(stored_ids(&store), [1, 2]);
     assert_eq!(final_height(&store), Some(1));
     assert_eq!(stored_view(&store), [mock_msg_of(&second)]);
@@ -728,53 +662,56 @@ async fn an_unfinalized_genesis_finalizes_while_bootstrapping() -> Result<()> {
     Ok(())
 }
 
-/// Finalizing a block also finalizes the unfinalized genesis below it.
+/// An unfinalized first block that does not apply as genesis leaves the node waiting, and is
+/// fatal once it finalizes, as a finalized one always was.
 #[test]
-async fn finalizing_a_block_finalizes_the_unfinalized_genesis_below_it() -> Result<()> {
+async fn an_unfinalized_genesis_that_does_not_apply_is_fatal_once_final() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
-    let genesis = genesis();
-    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let orphan = block_at(6, genesis().header.hash, 0);
     let channel = CannedChannel {
         tip_slot: Some(Slot::from(5)),
-        tip: Some(mock_msg_of(&second)),
+        tip: Some(mock_msg_of(&orphan)),
         ..CannedChannel::absent()
     }
     .share();
-    let store = SharedStore::default();
-    let executor = start(&config, &store, &channel).await?;
+    let executor = start(&config, &SharedStore::default(), &channel).await?;
 
-    executor
-        .ask(view_update(
-            channel_id,
-            ViewChange::Extension(vec![
-                view_entry(&genesis, MsgId::root()),
-                view_entry(&second, mock_msg_of(&genesis)),
-            ]),
-        ))
-        .await?;
-    executor
-        .ask(ChannelEvent {
-            channel_id,
-            event: ChannelEventKind::Update(Box::new(ChannelUpdate {
-                lib_slot: Slot::from(4),
-                finalized: vec![ChannelEntry {
-                    final_slot: Some(4),
-                    ..view_entry(&second, mock_msg_of(&genesis))
-                }],
-                ..empty_channel_update()
-            })),
-        })
-        .await?;
-    assert_eq!(stored_ids(&store), [1, 2]);
-    assert_eq!(final_height(&store), Some(2));
-    assert_eq!(stored_view(&store), []);
-
-    executor.ask(ready(channel_id)).await?;
-    let online = executor.ask(GetStatus).await?;
+    feed(
+        &executor,
+        [
+            ready(channel_id),
+            view_update(
+                channel_id,
+                ViewChange::Extension(vec![view_entry(&orphan, MsgId::root())]),
+            ),
+        ],
+    )
+    .await?;
+    let waiting = executor.ask(GetStatus).await?;
     assert!(
-        matches!(online, ExecutorStatus::Online { height: 2, .. }),
-        "{online:?}"
+        matches!(waiting, ExecutorStatus::Bootstrapping { .. }),
+        "{waiting:?}"
+    );
+
+    let finalized = ChannelEvent {
+        channel_id,
+        event: ChannelEventKind::Update(Box::new(ChannelUpdate {
+            lib_slot: Slot::from(6),
+            finalized: vec![ChannelEntry {
+                final_slot: Some(6),
+                ..view_entry(&orphan, MsgId::root())
+            }],
+            ..empty_channel_update()
+        })),
+    };
+    let err = executor
+        .ask(finalized)
+        .await
+        .expect_err("a first finalized block that does not apply is fatal");
+    assert!(
+        format!("{err:?}").contains("Failed to reconstruct block 6"),
+        "{err:?}"
     );
     Ok(())
 }

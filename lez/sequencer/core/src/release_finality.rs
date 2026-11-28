@@ -84,15 +84,34 @@ pub async fn judged_update<B: BedrockActorTrait>(
         )
     };
     let mut finalized = finalized.to_vec();
-    judge_entries(bedrock_pool_ref, channel_id, &mut finalized, depth).await;
     let mut view = view.clone();
-    judge_view(bedrock_pool_ref, channel_id, &mut view, depth).await;
+    let (ViewChange::Extension(view_entries)
+    | ViewChange::Conflict {
+        canonical: view_entries,
+        ..
+    }) = &mut view;
+    for entry in finalized.iter_mut().chain(view_entries.iter_mut()) {
+        if let Some(block) = &entry.block {
+            entry.finally_absent_keys = finally_absent_keys(
+                bedrock_pool_ref,
+                channel_id,
+                l1_position(entry),
+                block,
+                depth,
+            )
+            .await;
+        }
+    }
     let mut held_finally_absent_keys: Vec<_> = finalized
         .iter()
         .map(|entry| (entry.msg, entry.finally_absent_keys.clone()))
         .collect();
-    held_finally_absent_keys
-        .extend(judge_held_entries(bedrock_pool_ref, channel_id, held_entries, depth).await);
+    for (entry, at) in held_entries {
+        if let Some(block) = &entry.block {
+            let keys = finally_absent_keys(bedrock_pool_ref, channel_id, at, block, depth).await;
+            held_finally_absent_keys.push((entry.msg, keys));
+        }
+    }
     JudgedUpdate {
         finalized,
         view,
@@ -111,47 +130,18 @@ pub async fn judge_view<B: BedrockActorTrait>(
     | ViewChange::Conflict {
         canonical: entries, ..
     }) = view;
-    judge_entries(bedrock_pool_ref, channel_id, entries, depth).await;
-}
-
-/// Sets `finally_absent_keys` on each block of `entries`, judged where its report places it.
-async fn judge_entries<B: BedrockActorTrait>(
-    bedrock_pool_ref: &ActorRef<ShardingPoolActor<B, ChannelId>>,
-    channel_id: ChannelId,
-    entries: &mut [ChannelEntry],
-    depth: Option<u64>,
-) {
     for entry in entries {
         if let Some(block) = &entry.block {
             entry.finally_absent_keys = finally_absent_keys(
                 bedrock_pool_ref,
                 channel_id,
-                l1_position(entry),
+                L1Position::Msg(entry.msg),
                 block,
                 depth,
             )
             .await;
         }
     }
-}
-
-/// The `finally_absent_keys` of `held` entries, each judged at its position.
-pub async fn judge_held_entries<B: BedrockActorTrait>(
-    bedrock_pool_ref: &ActorRef<ShardingPoolActor<B, ChannelId>>,
-    channel_id: ChannelId,
-    held: Vec<(ChannelEntry, L1Position)>,
-    depth: Option<u64>,
-) -> Vec<(MsgId, BTreeSet<SequencerKey>)> {
-    let mut keys = Vec::new();
-    for (entry, at) in held {
-        if let Some(block) = &entry.block {
-            keys.push((
-                entry.msg,
-                finally_absent_keys(bedrock_pool_ref, channel_id, at, block, depth).await,
-            ));
-        }
-    }
-    keys
 }
 
 /// Where `entry` sits on L1, as far as its report says.
@@ -163,8 +153,7 @@ fn l1_position(entry: &ChannelEntry) -> L1Position {
 
 /// The held entries the chain finalizes along with `finalized` because one chains on them, each
 /// with where it sits on L1.
-#[must_use]
-pub fn held_entries_finalized_with(
+fn held_entries_finalized_with(
     chain: &ChainState,
     finalized: &[ChannelEntry],
 ) -> Vec<(ChannelEntry, L1Position)> {
