@@ -36,13 +36,13 @@ use crate::{
     actor::finality::{BlockSummary, ConfigIndex, L1Reader},
     error::Error,
     protocol::{
-        AccreditedKeys, ChangeChannelConfig, ChannelId, CheckChannelExists, CheckIsOurTurn,
-        CreateChannel, DeserializeOp as _, Ed25519PublicKey, FilterFinallyAbsent, FollowChannel,
-        FollowStart, GetAccreditedKeys, GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot,
-        HeaderId, InitializeChannelPublisher, LiveChannelConfig, MsgId, PendingBlock,
-        PrepareConfig, PreparePin, PreparedConfig, PreparedPin, PublishBlock, PublishOutcome,
-        PublishPin, SequencerCheckpoint, SequencerKey, SerializeOp as _, Slot,
-        UnverifiedEd25519PublicKey,
+        AccreditedKeys, ChangeChannelConfig, ChannelEntry, ChannelId, CheckChannelExists,
+        CheckIsOurTurn, CreateChannel, DeserializeOp as _, Ed25519PublicKey, FilterFinallyAbsent,
+        FollowChannel, FollowStart, GetAccreditedKeys, GetChannelNotes, GetChannelTipMessageId,
+        GetChannelTipSlot, GetUnfinalizedGenesis, HeaderId, InitializeChannelPublisher,
+        LiveChannelConfig, MsgId, PendingBlock, PrepareConfig, PreparePin, PreparedConfig,
+        PreparedPin, PublishBlock, PublishOutcome, PublishPin, SequencerCheckpoint, SequencerKey,
+        SerializeOp as _, Slot, UnverifiedEd25519PublicKey,
     },
 };
 
@@ -608,6 +608,23 @@ impl<S: StorageActorTrait> Message<GetChannelTipMessageId> for BedrockActor<S> {
             .await
             .map_err(|err| Error::NodeRequestFailed(err.into()))?
             .map(|state| state.tip_message))
+    }
+}
+
+impl<S: StorageActorTrait> Message<GetUnfinalizedGenesis> for BedrockActor<S> {
+    type Reply = Result<Option<ChannelEntry>>;
+
+    async fn handle(
+        &mut self,
+        GetUnfinalizedGenesis { channel_id }: GetUnfinalizedGenesis,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.assert_channel_id(channel_id);
+
+        Ok(self
+            .channel
+            .as_ref()
+            .and_then(|channel| channel.followed().unfinalized_genesis()))
     }
 }
 

@@ -530,6 +530,20 @@ impl ShardingKey for GetChannelTipMessageId {
     }
 }
 
+/// The channel's first message while it is not final yet, if the followed view holds it.
+#[derive(Debug, Clone)]
+pub struct GetUnfinalizedGenesis {
+    pub channel_id: ChannelId,
+}
+
+impl ShardingKey for GetUnfinalizedGenesis {
+    type Key = ChannelId;
+
+    fn sharding_key(&self) -> Self::Key {
+        self.channel_id
+    }
+}
+
 /// Where on L1 a block to judge sits, as far as the asker knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum L1Position {

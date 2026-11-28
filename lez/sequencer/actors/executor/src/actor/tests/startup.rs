@@ -328,8 +328,8 @@ async fn bootstrapping_completes_once_ready_without_reaching_the_tip() -> Result
     Ok(())
 }
 
-/// A node holding no block has nothing to follow the channel from, so it keeps bootstrapping until
-/// the channel's first block finalizes.
+/// A node holding no block has nothing to follow the channel from, so while the view holds no
+/// genesis either it keeps bootstrapping until the channel's first block finalizes.
 #[test]
 async fn an_empty_chain_bootstraps_until_a_block_finalizes() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -359,6 +359,84 @@ async fn an_empty_chain_bootstraps_until_a_block_finalizes() -> Result<()> {
     assert!(
         matches!(online, ExecutorStatus::Online { height: 1, .. }),
         "{online:?}"
+    );
+    Ok(())
+}
+
+/// A node holding no block joins a channel whose genesis is not final yet from the followed view,
+/// as the channel's creator does, rather than waiting for it to finalize.
+#[test]
+async fn an_empty_chain_goes_online_from_the_unfinalized_genesis() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&genesis)),
+        unfinalized_genesis: Some(ChannelEntry {
+            msg: mock_msg_of(&genesis),
+            parent: MsgId::root(),
+            block: Some(genesis.clone()),
+            finally_absent_keys: BTreeSet::new(),
+            final_slot: None,
+        }),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let executor = start(&config, &SharedStore::default(), &channel).await?;
+
+    let bootstrapping = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(bootstrapping, ExecutorStatus::Bootstrapping { .. }),
+        "{bootstrapping:?}"
+    );
+
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 1, .. }),
+        "{online:?}"
+    );
+    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(channel.lock().publisher_inits, 1);
+
+    // Finalizing the adopted genesis later is a re-delivery of the head it already holds.
+    feed(
+        &executor,
+        finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
+    )
+    .await?;
+    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    Ok(())
+}
+
+/// An unfinalized first message that carries no block is no genesis: the node waits for the
+/// channel's first block to finalize.
+#[test]
+async fn an_unfinalized_first_message_without_a_block_is_not_adopted() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&genesis)),
+        unfinalized_genesis: Some(ChannelEntry {
+            msg: mock_msg_of(&genesis),
+            parent: MsgId::root(),
+            block: None,
+            finally_absent_keys: BTreeSet::new(),
+            final_slot: None,
+        }),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let executor = start(&config, &SharedStore::default(), &channel).await?;
+
+    executor.ask(ready(channel_id)).await?;
+    let bootstrapping = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(bootstrapping, ExecutorStatus::Bootstrapping { .. }),
+        "{bootstrapping:?}"
     );
     Ok(())
 }

@@ -101,9 +101,29 @@ impl Channel {
             Self::Publishing(publishing) => &mut publishing.followed,
         }
     }
+
+    pub const fn followed(&self) -> &FollowedChannel {
+        match self {
+            Self::Followed(followed) => followed,
+            Self::Publishing(publishing) => &publishing.followed,
+        }
+    }
 }
 
 impl FollowedChannel {
+    /// The channel's first message, if it is among the unfinalized txs zone-sdk last
+    /// checkpointed: those are its whole view, the ones it restored as well as the ones it
+    /// adopted, while it reports only the latter.
+    pub fn unfinalized_genesis(&self) -> Option<ChannelEntry> {
+        self.last_checkpoint
+            .as_ref()?
+            .pending_txs
+            .iter()
+            .flat_map(|(_, tx)| channel_inscriptions(tx, self.channel_id))
+            .find(|inscription| inscription.parent_msg == MsgId::root())
+            .map(|inscription| channel_entry(&inscription, None))
+    }
+
     /// Starts following the channel from `initial_checkpoint`.
     pub async fn follow(
         channel_id: ChannelId,

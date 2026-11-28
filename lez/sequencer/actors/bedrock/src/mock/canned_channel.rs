@@ -14,9 +14,9 @@ use crate::{
     Result,
     error::Error,
     protocol::{
-        AccreditedKeys, CreateChannel, FilterFinallyAbsent, FollowStart, MsgId, PendingBlock,
-        PreparePin, PreparedPin, PublishBlock, PublishOutcome, PublishPin, SequencerKey, Slot,
-        WithdrawArg,
+        AccreditedKeys, ChannelEntry, CreateChannel, FilterFinallyAbsent, FollowStart, MsgId,
+        PendingBlock, PreparePin, PreparedPin, PublishBlock, PublishOutcome, PublishPin,
+        SequencerKey, Slot, WithdrawArg,
     },
 };
 
@@ -51,6 +51,8 @@ pub struct CannedChannel {
     pub publisher_inits: u32,
     /// What an initialized publisher reports zone-sdk holds as pending.
     pub pending_blocks: Vec<PendingBlock>,
+    /// The channel's first message the followed view holds while it is not final.
+    pub unfinalized_genesis: Option<ChannelEntry>,
 }
 
 impl CannedChannel {
@@ -99,6 +101,10 @@ impl SharedChannel {
                     Ok(channel.pending_blocks.clone())
                 }
             });
+        mock.expect_handle_get_unfinalized_genesis().returning({
+            let channel = self.clone();
+            move |_msg, _ctx| Ok(channel.lock().unfinalized_genesis.clone())
+        });
         mock.expect_handle_follow_channel().returning({
             let channel = self.clone();
             move |_msg, _ctx| {

@@ -18,11 +18,12 @@ use crate::{
     BedrockActorTrait, Result,
     error::Error,
     protocol::{
-        AccreditedKeys, ChangeChannelConfig, ChannelId, CheckChannelExists, CheckIsOurTurn,
-        CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart, GetAccreditedKeys,
-        GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot, InitializeChannelPublisher,
-        MsgId, NoteId, PendingBlock, PrepareConfig, PreparePin, PreparedConfig, PreparedPin,
-        PublishBlock, PublishOutcome, PublishPin, SequencerKey, Slot,
+        AccreditedKeys, ChangeChannelConfig, ChannelEntry, ChannelId, CheckChannelExists,
+        CheckIsOurTurn, CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart,
+        GetAccreditedKeys, GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot,
+        GetUnfinalizedGenesis, InitializeChannelPublisher, MsgId, NoteId, PendingBlock,
+        PrepareConfig, PreparePin, PreparedConfig, PreparedPin, PublishBlock, PublishOutcome,
+        PublishPin, SequencerKey, Slot,
     },
 };
 
@@ -145,6 +146,12 @@ mockall::mock! {
             msg: GetChannelTipMessageId,
             ctx: &mut Context<Self, Result<Option<MsgId>>>
         ) -> Result<Option<MsgId>>;
+
+        pub fn handle_get_unfinalized_genesis(
+            &mut self,
+            msg: GetUnfinalizedGenesis,
+            ctx: &mut Context<Self, Result<Option<ChannelEntry>>>
+        ) -> Result<Option<ChannelEntry>>;
 
         pub fn handle_filter_finally_absent(
             &mut self,
@@ -358,6 +365,18 @@ impl Message<GetChannelTipMessageId> for MockBedrockActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_channel_tip_message_id(msg, ctx)
+    }
+}
+
+impl Message<GetUnfinalizedGenesis> for MockBedrockActor {
+    type Reply = Result<Option<ChannelEntry>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetUnfinalizedGenesis,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_unfinalized_genesis(msg, ctx)
     }
 }
 
