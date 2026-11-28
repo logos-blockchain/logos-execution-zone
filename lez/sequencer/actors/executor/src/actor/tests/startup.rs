@@ -374,6 +374,24 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
     }
 }
 
+/// The block the stored final tier ends at.
+fn final_height(store: &SharedStore) -> Option<BlockId> {
+    store
+        .lock()
+        .final_snapshot
+        .as_ref()
+        .map(|(_, meta)| meta.id)
+}
+
+/// The messages of the stored view, oldest first.
+fn held_view(store: &SharedStore) -> Vec<MsgId> {
+    let mut chain = chain_state::ChainState::new(sequencer_genesis::build_initial_state());
+    if let Some(view) = &store.lock().channel_view {
+        chain.restore_view(view).expect("the stored view decodes");
+    }
+    chain.view().iter().map(|entry| entry.msg).collect()
+}
+
 /// An update reporting `view` as how the unfinalized view moved.
 fn view_update(channel_id: ChannelId, view: ViewChange) -> ChannelEvent {
     ChannelEvent {
@@ -427,7 +445,7 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     assert_eq!(executor.ask(GetLastBlockId).await?, 2);
     assert_eq!(channel.lock().publisher_inits, 1);
 
-    // Finalizing the adopted genesis later leaves the head it already holds.
+    // Finalizing the held genesis later leaves the head it already holds.
     feed(
         &executor,
         finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
@@ -437,10 +455,10 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     Ok(())
 }
 
-/// The adopted view is persisted: a restart over it goes online at `Ready` on the blocks it
-/// adopted, though zone-sdk reports none of them again.
+/// The view is persisted: a restart over it goes online at `Ready` on the blocks it holds,
+/// though zone-sdk reports none of them again.
 #[test]
-async fn a_restart_goes_online_on_the_adopted_view() -> Result<()> {
+async fn a_restart_goes_online_on_the_stored_view() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -483,10 +501,60 @@ async fn a_restart_goes_online_on_the_adopted_view() -> Result<()> {
     Ok(())
 }
 
+/// A view reported again over the stored one, as after a restart with the zone-sdk checkpoint
+/// wiped, adds nothing to it: the entries the chain holds are not held twice.
+#[test]
+async fn a_restart_holds_once_the_view_reported_again() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let view = || {
+        view_update(
+            channel_id,
+            ViewChange::Extension(vec![
+                view_entry(&genesis, MsgId::root()),
+                view_entry(&second, mock_msg_of(&genesis)),
+            ]),
+        )
+    };
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    {
+        let executor = start(&config, &store, &channel).await?;
+        executor.ask(view()).await?;
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+    }
+    let stored_view = store.lock().channel_view.clone();
+    assert!(
+        stored_view.is_some(),
+        "the view is stored while bootstrapping"
+    );
+
+    let executor = start(&config, &store, &channel).await?;
+    executor.ask(view()).await?;
+    assert_eq!(store.lock().channel_view, stored_view);
+    assert_eq!(stored_ids(&store), [1, 2]);
+
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 2, .. }),
+        "{online:?}"
+    );
+    Ok(())
+}
+
 /// A node waiting on a view that holds no block takes the canonical view a conflict reports,
 /// and goes online on it.
 #[test]
-async fn a_conflict_while_waiting_replaces_the_tracked_view() -> Result<()> {
+async fn a_conflict_while_waiting_replaces_the_held_view() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -535,9 +603,9 @@ async fn a_conflict_while_waiting_replaces_the_tracked_view() -> Result<()> {
 }
 
 /// An update that finalizes the genesis and extends the view past it goes online on both: the
-/// finalized entry leaves the tracked view, and the rest is adopted above the final tier.
+/// finalized entry stays out of the view, and the rest is held above the final tier.
 #[test]
-async fn the_view_is_adopted_above_what_the_same_update_finalizes() -> Result<()> {
+async fn the_view_is_held_above_what_the_same_update_finalizes() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();
@@ -548,7 +616,8 @@ async fn the_view_is_adopted_above_what_the_same_update_finalizes() -> Result<()
         ..CannedChannel::absent()
     }
     .share();
-    let executor = start(&config, &SharedStore::default(), &channel).await?;
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &channel).await?;
 
     executor.ask(ready(channel_id)).await?;
     executor
@@ -573,13 +642,191 @@ async fn the_view_is_adopted_above_what_the_same_update_finalizes() -> Result<()
         matches!(online, ExecutorStatus::Online { height: 2, .. }),
         "{online:?}"
     );
+    assert_eq!(stored_ids(&store), [1, 2], "both tiers are stored");
+    assert_eq!(final_height(&store), Some(1));
+    assert_eq!(held_view(&store), [mock_msg_of(&second)]);
+    Ok(())
+}
+
+/// A genesis held in the view that finalizes while the node is still bootstrapping moves to the
+/// final tier, and the block above it stays in the view: the node goes online at `Ready` on both.
+#[test]
+async fn a_held_genesis_finalizes_while_bootstrapping() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &channel).await?;
+
+    executor
+        .ask(view_update(
+            channel_id,
+            ViewChange::Extension(vec![
+                view_entry(&genesis, MsgId::root()),
+                view_entry(&second, mock_msg_of(&genesis)),
+            ]),
+        ))
+        .await?;
+    let holding = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(
+            holding,
+            ExecutorStatus::Bootstrapping {
+                height: Some(2),
+                ..
+            }
+        ),
+        "{holding:?}"
+    );
+    assert_eq!(stored_ids(&store), [1, 2], "the view's blocks are stored");
+    assert_eq!(final_height(&store), None);
+    assert_eq!(
+        held_view(&store),
+        [mock_msg_of(&genesis), mock_msg_of(&second)]
+    );
+    let head_state = store.lock().head_state.clone();
+
+    feed(
+        &executor,
+        finalized_updates(channel_id, [finalized_at(&genesis, 4)]),
+    )
+    .await?;
+    let finalized = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(
+            finalized,
+            ExecutorStatus::Bootstrapping {
+                height: Some(2),
+                ..
+            }
+        ),
+        "{finalized:?}"
+    );
+    assert_eq!(stored_ids(&store), [1, 2]);
+    assert_eq!(final_height(&store), Some(1));
+    assert_eq!(held_view(&store), [mock_msg_of(&second)]);
+    assert!(store.lock().head_state == head_state, "the head moved");
+    assert_eq!(
+        store.lock().anchor.map(|anchor| anchor.block_id),
+        Some(1),
+        "the anchor follows the final tier"
+    );
+
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 2, .. }),
+        "{online:?}"
+    );
+    Ok(())
+}
+
+/// A finalized entry chained on a held one takes it to the final tier with it: the held genesis
+/// is final though only the block above it is reported.
+#[test]
+async fn a_finalized_entry_finalizes_the_held_genesis_it_chains_on() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &channel).await?;
+
+    executor
+        .ask(view_update(
+            channel_id,
+            ViewChange::Extension(vec![
+                view_entry(&genesis, MsgId::root()),
+                view_entry(&second, mock_msg_of(&genesis)),
+            ]),
+        ))
+        .await?;
+    executor
+        .ask(ChannelEvent {
+            channel_id,
+            event: ChannelEventKind::Update(Box::new(ChannelUpdate {
+                lib_slot: Slot::from(4),
+                finalized: vec![ChannelEntry {
+                    final_slot: Some(4),
+                    ..view_entry(&second, mock_msg_of(&genesis))
+                }],
+                ..empty_channel_update()
+            })),
+        })
+        .await?;
+    assert_eq!(stored_ids(&store), [1, 2]);
+    assert_eq!(final_height(&store), Some(2));
+    assert_eq!(held_view(&store), []);
+
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 2, .. }),
+        "{online:?}"
+    );
+    Ok(())
+}
+
+/// A node holding a finalized block goes online at `Ready`, before zone-sdk reports anything of
+/// the view, which the online state then follows.
+#[test]
+async fn a_finalized_chain_goes_online_at_ready_before_the_view() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &channel).await?;
+
+    feed(
+        &executor,
+        finalized_updates(channel_id, [finalized_at(&genesis, 4)]),
+    )
+    .await?;
+    assert_eq!(held_view(&store), [], "nothing is unfinalized");
+    executor.ask(ready(channel_id)).await?;
+    let online = executor.ask(GetStatus).await?;
+    assert!(
+        matches!(online, ExecutorStatus::Online { height: 1, .. }),
+        "{online:?}"
+    );
+    assert_eq!(channel.lock().publisher_inits, 1);
+    assert_eq!(stored_ids(&store), [1]);
+
+    executor
+        .ask(view_update(
+            channel_id,
+            ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
+        ))
+        .await?;
+    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(channel.lock().publisher_inits, 1);
     Ok(())
 }
 
 /// A view that holds no block is no genesis: the node waits for the channel's first block to
 /// finalize, through the events that move nothing as well.
 #[test]
-async fn a_view_without_a_block_is_not_adopted() -> Result<()> {
+async fn a_view_without_a_block_keeps_the_node_bootstrapping() -> Result<()> {
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let genesis = genesis();

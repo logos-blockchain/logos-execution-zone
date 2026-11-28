@@ -6,7 +6,7 @@ use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{
         ChannelEntry, ChannelEventKind, ChannelUpdate, Ed25519Key, Ed25519PublicKey, FollowStart,
-        L1Position, MsgId, Slot, ViewChange,
+        L1Position, MsgId, SequencerKey, Slot, ViewChange,
     },
 };
 use sequencer_core::{config::SequencerConfig, faults, release_finality};
@@ -39,11 +39,6 @@ pub struct BootstrappingState<S: StorageActorTrait, B: BedrockActorTrait> {
     pub(super) replayed_up_to: Option<Slot>,
     /// Whether the finalized history is read up to the node's LIB.
     pub(super) ready: bool,
-    /// The followed channel's unfinalized view, as the updates report it. Adopted on going online,
-    /// as zone-sdk reports the online state only what it adopts from then on.
-    pub(super) view: Vec<ChannelEntry>,
-    /// Whether `view` moved since it was last adopted.
-    pub(super) view_moved: bool,
     pub(super) actors: ActorsBundle<S, B>,
 }
 
@@ -65,8 +60,6 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             bootstrap_to: follow_start.lib_slot,
             replayed_up_to: None,
             ready: false,
-            view: Vec::new(),
-            view_moved: false,
             actors,
         }
     }
@@ -86,8 +79,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         &self.chain
     }
 
-    /// Replays the finalized history `event` reports and tracks the unfinalized view, going online
-    /// once the history is read up to the node's LIB.
+    /// Replays the finalized history `event` reports and follows the unfinalized view above it,
+    /// going online once the history is read up to the node's LIB.
     pub async fn on_channel_event(mut self, event: &ChannelEventKind) -> Result<State<S, B>> {
         match event {
             ChannelEventKind::Update(update) => self.on_channel_update(update).await?,
@@ -101,22 +94,40 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
 
     /// Goes online once the finalized history is read up to the node's LIB.
     ///
-    /// The unfinalized view is adopted first, which gives a chain holding no block the channel's
-    /// genesis to follow it from. One the view holds no applying block for keeps bootstrapping.
-    async fn go_online_if_caught_up(mut self) -> Result<State<S, B>> {
+    /// A chain holding no block yet waits for the channel's first one, as it has nothing to follow
+    /// the channel from. The unfinalized view gives it that block before it finalizes, so the node
+    /// goes online on an unfinalized genesis, as the channel's creator does.
+    async fn go_online_if_caught_up(self) -> Result<State<S, B>> {
         if !self.ready {
             return Ok(State::Bootstrapping(self));
         }
-        self.adopt_unfinalized_view().await?;
-        if self.chain.head_tip().is_none() {
+        let Some(head_tip) = self.chain.head_tip() else {
             return Ok(State::Bootstrapping(self));
+        };
+        let unfinalized = self.chain.view().len();
+        if unfinalized > 0 {
+            info!(
+                head_tip = head_tip.block_id,
+                final_tip = self.chain.final_tip().map(|tip| tip.block_id),
+                unfinalized,
+                pin = %self.chain.pin(),
+                "Going online on the followed channel's unfinalized view"
+            );
         }
         Ok(State::Online(
             online::OnlineState::from_bootstrapping(self).await?,
         ))
     }
 
-    /// Applies and persists the finalized entries, deposits and withdrawals of `update`.
+    /// Applies and persists `update`: its finalized entries, deposits and withdrawals, then how it
+    /// moved the unfinalized view, as the online state does. zone-sdk reports the online state only
+    /// what the view adopts from then on, so the chain holds the view by the time it goes online.
+    ///
+    /// zone-sdk reports nothing of the view before `Ready` on a cold start, and only entries it
+    /// was not already tracking: a node restarted over its checkpoint is reported none of the view
+    /// it restored, and keeps the one it stored.
+    ///
+    /// Each view block is checked once it finalizes, as any held block is.
     async fn on_channel_update(&mut self, update: &ChannelUpdate) -> Result<()> {
         let ChannelUpdate {
             lib_slot,
@@ -130,6 +141,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             finalized_signers,
         } = update;
 
+        let head_before: HashSet<HashType> = self
+            .chain
+            .head_blocks()
+            .map(|block| block.header.hash)
+            .collect();
+        let pin_before = self.chain.pin();
+
+        // Finalized first: the view below is what lies above it.
         let mut store_update = sequencer_core::chain_update(&self.chain);
         for entry in finalized {
             let signer = |signed: &[(MsgId, Ed25519PublicKey)]| {
@@ -145,6 +164,28 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             };
             self.apply_finalized_entry(entry, signed, &mut store_update)
                 .await?;
+        }
+
+        match self.judged_view(view, finalized).await {
+            ViewChange::Extension(adopted) => self.chain.apply_extension(adopted),
+            ViewChange::Conflict { canonical, .. } => self.chain.apply_conflict(canonical),
+        }
+        // The head sits above the final tier, so none of its blocks is one a finalized entry
+        // stored.
+        store_update
+            .blocks
+            .extend(sequencer_core::new_head_blocks(&self.chain, &head_before));
+        let pin = self.chain.pin();
+        let unfinalized = self.chain.view().len();
+        if pin != pin_before && unfinalized > 0 {
+            let head_tip = self.chain.head_tip().map(|tip| tip.block_id);
+            debug!(%pin, head_tip, unfinalized, "Channel pin moved");
+            if self.ready && head_tip.is_none() {
+                warn!(
+                    unfinalized,
+                    "The unfinalized view holds no block that applies, waiting for one to finalize"
+                );
+            }
         }
 
         let AtomicUpdate {
@@ -174,56 +215,26 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         sequencer_core::log_recorded_deposits(&outcome);
         sequencer_core::log_unmatched_withdrawals(&outcome);
 
-        let view_before = self.view.len();
-        match view {
-            ViewChange::Extension(adopted) => {
-                for entry in adopted {
-                    if !self.view.iter().any(|held| held.msg == entry.msg) {
-                        self.view.push(entry.clone());
-                    }
-                }
-            }
-            ViewChange::Conflict { canonical, .. } => {
-                self.view.clone_from(canonical);
-                self.view_moved = true;
-            }
-        }
-        self.view
-            .retain(|held| finalized.iter().all(|entry| entry.msg != held.msg));
-        self.view_moved |= self.view.len() != view_before || !finalized.is_empty();
-
         self.finalized_config = *finalized_config;
         self.replayed_up_to = Some(*lib_slot);
         Ok(())
     }
 
-    /// Takes the unfinalized view the updates reported as the chain's view, and persists it, as
-    /// zone-sdk reports to the online state only entries it adopts from here on. On a chain holding
-    /// no block that view starts with the channel's genesis, so the node goes online on it before
-    /// it finalizes, as the channel's creator does. The view is applied as a conflict is online:
-    /// the entries a stored view also holds keep their folds, the rest are replaced.
-    ///
-    /// zone-sdk reports only entries it was not already tracking, so a node restarted over its
-    /// checkpoint is reported none of the view it restored: it starts with its store and
-    /// checkpoint wiped to join from the unfinalized view, and otherwise waits for finality.
-    ///
-    /// Each block is checked once it finalizes, as any held block is.
-    async fn adopt_unfinalized_view(&mut self) -> Result<()> {
-        if !std::mem::take(&mut self.view_moved) {
-            return Ok(());
-        }
-        let channel_id = self.config.bedrock_config.channel_id;
-        let final_msg = self.chain.final_msg();
-        let Some(start) = self.view.iter().position(|entry| entry.parent == final_msg) else {
-            return Ok(());
-        };
-        let mut entries = self.view[start..].to_vec();
+    /// `view` with the `finally_absent_keys` of its entries filled in, judged from where each
+    /// landed, and without the entries `finalized` holds: those are final, not above it.
+    async fn judged_view(&self, view: &ViewChange, finalized: &[ChannelEntry]) -> ViewChange {
+        let mut view = view.clone();
+        let (ViewChange::Extension(entries)
+        | ViewChange::Conflict {
+            canonical: entries, ..
+        }) = &mut view;
+        entries.retain(|entry| finalized.iter().all(|settled| settled.msg != entry.msg));
         let depth = release_finality::finality_depth(self.chain.final_state());
-        for entry in &mut entries {
+        for entry in entries {
             if let Some(block) = &entry.block {
                 entry.finally_absent_keys = release_finality::finally_absent_keys(
                     &self.actors.bedrock_pool_ref,
-                    channel_id,
+                    self.config.bedrock_config.channel_id,
                     L1Position::Msg(entry.msg),
                     block,
                     depth,
@@ -231,34 +242,40 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 .await;
             }
         }
+        view
+    }
 
-        let head_before: HashSet<HashType> = self
-            .chain
-            .head_blocks()
-            .map(|held| held.header.hash)
-            .collect();
-        let tip_before = self.chain.head_tip().map(|tip| tip.block_id);
-        let adopted = entries.len();
-        self.chain.apply_conflict(entries);
-        let tip_after = self.chain.head_tip().map(|tip| tip.block_id);
-        info!(
-            adopted,
-            head_tip_before = tip_before,
-            head_tip = tip_after,
-            pin = %self.chain.pin(),
-            "Adopted the followed channel's unfinalized view"
-        );
-        if tip_after.is_none() {
-            warn!("The unfinalized view holds no block that applies, waiting for one to finalize");
+    /// Gives the held entries finalizing `entry` takes to the final tier the `finally_absent_keys`
+    /// judged from final blocks: `entry` itself, by `finally_absent_keys`, and the held entries it
+    /// chains on. A held entry whose keys match keeps its fold, which the final tier then reuses.
+    async fn judge_held_entries(
+        &mut self,
+        entry: &ChannelEntry,
+        slot: Slot,
+        finally_absent_keys: &BTreeSet<SequencerKey>,
+    ) {
+        if self.chain.view().is_empty() {
+            return;
         }
-        self.actors
-            .storage_ref
-            .ask(AtomicUpdate {
-                blocks: sequencer_core::new_head_blocks(&self.chain, &head_before),
-                ..sequencer_core::chain_update(&self.chain)
-            })
-            .await?;
-        Ok(())
+        let depth = release_finality::finality_depth(self.chain.final_state());
+        let mut held_keys = vec![(entry.msg, finally_absent_keys.clone())];
+        for held in self.chain.held_lineage(entry.parent) {
+            if let Some(block) = &held.block {
+                let keys = release_finality::finally_absent_keys(
+                    &self.actors.bedrock_pool_ref,
+                    self.config.bedrock_config.channel_id,
+                    L1Position::FinalAncestor {
+                        msg: held.msg,
+                        descendant_slot: slot.into_inner(),
+                    },
+                    block,
+                    depth,
+                )
+                .await;
+                held_keys.push((held.msg, keys));
+            }
+        }
+        self.chain.set_finally_absent_keys(held_keys);
     }
 
     /// Hands the slasher an offence the replay proves.
@@ -274,8 +291,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
 
     /// Applies one finalized channel entry, signed as `signed` says, adding what it changes to
     /// `store_update`. A block the store already holds only settles its deposits, a block that
-    /// does not apply is skipped, like the online state does. Advances the persisted anchor to a
-    /// block the store holds after this, and reports the offence the entry proves before that.
+    /// does not apply is skipped, like the online state does. An entry the view holds leaves it
+    /// for the final tier, along with the held entries it chains on. Advances the persisted anchor
+    /// to a block the store holds after this, and reports the offence the entry proves before
+    /// that.
     async fn apply_finalized_entry(
         &mut self,
         entry: &ChannelEntry,
@@ -317,12 +336,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             }
             None => BTreeSet::new(),
         };
+        // Set before the entry is applied, which takes these held entries to the final tier.
+        self.judge_held_entries(entry, slot, &finally_absent_keys)
+            .await;
         let storage_ref = &self.actors.storage_ref;
-        let head_before: HashSet<HashType> = self
-            .chain
-            .head_blocks()
-            .map(|block| block.header.hash)
-            .collect();
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
         let judgeable = !was_empty && self.chain.final_msg() != MsgId::root();
@@ -331,8 +348,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 .apply_finalized(msg, entry.parent, entry_block, &finally_absent_keys);
 
         // The channel's first finalized block is its genesis: one that is not
-        // ours means a different chain, not an offence to step over.
-        if was_empty
+        // ours means a different chain, not an offence to step over. Read after
+        // the entry is applied, as a held entry it chains on finalizes with it
+        // and may be that genesis.
+        if self.chain.final_tip().is_none()
             && let Some(block) = entry_block
             && let Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) =
                 &outcome
@@ -356,9 +375,6 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         }
 
         let newly_final = self.chain.take_newly_final();
-        store_update
-            .blocks
-            .extend(sequencer_core::new_head_blocks(&self.chain, &head_before));
         if !newly_final.is_empty() {
             // A reconstructed block is finalized, so any deposit it mints is
             // permanently reflected in state (its receipt PDA); drop the
