@@ -79,8 +79,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         &self.chain
     }
 
-    /// Replays the finalized history `event` reports and follows the unfinalized view above it,
-    /// going online once the history is read up to the node's LIB.
+    /// Replays the history `event` reports, going online once it is read up to the node's LIB.
     pub async fn on_channel_event(mut self, event: &ChannelEventKind) -> Result<State<S, B>> {
         match event {
             ChannelEventKind::Update(update) => self.on_channel_update(update).await?,
@@ -94,9 +93,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
 
     /// Goes online once the finalized history is read up to the node's LIB.
     ///
-    /// A chain holding no block yet waits for the channel's first one, as it has nothing to follow
-    /// the channel from. The unfinalized view gives it that block before it finalizes, so the node
-    /// goes online on an unfinalized genesis, as the channel's creator does.
+    /// A chain holding no block yet waits for the channel's first one, finalized or not, as it has
+    /// nothing to follow the channel from.
     async fn go_online_if_caught_up(self) -> Result<State<S, B>> {
         if !self.ready {
             return Ok(State::Bootstrapping(self));
@@ -119,15 +117,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         ))
     }
 
-    /// Applies and persists `update`: its finalized entries, deposits and withdrawals, then how it
-    /// moved the unfinalized view, as the online state does. zone-sdk reports the online state only
-    /// what the view adopts from then on, so the chain holds the view by the time it goes online.
-    ///
-    /// zone-sdk reports nothing of the view before `Ready` on a cold start, and only entries it
-    /// was not already tracking: a node restarted over its checkpoint is reported none of the view
-    /// it restored, and keeps the one it stored.
-    ///
-    /// Each view block is checked once it finalizes, as any held block is.
+    /// Applies and persists the finalized entries, deposits, withdrawals and view change of
+    /// `update`, as the online state does.
     async fn on_channel_update(&mut self, update: &ChannelUpdate) -> Result<()> {
         let ChannelUpdate {
             lib_slot,
@@ -170,8 +161,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             ViewChange::Extension(adopted) => self.chain.apply_extension(adopted),
             ViewChange::Conflict { canonical, .. } => self.chain.apply_conflict(canonical),
         }
-        // The head sits above the final tier, so none of its blocks is one a finalized entry
-        // stored.
+        // Above the final tier, so disjoint from the finalized blocks.
         store_update
             .blocks
             .extend(sequencer_core::new_head_blocks(&self.chain, &head_before));
@@ -220,8 +210,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         Ok(())
     }
 
-    /// `view` with the `finally_absent_keys` of its entries filled in, judged from where each
-    /// landed, and without the entries `finalized` holds: those are final, not above it.
+    /// `view` with its entries' `finally_absent_keys` judged, less those `finalized` holds.
     async fn judged_view(&self, view: &ViewChange, finalized: &[ChannelEntry]) -> ViewChange {
         let mut view = view.clone();
         let (ViewChange::Extension(entries)
@@ -245,9 +234,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         view
     }
 
-    /// Gives the held entries finalizing `entry` takes to the final tier the `finally_absent_keys`
-    /// judged from final blocks: `entry` itself, by `finally_absent_keys`, and the held entries it
-    /// chains on. A held entry whose keys match keeps its fold, which the final tier then reuses.
+    /// Judges, as final, the keys of `entry` and the held entries it chains on, so the final tier
+    /// reuses their folds.
     async fn judge_held_entries(
         &mut self,
         entry: &ChannelEntry,
@@ -291,10 +279,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
 
     /// Applies one finalized channel entry, signed as `signed` says, adding what it changes to
     /// `store_update`. A block the store already holds only settles its deposits, a block that
-    /// does not apply is skipped, like the online state does. An entry the view holds leaves it
-    /// for the final tier, along with the held entries it chains on. Advances the persisted anchor
-    /// to a block the store holds after this, and reports the offence the entry proves before
-    /// that.
+    /// does not apply is skipped, like the online state does. Advances the persisted anchor to a
+    /// block the store holds after this, and reports the offence the entry proves before that.
     async fn apply_finalized_entry(
         &mut self,
         entry: &ChannelEntry,
@@ -336,7 +322,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             }
             None => BTreeSet::new(),
         };
-        // Set before the entry is applied, which takes these held entries to the final tier.
+        // Before the apply, which finalizes these held entries.
         self.judge_held_entries(entry, slot, &finally_absent_keys)
             .await;
         let storage_ref = &self.actors.storage_ref;
@@ -349,8 +335,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
 
         // The channel's first finalized block is its genesis: one that is not
         // ours means a different chain, not an offence to step over. Read after
-        // the entry is applied, as a held entry it chains on finalizes with it
-        // and may be that genesis.
+        // the apply, as a held genesis finalizes with its child.
         if self.chain.final_tip().is_none()
             && let Some(block) = entry_block
             && let Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) =

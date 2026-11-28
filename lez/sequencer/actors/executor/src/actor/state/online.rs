@@ -177,9 +177,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> OnlineState<S, B> {
             }
         }
 
-        // A joining node's config carries no channel params, so check the chain's. Those at the
-        // tip, as they are the ones this node produces under, and a follower may go online on
-        // a genesis that is not final yet.
+        // A joining node's config carries no channel params, so check the chain's at the tip, as
+        // its genesis may not be final yet.
         if let Some(params) =
             sequencer_core::committee_discovery::channel_params(chain.head_state())
         {

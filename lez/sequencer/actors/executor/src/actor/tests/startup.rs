@@ -328,8 +328,7 @@ async fn bootstrapping_completes_once_ready_without_reaching_the_tip() -> Result
     Ok(())
 }
 
-/// A node holding no block has nothing to follow the channel from, so while the view holds no
-/// genesis either it keeps bootstrapping until the channel's first block finalizes.
+/// A node holding no block, with no view to follow either, bootstraps until a block finalizes.
 #[test]
 async fn an_empty_chain_bootstraps_until_a_block_finalizes() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -392,7 +391,7 @@ fn held_view(store: &SharedStore) -> Vec<MsgId> {
     chain.view().iter().map(|entry| entry.msg).collect()
 }
 
-/// An update reporting `view` as how the unfinalized view moved.
+/// An update moving the view by `view`.
 fn view_update(channel_id: ChannelId, view: ViewChange) -> ChannelEvent {
     ChannelEvent {
         channel_id,
@@ -403,10 +402,8 @@ fn view_update(channel_id: ChannelId, view: ViewChange) -> ChannelEvent {
     }
 }
 
-/// A node holding no block joins a channel whose genesis is not final yet from the view the
-/// updates report, as the channel's creator does, rather than waiting for it to finalize, and
-/// holds the blocks the view carries past it. zone-sdk reports that view only once it is caught
-/// up, in the first update after `Ready`.
+/// A node holding no block goes online on an unfinalized genesis, as the creator does. zone-sdk
+/// reports the view in the first update after `Ready`.
 #[test]
 async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -455,8 +452,7 @@ async fn an_empty_chain_goes_online_from_the_unfinalized_view() -> Result<()> {
     Ok(())
 }
 
-/// The view is persisted: a restart over it goes online at `Ready` on the blocks it holds,
-/// though zone-sdk reports none of them again.
+/// A restart goes online at `Ready` on the stored view, which zone-sdk does not report again.
 #[test]
 async fn a_restart_goes_online_on_the_stored_view() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -501,8 +497,7 @@ async fn a_restart_goes_online_on_the_stored_view() -> Result<()> {
     Ok(())
 }
 
-/// A view reported again over the stored one, as after a restart with the zone-sdk checkpoint
-/// wiped, adds nothing to it: the entries the chain holds are not held twice.
+/// A view reported again over the stored one adds nothing to it.
 #[test]
 async fn a_restart_holds_once_the_view_reported_again() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -551,8 +546,7 @@ async fn a_restart_holds_once_the_view_reported_again() -> Result<()> {
     Ok(())
 }
 
-/// A node waiting on a view that holds no block takes the canonical view a conflict reports,
-/// and goes online on it.
+/// A conflict replaces a view holding no block, and the node goes online on the canonical one.
 #[test]
 async fn a_conflict_while_waiting_replaces_the_held_view() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -602,8 +596,8 @@ async fn a_conflict_while_waiting_replaces_the_held_view() -> Result<()> {
     Ok(())
 }
 
-/// An update that finalizes the genesis and extends the view past it goes online on both: the
-/// finalized entry stays out of the view, and the rest is held above the final tier.
+/// An update finalizing the genesis and extending the view past it holds the rest above the
+/// final tier.
 #[test]
 async fn the_view_is_held_above_what_the_same_update_finalizes() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -648,8 +642,8 @@ async fn the_view_is_held_above_what_the_same_update_finalizes() -> Result<()> {
     Ok(())
 }
 
-/// A genesis held in the view that finalizes while the node is still bootstrapping moves to the
-/// final tier, and the block above it stays in the view: the node goes online at `Ready` on both.
+/// A held genesis finalizing while bootstrapping moves to the final tier, the block above it
+/// staying in the view.
 #[test]
 async fn a_held_genesis_finalizes_while_bootstrapping() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -728,8 +722,7 @@ async fn a_held_genesis_finalizes_while_bootstrapping() -> Result<()> {
     Ok(())
 }
 
-/// A finalized entry chained on a held one takes it to the final tier with it: the held genesis
-/// is final though only the block above it is reported.
+/// A finalized entry takes the held genesis it chains on to the final tier with it.
 #[test]
 async fn a_finalized_entry_finalizes_the_held_genesis_it_chains_on() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -780,8 +773,7 @@ async fn a_finalized_entry_finalizes_the_held_genesis_it_chains_on() -> Result<(
     Ok(())
 }
 
-/// A node holding a finalized block goes online at `Ready`, before zone-sdk reports anything of
-/// the view, which the online state then follows.
+/// A node holding a finalized block goes online at `Ready`, before any view is reported.
 #[test]
 async fn a_finalized_chain_goes_online_at_ready_before_the_view() -> Result<()> {
     let (config, _home) = sequencer_config();
@@ -823,8 +815,7 @@ async fn a_finalized_chain_goes_online_at_ready_before_the_view() -> Result<()> 
     Ok(())
 }
 
-/// A view that holds no block is no genesis: the node waits for the channel's first block to
-/// finalize, through the events that move nothing as well.
+/// A view holding no block is no genesis: the node waits for one to finalize.
 #[test]
 async fn a_view_without_a_block_keeps_the_node_bootstrapping() -> Result<()> {
     let (config, _home) = sequencer_config();
