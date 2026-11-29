@@ -1,0 +1,75 @@
+name: Publish logosctl sequencer image
+
+# The sequencer run by logosctl with the lez_core module from the catalog. It builds no LEZ code, so
+# it needs no risc0 base and is rebuilt whenever a lez_core version is published, not only on a
+# LEZ tag.
+
+on:
+  workflow_dispatch:
+    inputs:
+      lez_core_version:
+        description: lez_core version to install from the catalog
+        required: true
+      logosctl_version:
+        description: logosctl release to run it with
+        required: true
+        default: "0.3.2"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # A dispatch names the versions; a tag push uses the Dockerfile's defaults.
+      - name: Resolve versions
+        id: versions
+        env:
+          LEZ_CORE_INPUT: ${{ inputs.lez_core_version }}
+          LOGOSCTL_INPUT: ${{ inputs.logosctl_version }}
+        run: |
+          dockerfile=lez/sequencer/service/logosctl/Dockerfile
+          default() { sed -n "s/^ARG $1=//p" "$dockerfile"; }
+          echo "lez_core=${LEZ_CORE_INPUT:-$(default LEZ_CORE_VERSION)}" >> "$GITHUB_OUTPUT"
+          echo "logosctl=${LOGOSCTL_INPUT:-$(default LOGOSCTL_VERSION)}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.DOCKER_REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKER_REGISTRY }}/${{ github.repository }}/sequencer_service-logosctl
+          tags: |
+            type=raw,value=lez-core-${{ steps.versions.outputs.lez_core }}
+            type=ref,event=tag
+            type=sha,prefix=sha-
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./lez/sequencer/service/logosctl/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            LEZ_CORE_VERSION=${{ steps.versions.outputs.lez_core }}
+            LOGOSCTL_VERSION=${{ steps.versions.outputs.logosctl }}
+          cache-from: type=gha,scope=sequencer_service-logosctl
+          cache-to: type=gha,mode=min,scope=sequencer_service-logosctl
