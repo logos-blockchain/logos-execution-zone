@@ -177,9 +177,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> OnlineState<S, B> {
             }
         }
 
-        // A joining node's config carries no channel params, so check the finalized chain's.
+        // A joining node's config carries no channel params, so check the chain's. Read them at
+        // the head: the genesis may not be final yet.
         if let Some(params) =
-            sequencer_core::committee_discovery::channel_params(chain.final_state())
+            sequencer_core::committee_discovery::channel_params(chain.head_state())
         {
             check_startup_channel_params(&params, &config)?;
         }
