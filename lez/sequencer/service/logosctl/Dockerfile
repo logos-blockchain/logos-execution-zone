@@ -6,7 +6,7 @@
 # lez/sequencer/service/Dockerfile.
 
 ARG LOGOSCTL_VERSION=0.3.2
-ARG LEZ_CORE_VERSION=0.7.0
+ARG LEZ_CORE_VERSION=0.7.1
 
 # Empty unless overridden: `--build-context lez_core_lgx=<dir>` installs the .lgx in <dir> (e.g. a
 # release run's build artifact) instead of downloading LEZ_CORE_VERSION from the catalog.
