@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result};
 use common::{
@@ -11,18 +14,20 @@ use kameo::{
     error::SendError,
     supervision::RestartPolicy,
 };
-use kameo_actors::{DeliveryStrategy, broker::Broker, pubsub::PubSub};
+use kameo_actors::{DeliveryStrategy, pubsub::PubSub};
 use lee::{
-    Account, AccountId, Actor, PrivateKey, PublicKey, PublicTransaction,
+    Account, AccountId, Actor, PublicTransaction,
     public_transaction::{Message, WitnessSet},
+    signature::PublicAccountSecret,
+    test_utils::{TestSigner, witness_for},
 };
 use lee_core::native_token::Message as NativeMessage;
 use mockall::predicate::{always, eq, function};
 use sequencer_bedrock_actor::{
     mock::{MockBedrockActor, SharedChannel, mock_msg_of},
     protocol::{
-        BlockData, ChannelEvent, ChannelEventKind, ChannelSeq, Checkpoint, FinalizedBlock,
-        FinalizedUpTo, HeaderId, PublishOutcome, Slot,
+        ChannelEntry, ChannelEvent, ChannelEventKind, ChannelUpdate, Ed25519PublicKey, FollowStart,
+        PublishOutcome, Slot, ViewChange,
     },
 };
 use sequencer_channel_signing_actor::ChannelSigningActor;
@@ -57,12 +62,35 @@ type MockExecutor = ExecutorActor<MockStorageActor, MockBedrockActor>;
 #[derive(kameo::Actor)]
 struct Supervisor;
 
+/// A finalized channel entry, as the Bedrock actor reports it.
+#[derive(Clone)]
+pub(super) struct Finalized {
+    pub msg: MsgId,
+    pub block: Option<Block>,
+    pub slot: u64,
+    /// The key that signed the inscription.
+    pub signer: Option<Ed25519PublicKey>,
+    /// Whether an entry without a block carried a payload, unlike an empty one.
+    pub junk: bool,
+}
+
+impl Finalized {
+    /// Signed by `signer`.
+    pub(super) fn signed(self, signer: Ed25519PublicKey) -> Self {
+        Self {
+            signer: Some(signer),
+            ..self
+        }
+    }
+}
+
 pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
     let home = TempDir::new().expect("Failed to create temporary home directory");
     let config = SequencerConfig {
         home: home.path().to_path_buf(),
         max_num_tx_in_block: 10,
         mempool_max_size: 10,
+        mempool_max_per_account: sequencer_core::config::default_mempool_max_per_account(),
         block_create_timeout: std::time::Duration::from_secs(5),
         retry_pending_blocks_timeout: std::time::Duration::from_secs(5),
         bedrock_config: BedrockConfig {
@@ -77,7 +105,6 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
             channel_params: sequencer_core::config::default_channel_params(),
             actions: Vec::new(),
         }),
-        cross_zone: None,
         metrics_listen_address: None,
         gossip: None,
         channel_signing_key_file: None,
@@ -96,27 +123,30 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
 }
 
 fn test_transaction() -> LeeTransaction {
-    let key2 = PrivateKey::new_os_random();
-    let acc2 = AccountId::from(&PublicKey::new_from_private_key(&key2));
+    let signer2 = TestSigner::from(&PublicAccountSecret::new_os_random());
+    let acc2 = signer2.account_id();
 
     // Fees are self-pay: the payer must be a funded initial-state account that
     // signs the transaction in the ordinary witness set, so it leads the
     // account list and signs alongside the other party.
     let accounts = testnet_initial_state::initial_pub_accounts_private_keys();
     let payer = accounts[0].account_id;
-    let payer_key = accounts[0].pub_sign_key.clone();
+    let payer_signer = TestSigner::from(&accounts[0].secret);
 
     let nonces = BTreeMap::from([(payer, 0_u128.into()), (acc2, 0_u128.into())]);
     let message = Message::try_new_with_fees(
         Actor::native_balance(payer),
-        vec![Actor::native_balance(payer), Actor::native_balance(acc2)],
+        lee::test_utils::signed_by(
+            vec![Actor::native_balance(payer), Actor::native_balance(acc2)],
+            nonces.keys().copied(),
+        ),
         nonces,
         transfer_to(acc2),
         common::test_utils::test_fee_declaration(payer),
     )
     .unwrap();
 
-    let witness_set = WitnessSet::for_message(&message, &[&payer_key, &key2]);
+    let witness_set = witness_for(&message, &[&payer_signer, &signer2]);
     PublicTransaction::new(message, witness_set).into()
 }
 
@@ -127,12 +157,91 @@ fn transfer_to(recipient: AccountId) -> NativeMessage {
     }
 }
 
+/// `tx` with the last signature byte of its first witness entry changed: a signature that does not
+/// verify.
+fn with_a_bad_signature(tx: LeeTransaction) -> LeeTransaction {
+    let LeeTransaction::Public(tx) = tx else {
+        unreachable!("the test transactions are public");
+    };
+    let message = tx.message().clone();
+    let mut entries = tx.witness_set().clone().into_raw_parts();
+    let auth_data = &mut entries[0].auth_data;
+    let last_signature_byte = auth_data
+        .len()
+        .checked_sub(33)
+        .expect("an entry ends with a signature and a 32-byte key");
+    auth_data[last_signature_byte] ^= 1;
+    PublicTransaction::new(message, WitnessSet::from_raw_parts(entries)).into()
+}
+
+/// A self-paid transfer from the first initial-state account at `nonce`.
+fn transfer_from_payer_at(nonce: u128, max_fee: u128) -> LeeTransaction {
+    let accounts = testnet_initial_state::initial_pub_accounts_private_keys();
+    let payer = accounts[0].account_id;
+    let payer_signer = TestSigner::from(&accounts[0].secret);
+    let recipient = accounts[1].account_id;
+    let message = Message::try_new_with_fees(
+        Actor::native_balance(payer),
+        lee::test_utils::signed_by(
+            vec![
+                Actor::native_balance(payer),
+                Actor::native_balance(recipient),
+            ],
+            [payer],
+        ),
+        BTreeMap::from([(payer, nonce.into())]),
+        transfer_to(recipient),
+        lee::FeeDeclaration::new(payer, 2_000_000, 0, max_fee),
+    )
+    .unwrap();
+    let witness_set = witness_for(&message, &[&payer_signer]);
+    PublicTransaction::new(message, witness_set).into()
+}
+
+async fn spawn_executor_on_empty_genesis() -> Result<(
+    ActorRef<ExecutorActor<MockStorageActor, MockBedrockActor>>,
+    TempDir,
+)> {
+    spawn_executor_with(|config| config).await
+}
+
+async fn spawn_executor_with(
+    configure: impl FnOnce(SequencerConfig) -> SequencerConfig,
+) -> Result<(
+    kameo::actor::ActorRef<ExecutorActor<MockStorageActor, MockBedrockActor>>,
+    TempDir,
+)> {
+    let (config, home) = sequencer_config();
+    let config = configure(config);
+    let storage_ref = MockStorageActor::spawn(prepare_mock_storage_with_empty_genesis());
+    let executor = spawn_on_genesis(
+        config,
+        storage_ref,
+        spawn_bedrock_pool(prepare_mock_bedrock_on_genesis),
+    )
+    .await?;
+    Ok((executor, home))
+}
+
+async fn submit(
+    executor: &kameo::actor::ActorRef<ExecutorActor<MockStorageActor, MockBedrockActor>>,
+    transaction: LeeTransaction,
+) -> std::result::Result<(), Option<crate::error::Error>> {
+    executor
+        .ask(protocol::Transaction {
+            transaction,
+            origin: TransactionOrigin::User,
+        })
+        .await
+        .map_err(SendError::err)
+}
+
 /// A Bedrock whose channel holds only [`empty_genesis`], with this node on turn.
 fn prepare_mock_bedrock_on_genesis(_channel_id: &ChannelId) -> MockBedrockActor {
     let mut mock_bedrock = MockBedrockActor::default();
     mock_bedrock
         .expect_handle_follow_channel()
-        .returning(|_msg, _ctx| Ok(()));
+        .returning(|_msg, _ctx| Ok(follow_start()));
     mock_bedrock
         .expect_handle_get_channel_tip_slot()
         .returning(|_msg, _ctx| Ok(Some(Slot::from(0))));
@@ -141,7 +250,7 @@ fn prepare_mock_bedrock_on_genesis(_channel_id: &ChannelId) -> MockBedrockActor 
         .returning(|_msg, _ctx| Ok(Some(mock_msg_of(&empty_genesis()))));
     mock_bedrock
         .expect_handle_initialize_channel_publisher()
-        .returning(|_msg, _ctx| Ok(Some(ChannelSeq::mocked(0))));
+        .returning(|_msg, _ctx| Ok(Vec::new()));
     mock_bedrock
         .expect_handle_check_is_our_turn()
         .returning(|_msg, _ctx| Ok(true));
@@ -214,7 +323,7 @@ fn prepare_mock_storage_with_stake(
     let genesis_block_meta = BlockMeta::from(&genesis_block);
     // The real genesis state, so programs are loaded and a transaction can
     // actually settle; only the stake config is layered on, to name this node.
-    let mut state = testnet_initial_state::initial_state(false).with_public_accounts([(
+    let mut state = testnet_initial_state::initial_state().with_public_accounts([(
         system_accounts::sequencer_stake_config_account_id(),
         Account::default().with_actor_state(
             programs::sequencer_stake_account_id(),
@@ -304,22 +413,6 @@ fn prepare_mock_storage_with_stake(
         .returning(|_, _| Ok(StoreUpdateOutcome::default()));
 
     mock_storage
-        .expect_handle_get_dead_letter_dispatches()
-        .returning(|_, _| Ok(vec![]));
-
-    mock_storage
-        .expect_handle_get_dead_letter_dispatch_retained_count()
-        .returning(|_, _| Ok(0));
-
-    mock_storage
-        .expect_handle_get_pending_cross_zone_dispatch_count()
-        .returning(|_, _| Ok(0));
-
-    mock_storage
-        .expect_handle_get_pending_cross_zone_dispatches()
-        .returning(|_, _| Ok(vec![]));
-
-    mock_storage
 }
 
 pub(super) fn spawn_bedrock_pool(
@@ -357,7 +450,6 @@ pub(super) async fn executor_args<S: StorageActorTrait>(
         stake_config_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
         slasher_ref,
         channel_signer_ref,
-        bedrock_broker_ref: Broker::spawn(Broker::new(DeliveryStrategy::Guaranteed)),
     }
 }
 
@@ -420,67 +512,138 @@ pub(super) async fn initialize_state(
     let slasher_ref = spawn_slasher(&config, &storage_ref, &channel_signing_key).await;
     let channel_signer_ref = spawn_channel_signer(&config, &channel_signing_key);
 
-    Box::pin(State::initialize(Args {
-        config,
-        channel_signing_key,
-        storage_ref,
-        bedrock_pool_ref: spawn_bedrock_pool(move |_channel_id| channel.mock()),
-        stake_config_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
-        slasher_ref,
-        channel_signer_ref,
-        bedrock_broker_ref: Broker::spawn(Broker::new(DeliveryStrategy::Guaranteed)),
-    }))
+    let follow_start = {
+        let channel = channel.lock();
+        FollowStart {
+            finalized_config: MsgId::root(),
+            lib_slot: channel.lib_slot,
+        }
+    };
+    Box::pin(State::initialize(
+        Args {
+            config,
+            channel_signing_key,
+            storage_ref,
+            bedrock_pool_ref: spawn_bedrock_pool(move |_channel_id| channel.mock()),
+            stake_config_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
+            slasher_ref,
+            channel_signer_ref,
+        },
+        follow_start,
+    ))
     .await
 }
 
 /// Starts an executor over a store holding [`empty_genesis`], against a channel holding only it.
+///
+/// The channel's tip is the root entry, so the executor resumes on the stored chain right away.
 async fn spawn_on_genesis(
     config: SequencerConfig,
     storage_ref: ActorRef<MockStorageActor>,
     bedrock_pool_ref: ActorRef<ShardingPoolActor<MockBedrockActor, ChannelId>>,
 ) -> Result<ActorRef<ExecutorActor<MockStorageActor, MockBedrockActor>>> {
-    let channel_id = config.bedrock_config.channel_id;
-    let executor = Box::pin(spawn_executor(config, storage_ref, bedrock_pool_ref)).await?;
-    executor
-        .ask(ChannelEvent {
-            channel_id,
-            event: ChannelEventKind::FinalizedBlock(Arc::new(finalized_at(&empty_genesis(), 0))),
-        })
-        .await?;
-    executor.ask(finalized_up_to(channel_id, 0)).await?;
-    Ok(executor)
+    Box::pin(spawn_executor(config, storage_ref, bedrock_pool_ref)).await
 }
 
-/// The Bedrock actor's report that the finalized history is read up to `slot`, the last one the
-/// node had finalized.
-pub(super) fn finalized_up_to(channel_id: ChannelId, slot: u64) -> ChannelEvent {
-    catching_up(channel_id, slot, slot)
-}
-
-/// The Bedrock actor's report that the finalized history is read up to `slot`, while the node had
-/// finalized up to `last_finalized_slot`.
-pub(super) fn catching_up(
-    channel_id: ChannelId,
-    slot: u64,
-    last_finalized_slot: u64,
-) -> ChannelEvent {
-    ChannelEvent {
-        channel_id,
-        event: ChannelEventKind::FinalizedUpTo(FinalizedUpTo {
-            slot: Slot::from(slot),
-            last_finalized_slot: Slot::from(last_finalized_slot),
-        }),
+/// Following started on a channel with no final config, the node's LIB unknown.
+fn follow_start() -> FollowStart {
+    FollowStart {
+        finalized_config: MsgId::root(),
+        lib_slot: None,
     }
+}
+
+/// `event` as the Bedrock actor asks it.
+pub(super) const fn channel_event(channel_id: ChannelId, event: ChannelEventKind) -> ChannelEvent {
+    ChannelEvent { channel_id, event }
+}
+
+/// The Bedrock actor's report that the finalized history is read up to the node's LIB.
+pub(super) fn ready(channel_id: ChannelId) -> ChannelEvent {
+    channel_event(channel_id, ChannelEventKind::Ready)
 }
 
 /// `block` as the Bedrock actor reports it finalized at `slot`.
-pub(super) fn finalized_at(block: &Block, slot: u64) -> FinalizedBlock {
-    FinalizedBlock {
-        block: BlockData::Block(block.clone()),
-        msg_id: mock_msg_of(block),
-        slot: Slot::from(slot),
+pub(super) fn finalized_at(block: &Block, slot: u64) -> Finalized {
+    Finalized {
+        msg: mock_msg_of(block),
+        block: Some(block.clone()),
+        slot,
         signer: None,
+        junk: false,
     }
+}
+
+/// An inscription `msg` carrying `payload`, which is not a block, finalized at `slot`.
+pub(super) fn junk_at(msg: MsgId, payload: &[u8], slot: u64) -> Finalized {
+    Finalized {
+        msg,
+        block: None,
+        slot,
+        signer: None,
+        junk: !payload.is_empty(),
+    }
+}
+
+/// One update per entry of `history`, each chained on the one before it. The first is chained
+/// on the entry of its block's parent, or on the root.
+pub(super) fn finalized_updates(
+    channel_id: ChannelId,
+    history: impl IntoIterator<Item = Finalized>,
+) -> Vec<ChannelEvent> {
+    let mut parent = None;
+    history
+        .into_iter()
+        .map(|finalized| {
+            let entry_parent = parent.unwrap_or_else(|| {
+                finalized.block.as_ref().map_or_else(MsgId::root, |block| {
+                    MsgId::from(block.header.prev_block_hash.0)
+                })
+            });
+            parent = Some(finalized.msg);
+            let signed: Vec<_> = finalized
+                .signer
+                .map(|signer| (finalized.msg, signer))
+                .into_iter()
+                .collect();
+            let (finalized_signers, undecodable) = match (&finalized.block, finalized.junk) {
+                (Some(_), _) => (signed, Vec::new()),
+                (None, true) => (Vec::new(), signed),
+                (None, false) => (Vec::new(), Vec::new()),
+            };
+            channel_event(
+                channel_id,
+                ChannelEventKind::Update(Box::new(ChannelUpdate {
+                    lib_slot: Slot::from(finalized.slot),
+                    finalized_config: MsgId::root(),
+                    view: ViewChange::Extension(Vec::new()),
+                    finalized: vec![ChannelEntry {
+                        msg: finalized.msg,
+                        parent: entry_parent,
+                        block: finalized.block,
+                        finally_absent_keys: BTreeSet::new(),
+                        final_slot: Some(finalized.slot),
+                    }],
+                    deposits: Vec::new(),
+                    pending_deposits: Vec::new(),
+                    withdrawals: Vec::new(),
+                    undecodable,
+                    finalized_signers,
+                })),
+            )
+        })
+        .collect()
+}
+
+/// Asks `executor` to handle every event of `events`, in order.
+pub(super) async fn feed<S: StorageActorTrait>(
+    executor: &ActorRef<ExecutorActor<S, MockBedrockActor>>,
+    events: impl IntoIterator<Item = ChannelEvent>,
+) -> Result<()> {
+    for event in events {
+        executor.ask(event).await?;
+    }
+    Ok(())
 }
 
 /// A publish refused because the channel moved under the block costs nothing
@@ -516,10 +679,7 @@ async fn a_publish_refused_as_stale_returns_its_transactions_to_the_mempool() ->
                 .expect_handle_publish_block()
                 .returning(move |msg, _ctx| {
                     if !refused_first.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        return Err(sequencer_bedrock_actor::error::Error::ChannelMoved {
-                            provided: msg.expected_seq.unwrap_or(ChannelSeq::mocked(0)),
-                            current: ChannelSeq::mocked(7),
-                        });
+                        return Err(sequencer_bedrock_actor::error::Error::ChannelMoved);
                     }
                     let msg_id = MsgId::from(msg.block.header.hash.0);
                     let parent = msg.parent.unwrap_or_else(MsgId::root);
@@ -529,16 +689,6 @@ async fn a_publish_refused_as_stale_returns_its_transactions_to_the_mempool() ->
                     Ok(PublishOutcome {
                         this_msg: msg_id,
                         parent,
-                        checkpoint: Checkpoint {
-                            last_msg_id: msg_id,
-                            pending_txs: Vec::new(),
-                            lib: HeaderId::from([0; 32]),
-                            lib_slot: Slot::from(0),
-                            channel_notes: Vec::new(),
-                            finalized_config: MsgId::root(),
-                            funding: Vec::new(),
-                        },
-                        seq: ChannelSeq::mocked(8),
                         released_notes: Vec::new(),
                     })
                 });
@@ -591,74 +741,6 @@ async fn a_publish_refused_as_stale_returns_its_transactions_to_the_mempool() ->
     Ok(())
 }
 
-/// The updates a publisher broadcasts while starting, its cold-start backfill
-/// among them, reach the executor only after it is online. Until it applies
-/// them its view lags the channel, so its publishes are held to the sequence
-/// the publisher started at.
-#[test]
-async fn a_publish_expects_the_sequence_the_publisher_started_at() -> Result<()> {
-    let _res = logging::try_init();
-
-    let (config, _home, sequencer_key) = staked_sequencer_config();
-    let mut mock_storage = prepare_mock_storage_with_stake(stake_entries(sequencer_key));
-    mock_storage
-        .expect_handle_get_pending_deposit_events()
-        .returning(|_msg, _ctx| Ok(Vec::new()));
-
-    let (expected_tx, mut expected_rx) = mpsc::unbounded_channel();
-    let executor = spawn_on_genesis(
-        config,
-        MockStorageActor::spawn(mock_storage),
-        spawn_bedrock_pool(move |_channel_id| {
-            let mut mock_bedrock = MockBedrockActor::default();
-            mock_bedrock
-                .expect_handle_follow_channel()
-                .returning(|_msg, _ctx| Ok(()));
-            mock_bedrock
-                .expect_handle_get_channel_tip_slot()
-                .returning(|_msg, _ctx| Ok(Some(Slot::from(0))));
-            mock_bedrock
-                .expect_handle_get_channel_tip_message_id()
-                .returning(|_msg, _ctx| Ok(Some(mock_msg_of(&empty_genesis()))));
-            mock_bedrock
-                .expect_handle_initialize_channel_publisher()
-                .returning(|_msg, _ctx| Ok(Some(ChannelSeq::mocked(3))));
-            mock_bedrock
-                .expect_handle_check_is_our_turn()
-                .returning(|_msg, _ctx| Ok(true));
-            mock_bedrock
-                .expect_handle_get_accredited_keys()
-                .returning(|_msg, _ctx| Ok(None));
-            let expected_tx = expected_tx.clone();
-            mock_bedrock
-                .expect_handle_publish_block()
-                .returning(move |msg, _ctx| {
-                    expected_tx
-                        .send(msg.expected_seq)
-                        .expect("the test still listens");
-                    Err(sequencer_bedrock_actor::error::Error::ChannelMoved {
-                        provided: msg.expected_seq.unwrap_or(ChannelSeq::mocked(0)),
-                        current: ChannelSeq::mocked(5),
-                    })
-                });
-            mock_bedrock
-        }),
-    )
-    .await?;
-
-    executor
-        .ask(protocol::ProduceBlock)
-        .await
-        .expect("a refused turn must still reply Ok");
-    assert_eq!(
-        expected_rx.try_recv().ok(),
-        Some(Some(ChannelSeq::mocked(3))),
-        "the publish has to expect the sequence the publisher started at"
-    );
-
-    Ok(())
-}
-
 /// A supervised executor on [`empty_genesis`], whose Bedrock actors report every publisher they set
 /// up to the returned receiver.
 async fn spawn_supervised_on_genesis(
@@ -680,7 +762,7 @@ async fn spawn_supervised_on_genesis(
         let mut mock_bedrock = MockBedrockActor::default();
         mock_bedrock
             .expect_handle_follow_channel()
-            .returning(|_msg, _ctx| Ok(()));
+            .returning(|_msg, _ctx| Ok(follow_start()));
         mock_bedrock
             .expect_handle_get_channel_tip_slot()
             .returning(|_msg, _ctx| Ok(Some(Slot::from(0))));
@@ -692,7 +774,7 @@ async fn spawn_supervised_on_genesis(
             .expect_handle_initialize_channel_publisher()
             .returning(move |_msg, _ctx| {
                 publisher_init_tx.send(()).expect("the test is listening");
-                Ok(Some(ChannelSeq::mocked(0)))
+                Ok(Vec::new())
             });
         mock_bedrock
             .expect_handle_check_is_our_turn()
@@ -830,19 +912,20 @@ async fn handle_transaction_fails_on_full_mempool() -> Result<()> {
         .tell(sequencer_storage_actor::mock::Checkpoint)
         .await?;
 
-    // Fill mempool
+    // Fill mempool, one nonce after another: one pending transaction per nonce.
+    let mut nonce = 0_u128;
     for _ in 0..mempool_max_size {
-        let tx = test_transaction();
         executor
             .ask(protocol::Transaction {
-                transaction: tx,
+                transaction: transfer_from_payer_at(nonce, u128::MAX),
                 origin: TransactionOrigin::User,
             })
             .await?;
+        nonce = nonce.checked_add(1).expect("a small nonce");
     }
 
     // Now the mempool is full, the next transaction should fail
-    let tx = test_transaction();
+    let tx = transfer_from_payer_at(nonce, u128::MAX);
     assert!(matches!(
         executor
             .ask(protocol::Transaction {
@@ -953,20 +1036,23 @@ async fn handle_transaction_rejects_a_fee_invalid_submission() -> Result<()> {
     // (which prices at least the serialized bytes), so admission's static check
     // rejects it before it reaches the mempool. The fee is declared (so it
     // classifies as charged, not `MissingFeeDeclaration`) but set to 0.
-    let key2 = PrivateKey::new_os_random();
-    let acc2 = AccountId::from(&PublicKey::new_from_private_key(&key2));
+    let signer2 = TestSigner::from(&PublicAccountSecret::new_os_random());
+    let acc2 = signer2.account_id();
     let accounts = testnet_initial_state::initial_pub_accounts_private_keys();
     let payer = accounts[0].account_id;
-    let payer_key = accounts[0].pub_sign_key.clone();
+    let payer_signer = TestSigner::from(&accounts[0].secret);
     let message = Message::try_new_with_fees(
         Actor::native_balance(payer),
-        vec![Actor::native_balance(payer), Actor::native_balance(acc2)],
+        lee::test_utils::signed_by(
+            vec![Actor::native_balance(payer), Actor::native_balance(acc2)],
+            [payer, acc2],
+        ),
         BTreeMap::from([(payer, 0_u128.into()), (acc2, 0_u128.into())]),
         transfer_to(acc2),
         lee::FeeDeclaration::new(payer, 2_000_000, 0, 0),
     )
     .unwrap();
-    let witness_set = WitnessSet::for_message(&message, &[&payer_key, &key2]);
+    let witness_set = witness_for(&message, &[&payer_signer, &signer2]);
     let tx: LeeTransaction = PublicTransaction::new(message, witness_set).into();
 
     let res = executor
@@ -1001,9 +1087,17 @@ async fn handle_transaction_rejects_a_transaction_too_large_for_any_block() -> R
     let payload = vec![0_u8; usize::try_from(expected_max)? + 1];
     let target =
         Actor::native_balance(testnet_initial_state::initial_public_user_accounts()[0].account_id);
-    let message = Message::try_new(target, vec![target], BTreeMap::new(), payload)?;
-    let tx: LeeTransaction =
-        PublicTransaction::new(message, WitnessSet::from_raw_parts(Vec::new())).into();
+    let message = Message::try_new(
+        target,
+        lee::test_utils::signed_by(vec![target], []),
+        BTreeMap::new(),
+        payload,
+    )?;
+    let tx: LeeTransaction = PublicTransaction::new(
+        message,
+        lee::public_transaction::WitnessSet::from_raw_parts(Vec::new()),
+    )
+    .into();
 
     let res = executor
         .ask(protocol::Transaction {
@@ -1019,6 +1113,210 @@ async fn handle_transaction_rejects_a_transaction_too_large_for_any_block() -> R
         ),
         "an oversized transaction was admitted"
     );
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_refuses_a_bad_signature_at_the_head_non_definitively() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+
+    // Judged against this node's head: a peer on another head may hold it valid.
+    let res = submit(&executor, with_a_bad_signature(test_transaction())).await;
+    let Err(Some(err)) = res else {
+        panic!("a bad signature was admitted: {res:?}");
+    };
+    assert!(matches!(err, crate::error::Error::RefusedAtHead(_)));
+    assert!(!err.is_definitive());
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_refuses_a_malformed_transaction_definitively() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+
+    // No witness entry for its signer: invalid whatever the head.
+    let LeeTransaction::Public(tx) = transfer_from_payer_at(0, u128::MAX) else {
+        unreachable!("the test transactions are public");
+    };
+    let unsigned = PublicTransaction::new(tx.message().clone(), WitnessSet::from_raw_parts(vec![]));
+    let res = submit(&executor, unsigned.into()).await;
+    let Err(Some(err)) = res else {
+        panic!("a malformed transaction was admitted: {res:?}");
+    };
+    assert!(matches!(err, crate::error::Error::InvalidTransaction(_)));
+    assert!(err.is_definitive());
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_screens_the_fee_before_verifying_signatures() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+
+    // A max fee of 0 never covers the reserve, and the signature is bad too: the fee screen
+    // answers first, and its refusal is advisory.
+    let res = submit(
+        &executor,
+        with_a_bad_signature(transfer_from_payer_at(0, 0)),
+    )
+    .await;
+    let Err(Some(err)) = res else {
+        panic!("an unfundable transaction was admitted: {res:?}");
+    };
+    assert!(matches!(err, crate::error::Error::IncorrectFee(_)));
+    assert!(!err.is_definitive());
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_admits_nonces_n_and_n_plus_one_back_to_back() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+
+    // Nonce 1 is ahead of the head: it is authenticated against the key nonce 0's pending
+    // transaction commits it to.
+    submit(&executor, transfer_from_payer_at(0, u128::MAX))
+        .await
+        .map_err(|err| anyhow::anyhow!("nonce 0 refused: {err:?}"))?;
+    submit(&executor, transfer_from_payer_at(1, u128::MAX))
+        .await
+        .map_err(|err| anyhow::anyhow!("nonce 1 refused: {err:?}"))?;
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_checks_a_future_nonce_against_its_pending_key() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+
+    submit(&executor, transfer_from_payer_at(0, u128::MAX))
+        .await
+        .map_err(|err| anyhow::anyhow!("nonce 0 refused: {err:?}"))?;
+
+    // Nonce 0's pending transaction commits the account to its key at nonce 1.
+    let res = submit(
+        &executor,
+        with_a_bad_signature(transfer_from_payer_at(1, u128::MAX)),
+    )
+    .await;
+    let Err(Some(err)) = res else {
+        panic!("a bad signature against the pending key was admitted: {res:?}");
+    };
+    assert!(matches!(err, crate::error::Error::PendingAuthentication(_)));
+    assert!(!err.is_definitive());
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_refuses_a_future_nonce_without_a_pending_transaction() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+
+    // Nothing is pending at nonce 0, so nothing commits the account's key at nonce 1: even a
+    // correctly signed transaction there cannot be authenticated.
+    let res = submit(&executor, transfer_from_payer_at(1, u128::MAX)).await;
+    let Err(Some(err)) = res else {
+        panic!("a future nonce with nothing pending before it was admitted: {res:?}");
+    };
+    assert!(matches!(err, crate::error::Error::PendingAuthentication(_)));
+    assert!(!err.is_definitive());
+
+    Ok(())
+}
+
+#[test]
+async fn forged_future_nonces_cannot_block_an_account() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+
+    // Anyone can name the account as signer and payer of a transaction at a future nonce, with a
+    // signature they made up. None may take a slot or count toward the account's limit.
+    let limit = sequencer_core::config::default_mempool_max_per_account();
+    for nonce in 1..=u128::try_from(limit)? {
+        let res = submit(
+            &executor,
+            with_a_bad_signature(transfer_from_payer_at(nonce, u128::MAX)),
+        )
+        .await;
+        let Err(Some(err)) = res else {
+            panic!("a forged transaction at nonce {nonce} was admitted: {res:?}");
+        };
+        assert!(matches!(err, crate::error::Error::PendingAuthentication(_)));
+    }
+
+    // The owner's own transactions still go through, at the head and on top of it.
+    submit(&executor, transfer_from_payer_at(0, u128::MAX))
+        .await
+        .map_err(|err| anyhow::anyhow!("nonce 0 refused: {err:?}"))?;
+    submit(&executor, transfer_from_payer_at(1, u128::MAX))
+        .await
+        .map_err(|err| anyhow::anyhow!("nonce 1 refused: {err:?}"))?;
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_keeps_the_first_transaction_seen_at_a_nonce() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_on_empty_genesis().await?;
+    let first = transfer_from_payer_at(0, u128::MAX);
+
+    submit(&executor, first.clone())
+        .await
+        .map_err(|err| anyhow::anyhow!("nonce 0 refused: {err:?}"))?;
+
+    // The very same transaction again is already pending.
+    submit(&executor, first)
+        .await
+        .map_err(|err| anyhow::anyhow!("an identical re-send refused: {err:?}"))?;
+
+    // Another one at the same nonce is not.
+    let res = submit(&executor, transfer_from_payer_at(0, u128::MAX - 1)).await;
+    let Err(Some(err)) = res else {
+        panic!("a second transaction at a pending nonce was admitted: {res:?}");
+    };
+    let crate::error::Error::PendingSlot(refusal) = &err else {
+        panic!("expected a pending-slot refusal, got {err:?}");
+    };
+    assert!(matches!(
+        refusal.downcast_ref(),
+        Some(sequencer_core::pending::PendingRefusal::NoncePending { .. })
+    ));
+    assert!(!err.is_definitive());
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_limits_the_pending_transactions_of_one_account() -> Result<()> {
+    let _res = logging::try_init();
+    let (executor, _home) = spawn_executor_with(|config| SequencerConfig {
+        mempool_max_per_account: 2,
+        ..config
+    })
+    .await?;
+
+    for nonce in 0..2 {
+        submit(&executor, transfer_from_payer_at(nonce, u128::MAX))
+            .await
+            .map_err(|err| anyhow::anyhow!("nonce {nonce} refused: {err:?}"))?;
+    }
+    let res = submit(&executor, transfer_from_payer_at(2, u128::MAX)).await;
+    let Err(Some(crate::error::Error::PendingSlot(refusal))) = &res else {
+        panic!("expected a pending-slot refusal, got {res:?}");
+    };
+    assert!(matches!(
+        refusal.downcast_ref(),
+        Some(sequencer_core::pending::PendingRefusal::AccountLimit { limit: 2, .. })
+    ));
 
     Ok(())
 }

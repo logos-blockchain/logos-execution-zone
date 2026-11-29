@@ -6,15 +6,12 @@ use kameo_actors::pubsub::PubSub;
 use sequencer_actors_common::SendErrorExt;
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
-    protocol::{ChannelId, ChannelSeq, Checkpoint, MsgId, SerializeOp as _, Slot},
+    protocol::{ChannelId, FollowStart, MsgId, Slot},
 };
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_core::{StakeConfigUpdate, config::SequencerConfig};
 use sequencer_slasher_actor::SlasherActor;
-use sequencer_storage_actor::{
-    StorageActorTrait,
-    protocol::{ZoneAnchorRecord, ZoneCheckpointRecord},
-};
+use sequencer_storage_actor::{StorageActorTrait, protocol::ZoneAnchorRecord};
 use sharding_pool_actor::ShardingPoolActor;
 use tracing::{info, warn};
 
@@ -38,6 +35,7 @@ pub enum State<S: StorageActorTrait, B: BedrockActorTrait> {
 }
 
 impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
+    /// The state a start following the channel from `follow_start` begins in.
     pub async fn initialize(
         Args {
             mut config,
@@ -47,8 +45,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
             stake_config_pubsub_ref,
             slasher_ref,
             channel_signer_ref,
-            bedrock_broker_ref: _,
         }: Args<S, B>,
+        follow_start: FollowStart,
     ) -> Result<Self> {
         // TODO: Rework this encapsulation cringe
         sequencer_core_metrics::init();
@@ -59,7 +57,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
             check_startup_channel_params(&genesis.channel_params, &config)?;
         }
 
-        let chain = Self::restore_chain_state(&config, &storage_ref).await?;
+        let chain = Self::restore_chain_state(&storage_ref).await?;
         let get_channel_tip_slot = || async {
             bedrock_pool_ref
                 .ask(sequencer_bedrock_actor::protocol::GetChannelTipSlot { channel_id })
@@ -123,6 +121,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
                 chain,
                 channel_signing_key,
                 consistency_check,
+                follow_start,
                 actors,
             )))
         } else if channel_tip_slot.is_some() {
@@ -133,8 +132,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
             info!("Channel holds nothing to bootstrap from; resuming on the stored chain");
 
             Ok(Self::Online(
-                online::OnlineState::from_stored_chain(config, chain, channel_signing_key, actors)
-                    .await?,
+                online::OnlineState::from_stored_chain(
+                    config,
+                    chain,
+                    channel_signing_key,
+                    follow_start.finalized_config,
+                    actors,
+                )
+                .await?,
             ))
         } else {
             if config.genesis.is_none() {
@@ -143,13 +148,27 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
             info!("Channel does not exist yet; starting it as channel creator");
 
             Ok(Self::Online(
-                online::OnlineState::creating_channel(config, chain, channel_signing_key, actors)
-                    .await?,
+                online::OnlineState::creating_channel(
+                    config,
+                    chain,
+                    channel_signing_key,
+                    follow_start.finalized_config,
+                    actors,
+                )
+                .await?,
             ))
         }
     }
 
     pub const fn online(&self) -> Result<&online::OnlineState<S, B>> {
+        if let Self::Online(online) = self {
+            Ok(online)
+        } else {
+            Err(Error::NotOnline)
+        }
+    }
+
+    pub const fn online_mut(&mut self) -> Result<&mut online::OnlineState<S, B>> {
         if let Self::Online(online) = self {
             Ok(online)
         } else {
@@ -189,20 +208,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
     /// Rebuilds the two-tier [`ChainState`]: the final tier from the persisted
     /// final snapshot (pre-genesis state when absent), the head by folding the
     /// persisted channel view over it.
-    async fn restore_chain_state(
-        config: &SequencerConfig,
-        storage_ref: &ActorRef<S>,
-    ) -> Result<ChainState> {
+    async fn restore_chain_state(storage_ref: &ActorRef<S>) -> Result<ChainState> {
         let final_snapshot = storage_ref
             .ask(sequencer_storage_actor::protocol::GetFinalSnapshot)
             .await?;
         let (final_state, final_tip) = match final_snapshot {
             Some((state, meta)) => (state, Some(Tip::from(meta))),
             // Nothing finalized yet: replay the whole stored chain.
-            None => (
-                sequencer_genesis::build_initial_state(config.cross_zone.is_some()),
-                None,
-            ),
+            None => (sequencer_genesis::build_initial_state(), None),
         };
 
         let mut chain = ChainState::from_final(final_state, final_tip);
@@ -235,8 +248,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> State<S, B> {
         {
             return Err(Error::StorageInconsistency(
                 "Persisted state does not match the replayed chain; \
-                 reset the store or restore the original config \
-                 (cross_zone presence included)"
+                 reset the store or restore the original config"
                     .to_owned(),
             ));
         }
@@ -300,17 +312,6 @@ struct ActorsBundle<S: StorageActorTrait, B: BedrockActorTrait> {
     stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
     slasher_ref: ActorRef<SlasherActor<S>>,
     channel_signer_ref: ActorRef<ChannelSigningActor>,
-}
-
-/// The checkpoint record `checkpoint` and `seq` persist as.
-fn checkpoint_record(checkpoint: &Checkpoint, seq: ChannelSeq) -> Result<ZoneCheckpointRecord> {
-    Ok(ZoneCheckpointRecord {
-        bytes: checkpoint
-            .to_bytes()
-            .map_err(|err| Error::CheckpointEncodingFailed(err.into()))?
-            .into(),
-        seq: seq.into_inner(),
-    })
 }
 
 /// Refuses a `max_block_size` no block can use, and warns when this node's blocks are too slow

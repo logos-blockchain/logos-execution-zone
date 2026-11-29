@@ -13,16 +13,16 @@ use kameo::{
 pub use sequencer_actors_common::mock::ReplaceReply;
 use sharding_pool_actor::ShardingKey;
 
-pub use self::canned_channel::{CannedChannel, SharedChannel, checkpoint_at, mock_msg_of};
+pub use self::canned_channel::{CannedChannel, SharedChannel, mock_msg_of};
 use crate::{
     BedrockActorTrait, Result,
     error::Error,
     protocol::{
-        AccreditedKeys, ChangeChannelConfig, ChannelId, ChannelReadStream, ChannelSeq,
-        CheckChannelExists, CheckIsOurTurn, CreateChannel, FilterFinallyAbsent, FollowChannel,
-        GetAccreditedKeys, GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot,
-        InitializeChannelPublisher, MsgId, NoteId, PrepareConfig, PreparePin, PreparedConfig,
-        PreparedPin, PublishBlock, PublishOutcome, PublishPin, ReadChannel, SequencerKey, Slot,
+        AccreditedKeys, ChangeChannelConfig, ChannelId, CheckChannelExists, CheckIsOurTurn,
+        CreateChannel, FilterFinallyAbsent, FollowChannel, FollowStart, GetAccreditedKeys,
+        GetChannelNotes, GetChannelTipMessageId, GetChannelTipSlot, InitializeChannelPublisher,
+        MsgId, NoteId, PendingBlock, PrepareConfig, PreparePin, PreparedConfig, PreparedPin,
+        PublishBlock, PublishOutcome, PublishPin, SequencerKey, Slot,
     },
 };
 
@@ -65,14 +65,14 @@ mockall::mock! {
         pub fn handle_follow_channel(
             &mut self,
             msg: FollowChannel,
-            ctx: &mut Context<Self, Result<()>>
-        ) -> Result<()>;
+            ctx: &mut Context<Self, Result<FollowStart>>
+        ) -> Result<FollowStart>;
 
         pub fn handle_initialize_channel_publisher(
             &mut self,
             msg: InitializeChannelPublisher,
-            ctx: &mut Context<Self, Result<Option<ChannelSeq>>>
-        ) -> Result<Option<ChannelSeq>>;
+            ctx: &mut Context<Self, Result<Vec<PendingBlock>>>
+        ) -> Result<Vec<PendingBlock>>;
 
         pub fn handle_create_channel(
             &mut self,
@@ -146,12 +146,6 @@ mockall::mock! {
             ctx: &mut Context<Self, Result<Option<MsgId>>>
         ) -> Result<Option<MsgId>>;
 
-        pub fn handle_read_channel(
-            &mut self,
-            msg: ReadChannel,
-            ctx: &mut Context<Self, Result<ChannelReadStream>>
-        ) -> Result<ChannelReadStream>;
-
         pub fn handle_filter_finally_absent(
             &mut self,
             msg: FilterFinallyAbsent,
@@ -200,7 +194,7 @@ impl Message<Replace> for MockBedrockActor {
 }
 
 impl Message<FollowChannel> for MockBedrockActor {
-    type Reply = Result<()>;
+    type Reply = Result<FollowStart>;
 
     async fn handle(
         &mut self,
@@ -212,7 +206,7 @@ impl Message<FollowChannel> for MockBedrockActor {
 }
 
 impl Message<InitializeChannelPublisher> for MockBedrockActor {
-    type Reply = Result<Option<ChannelSeq>>;
+    type Reply = Result<Vec<PendingBlock>>;
 
     async fn handle(
         &mut self,
@@ -364,18 +358,6 @@ impl Message<GetChannelTipMessageId> for MockBedrockActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_channel_tip_message_id(msg, ctx)
-    }
-}
-
-impl Message<ReadChannel> for MockBedrockActor {
-    type Reply = Result<ChannelReadStream>;
-
-    async fn handle(
-        &mut self,
-        msg: ReadChannel,
-        ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.handle_read_channel(msg, ctx)
     }
 }
 

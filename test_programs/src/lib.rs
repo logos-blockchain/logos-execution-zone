@@ -23,6 +23,16 @@ pub const fn scripted() -> Program {
 
 #[must_use]
 #[inline]
+pub const fn grant_relay() -> Program {
+    use guests::{GRANT_RELAY_ELF, GRANT_RELAY_ID, GRANT_RELAY_PATH};
+
+    let _unused = GRANT_RELAY_PATH;
+
+    Program::new_unchecked(GRANT_RELAY_ID, Cow::Borrowed(GRANT_RELAY_ELF))
+}
+
+#[must_use]
+#[inline]
 pub const fn time_locked_transfer() -> Program {
     use guests::{TIME_LOCKED_TRANSFER_ELF, TIME_LOCKED_TRANSFER_ID, TIME_LOCKED_TRANSFER_PATH};
 
@@ -72,14 +82,4 @@ pub const fn live_payout() -> Program {
     let _unused = LIVE_PAYOUT_PATH;
 
     Program::new_unchecked(LIVE_PAYOUT_ID, Cow::Borrowed(LIVE_PAYOUT_ELF))
-}
-
-#[must_use]
-#[inline]
-pub const fn zone_chat() -> Program {
-    use guests::{ZONE_CHAT_ELF, ZONE_CHAT_ID, ZONE_CHAT_PATH};
-
-    let _unused = ZONE_CHAT_PATH;
-
-    Program::new_unchecked(ZONE_CHAT_ID, Cow::Borrowed(ZONE_CHAT_ELF))
 }

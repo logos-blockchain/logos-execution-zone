@@ -119,6 +119,31 @@ pub async fn judged_update<B: BedrockActorTrait>(
     }
 }
 
+/// Sets `finally_absent_keys` on each block of `view`.
+pub async fn judge_view<B: BedrockActorTrait>(
+    bedrock_pool_ref: &ActorRef<ShardingPoolActor<B, ChannelId>>,
+    channel_id: ChannelId,
+    view: &mut ViewChange,
+    depth: Option<u64>,
+) {
+    let (ViewChange::Extension(entries)
+    | ViewChange::Conflict {
+        canonical: entries, ..
+    }) = view;
+    for entry in entries {
+        if let Some(block) = &entry.block {
+            entry.finally_absent_keys = finally_absent_keys(
+                bedrock_pool_ref,
+                channel_id,
+                L1Position::Msg(entry.msg),
+                block,
+                depth,
+            )
+            .await;
+        }
+    }
+}
+
 /// Where `entry` sits on L1, as far as its report says.
 fn l1_position(entry: &ChannelEntry) -> L1Position {
     entry

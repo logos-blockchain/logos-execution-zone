@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use common::transaction::LeeTransaction;
 use lee::{
-    AccountId, Actor, PublicTransaction,
+    AccountId, Actor, Authority, PublicTransaction,
     public_transaction::{Message, WitnessSet},
 };
 use program_deployment::{admission_evidence, deploy_or_reuse, deploy_program, fee_paid_by};
@@ -83,9 +83,9 @@ async fn main() {
     .unwrap();
 
     // The fee is charged to `payer`, so the payer's nonce is listed and its key signs the message.
-    let (fee, payer_nonce, payer_key) = fee_paid_by(&wallet_core, payer).await.unwrap();
+    let (fee, payer_nonce, payer_signer) = fee_paid_by(&wallet_core, payer).await.unwrap();
     let nonces = BTreeMap::from([(payer, payer_nonce)]);
-    let signing_keys = [&payer_key];
+    let signing_keys = [payer_signer];
     // The caller's actor receives the message and sends the greeting to the callee's actor on the
     // same account, so both are declared.
     let caller = Actor::new(account_id, caller_account_id);
@@ -96,9 +96,16 @@ async fn main() {
         admission_evidence: admission_evidence(&wallet_core, account_id)
             .into_iter()
             .collect(),
-        ..Message::try_new_with_fees(caller, vec![caller, callee], nonces, callee, fee).unwrap()
+        ..Message::try_new_with_fees(
+            caller,
+            vec![(caller, Authority::None), (callee, Authority::None)],
+            nonces,
+            callee,
+            fee,
+        )
+        .unwrap()
     };
-    let witness_set = WitnessSet::for_message(&message, &signing_keys);
+    let witness_set = WitnessSet::sign(&message, &signing_keys);
     let tx = PublicTransaction::new(message, witness_set);
 
     // Submit the transaction

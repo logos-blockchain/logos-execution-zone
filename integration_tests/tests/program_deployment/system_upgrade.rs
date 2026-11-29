@@ -226,7 +226,7 @@ async fn run_scripted_write(ctx: &mut TestContext, program: AccountId) -> Result
     let payer = ctx.existing_public_accounts()[0];
     let target_id = new_account(ctx, false, None).await?;
     let signers = [target_id, payer];
-    let nonces = signers
+    let nonces: std::collections::BTreeMap<_, _> = signers
         .into_iter()
         .zip(ctx.wallet_mut().get_accounts_nonces(&signers).await?)
         .collect();
@@ -234,17 +234,21 @@ async fn run_scripted_write(ctx: &mut TestContext, program: AccountId) -> Result
     let target = Actor::new(target_id, program);
     let message = lee::public_transaction::Message::try_new_with_fees(
         target,
-        [target],
+        lee::test_utils::signed_by([target], nonces.keys().copied()),
         nonces,
         test_guest_core::Script::write(written.clone()),
         common::test_utils::test_fee_declaration(payer),
     )?;
-    let keys = signers.map(|id| {
-        ctx.wallet()
-            .get_account_public_signing_key(id)
-            .expect("the wallet holds both keys")
+    let signers = signers.map(|id| {
+        lee::test_utils::TestSigner::from(
+            ctx.wallet()
+                .storage()
+                .key_chain()
+                .pub_account_secret(id)
+                .expect("the wallet holds both secrets"),
+        )
     });
-    let witness_set = lee::public_transaction::WitnessSet::for_message(&message, &keys);
+    let witness_set = lee::test_utils::witness_for(&message, &[&signers[0], &signers[1]]);
     let tx_hash = ctx
         .sequencer_client()
         .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(

@@ -2,8 +2,8 @@ use std::str::FromStr;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use clap::Subcommand;
-use lee::{AccountId, PublicKey};
-use lee_core::program::PdaSeed;
+use lee::AccountId;
+use lee_core::{program::PdaSeed, signing_key::SigningKeyState};
 
 use crate::{
     AccountIdentity, AccountMention, WalletCore, WalletSequencerClient,
@@ -18,9 +18,9 @@ pub enum ProgramSubcommand {
     /// Send one public transaction to any program, its message already Borsh-encoded.
     ///
     /// Nothing is inferred: the root actor and every other actor the call touches are named, and
-    /// so is who signs. An actor is `<account>[@program][:sign]`,
+    /// so is which of them the signatures authorize. An actor is `<account>[@program][:sign]`,
     /// `pda:[<owner>/]<seed>[@program]` for a public PDA (admitted by its seed), or
-    /// `pk:<hex>[@program]` for an account known by its public key (admitted by it). `@program`
+    /// `ik:<hex>[@program]` for an account known by its initial key (admitted by it). `@program`
     /// selects that program's state of the account and defaults to `--program`, as does a PDA's
     /// owner. An account is base58, `Public/<id>`, a label, or a keycard key path; a program or
     /// owner is base58, `Public/<id>`, or a label; a seed is 0x hex or base58.
@@ -37,8 +37,8 @@ pub enum ProgramSubcommand {
         /// Another actor to declare. Repeatable.
         #[arg(long)]
         actor: Vec<CliActor>,
-        /// A funded account to pay the fee; it signs wherever it's declared. If omitted, the
-        /// wallet selects a payer from the transaction's signing accounts.
+        /// A funded account to pay the fee. It signs, but authorizes only actors marked `:sign`.
+        /// If omitted, the wallet selects a payer from the transaction's signing accounts.
         #[arg(long)]
         payer: Option<PublicMention>,
     },
@@ -87,7 +87,7 @@ pub struct CliActor {
     pub account: CliActorAccount,
     /// `@program`; the call's `--program` when absent.
     pub program: Option<String>,
-    /// `:sign`.
+    /// `:sign`: the account signs and authorizes this actor.
     pub sign: bool,
 }
 
@@ -99,8 +99,8 @@ pub enum CliActorAccount {
         owner: Option<String>,
         seed: PdaSeed,
     },
-    /// `pk:<hex>`.
-    Key(PublicKey),
+    /// `ik:<hex>`: a public account by its initial key (key type byte, then key commitment).
+    Key(SigningKeyState),
 }
 
 impl FromStr for CliActor {
@@ -125,10 +125,10 @@ impl FromStr for CliActor {
                 owner,
                 seed: parse_seed(seed)?,
             }
-        } else if let Some(key) = account.strip_prefix("pk:") {
+        } else if let Some(key) = account.strip_prefix("ik:") {
             CliActorAccount::Key(
                 key.parse()
-                    .with_context(|| format!("{key:?} isn't a public key (64 hex digits)"))?,
+                    .with_context(|| format!("{key:?} isn't an initial key (66 hex digits)"))?,
             )
         } else {
             let Ok(PublicMention(mention)) = account.parse();
@@ -143,7 +143,8 @@ impl FromStr for CliActor {
 }
 
 impl CliActor {
-    // The payer signs wherever it's declared: the wallet won't take a non-signing payer.
+    // The payer signs wherever it's declared, but authorizes only actors marked `:sign`; its
+    // signature authorizes the fee.
     fn mention(
         self,
         program: AccountId,
@@ -185,12 +186,25 @@ impl CliActor {
                     seed,
                 }
             }
-            CliActorAccount::Key(key) if self.sign || payer == Some(AccountId::from(&key)) => {
-                AccountIdentity::Public(AccountId::from(&key))
+            CliActorAccount::Key(initial_key) => {
+                let account_id = AccountId::for_initial_key(&initial_key)
+                    .context("an account cannot start on a key of this type")?;
+                if self.sign || payer == Some(account_id) {
+                    AccountIdentity::Public(account_id)
+                } else {
+                    AccountIdentity::PublicForeign {
+                        account_id,
+                        initial_key,
+                    }
+                }
             }
-            CliActorAccount::Key(key) => AccountIdentity::PublicForeign(key),
         };
-        Ok(identity.select_program_actor_state(actor_program))
+        let mention = identity.select_program_actor_state(actor_program);
+        Ok(if self.sign {
+            mention
+        } else {
+            mention.without_authorization()
+        })
     }
 }
 
@@ -247,6 +261,8 @@ fn parse_seed(text: &str) -> Result<PdaSeed> {
 
 #[cfg(test)]
 mod tests {
+    use lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID;
+
     use super::*;
 
     const ID: &str = "6iArKUXxhUJqS7kCaPNhwMWt3ro71PDyBj7jwAyE2VQV";
@@ -280,6 +296,26 @@ mod tests {
     }
 
     #[test]
+    fn the_payer_authorizes_only_its_signed_actors() {
+        let (storage, _) = Storage::new();
+        let payer = AccountId::from_str(ID).unwrap();
+        let program = AccountId::new([5; 32]);
+        let mention = |text: String| {
+            text.parse::<CliActor>()
+                .unwrap()
+                .mention(program, Some(payer), &storage)
+                .unwrap()
+        };
+
+        let unsigned = mention(ID.to_owned());
+        assert!(matches!(unsigned.identity, AccountIdentity::Public(id) if id == payer));
+        assert!(!unsigned.authorizes);
+        assert!(!mention(format!("{ID}@{NATIVE_TOKEN_PROGRAM_ID}")).authorizes);
+        assert!(mention(format!("{ID}@{NATIVE_TOKEN_PROGRAM_ID}:sign")).authorizes);
+        assert!(mention(format!("{ID}:sign")).authorizes);
+    }
+
+    #[test]
     fn parses_pdas() {
         let seed = format!("0x{}", "01".repeat(32));
         let actor: CliActor = format!("pda:Public/{ID}/{seed}").parse().unwrap();
@@ -305,10 +341,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_public_keys() {
-        let key = PublicKey::new_from_private_key(&lee::PrivateKey::new_os_random());
-        let actor: CliActor = format!("pk:{key}").parse().unwrap();
+    fn parses_initial_keys() {
+        let key = lee::signature::initial_key(&lee::signature::PublicAccountSecret::new([1; 32]));
+        let actor: CliActor = format!("ik:{key}").parse().unwrap();
         assert_eq!(actor.account, CliActorAccount::Key(key));
-        assert!("pk:00".parse::<CliActor>().is_err());
+        assert!("ik:00".parse::<CliActor>().is_err());
     }
 }

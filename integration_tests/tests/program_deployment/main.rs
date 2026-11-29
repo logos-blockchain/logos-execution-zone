@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use common::transaction::LeeTransaction;
 use integration_tests::{TIME_TO_WAIT_FOR_BLOCK_SECONDS, TestContext, get_account, new_account};
+use lee::test_utils::{TestSigner, witness_for};
 use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
@@ -87,7 +88,7 @@ async fn deploy_and_execute_program() -> Result<()> {
 
     // The claimed account holds nothing to fund the reserve with, so `payer_id` co-signs.
     let signers = [target_id, payer_id];
-    let nonces = signers
+    let nonces: std::collections::BTreeMap<_, _> = signers
         .into_iter()
         .zip(ctx.wallet_mut().get_accounts_nonces(&signers).await?)
         .collect();
@@ -95,21 +96,26 @@ async fn deploy_and_execute_program() -> Result<()> {
     let target = lee::Actor::new(target_id, account_id);
     let message = lee::public_transaction::Message::try_new_with_fees(
         target,
-        vec![target],
+        lee::test_utils::signed_by(vec![target], nonces.keys().copied()),
         nonces,
         test_guest_core::Script::write(written.clone()),
         common::test_utils::test_fee_declaration(payer_id),
     )?;
-    let target_key = ctx
-        .wallet()
-        .get_account_public_signing_key(target_id)
-        .unwrap();
-    let payer_key = ctx
-        .wallet()
-        .get_account_public_signing_key(payer_id)
-        .unwrap();
-    let witness_set =
-        lee::public_transaction::WitnessSet::for_message(&message, &[target_key, payer_key]);
+    let target_signer = TestSigner::from(
+        ctx.wallet()
+            .storage()
+            .key_chain()
+            .pub_account_secret(target_id)
+            .unwrap(),
+    );
+    let payer_signer = TestSigner::from(
+        ctx.wallet()
+            .storage()
+            .key_chain()
+            .pub_account_secret(payer_id)
+            .unwrap(),
+    );
+    let witness_set = witness_for(&message, &[&target_signer, &payer_signer]);
     let transaction = lee::PublicTransaction::new(message, witness_set);
     let _response = ctx
         .sequencer_client()

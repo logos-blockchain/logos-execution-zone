@@ -10,6 +10,13 @@ typedef enum FfiPublicAccountEvidenceKind {
   FfiPublicAccountEvidenceKind_Pda,
 } FfiPublicAccountEvidenceKind;
 
+/**
+ * A signing key's type.
+ */
+typedef enum FfiKeyType {
+  FfiKeyType_Schnorr = 0,
+} FfiKeyType;
+
 typedef enum FfiBoundaryStepKind {
   FfiBoundaryStepKind_PrivateToPublic = 0,
   FfiBoundaryStepKind_PublicToPrivate,
@@ -310,13 +317,21 @@ typedef struct FfiActor {
   FfiAccountId program_account_id;
 } FfiActor;
 
-typedef struct FfiVec_FfiActor {
-  struct FfiActor *entries;
+/**
+ * A declared public actor and whether the transaction's signatures authorize it.
+ */
+typedef struct FfiDeclaredActor {
+  struct FfiActor actor;
+  bool signer;
+} FfiDeclaredActor;
+
+typedef struct FfiVec_FfiDeclaredActor {
+  struct FfiDeclaredActor *entries;
   uintptr_t len;
   uintptr_t capacity;
-} FfiVec_FfiActor;
+} FfiVec_FfiDeclaredActor;
 
-typedef struct FfiVec_FfiActor FfiActorList;
+typedef struct FfiVec_FfiDeclaredActor FfiDeclaredActorList;
 
 typedef struct FfiVec_FfiAccountId {
   FfiAccountId *entries;
@@ -334,10 +349,19 @@ typedef struct FfiVec_u64 {
 
 typedef struct FfiVec_u64 FfiPromotionList;
 
+typedef struct FfiVec_FfiActor {
+  struct FfiActor *entries;
+  uintptr_t len;
+  uintptr_t capacity;
+} FfiVec_FfiActor;
+
+typedef struct FfiVec_FfiActor FfiActorList;
+
 typedef struct FfiPublicExecutionContext {
-  FfiActorList actors;
+  FfiDeclaredActorList actors;
   FfiAccountIdList authorized_accounts;
   FfiPromotionList promotions;
+  FfiActorList private_signers;
 } FfiPublicExecutionContext;
 
 typedef struct FfiVec_u8 FfiMessageDataList;
@@ -380,11 +404,20 @@ typedef struct FfiVec_FfiNonceEntry {
 
 typedef struct FfiVec_FfiNonceEntry FfiNonceList;
 
-typedef struct FfiBytes32 FfiPublicKey;
+/**
+ * A signing key's type and 32-byte commitment.
+ */
+typedef struct FfiSigningKeyState {
+  enum FfiKeyType key_type;
+  struct FfiBytes32 key_commitment;
+} FfiSigningKeyState;
 
 typedef struct FfiPublicAccountEvidence {
   enum FfiPublicAccountEvidenceKind kind;
-  FfiPublicKey key;
+  /**
+   * The account's initial key, for `Key` evidence.
+   */
+  struct FfiSigningKeyState key;
   FfiAccountId program;
   struct FfiBytes32 seed;
 } FfiPublicAccountEvidence;
@@ -407,31 +440,25 @@ typedef struct FfiPublicMessage {
 } FfiPublicMessage;
 
 /**
- * 64-byte array type for signatures, etc.
+ * One signer's authentication data, and the key it rotates to.
  */
-typedef struct FfiBytes64 {
-  uint8_t data[64];
-} FfiBytes64;
+typedef struct FfiWitnessEntry {
+  FfiVecU8 auth_data;
+  struct FfiSigningKeyState next;
+} FfiWitnessEntry;
 
-typedef struct FfiBytes64 FfiSignature;
-
-typedef struct FfiSignaturePubKeyEntry {
-  FfiSignature signature;
-  FfiPublicKey public_key;
-} FfiSignaturePubKeyEntry;
-
-typedef struct FfiVec_FfiSignaturePubKeyEntry {
-  struct FfiSignaturePubKeyEntry *entries;
+typedef struct FfiVec_FfiWitnessEntry {
+  struct FfiWitnessEntry *entries;
   uintptr_t len;
   uintptr_t capacity;
-} FfiVec_FfiSignaturePubKeyEntry;
+} FfiVec_FfiWitnessEntry;
 
-typedef struct FfiVec_FfiSignaturePubKeyEntry FfiSignaturePubKeyList;
+typedef struct FfiVec_FfiWitnessEntry FfiWitnessEntryList;
 
 typedef struct FfiPublicTransactionBody {
   FfiHashType hash;
   struct FfiPublicMessage message;
-  FfiSignaturePubKeyList witness_set;
+  FfiWitnessEntryList witness_set;
 } FfiPublicTransactionBody;
 
 typedef struct FfiVec_FfiBytes32 {
@@ -446,8 +473,7 @@ typedef struct FfiDelivery {
   struct FfiActor from;
   struct FfiActor to;
   FfiMessageDataList message;
-  FfiAccountIdList inherited_authorizations;
-  bool inherits_entry_authorizations;
+  FfiActorList grants;
   FfiPdaSeedList pda_seeds;
 } FfiDelivery;
 
@@ -556,7 +582,13 @@ typedef struct FfiProvenFee {
   FfiAccountId refund_to;
   uint64_t tip;
   bool has_fallback;
-  struct FfiPrivateAction fallback_action;
+  struct FfiBytes32 fallback_nullifier;
+  struct FfiBytes32 fallback_root;
+  struct FfiBytes32 fallback_commitment;
+  /**
+   * Under the ephemeral key of the private action spending `fallback_nullifier`.
+   */
+  FfiVecU8 fallback_ciphertext;
   FfiBoundaryStepList fallback_boundary;
 } FfiProvenFee;
 
@@ -587,7 +619,7 @@ typedef FfiVecU8 FfiProof;
 typedef struct FfiPrivateTransactionBody {
   FfiHashType hash;
   struct FfiPrivacyPreservingMessage message;
-  FfiSignaturePubKeyList witness_set;
+  FfiWitnessEntryList witness_set;
   FfiProof proof;
 } FfiPrivateTransactionBody;
 
@@ -719,7 +751,8 @@ typedef struct Runtime {
 /**
  * FFI-owned sequencer.
  *
- * - `handle`: a [`SequencerHandle`] owning every actor the sequencer runs.
+ * - `handle`: the [`SequencerHandle`] owning every actor the sequencer runs, with the ops server
+ *   serving its health and metrics, if any.
  * - `runtime`: the [`Runtime`] used to run async queries against the node (either owned or
  *   borrowed), already FFI-safe.
  */
@@ -771,8 +804,8 @@ typedef struct ExecutorStatusResult {
   bool has_height;
   /**
    * `Bootstrapping` only: the Bedrock slot bootstrapping completes at, the last one the
-   * node had finalized as of the latest batch. Only meaningful when `has_target_slot` is
-   * `true`.
+   * node had finalized when following the channel started. Only meaningful when
+   * `has_target_slot` is `true`.
    */
   uint64_t target_slot;
   bool has_target_slot;
@@ -1075,7 +1108,7 @@ typedef struct FfiBytes32 FfiPdaSeed;
  * An account identity used by `AccountManager`.
  *
  * Public PDAs and foreign and shared private PDAs require `authority` and `seed`, and
- * `PublicForeign` requires `public_key`; other kinds ignore them. Their account IDs are checked
+ * `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs are checked
  * on import and derived on export.
  *
  * `PrivateOwned` and `PrivatePdaOwned` use the wallet's stored account data.
@@ -1088,7 +1121,7 @@ typedef struct FfiAccountIdentity {
    * C-compatible string.
    */
   char *key_path;
-  struct FfiBytes32 public_key;
+  struct FfiSigningKeyState initial_key;
   struct FfiBytes32 authority;
   FfiPdaSeed seed;
   struct FfiBytes32 authorization_secret_key;
@@ -1099,8 +1132,10 @@ typedef struct FfiAccountIdentity {
 } FfiAccountIdentity;
 
 /**
- * An account identity with the program actor state it selects, whether the account authorizes,
- * and the openings of the blinded addresses it is reached at.
+ * An account identity with the program actor state it selects, whether it authorizes, and the
+ * openings of the blinded addresses it is reached at.
+ *
+ * `authorizes` covers that actor alone, for a public account and a private one alike.
  *
  * `address_openings` must point to `address_openings_size` openings, or be null if that is 0.
  */
@@ -1192,13 +1227,6 @@ typedef struct FfiProgramCatalog {
   const struct FfiDependency *programs;
   uintptr_t programs_size;
 } FfiProgramCatalog;
-
-/**
- * Public key info for a public account.
- */
-typedef struct FfiPublicAccountKey {
-  struct FfiBytes32 public_key;
-} FfiPublicAccountKey;
 
 typedef struct LabelAvailability {
   bool is_available;
@@ -1503,14 +1531,64 @@ void primitives_ffi_free_ffi_transaction_opt(struct FfiOption_FfiTransaction *va
 void primitives_ffi_free_ffi_transaction_vec(struct FfiVec_FfiTransaction *val);
 
 /**
- * Creates and starts an sequencer based on the provided
- * configuration file path.
+ * Prepares `home` for [`sequencer_ffi_start_sequencer`] the way `sequencer_service setup` does:
+ * creates it with its config, channel signing key and Bedrock funding public key.
+ *
+ * The config is the one at `config` with `home` filled in, keeping its genesis only with
+ * `create_channel`. An existing channel signing key is kept, as it may already be staked. A home
+ * that is already set up is refused.
+ *
+ * # Arguments
+ *
+ * - `home`: The home to create.
+ * - `args_json`: `setup`'s options as a JSON object:
+ *   - `config`: Path of the config to copy into the home.
+ *   - `funding_public_key`: In hex, a funded key in the Bedrock node's wallet; it pays the node's
+ *     inscriptions.
+ *   - `create_channel` (optional, `false`): Keeps the config's genesis, so starting creates the
+ *     channel if it does not exist.
+ * - `out_channel_public_key`: Receives the channel signing public key, which is the key to stake;
+ *   null to skip it.
+ *
+ * # Returns
+ *
+ * `Success`; `NullPointer` or `InvalidUtf8` for a bad string; `InvalidArgument` for `args_json`
+ * that is not an object of those fields; `ConfigError` when the home cannot be set up: an
+ * unreadable or invalid config, an invalid funding key, or a home already set up.
+ *
+ * # Safety
+ * The caller must ensure that:
+ * - `home` and `args_json` are valid pointers to null-terminated UTF-8 strings.
+ * - `out_channel_public_key` is null or a valid pointer to an `FfiBytes32`.
+ */
+enum FfiOperationError sequencer_ffi_setup(const char *home,
+                                           const char *args_json,
+                                           struct FfiBytes32 *out_channel_public_key);
+
+/**
+ * Creates and starts a sequencer out of `home` the way `sequencer_service start` does, with
+ * `overrides_json` over its defaults.
+ *
+ * That includes serving the RPC on `rpc_listen_address`, and `/ping`, `/health` and `/metrics` on
+ * the metrics address.
+ *
+ * Blocks until the sequencer has started, which with `wait_for_channel` lasts until the channel
+ * exists.
  *
  * # Arguments
  *
  * - `runtime`: A runtime for the sequencer to run on, or null to have the sequencer create and own
  *   one.
- * - `config_path`: A pointer to a string representing the path to the configuration file.
+ * - `home`: The sequencer's home: it holds the database, and by default the config
+ *   (`<home>/sequencer_config.json`) and keys.
+ * - `overrides_json`: `start`'s other options as a JSON object of their names, each left out
+ *   taking its default: `config` (null for `<home>/sequencer_config.json`, the config `setup`
+ *   wrote), `create_channel`, `wait_for_channel`, `channel_signing_key_file`,
+ *   `funding_public_key`, `bedrock_node_url`, `channel_id`, `rpc_listen_address` (`127.0.0.1:3040`
+ *   unless given), `metrics_listen_address`, `gossip_listen_addr` and `gossip_bootstrap_peers` (an
+ *   array). See `sequencer_service start --help`. Unlike `start`, no option falls back to a
+ *   `SEQUENCER_*` env var. Null or empty for no overrides; anything else is refused with
+ *   `InvalidArgument`.
  *
  * # Returns
  *
@@ -1520,10 +1598,23 @@ void primitives_ffi_free_ffi_transaction_vec(struct FfiVec_FfiTransaction *val);
  * # Safety
  * The caller must ensure that:
  * - `runtime` is either null or a valid pointer to a [`Runtime`] that outlives the sequencer.
- * - `config_path` is a valid pointer to a null-terminated C string.
+ * - `home` is a valid pointer to a null-terminated UTF-8 string.
+ * - `overrides_json` is null or a valid pointer to a null-terminated UTF-8 string.
  */
 InitializedSequencerServiceFFIResult sequencer_ffi_start_sequencer(const struct Runtime *runtime,
-                                                                   const char *config_path);
+                                                                   const char *home,
+                                                                   const char *overrides_json);
+
+/**
+ * Whether every task of the sequencer is still running, as its `/health` reports.
+ *
+ * Gossip is not part of it: without gossip the node keeps running on L1 alone. A sequencer that
+ * is no longer healthy stays so; stop it and start a new one.
+ *
+ * # Safety
+ * `sequencer` must be a valid pointer to a `SequencerServiceFFI` created by this library.
+ */
+bool sequencer_ffi_is_healthy(const struct SequencerServiceFFI *sequencer);
 
 /**
  * Stops and frees the resources associated with the given sequencer service.
@@ -2014,11 +2105,11 @@ enum FfiOperationError wallet_ffi_get_account_view(struct WalletHandle *handle,
 void wallet_ffi_free_account_data(struct FfiAccount *account);
 
 /**
- * Import a public account private key into wallet storage.
+ * Import a public account secret into wallet storage.
  *
  * # Parameters
  * - `handle`: Valid wallet handle
- * - `private_key_hex`: Hex-encoded private key string
+ * - `secret_hex`: Hex-encoded public account secret
  *
  * # Returns
  * - `Success` on successful import
@@ -2026,10 +2117,10 @@ void wallet_ffi_free_account_data(struct FfiAccount *account);
  *
  * # Safety
  * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
- * - `private_key_hex` must be a valid pointer to a null-terminated C string
+ * - `secret_hex` must be a valid pointer to a null-terminated C string
  */
 enum FfiOperationError wallet_ffi_import_public_account(struct WalletHandle *handle,
-                                                        const char *private_key_hex);
+                                                        const char *secret_hex);
 
 /**
  * Import a private account keychain and account state into wallet storage.
@@ -2220,14 +2311,12 @@ enum FfiOperationError wallet_ffi_poll_transaction_status(struct WalletHandle *h
 void wallet_ffi_free_transaction_result(struct FfiTransactionResult *result);
 
 /**
- * Get the public key for a public account.
- *
- * This returns the public key derived from the account's signing key.
+ * Get the initial key of a public account: what others name it by to pay it.
  *
  * # Parameters
  * - `handle`: Valid wallet handle
  * - `account_id`: The account ID (32 bytes)
- * - `out_public_key`: Output pointer for the public key
+ * - `out_initial_key`: Output pointer for the initial key
  *
  * # Returns
  * - `Success` on successful retrieval
@@ -2237,11 +2326,11 @@ void wallet_ffi_free_transaction_result(struct FfiTransactionResult *result);
  * # Safety
  * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
  * - `account_id` must be a valid pointer to a `FfiBytes32` struct
- * - `out_public_key` must be a valid pointer to a `FfiPublicAccountKey` struct
+ * - `out_initial_key` must be a valid pointer to a `FfiSigningKeyState` struct
  */
-enum FfiOperationError wallet_ffi_get_public_account_key(struct WalletHandle *handle,
-                                                         const struct FfiBytes32 *account_id,
-                                                         struct FfiPublicAccountKey *out_public_key);
+enum FfiOperationError wallet_ffi_get_public_account_initial_key(struct WalletHandle *handle,
+                                                                 const struct FfiBytes32 *account_id,
+                                                                 struct FfiSigningKeyState *out_initial_key);
 
 /**
  * Get keys for a private account.
@@ -2741,9 +2830,9 @@ enum FfiOperationError wallet_ffi_receive_pending_message(struct WalletHandle *h
  * Receive a pending message as `wallet_ffi_receive_pending_message` does, beside the accounts,
  * programs, async delivery and predicted cross messages a transaction takes.
  *
- * The recipient takes part unauthorized unless `account_mentions` declares its account.
- * Authorization is per account: a mention authorizing the recipient's account authorizes the
- * published message too. Each declared program missing from `programs` runs from its deployment.
+ * The recipient takes part as `account_mentions` declares its account. The published message
+ * carries no grant, so a mention authorizing the recipient authorizes nothing it asks. Each
+ * declared program missing from `programs` runs from its deployment.
  *
  * # Parameters
  * - `handle`: Valid wallet handle
