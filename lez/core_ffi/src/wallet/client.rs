@@ -35,10 +35,10 @@ impl From<WalletClientError> for ExecutionFailureKind {
 impl WalletSequencerClient for WalletClient {
     type Error = WalletClientError;
 
-    async fn get_channel_id(&self) -> Result<[u8; 32], Self::Error> {
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
         match self {
-            Self::Embedded(client) => Ok(client.get_channel_id().await?),
-            Self::Http(client) => Ok(client.get_channel_id().await?),
+            Self::Embedded(client) => Ok(client.get_zone_id().await?),
+            Self::Http(client) => Ok(client.get_zone_id().await?),
         }
     }
 

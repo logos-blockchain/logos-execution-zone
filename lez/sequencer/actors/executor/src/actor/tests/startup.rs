@@ -37,8 +37,8 @@ use crate::{
     ExecutorActor,
     error::Error,
     protocol::{
-        ExecutorStatus, GetAccountBalance, GetLastBlockId, GetStatus, ProduceBlock, Transaction,
-        TransactionOrigin,
+        ExecutorStatus, GetAccountBalance, GetLastBlockId, GetStatus, GetZoneId, ProduceBlock,
+        Transaction, TransactionOrigin,
     },
 };
 
@@ -119,13 +119,21 @@ fn deposit(op_id: [u8; 32]) -> DepositInfo {
     }
 }
 
-fn transfer(nonce: u128, amount: u128) -> LeeTransaction {
-    common::test_utils::create_transaction_native_token_transfer(
-        initial_public_user_accounts()[0].account_id,
-        nonce,
-        initial_public_user_accounts()[1].account_id,
-        amount,
-        &lee::test_utils::TestSigner::from(&initial_pub_accounts_private_keys()[0].secret),
+/// A transfer signed for the zone `executor` serves.
+async fn transfer(
+    executor: &ActorRef<Executor>,
+    nonce: u128,
+    amount: u128,
+) -> Result<LeeTransaction> {
+    Ok(
+        common::test_utils::create_transaction_native_token_transfer_in(
+            &executor.ask(GetZoneId).await?,
+            initial_public_user_accounts()[0].account_id,
+            nonce,
+            initial_public_user_accounts()[1].account_id,
+            amount,
+            &lee::test_utils::TestSigner::from(&initial_pub_accounts_private_keys()[0].secret),
+        ),
     )
 }
 
@@ -805,9 +813,10 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
     let balance_to_move = 13;
 
     // A block moving `balance_to_move` from account 0 to account 1 is stored before the restart.
-    {
+    let zone = {
         let executor = start(&config, &store, &channel).await?;
-        let tx = transfer(0, balance_to_move);
+        let zone = executor.ask(GetZoneId).await?;
+        let tx = transfer(&executor, 0, balance_to_move).await?;
         executor
             .ask(Transaction {
                 transaction: tx.clone(),
@@ -818,10 +827,13 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
         assert_carries(store.blocks().last().unwrap(), &[tx]);
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
-    }
+        zone
+    };
 
     let executor = start(&config, &store, &channel).await?;
     replay(&config, &executor, &store.blocks()).await?;
+    assert_eq!(executor.ask(GetZoneId).await?, zone);
+    assert_ne!(&zone, config.bedrock_config.channel_id.as_ref());
 
     // The recipient gained exactly the transfer; the sender also paid a real fee.
     assert!(
@@ -853,7 +865,7 @@ async fn a_block_produced_after_a_restart_chains_on_the_stored_tip() -> Result<(
         let executor = start(&config, &store, &channel).await?;
         executor
             .ask(Transaction {
-                transaction: transfer(0, 100),
+                transaction: transfer(&executor, 0, 100).await?,
                 origin: TransactionOrigin::User,
             })
             .await?;
@@ -866,7 +878,7 @@ async fn a_block_produced_after_a_restart_chains_on_the_stored_tip() -> Result<(
     let executor = start(&config, &store, &channel).await?;
     replay(&config, &executor, &store.blocks()).await?;
 
-    let tx = transfer(1, 50);
+    let tx = transfer(&executor, 1, 50).await?;
     executor
         .ask(Transaction {
             transaction: tx.clone(),
@@ -901,7 +913,7 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
         let store_before_publish = store.lock().clone();
         executor
             .ask(Transaction {
-                transaction: transfer(0, balance_to_move),
+                transaction: transfer(&executor, 0, balance_to_move).await?,
                 origin: TransactionOrigin::User,
             })
             .await?;
@@ -1012,11 +1024,11 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
     let (config, _home) = sequencer_config();
     let store = SharedStore::default();
     let channel = CannedChannel::absent().share();
-    let tx = transfer(0, 10);
 
     // Produce block 2 (a user transfer), then stop before it finalizes.
-    {
+    let tx = {
         let executor = start(&config, &store, &channel).await?;
+        let tx = transfer(&executor, 0, 10).await?;
         executor
             .ask(Transaction {
                 transaction: tx.clone(),
@@ -1026,7 +1038,8 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
         executor.ask(ProduceBlock).await?;
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
-    }
+        tx
+    };
     let [genesis, block2] =
         <[Block; 2]>::try_from(store.blocks()).expect("genesis and block 2 are stored");
 
@@ -1098,7 +1111,7 @@ async fn a_restart_reanchors_on_the_persisted_final_snapshot() -> Result<()> {
         let executor = start(&config, &store, &channel).await?;
         executor
             .ask(Transaction {
-                transaction: transfer(0, 10),
+                transaction: transfer(&executor, 0, 10).await?,
                 origin: TransactionOrigin::User,
             })
             .await?;

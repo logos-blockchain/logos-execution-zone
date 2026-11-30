@@ -117,7 +117,7 @@ async fn deploy_and_execute_program() -> Result<()> {
     );
     let witness_set = lee::test_utils::witness_for_zone(
         &message,
-        &ctx.default_channel_id(),
+        &ctx.default_zone_id().await?,
         &[&target_signer, &payer_signer],
     );
     let transaction = lee::PublicTransaction::new(message, witness_set);

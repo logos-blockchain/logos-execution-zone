@@ -185,7 +185,7 @@ pub fn witness_for(
     witness_for_zone(message, &[0; 32], signers)
 }
 
-/// [`witness_for`] signing for the zone of channel `zone`.
+/// [`witness_for`] signing for zone `zone`.
 #[must_use]
 pub fn witness_for_zone(
     message: &public_transaction::Message,
@@ -203,10 +203,21 @@ pub fn privacy_witness_for(
     proof: Proof,
     signers: &[&TestSigner],
 ) -> privacy_preserving_transaction::WitnessSet {
+    privacy_witness_for_zone(message, proof, &[0; 32], signers)
+}
+
+/// [`privacy_witness_for`] signing for zone `zone`.
+#[must_use]
+pub fn privacy_witness_for_zone(
+    message: &privacy_preserving_transaction::Message,
+    proof: Proof,
+    zone: &[u8; 32],
+    signers: &[&TestSigner],
+) -> privacy_preserving_transaction::WitnessSet {
     privacy_preserving_transaction::WitnessSet::sign(
         message,
         proof,
-        &[0; 32],
+        zone,
         &signing_keys(&message.nonces, signers),
     )
 }

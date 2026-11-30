@@ -103,6 +103,7 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
         },
         genesis: Some(sequencer_core::config::GenesisConfig {
             channel_params: sequencer_core::config::default_channel_params(),
+            salt: [7; 32],
             actions: Vec::new(),
         }),
         metrics_listen_address: None,

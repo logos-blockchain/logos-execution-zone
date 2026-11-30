@@ -25,16 +25,15 @@ pub struct IndexerStore {
 }
 
 impl IndexerStore {
-    /// Starting database at the start of new chain, in the zone of channel `zone`.
-    /// Creates files if necessary.
+    /// Opens the database for a new chain on channel `channel_id`, creating files if needed.
     pub fn open_db(
         location: &Path,
-        zone: [u8; 32],
+        channel_id: [u8; 32],
         genesis_seed: Vec<(AccountId, Account)>,
         event_filter: EventFilter,
     ) -> Result<Self> {
         let initial_state = testnet_initial_state::initial_state()
-            .with_zone(zone)
+            .with_zone(channel_id)
             .with_public_accounts(genesis_seed);
 
         // In production `genesis_seed` is empty: configs and holdings are
@@ -521,10 +520,13 @@ fn claimed_build_state() -> lee::V03State {
 mod tests {
     use std::collections::{BTreeMap, HashMap, HashSet};
 
-    use common::test_utils::{create_transaction_native_token_transfer, produce_dummy_block};
+    use common::test_utils::{
+        create_transaction_native_token_transfer, create_transaction_native_token_transfer_in,
+        produce_dummy_block,
+    };
     use lee::{
         Actor,
-        test_utils::{TestSigner, witness_for},
+        test_utils::{TestSigner, witness_for_zone},
     };
     use lee_core::program::{ProgramEvent, Response};
     use storage::{DBIO as _, indexer::indexer_cells::EventFilterSegmentsCellOwned};
@@ -552,7 +554,7 @@ mod tests {
     // Deploys the `scripted` test guest through `program_loader`, chunked into `WriteSegment`s.
     // A funded genesis account co-signs every transaction as payer, since new accounts can't
     // self-pay.
-    fn deploy_emitter_txs() -> Vec<LeeTransaction> {
+    fn deploy_emitter_txs(zone: &[u8; 32]) -> Vec<LeeTransaction> {
         let payer = &initial_pub_accounts_private_keys()[0];
         let payer_signer = TestSigner::from(&payer.secret);
         let header_signer = emitter_header_signer();
@@ -591,8 +593,11 @@ mod tests {
                 common::test_utils::test_fee_declaration(payer.account_id),
             )
             .expect("WriteSegment message should always be serializable");
-            let segment_witness_set =
-                witness_for(&segment_message, &[&segment_signers[i], &payer_signer]);
+            let segment_witness_set = witness_for_zone(
+                &segment_message,
+                zone,
+                &[&segment_signers[i], &payer_signer],
+            );
             txs.push(LeeTransaction::Public(lee::PublicTransaction::new(
                 segment_message,
                 segment_witness_set,
@@ -615,7 +620,8 @@ mod tests {
             common::test_utils::test_fee_declaration(payer.account_id),
         )
         .expect("CreateHeader message should always be serializable");
-        let header_witness_set = witness_for(&header_message, &[&header_signer, &payer_signer]);
+        let header_witness_set =
+            witness_for_zone(&header_message, zone, &[&header_signer, &payer_signer]);
         txs.push(LeeTransaction::Public(lee::PublicTransaction::new(
             header_message,
             header_witness_set,
@@ -624,7 +630,7 @@ mod tests {
         txs
     }
 
-    fn invoke_emitter_tx(events: Vec<ProgramEvent>) -> LeeTransaction {
+    fn invoke_emitter_tx(zone: &[u8; 32], events: Vec<ProgramEvent>) -> LeeTransaction {
         // create message with payer so that it's not rejected due to missing fee declaration
         let payer = &initial_pub_accounts_private_keys()[0];
         let payer_signer = TestSigner::from(&payer.secret);
@@ -652,7 +658,7 @@ mod tests {
             common::test_utils::test_fee_declaration(payer.account_id),
         )
         .expect("script serializes");
-        let witness_set = witness_for(&message, &[&payer_signer]);
+        let witness_set = witness_for_zone(&message, zone, &[&payer_signer]);
         LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
     }
 
@@ -672,11 +678,12 @@ mod tests {
             AcceptOutcome::Applied(_)
         ));
 
+        let zone = build_state.zone();
         let deploy_block = settled_test_block(
             &mut build_state,
             2,
             Some(genesis.header.hash),
-            deploy_emitter_txs(),
+            deploy_emitter_txs(&zone),
         );
         assert!(matches!(
             store
@@ -686,7 +693,7 @@ mod tests {
             AcceptOutcome::Applied(_)
         ));
 
-        let invoke = invoke_emitter_tx(vec![emitted(0), emitted(1)]);
+        let invoke = invoke_emitter_tx(&zone, vec![emitted(0), emitted(1)]);
         let invoke_hash = invoke.hash();
         let invoke_block = settled_test_block(
             &mut build_state,
@@ -769,7 +776,14 @@ mod tests {
 
         // Blocks 2..=11: one charged native transfer of 10 each (nonces 0..=9).
         for i in 0..10_u64 {
-            let tx = create_transaction_native_token_transfer(from, i.into(), to, 10, &signer);
+            let tx = create_transaction_native_token_transfer_in(
+                &build_state.zone(),
+                from,
+                i.into(),
+                to,
+                10,
+                &signer,
+            );
             let block = settled_test_block(&mut build_state, i + 2, Some(prev_hash), vec![tx]);
             prev_hash = block.header.hash;
             assert!(matches!(
@@ -834,7 +848,14 @@ mod tests {
         store.accept_block(&genesis, Slot::from(0)).await.unwrap();
 
         for i in 0..10_u64 {
-            let tx = create_transaction_native_token_transfer(from, i.into(), to, 10, &signer);
+            let tx = create_transaction_native_token_transfer_in(
+                &build_state.zone(),
+                from,
+                i.into(),
+                to,
+                10,
+                &signer,
+            );
             let block = settled_test_block(&mut build_state, i + 2, Some(prev_hash), vec![tx]);
             prev_hash = block.header.hash;
             store.accept_block(&block, Slot::from(0)).await.unwrap();
@@ -1542,8 +1563,14 @@ mod accept_tests {
             .expect("accept genesis");
 
         // Block 2: a single transfer of 10.
-        let tx =
-            common::test_utils::create_transaction_native_token_transfer(from, 0, to, 10, &signer);
+        let tx = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
+            from,
+            0,
+            to,
+            10,
+            &signer,
+        );
         let block = crate::block_store::settled_test_block(
             &mut build_state,
             2,
@@ -1613,8 +1640,14 @@ mod accept_tests {
             .await
             .expect("accept genesis");
 
-        let tx2 =
-            common::test_utils::create_transaction_native_token_transfer(from, 0, to, 10, &signer);
+        let tx2 = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
+            from,
+            0,
+            to,
+            10,
+            &signer,
+        );
         let block2 = crate::block_store::settled_test_block(
             &mut build_state,
             2,
@@ -1626,8 +1659,14 @@ mod accept_tests {
             AcceptOutcome::Applied(_)
         ));
 
-        let tx3 =
-            common::test_utils::create_transaction_native_token_transfer(from, 1, to, 10, &signer);
+        let tx3 = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
+            from,
+            1,
+            to,
+            10,
+            &signer,
+        );
         let block3 = crate::block_store::settled_test_block(
             &mut build_state,
             3,
@@ -1706,7 +1745,8 @@ mod accept_tests {
         // Blocks 2..=101: one charged transfer of 1 each; block 100 crosses the
         // interval.
         for i in 0..100_u64 {
-            let tx = common::test_utils::create_transaction_native_token_transfer(
+            let tx = common::test_utils::create_transaction_native_token_transfer_in(
+                &build_state.zone(),
                 from,
                 i.into(),
                 to,

@@ -75,14 +75,13 @@ impl From<FfiSequencerClientError> for ExecutionFailureKind {
 impl WalletSequencerClient for SequencerServiceFFIWrapper {
     type Error = FfiSequencerClientError;
 
-    async fn get_channel_id(&self) -> Result<[u8; 32], Self::Error> {
-        let channel = self
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        Ok(self
             .0
             .executor_ref()
-            .ask(sequencer_executor_actor::protocol::GetChannelId)
+            .ask(sequencer_executor_actor::protocol::GetZoneId)
             .send()
-            .await?;
-        Ok(*channel.0.as_ref())
+            .await?)
     }
 
     async fn get_account(

@@ -250,7 +250,7 @@ async fn run_scripted_write(ctx: &mut TestContext, program: AccountId) -> Result
     });
     let witness_set = lee::test_utils::witness_for_zone(
         &message,
-        &ctx.default_channel_id(),
+        &ctx.default_zone_id().await?,
         &[&signers[0], &signers[1]],
     );
     let tx_hash = ctx

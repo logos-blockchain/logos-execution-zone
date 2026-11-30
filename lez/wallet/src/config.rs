@@ -38,9 +38,9 @@ pub struct GasConfig {
 pub struct WalletConfig {
     /// Connection data of known sequencer.
     pub sequencer: SequencerConnectionData,
-    /// The channel id of the zone to sign for. Unset, the sequencer's is trusted.
+    /// The zone to sign for. Unset, the sequencer's is trusted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel_id: Option<sequencer_service_protocol::ChannelId>,
+    pub zone_id: Option<sequencer_service_protocol::ZoneId>,
     /// Sequencer polling duration for new blocks.
     #[serde(with = "humantime_serde")]
     pub seq_poll_timeout: Duration,
@@ -74,7 +74,7 @@ impl Default for WalletConfig {
                 sequencer_addr: "https://testnet.lez.logos.co".parse().unwrap(),
                 basic_auth: None,
             },
-            channel_id: None,
+            zone_id: None,
             seq_poll_timeout: Duration::from_secs(12),
             seq_tx_poll_max_blocks: 5,
             seq_poll_max_retries: 5,
@@ -127,7 +127,7 @@ impl WalletConfig {
     pub fn apply_overrides(&mut self, overrides: WalletConfigOverrides) {
         let Self {
             sequencer,
-            channel_id,
+            zone_id,
             seq_poll_timeout,
             seq_tx_poll_max_blocks,
             seq_poll_max_retries,
@@ -139,7 +139,7 @@ impl WalletConfig {
 
         let WalletConfigOverrides {
             sequencer: o_sequencer,
-            channel_id: o_channel_id,
+            zone_id: o_zone_id,
             seq_poll_timeout: o_seq_poll_timeout,
             seq_tx_poll_max_blocks: o_seq_tx_poll_max_blocks,
             seq_poll_max_retries: o_seq_poll_max_retries,
@@ -153,9 +153,9 @@ impl WalletConfig {
             tracing::warn!(value = ?v, "Overriding wallet config 'sequencer'");
             *sequencer = v;
         }
-        if let Some(v) = o_channel_id {
-            tracing::warn!(value = ?v, "Overriding wallet config 'channel_id'");
-            *channel_id = v;
+        if let Some(v) = o_zone_id {
+            tracing::warn!(value = ?v, "Overriding wallet config 'zone_id'");
+            *zone_id = v;
         }
         if let Some(v) = o_seq_poll_timeout {
             tracing::warn!(value = ?v, "Overriding wallet config 'seq_poll_timeout'");

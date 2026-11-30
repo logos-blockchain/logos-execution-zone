@@ -62,6 +62,8 @@ fn main() -> Result<()> {
         .as_mut()
         .context("The template config has no genesis")?;
     genesis.channel_params.posting_timeframe = POSTING_TIMEFRAME;
+    // A regenerated devnet is a new chain, so it must not share a zone with the last one.
+    genesis.salt = random_key();
     config.gossip = Some(GossipConfig {
         listen_addr: GOSSIP_LISTEN_ADDR
             .parse()
@@ -108,7 +110,6 @@ fn existing_key(devnet_dir: &Path, index: usize) -> Option<[u8; 32]> {
     .ok()
 }
 
-/// Fresh 32 bytes for one identity.
 fn random_key() -> [u8; 32] {
     *PrivateKey::new_os_random().value()
 }

@@ -340,8 +340,8 @@ pub trait WalletSequencerClient: Clone {
 
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error>;
 
-    /// The channel id of the sequencer's zone, which every signature is bound to.
-    async fn get_channel_id(&self) -> Result<[u8; 32], Self::Error>;
+    /// The zone of the sequencer's head state, which every signature is bound to.
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error>;
 
     async fn get_block(&self, block_id: BlockId) -> Result<Option<Block>, Self::Error>;
 
@@ -412,8 +412,8 @@ pub trait WalletSequencerClient: Clone {
 impl WalletSequencerClient for SequencerClient {
     type Error = sequencer_service_rpc::ClientError;
 
-    async fn get_channel_id(&self) -> Result<[u8; 32], Self::Error> {
-        RpcClient::get_channel_id(self).await.map(|id| id.0)
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        RpcClient::get_zone_id(self).await.map(|id| id.0)
     }
 
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error> {
@@ -522,7 +522,7 @@ pub struct WalletCore<C: WalletSequencerClient> {
     spent_nullifiers: SpentNullifiers,
 
     sequencer_client: C,
-    /// The channel id of the zone signatures are bound to, resolved once.
+    /// The zone signatures are bound to, resolved once.
     zone: tokio::sync::OnceCell<[u8; 32]>,
 
     /// Simulate transactions and report their cost instead of sending them.
@@ -1272,16 +1272,15 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         }
     }
 
-    /// The channel id of the zone this wallet signs for: the configured one, else its
-    /// sequencer's.
+    /// The zone this wallet signs for: the configured one, else its sequencer's.
     pub async fn zone(&self) -> Result<[u8; 32], ExecutionFailureKind> {
         self.zone
             .get_or_try_init(|| async {
-                match &self.config.channel_id {
+                match &self.config.zone_id {
                     Some(pinned) => Ok(pinned.0),
                     None => self
                         .sequencer_client
-                        .get_channel_id()
+                        .get_zone_id()
                         .await
                         .map_err(Into::into),
                 }
@@ -3570,8 +3569,8 @@ mod tests {
                     sequencer_addr: format!("http://{address}").parse().unwrap(),
                     basic_auth: None,
                 },
-                // The mock serves no channel id; its state is in the default zone.
-                channel_id: Some(sequencer_service_protocol::ChannelId([0; 32])),
+                // The mock serves no zone id; its state is in the default zone.
+                zone_id: Some(sequencer_service_protocol::ZoneId([0; 32])),
                 ..WalletConfig::default()
             })
             .unwrap(),

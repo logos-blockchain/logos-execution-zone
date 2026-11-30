@@ -100,7 +100,7 @@ async fn submit(
     let mut signers = extra_signers.to_vec();
     signers.push(&payer_signer);
     let witness_set =
-        lee::test_utils::witness_for_zone(&message, &ctx.default_channel_id(), &signers);
+        lee::test_utils::witness_for_zone(&message, &ctx.default_zone_id().await?, &signers);
 
     let tx_hash = ctx
         .sequencer_client()

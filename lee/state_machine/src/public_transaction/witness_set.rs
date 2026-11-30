@@ -16,7 +16,6 @@ pub struct WitnessSet {
 
 impl WitnessSet {
     #[must_use]
-    /// Signs `message` for the zone of channel `zone`.
     pub fn sign(message: &Message, zone: &[u8; 32], signers: &[Signer]) -> Self {
         Self {
             entries: sign_entries(signers, |next| message.message_with_keys(zone, next)),

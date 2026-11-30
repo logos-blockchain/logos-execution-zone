@@ -181,7 +181,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
         )?;
         let segment_witness_set = lee::test_utils::witness_for_zone(
             &segment_message,
-            &ctx.default_channel_id(),
+            &ctx.default_zone_id().await?,
             &[&segment_signers[i], &payer_signer],
         );
         ctx.sequencer_client()
@@ -213,7 +213,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     )?;
     let header_witness_set = lee::test_utils::witness_for_zone(
         &header_message,
-        &ctx.default_channel_id(),
+        &ctx.default_zone_id().await?,
         &[&proxy_signer, &payer_signer],
     );
     ctx.sequencer_client()

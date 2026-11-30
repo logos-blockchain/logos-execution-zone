@@ -173,7 +173,7 @@ pub struct V03State {
         deserialize_with = "crate::encoding::persistent::deserialize_ordered_map"
     )]
     recovery_bindings: RedBlackTreeMapSync<AccountId, EncryptedNote>,
-    /// The channel id of the zone this state belongs to, which every signature is bound to.
+    /// The id of the zone this state belongs to, which every signature is bound to.
     zone: [u8; 32],
 }
 
@@ -206,13 +206,11 @@ impl V03State {
         Self::default()
     }
 
-    /// The channel id of the zone this state belongs to.
     #[must_use]
     pub const fn zone(&self) -> [u8; 32] {
         self.zone
     }
 
-    /// The state bound to the zone of channel `zone`.
     #[must_use]
     pub const fn with_zone(mut self, zone: [u8; 32]) -> Self {
         self.zone = zone;

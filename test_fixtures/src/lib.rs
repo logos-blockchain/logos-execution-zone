@@ -119,19 +119,16 @@ impl TestContext {
             .await
     }
 
-    /// The channel id of the default zone, which its signatures are bound to.
+    /// The zone id of the default zone, which its signatures are bound to.
     ///
     /// Panics in case if there is more than one zone.
-    #[must_use]
-    pub fn default_channel_id(&self) -> [u8; 32] {
-        assert_eq!(self.zones.len(), 1);
-
-        *self
-            .zones
-            .keys()
-            .next()
-            .expect("Must be at least one zone")
-            .as_ref()
+    pub async fn default_zone_id(&self) -> Result<[u8; 32]> {
+        Ok(self
+            .sequencer_client()
+            .get_zone_id()
+            .await
+            .context("Failed to get the zone id")?
+            .0)
     }
 
     /// Reference for the default zone(in case if only one present).

@@ -83,7 +83,7 @@ impl TpsTestManager {
     }
 
     /// Build a batch of public transactions to submit to the node.
-    pub fn build_public_txs(&self) -> Vec<PublicTransaction> {
+    pub fn build_public_txs(&self, zone: &[u8; 32]) -> Vec<PublicTransaction> {
         // Create valid public transactions
         let public_txs: Vec<PublicTransaction> = self
             .public_keypairs
@@ -106,11 +106,7 @@ impl TpsTestManager {
                     lee::FeeDeclaration::new(pair[0].1, TPS_TRANSFER_GAS_LIMIT, 0, DEFAULT_MAX_FEE),
                 )
                 .unwrap();
-                let witness_set = lee::test_utils::witness_for_zone(
-                    &message,
-                    test_fixtures::config::bedrock_channel_id().as_ref(),
-                    &[&pair[0].0],
-                );
+                let witness_set = lee::test_utils::witness_for_zone(&message, zone, &[&pair[0].0]);
                 PublicTransaction::new(message, witness_set)
             })
             .collect();
@@ -166,7 +162,7 @@ pub async fn tps_test() -> Result<()> {
     let target_time = tps_test.target_time();
     tracing::info!(?target_time, num_transactions, target_tps, "TPS test begin");
 
-    let txs = tps_test.build_public_txs();
+    let txs = tps_test.build_public_txs(&ctx.default_zone_id().await?);
     let now = Instant::now();
 
     let mut tx_hashes = vec![];

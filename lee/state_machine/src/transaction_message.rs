@@ -95,7 +95,7 @@ impl<P: BorshSerialize + MessageDomain> TransactionMessage<P> {
         self.hash_under(P::PREFIX)
     }
 
-    /// The 32-byte value each signer signs in the zone of channel `zone`.
+    /// The 32-byte value each signer signs in zone `zone`.
     #[must_use]
     pub fn message_with_keys(&self, zone: &[u8; 32], next: &[SigningKeyState]) -> [u8; 32] {
         hash_with_keys(P::KEYED_PREFIX, zone, &self.hash(), next)
@@ -110,7 +110,7 @@ pub trait SignedTransaction {
 
     fn witness_entries(&self) -> &[WitnessEntry];
 
-    /// The 32-byte value each signer signs in the zone of channel `zone`.
+    /// The 32-byte value each signer signs in zone `zone`.
     fn message_with_keys(&self, zone: &[u8; 32], next: &[SigningKeyState]) -> [u8; 32];
 }
 

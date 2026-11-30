@@ -20,6 +20,7 @@ use lee_core::{account::Nonce, signing_key::SigningKeyState};
 use sequencer_bridge::Credited;
 use sequencer_stake_core::{ChannelParams, SequencerKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 mod hex_witness_entry {
     use lee::public_transaction::WitnessEntry;
@@ -103,6 +104,8 @@ pub enum GenesisAction {
 #[derive(Clone, Debug)]
 pub struct GenesisSpec {
     pub channel_id: [u8; 32],
+    /// Sets this genesis apart from any other on the same channel.
+    pub salt: [u8; 32],
     pub channel_params: ChannelParams,
     /// Applied in order, founding stakes included.
     pub actions: Vec<GenesisAction>,
@@ -118,9 +121,7 @@ struct FoundingStake {
     entry: WitnessEntry,
 }
 
-/// The pre-genesis state of the zone of channel `channel_id`: `testnet_initial_state`, nothing
-/// else. Everything is applied as genesis transactions in [`build_genesis_state`] so followers
-/// replay it.
+/// The pre-genesis state on channel `channel_id`; its zone is the channel id until genesis applies.
 #[must_use]
 pub fn build_initial_state(channel_id: [u8; 32]) -> lee::V03State {
     let base = testnet_initial_state::initial_state().with_zone(channel_id);
@@ -134,10 +135,11 @@ pub fn build_initial_state(channel_id: [u8; 32]) -> lee::V03State {
     base
 }
 
-/// The genesis block and state `spec` describes.
+/// The genesis block `spec` describes and the state it leaves, in the zone
+/// [`chain_state::apply::genesis_zone`] derives from it.
 #[must_use]
 pub fn genesis_block_and_state(spec: &GenesisSpec) -> (Block, lee::V03State, Vec<TxEvents>) {
-    let (genesis_state, genesis_txs, genesis_events) = build_genesis_state(spec);
+    let (genesis_state, genesis_txs, genesis_events) = apply_genesis_transactions(spec);
     // Every genesis transaction but the trailing fee and clock ones is exempt.
     let receipts = vec![TransactionReceipt::EXEMPT; genesis_txs.len().saturating_sub(2)];
     let genesis_block = HashableBlockData {
@@ -148,18 +150,20 @@ pub fn genesis_block_and_state(spec: &GenesisSpec) -> (Block, lee::V03State, Vec
         timestamp: 0,
     }
     .into_pending_block();
+    let zone = chain_state::apply::genesis_zone(&spec.channel_id, &genesis_block.header.hash);
 
-    (genesis_block, genesis_state, genesis_events)
+    (genesis_block, genesis_state.with_zone(zone), genesis_events)
 }
 
-/// Builds the initial genesis state from [`build_initial_state`] plus the
-/// configured genesis transactions.
-///
-/// Returns the final state, the list of [`LeeTransaction`]s that should be
-/// committed to the genesis block so external observers can replay them, and the
-/// events they emitted.
 #[must_use]
 pub fn build_genesis_state(
+    spec: &GenesisSpec,
+) -> (lee::V03State, Vec<LeeTransaction>, Vec<TxEvents>) {
+    let (block, state, events) = genesis_block_and_state(spec);
+    (state, block.body.transactions, events)
+}
+
+fn apply_genesis_transactions(
     spec: &GenesisSpec,
 ) -> (lee::V03State, Vec<LeeTransaction>, Vec<TxEvents>) {
     let mut state = build_initial_state(spec.channel_id);
@@ -176,12 +180,12 @@ pub fn build_genesis_state(
                     Some(build_supply_account_genesis_transaction(
                         recipient,
                         *balance,
-                        genesis_deposit_op_id(index),
+                        genesis_deposit_op_id(&spec.salt, index),
                     ))
                 }
                 GenesisAction::SupplyPrivateAccount { address, balance } => Some(
                     sequencer_bridge::deposit_tx(
-                        genesis_deposit_op_id(index),
+                        genesis_deposit_op_id(&spec.salt, index),
                         &Credited::Private(*address),
                         *balance,
                     )
@@ -196,6 +200,7 @@ pub fn build_genesis_state(
     let bootstrap_stake_txs = build_stake_genesis_transactions(
         &staked,
         &spec.channel_id,
+        &spec.salt,
         spec.channel_params.minimum_sequencer_stake,
     );
 
@@ -416,6 +421,7 @@ pub fn sign_genesis_stake(
 fn build_stake_genesis_transactions(
     staked: &[FoundingStake],
     zone: &[u8; 32],
+    salt: &[u8; 32],
     minimum_stake: u128,
 ) -> Vec<PublicTransaction> {
     if staked.is_empty() {
@@ -436,7 +442,7 @@ fn build_stake_genesis_transactions(
             build_supply_account_genesis_transaction(
                 &funding,
                 amount,
-                genesis_deposit_op_id(stake.genesis_index),
+                genesis_deposit_op_id(salt, stake.genesis_index),
             )
         })
         .collect();
@@ -482,19 +488,16 @@ fn build_stake_genesis_transactions(
     txs
 }
 
-/// Op id of the `index`-th genesis allocation.
-///
-/// Genesis allocations are `Deposit`s with no L1 event behind them, so their op
-/// ids must be unmistakable: an L1 op id is a hash, and this is a literal ASCII
-/// domain followed by the index, which no hash realistically produces. The
-/// receipt PDA each one claims is what stops a later block replaying it.
-fn genesis_deposit_op_id(index: u64) -> [u8; 32] {
-    const DOMAIN: &[u8; 24] = b"/LEZ/v0.3/GenesisDeposit";
+/// Op id of the `index`-th genesis allocation; the domain keeps it apart from L1 op ids, and the
+/// salt gives each genesis with a deposit its own block hash, hence its own zone.
+fn genesis_deposit_op_id(salt: &[u8; 32], index: u64) -> [u8; 32] {
+    const DOMAIN: &[u8] = b"/LEZ/v0.4/GenesisDeposit";
 
-    let mut op_id = [0_u8; 32];
-    op_id[..DOMAIN.len()].copy_from_slice(DOMAIN);
-    op_id[DOMAIN.len()..].copy_from_slice(&index.to_le_bytes());
-    op_id
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN);
+    hasher.update(salt);
+    hasher.update(index.to_le_bytes());
+    hasher.finalize().into()
 }
 
 fn build_supply_account_genesis_transaction(
@@ -556,4 +559,79 @@ fn founding_stakes(genesis: &[GenesisAction]) -> Vec<FoundingStake> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use lee::{signature::initial_key, test_utils::TestSigner};
+    use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
+
+    use super::*;
+
+    const CHANNEL_ID: [u8; 32] = [1; 32];
+
+    fn spec(salt: [u8; 32]) -> GenesisSpec {
+        GenesisSpec {
+            channel_id: CHANNEL_ID,
+            salt,
+            channel_params: ChannelParams {
+                minimum_sequencer_stake: system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE,
+                posting_timeframe: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEFRAME,
+                posting_timeout: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEOUT,
+                max_block_size: system_accounts::DEFAULT_MAX_BLOCK_SIZE,
+                finality_depth: system_accounts::DEFAULT_FINALITY_DEPTH,
+            },
+            actions: vec![GenesisAction::SupplyAccount {
+                recipient: DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key(
+                    &PublicAccountSecret::new([3; 32]),
+                ))),
+                balance: BridgeAmount::try_from(10_u128).unwrap(),
+            }],
+        }
+    }
+
+    fn transfer_in(zone: &[u8; 32]) -> PublicTransaction {
+        let accounts = initial_public_user_accounts();
+        let LeeTransaction::Public(tx) =
+            common::test_utils::create_transaction_native_token_transfer_in(
+                zone,
+                accounts[0].account_id,
+                0,
+                accounts[1].account_id,
+                1,
+                &TestSigner::from(&initial_pub_accounts_private_keys()[0].secret),
+            )
+        else {
+            unreachable!("a native transfer is public")
+        };
+        tx
+    }
+
+    #[test]
+    fn a_new_salt_on_the_same_channel_is_a_new_zone_refusing_the_old_signatures() {
+        let (_, mut first, _) = genesis_block_and_state(&spec([1; 32]));
+        let (_, mut second, _) = genesis_block_and_state(&spec([2; 32]));
+        assert_ne!(first.zone(), second.zone());
+
+        let signed_for_first = transfer_in(&first.zone());
+        assert!(
+            second
+                .transition_from_public_transaction(&signed_for_first, 1, 0)
+                .is_err()
+        );
+        first
+            .transition_from_public_transaction(&signed_for_first, 1, 0)
+            .expect("the transfer is valid in the zone it is signed for");
+    }
+
+    #[test]
+    fn a_follower_replaying_genesis_enters_the_founders_zone() {
+        let (block, founder, _) = genesis_block_and_state(&spec([1; 32]));
+        let mut follower = build_initial_state(CHANNEL_ID);
+        chain_state::apply_block(None, &block, &mut follower).expect("genesis applies");
+
+        assert_ne!(follower.zone(), CHANNEL_ID);
+        assert_eq!(follower.zone(), founder.zone());
+        assert!(follower == founder);
+    }
 }

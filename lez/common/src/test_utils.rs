@@ -172,7 +172,7 @@ pub fn create_transaction_native_token_transfer(
     create_transaction_native_token_transfer_in(&[0; 32], from, nonce, to, balance_to_move, signer)
 }
 
-/// [`create_transaction_native_token_transfer`] signed for the zone of channel `zone`.
+/// [`create_transaction_native_token_transfer`] signed for zone `zone`.
 #[cfg(any(test, feature = "test-utils"))]
 #[must_use]
 pub fn create_transaction_native_token_transfer_in(
@@ -183,18 +183,15 @@ pub fn create_transaction_native_token_transfer_in(
     balance_to_move: u128,
     signer: &TestSigner,
 ) -> LeeTransaction {
-    let message = lee::public_transaction::Message::try_new_with_fees(
-        Actor::native_balance(from),
-        transfer_actors(from, to, signer),
-        signer_nonces(&[signer], vec![lee_core::account::Nonce(nonce)]),
-        native_transfer(to, balance_to_move),
+    create_transaction_native_token_transfer_with_fees_in(
+        zone,
+        from,
+        nonce,
+        to,
+        balance_to_move,
+        signer,
         test_fee_declaration(from),
     )
-    .unwrap();
-    LeeTransaction::Public(lee::PublicTransaction::new(
-        message.clone(),
-        lee::test_utils::witness_for_zone(&message, zone, &[signer]),
-    ))
 }
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -220,6 +217,29 @@ pub fn create_transaction_native_token_transfer_with_fees(
     signer: &TestSigner,
     fee_declaration: lee::FeeDeclaration,
 ) -> LeeTransaction {
+    create_transaction_native_token_transfer_with_fees_in(
+        &[0; 32],
+        from,
+        nonce,
+        to,
+        balance_to_move,
+        signer,
+        fee_declaration,
+    )
+}
+
+/// [`create_transaction_native_token_transfer_with_fees`] signed for zone `zone`.
+#[cfg(any(test, feature = "test-utils"))]
+#[must_use]
+pub fn create_transaction_native_token_transfer_with_fees_in(
+    zone: &[u8; 32],
+    from: AccountId,
+    nonce: u128,
+    to: AccountId,
+    balance_to_move: u128,
+    signer: &TestSigner,
+    fee_declaration: lee::FeeDeclaration,
+) -> LeeTransaction {
     let message = lee::public_transaction::Message::try_new_with_fees(
         Actor::native_balance(from),
         transfer_actors(from, to, signer),
@@ -228,11 +248,9 @@ pub fn create_transaction_native_token_transfer_with_fees(
         fee_declaration,
     )
     .unwrap();
-    let witness_set = witness_for(&message, &[signer]);
+    let witness_set = lee::test_utils::witness_for_zone(&message, zone, &[signer]);
 
-    let lee_tx = lee::PublicTransaction::new(message, witness_set);
-
-    LeeTransaction::Public(lee_tx)
+    LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
 }
 
 /// A correctly-signed native-token transfer that omits its fee declaration.
