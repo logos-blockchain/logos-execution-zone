@@ -3,9 +3,13 @@
 # The sequencer run through Logos Core: logosctl with the lez_core module from the
 # blockchain-modules-release catalog, rather than the `sequencer_service` binary built from source.
 # SEQUENCER_START_OPTIONS holds `start_sequencer`'s options as JSON (the `sequencer_service start`
-# options, `gossip_bootstrap_peers` an array); override it, or the command, to configure the node.
+# options, `gossip_bootstrap_peers` an array); override it to configure the node. The command,
+# entrypoint.sh, starts it.
 
 ARG LOGOSCTL_VERSION=0.3.2
+# The release archives' SHA-256, checked before install. Bump together with LOGOSCTL_VERSION.
+ARG LOGOSCTL_SHA256_X86_64=294fbcc6409a8851b7471582bdad2dbfaf681b5d1c67dfffec38ada925dc6762
+ARG LOGOSCTL_SHA256_AARCH64=e77ccd9c1a7e673c1a5533f2bcda03f84fd04e80f415ac414c378a897e5135fe
 ARG LEZ_CORE_VERSION=0.7.1
 
 # Empty unless overridden: `--build-context lez_core_lgx=<dir>` installs the .lgx in <dir> (e.g. a
@@ -19,6 +23,8 @@ FROM scratch AS lez_core_lgx
 FROM debian:trixie-slim AS builder
 
 ARG LOGOSCTL_VERSION
+ARG LOGOSCTL_SHA256_X86_64
+ARG LOGOSCTL_SHA256_AARCH64
 ARG LEZ_CORE_VERSION
 ARG LOGOS_CATALOG=https://raw.githubusercontent.com/logos-blockchain/blockchain-modules-release/refs/heads/main/logos-repo.json
 
@@ -29,8 +35,15 @@ WORKDIR /build
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL -o logosctl.tar.gz \
-  "https://github.com/logos-co/logos-logoscore-cli/releases/download/${LOGOSCTL_VERSION}/logosctl-$(uname -m)-linux.tar.gz" \
+RUN arch=$(uname -m) \
+  && case "$arch" in \
+       x86_64) sha256=$LOGOSCTL_SHA256_X86_64 ;; \
+       aarch64) sha256=$LOGOSCTL_SHA256_AARCH64 ;; \
+       *) echo "No logosctl for $arch" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL -o logosctl.tar.gz \
+    "https://github.com/logos-co/logos-logoscore-cli/releases/download/${LOGOSCTL_VERSION}/logosctl-${arch}-linux.tar.gz" \
+  && echo "$sha256  logosctl.tar.gz" | sha256sum -c - \
   && tar -xzf logosctl.tar.gz && rm logosctl.tar.gz && mv logosctl-*.AppImage logosctl \
   # Patch the AppImage magic bytes, so QEMU (cross-arch builds) matches it as a plain ELF.
   && dd if=/dev/zero of=logosctl bs=1 count=3 seek=8 conv=notrunc \
@@ -64,7 +77,8 @@ RUN useradd -m -u 1000 -s /bin/bash sequencer_service_user \
 
 COPY --from=builder /build/logosctl-app /opt/logosctl
 COPY --from=builder /build/session/modules /opt/modules
-RUN ln -s /opt/logosctl/AppRun /usr/local/bin/logosctl
+COPY lez/sequencer/service/logosctl/entrypoint.sh /usr/local/bin/lez-sequencer
+RUN ln -s /opt/logosctl/AppRun /usr/local/bin/logosctl && chmod +x /usr/local/bin/lez-sequencer
 
 USER sequencer_service_user
 
@@ -84,14 +98,8 @@ ENV RUST_LOG=info,risc0_zkvm=warn,kameo=warn
 # One JSON object per log line, for log collectors. `LOG_FORMAT=text` for plain lines.
 ENV LOG_FORMAT=json
 
-# Healthy once the sequencer is up and reports its height.
+# Healthy while every task of the sequencer runs; not yet while it starts.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD logosctl call lez_core getStatus | grep -q height
+  CMD logosctl call lez_core sequencer_is_healthy | grep -q '"result":true'
 
-# The container lives as long as the logosctl daemon.
-CMD logosctl daemon start & \
-  until logosctl daemon status >/dev/null 2>&1; do sleep 1; done; \
-  logosctl module load lez_core \
-  && logosctl call lez_core init_logger info \
-  && logosctl call lez_core start_sequencer "$SEQUENCER_HOME" "$SEQUENCER_START_OPTIONS" \
-  && wait
+CMD ["lez-sequencer"]
