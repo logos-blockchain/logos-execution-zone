@@ -2080,7 +2080,7 @@ fn config_target(
         .into_iter()
         .map(|key| {
             Ed25519PublicKey::from_bytes(&key.to_bytes())
-                .expect("sequencer key was decoded from a valid Ed25519 public key")
+                .expect("committee_update keeps only keys the channel accepts")
         })
         .collect();
 
