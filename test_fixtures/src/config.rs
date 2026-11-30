@@ -57,6 +57,8 @@ pub const SEQUENCER_STAKE_KEY: [u8; 32] = [55; 32];
 /// Channel signing key of the test sequencer, staked in the prebuilt dump.
 pub const CHANNEL_SIGNING_KEY: [u8; 32] = [77; 32];
 
+pub const GENESIS_SALT: [u8; 32] = [0x5a; 32];
+
 // Fixed entropy seeds for the default accounts: deterministic so one prebuilt database is reusable,
 // and distinct from the `testnet_initial_state` accounts to avoid depending on / double-funding
 // them.
@@ -170,6 +172,7 @@ pub fn sequencer_config(
         retry_pending_blocks_timeout: Duration::from_secs(5),
         genesis: Some(GenesisConfig {
             channel_params,
+            salt: GENESIS_SALT,
             actions: genesis_transactions,
         }),
         bedrock_config: BedrockConfig {
@@ -324,6 +327,7 @@ pub fn wallet_config(sequencer_addr: &SocketAddr) -> Result<WalletConfig> {
                 .context("Failed to convert sequencer addr to URL")?,
             basic_auth: None,
         },
+        zone_id: None,
         seq_poll_timeout: Duration::from_secs(30),
         seq_tx_poll_max_blocks: 15,
         seq_poll_max_retries: 10,
@@ -419,6 +423,7 @@ pub fn founding_stake_owner_secret(index: usize) -> PublicAccountSecret {
 /// founding stakes land below the minimum and accredit nobody.
 pub fn genesis_sequencer_stakes(
     sequencer_signing_keys: &[UnsecuredEd25519Key],
+    channel_id: ChannelId,
     channel_params: ChannelParams,
 ) -> Result<Vec<GenesisAction>> {
     let minimum_stake = channel_params.minimum_sequencer_stake;
@@ -433,7 +438,13 @@ pub fn genesis_sequencer_stakes(
             Ok(GenesisAction::StakeSequencer {
                 sequencer_key,
                 ownership_id: public_account_id(&owner),
-                stake_entry: sign_genesis_stake(index, sequencer_key, &owner, minimum_stake),
+                stake_entry: sign_genesis_stake(
+                    index,
+                    sequencer_key,
+                    channel_id.as_ref(),
+                    &owner,
+                    minimum_stake,
+                ),
             })
         })
         .collect()

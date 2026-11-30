@@ -156,6 +156,8 @@ pub struct GetRecoveryBinding {
 
 pub struct GetChannelId;
 
+pub struct GetZoneId;
+
 pub struct GetStatus;
 
 /// What the executor is doing.

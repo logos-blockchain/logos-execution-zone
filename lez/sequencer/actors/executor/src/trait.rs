@@ -18,7 +18,7 @@ use crate::{
         GetAccountView, GetBlock, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
         GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
         GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
-        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, ProduceBlock,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
         SubmitSystemApproval, Transaction,
     },
 };
@@ -41,6 +41,7 @@ pub trait ExecutorActorTrait:
     + Message<GetMessagePath, Reply = Result<Option<MembershipProof>>>
     + Message<GetRecoveryBinding, Reply = Result<Option<EncryptedNote>>>
     + Message<GetChannelId, Reply = Reply<ChannelId>>
+    + Message<GetZoneId, Reply = Result<[u8; 32]>>
     + Message<GetStatus, Reply = ExecutorStatus>
     + Message<GetFeeQuote, Reply = Result<FeeStateQuote>>
     + Message<GetSystemProposals, Reply = Result<GetSystemProposalsReply>>
