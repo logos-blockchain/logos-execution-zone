@@ -10,10 +10,6 @@ on:
       lez_core_version:
         description: lez_core version to install from the catalog
         required: true
-      logosctl_version:
-        description: logosctl release to run it with
-        required: true
-        default: "0.3.2"
   push:
     tags:
       - "v*"
@@ -24,17 +20,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # A dispatch names the versions; a tag push uses the Dockerfile's defaults.
-      - name: Resolve versions
+      # A dispatch names the lez_core version; a tag push uses the Dockerfile's default. logosctl is
+      # always the Dockerfile's, pinned there with its SHA-256.
+      - name: Resolve the lez_core version
         id: versions
         env:
           LEZ_CORE_INPUT: ${{ inputs.lez_core_version }}
-          LOGOSCTL_INPUT: ${{ inputs.logosctl_version }}
         run: |
-          dockerfile=lez/sequencer/service/logosctl/Dockerfile
-          default() { sed -n "s/^ARG $1=//p" "$dockerfile"; }
-          echo "lez_core=${LEZ_CORE_INPUT:-$(default LEZ_CORE_VERSION)}" >> "$GITHUB_OUTPUT"
-          echo "logosctl=${LOGOSCTL_INPUT:-$(default LOGOSCTL_VERSION)}" >> "$GITHUB_OUTPUT"
+          default=$(sed -n "s/^ARG LEZ_CORE_VERSION=//p" lez/sequencer/service/logosctl/Dockerfile)
+          echo "lez_core=${LEZ_CORE_INPUT:-$default}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -70,6 +64,5 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             LEZ_CORE_VERSION=${{ steps.versions.outputs.lez_core }}
-            LOGOSCTL_VERSION=${{ steps.versions.outputs.logosctl }}
           cache-from: type=gha,scope=sequencer_service-logosctl
           cache-to: type=gha,mode=min,scope=sequencer_service-logosctl
