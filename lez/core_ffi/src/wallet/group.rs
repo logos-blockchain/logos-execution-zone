@@ -5,10 +5,7 @@ use std::{
     str::FromStr as _,
 };
 
-use key_protocol::key_management::{
-    group_key_holder::{GroupKeyHolder, SealingPublicKey},
-    secret_holders::ViewingSecretKey,
-};
+use key_protocol::key_management::group_key_holder::{GroupKeyHolder, SealingPublicKey};
 use wallet::account::Label;
 
 use crate::{
@@ -118,21 +115,19 @@ pub unsafe extern "C" fn wallet_ffi_create_sealing_key(
         }
     };
 
-    if wallet.storage().key_chain().sealing_secret_key().is_some() {
-        print_error("Can be only one sealing key");
-        return FfiOperationError::Unapplicable;
-    }
+    #[expect(
+        clippy::option_if_let_else,
+        reason = "Can not borrow wallet as mut and not at the same time"
+    )]
+    let public_key = if let Some(ssk) = wallet.storage().key_chain().sealing_secret_key() {
+        SealingPublicKey::from(ssk)
+    } else {
+        let (secret, public_key) = SealingPublicKey::generate_key();
 
-    let mut d = [0_u8; 32];
-    let mut r = [0_u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut d);
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut r);
-    let secret = ViewingSecretKey::new(d, r);
+        wallet.set_sealing_secret_key(secret);
 
-    let ek_bytes = lee_core::encryption::ViewingPublicKey::from_seed(&d, &r)
-        .to_bytes()
-        .to_vec();
-    let public_key = SealingPublicKey::from_bytes(ek_bytes);
+        public_key
+    };
 
     let public_key_hex = hex::encode(public_key.to_bytes());
 
@@ -145,19 +140,19 @@ pub unsafe extern "C" fn wallet_ffi_create_sealing_key(
 
     let public_key_hex_c_raw = public_key_hex_c.into_raw();
 
-    wallet.set_sealing_secret_key(secret);
+    match wallet.store_persistent_data() {
+        Ok(()) => {}
+        Err(e) => {
+            print_error(format!("Failed to save wallet: {e}"));
+            return FfiOperationError::StorageError;
+        }
+    }
 
     unsafe {
         *out_sealing_public_key = public_key_hex_c_raw;
     }
 
-    match wallet.store_persistent_data() {
-        Ok(()) => FfiOperationError::Success,
-        Err(e) => {
-            print_error(format!("Failed to save wallet: {e}"));
-            FfiOperationError::StorageError
-        }
-    }
+    FfiOperationError::Success
 }
 
 /// Create a new private shared account.
@@ -231,19 +226,21 @@ pub unsafe extern "C" fn wallet_ffi_create_private_shared_account(
     let npk_bytes = res.npk.0;
     let vpk_ffi_vec = res.vpk.to_bytes().to_vec().into();
 
+    match wallet.store_persistent_data() {
+        Ok(()) => {}
+        Err(e) => {
+            print_error(format!("Failed to save wallet: {e}"));
+            return FfiOperationError::StorageError;
+        }
+    }
+
     unsafe {
         *out_account_id = res.account_id.into();
         (*out_keys).nullifier_public_key.data = npk_bytes;
         (*out_keys).viewing_public_key = vpk_ffi_vec;
     }
 
-    match wallet.store_persistent_data() {
-        Ok(()) => FfiOperationError::Success,
-        Err(e) => {
-            print_error(format!("Failed to save wallet: {e}"));
-            FfiOperationError::StorageError
-        }
-    }
+    FfiOperationError::Success
 }
 
 /// Invite user into shared account by its sealing public key.
@@ -312,7 +309,10 @@ pub unsafe extern "C" fn wallet_ffi_invite_shared_account(
         return FfiOperationError::InvalidArgument;
     };
 
-    let sealed = holder.seal_for(&recipient_key);
+    let Ok(sealed) = holder.seal_for(&recipient_key) else {
+        print_error("Sealing failed, recipient key may be invalid");
+        return FfiOperationError::InvalidArgument;
+    };
 
     let sealed_hex = hex::encode(sealed);
 
@@ -325,17 +325,19 @@ pub unsafe extern "C" fn wallet_ffi_invite_shared_account(
 
     let sealed_hex_c_raw = sealed_hex_c.into_raw();
 
+    match wallet.store_persistent_data() {
+        Ok(()) => {}
+        Err(e) => {
+            print_error(format!("Failed to save wallet: {e}"));
+            return FfiOperationError::StorageError;
+        }
+    }
+
     unsafe {
         *out_sealed_message = sealed_hex_c_raw;
     }
 
-    match wallet.store_persistent_data() {
-        Ok(()) => FfiOperationError::Success,
-        Err(e) => {
-            print_error(format!("Failed to save wallet: {e}"));
-            FfiOperationError::StorageError
-        }
-    }
+    FfiOperationError::Success
 }
 
 /// Join into shared account using sealing message.
@@ -398,14 +400,14 @@ pub unsafe extern "C" fn wallet_ffi_join_shared_account(
 
     let Some(sealing_key) = wallet.storage().key_chain().sealing_secret_key() else {
         print_error("Sealing key must exist before joining");
-        return FfiOperationError::InternalError;
+        return FfiOperationError::Unapplicable;
     };
 
     let holder = match GroupKeyHolder::unseal(&sealed_message_dec, sealing_key) {
         Ok(gkh) => gkh,
         Err(e) => {
             print_error(format!("Failed to unseal the message: {e:?}"));
-            return FfiOperationError::InternalError;
+            return FfiOperationError::InvalidArgument;
         }
     };
 

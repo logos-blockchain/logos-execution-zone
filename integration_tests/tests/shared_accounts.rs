@@ -123,7 +123,7 @@ async fn group_invite_join_key_agreement() -> Result<()> {
         .key_chain()
         .group_key_holder(&Label::new("alice-group"))
         .context("Group not found")?;
-    let sealed = holder.seal_for(&sealing_pk);
+    let sealed = holder.seal_for(&sealing_pk)?;
     let sealed_hex = hex::encode(&sealed);
 
     // Join under a different name (simulating Bob receiving the sealed GMS)

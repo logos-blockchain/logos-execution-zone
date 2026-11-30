@@ -196,7 +196,7 @@ fn test_wallet_ffi_invite_and_join() -> Result<()> {
     let err = unsafe {
         wallet_ffi_create_private_shared_account(
             wallet_ffi_handle,
-            lab_1_c.cast_const(),
+            lab_2_c.cast_const(),
             derivation_id,
             &raw mut out_account_id_2,
             &raw mut out_keys_2,
@@ -209,6 +209,7 @@ fn test_wallet_ffi_invite_and_join() -> Result<()> {
     std::thread::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS));
 
     assert_eq!(out_keys_1.npk(), out_keys_2.npk());
+    assert_eq!(out_account_id_1.data, out_account_id_2.data);
 
     unsafe {
         primitives_ffi_helpers::primitives_ffi_free_cstring(lab_1_c);
