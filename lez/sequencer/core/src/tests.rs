@@ -19,7 +19,10 @@ use kameo_actors::{DeliveryStrategy, pubsub::PubSub};
 use lee::{
     Account, AccountId, Actor, PublicTransaction, RootCall, TransactionEntry, V03State,
     program::Program,
-    test_utils::{TestPrivateKeys, TestSigner, init_witness, no_seal, signer_nonces, witness_for},
+    test_utils::{
+        TestPrivateKeys, TestSigner, init_witness, no_seal, signer_nonces, witness_for,
+        witness_for_zone,
+    },
 };
 use lee_core::{GENESIS_BLOCK_ID, account::Nonce};
 use logos_blockchain_zone_sdk::{
@@ -74,6 +77,8 @@ use crate::{
 const TEST_INSCRIPTION: [u8; 32] = [0xA1; 32];
 /// The channel the slash fixtures are staked and signed on.
 const TEST_CHANNEL_ID: [u8; 32] = [0xC1; 32];
+/// The salt `system_accounts::sequencer_stake_config_account` leaves in the config.
+const TEST_STAKE_SALT: [u8; 32] = [0; 32];
 /// The tips the fee distribution tests pay out.
 const TIPS: u128 = 7;
 
@@ -187,7 +192,14 @@ async fn start_sequencer_bare_on(
         .await
         .unwrap()
         .map_or_else(
-            || (sequencer_genesis::build_initial_state(), None),
+            || {
+                (
+                    sequencer_genesis::build_initial_state(
+                        *config.bedrock_config.channel_id.as_ref(),
+                    ),
+                    None,
+                )
+            },
             |(state, meta)| (state, Some(chain_state::Tip::from(meta))),
         );
     let mut chain = ChainState::from_final(final_state, final_tip);
@@ -341,6 +353,7 @@ fn setup_sequencer_config() -> SequencerConfig {
         retry_pending_blocks_timeout: Duration::from_mins(4),
         genesis: Some(config::GenesisConfig {
             channel_params: config::default_channel_params(),
+            salt: [7; 32],
             actions: vec![],
         }),
         metrics_listen_address: None,
@@ -443,6 +456,11 @@ fn create_signing_key_for_account2() -> TestSigner {
     TestSigner::from(&initial_pub_accounts_private_keys()[1].secret)
 }
 
+/// The zone of `sequencer`'s head state, which its transactions must be signed for.
+async fn head_zone(sequencer: &SequencerCore<StorageActor, MockBedrockActor>) -> [u8; 32] {
+    sequencer.with_state(lee::V03State::zone).await
+}
+
 async fn common_setup() -> (
     SequencerCore<StorageActor, MockBedrockActor>,
     MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
@@ -505,6 +523,7 @@ fn tx_is_bridge_deposit(
 /// This is the forged deposit shape a user could submit through the mempool
 /// which the charged-path bridge guard in `settle_transaction` must reject.
 fn create_charged_bridge_deposit(
+    zone: &[u8; 32],
     op_id: [u8; 32],
     recipient_id: AccountId,
     amount: bridge_core::BridgeAmount,
@@ -542,7 +561,7 @@ fn create_charged_bridge_deposit(
         )
         .expect("charged bridge deposit message builds")
     };
-    let witness = witness_for(&message, &[payer_key]);
+    let witness = witness_for_zone(&message, zone, &[payer_key]);
     LeeTransaction::Public(PublicTransaction::new(message, witness))
 }
 
@@ -557,7 +576,8 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     let payer_key = create_signing_key_for_account1();
     let recipient_id = initial_public_user_accounts()[1].account_id;
     let op_id = [0x5a_u8; 32];
-    let forged = create_charged_bridge_deposit(op_id, recipient_id, 1, 0, &payer_key);
+    let zone = head_zone(&sequencer).await;
+    let forged = create_charged_bridge_deposit(&zone, op_id, recipient_id, 1, 0, &payer_key);
 
     let mut state = sequencer.with_state(Clone::clone).await;
     let opening = chain_state::apply::opening_fee_state(&state);
@@ -611,6 +631,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
 #[tokio::test]
 async fn a_reverted_withdraw_releases_nothing_on_l1() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
     let payer = &initial_pub_accounts_private_keys()[0];
     let payer_signer = TestSigner::from(&payer.secret);
     let root = Actor::new(payer.account_id, programs::bridge_account_id());
@@ -632,7 +653,7 @@ async fn a_reverted_withdraw_releases_nothing_on_l1() {
         common::test_utils::test_fee_declaration(payer.account_id),
     )
     .unwrap();
-    let witness_set = witness_for(&message, &[&payer_signer]);
+    let witness_set = witness_for_zone(&message, &zone, &[&payer_signer]);
     let withdraw = LeeTransaction::Public(PublicTransaction::new(message, witness_set));
     mempool_handle
         .push((TransactionOrigin::User, withdraw.clone()))
@@ -708,6 +729,7 @@ async fn a_mempool_transaction_too_large_for_any_block_is_dropped() {
         .channel_params
         .max_block_size = 4 * 1024;
     let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let zone = head_zone(&sequencer).await;
 
     let segment = Actor::new(
         TestSigner::new(212).account_id(),
@@ -727,7 +749,8 @@ async fn a_mempool_transaction_too_large_for_any_block_is_dropped() {
         message,
         lee::public_transaction::WitnessSet::from_raw_parts(vec![]),
     ));
-    let user_tx = common::test_utils::create_transaction_native_token_transfer(
+    let user_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         initial_public_user_accounts()[0].account_id,
         0,
         initial_public_user_accounts()[1].account_id,
@@ -755,6 +778,7 @@ async fn a_mempool_transaction_too_large_for_any_block_is_dropped() {
 #[tokio::test]
 async fn unused_declared_gas_is_recredited_after_settlement() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
     let sign_key = create_signing_key_for_account1();
@@ -765,8 +789,8 @@ async fn unused_declared_gas_is_recredited_after_settlement() {
     // block one at a time and all six fit.
     let transfers: Vec<_> = (0..6_u128)
         .map(|nonce| {
-            common::test_utils::create_transaction_native_token_transfer(
-                acc1, nonce, acc2, 10, &sign_key,
+            common::test_utils::create_transaction_native_token_transfer_in(
+                &zone, acc1, nonce, acc2, 10, &sign_key,
             )
         })
         .collect();
@@ -790,6 +814,7 @@ async fn unused_declared_gas_is_recredited_after_settlement() {
 #[tokio::test]
 async fn a_block_full_of_charged_gas_defers_the_rest() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
     let sign_key = create_signing_key_for_account1();
@@ -799,7 +824,8 @@ async fn a_block_full_of_charged_gas_defers_the_rest() {
     // second transfer declares the full per-block cap: it fits an empty budget, but not on top
     // of what the block already charged — deferred, not dropped.
     let transfers = vec![
-        common::test_utils::create_transaction_native_token_transfer_with_fees(
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
             acc1,
             0,
             acc2,
@@ -807,7 +833,8 @@ async fn a_block_full_of_charged_gas_defers_the_rest() {
             &sign_key,
             lee::FeeDeclaration::new(acc1, fee_core::market::MAX_GAS_EXEC >> 1, 0, u128::MAX >> 1),
         ),
-        common::test_utils::create_transaction_native_token_transfer_with_fees(
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
             acc1,
             1,
             acc2,
@@ -856,13 +883,15 @@ async fn an_over_cap_transaction_is_dropped_not_deferred() {
     // every subsequent block behind it. A normal transfer queued after it must
     // still make the block.
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
     let sign_key = create_signing_key_for_account1();
 
     // Declares exec gas one cycle beyond the per-block cap, so it can never fit
     // any block. Origin `Gossip` stands in for the unscreened ingest path.
-    let over_cap = common::test_utils::create_transaction_native_token_transfer_with_fees(
+    let over_cap = common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+        &zone,
         acc1,
         0,
         acc2,
@@ -870,8 +899,9 @@ async fn an_over_cap_transaction_is_dropped_not_deferred() {
         &sign_key,
         lee::FeeDeclaration::new(acc1, fee_core::market::MAX_GAS_EXEC + 1, 0, u128::MAX >> 1),
     );
-    let normal =
-        common::test_utils::create_transaction_native_token_transfer(acc1, 0, acc2, 10, &sign_key);
+    let normal = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone, acc1, 0, acc2, 10, &sign_key,
+    );
 
     mempool_handle
         .push((TransactionOrigin::Gossip, over_cap))
@@ -931,14 +961,16 @@ async fn transaction_pre_check_native_transfer_valid() {
 #[tokio::test]
 async fn transaction_pre_check_native_transfer_other_signature() {
     let (sequencer, _mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
 
     let sign_key2 = create_signing_key_for_account2();
 
-    let tx =
-        common::test_utils::create_transaction_native_token_transfer(acc1, 0, acc2, 10, &sign_key2);
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone, acc1, 0, acc2, 10, &sign_key2,
+    );
 
     // Signature is valid, stateless check pass
     let tx = tx.transaction_stateless_check().unwrap();
@@ -959,6 +991,7 @@ async fn transaction_pre_check_native_transfer_other_signature() {
 #[tokio::test]
 async fn transaction_pre_check_native_transfer_sent_too_much() {
     let (sequencer, _mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
@@ -966,8 +999,8 @@ async fn transaction_pre_check_native_transfer_sent_too_much() {
     let sign_key1 = create_signing_key_for_account1();
 
     let overdraft = initial_public_user_accounts()[0].balance * 2;
-    let tx = common::test_utils::create_transaction_native_token_transfer(
-        acc1, 0, acc2, overdraft, &sign_key1,
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone, acc1, 0, acc2, overdraft, &sign_key1,
     );
 
     let result = tx.transaction_stateless_check();
@@ -996,14 +1029,15 @@ async fn transaction_pre_check_native_transfer_sent_too_much() {
 #[tokio::test]
 async fn transaction_execute_native_transfer() {
     let (sequencer, _mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
 
     let sign_key1 = create_signing_key_for_account1();
 
-    let tx = common::test_utils::create_transaction_native_token_transfer(
-        acc1, 0, acc2, 100, &sign_key1,
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone, acc1, 0, acc2, 100, &sign_key1,
     );
 
     tx.execute_check_on_state(sequencer.chain().lock().await.head_state_mut(), 0, 0)
@@ -1132,14 +1166,15 @@ async fn a_stake_only_moves_the_committee_once_it_has_finalized() {
 #[tokio::test]
 async fn replay_transactions_are_rejected_in_the_same_block() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
 
     let sign_key1 = create_signing_key_for_account1();
 
-    let tx = common::test_utils::create_transaction_native_token_transfer(
-        acc1, 0, acc2, 100, &sign_key1,
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone, acc1, 0, acc2, 100, &sign_key1,
     );
 
     let tx_original = tx.clone();
@@ -1172,14 +1207,15 @@ async fn replay_transactions_are_rejected_in_the_same_block() {
 #[tokio::test]
 async fn replay_transactions_are_rejected_in_different_blocks() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
 
     let sign_key1 = create_signing_key_for_account1();
 
-    let tx = common::test_utils::create_transaction_native_token_transfer(
-        acc1, 0, acc2, 100, &sign_key1,
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone, acc1, 0, acc2, 100, &sign_key1,
     );
 
     // The transaction should be included the first time
@@ -1228,9 +1264,11 @@ async fn restart_from_storage() {
     // the temporary directory for the block storage of this test.
     let storage_weak = {
         let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+        let zone = head_zone(&sequencer).await;
         let signing_key = create_signing_key_for_account1();
 
-        let tx = common::test_utils::create_transaction_native_token_transfer(
+        let tx = common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             acc1_account_id,
             0,
             acc2_account_id,
@@ -1304,11 +1342,13 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
     // Step 1: Create initial database with some block metadata
     let (storage_weak, expected_prev_meta) = {
         let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+        let zone = head_zone(&sequencer).await;
 
         let signing_key = create_signing_key_for_account1();
 
         // Add a transaction and produce a block to set up block metadata
-        let tx = common::test_utils::create_transaction_native_token_transfer(
+        let tx = common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             acc1_account_id,
             0,
             acc2_account_id,
@@ -1335,10 +1375,12 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
 
     // Step 2: Restart sequencer from the same storage
     let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
+    let zone = head_zone(&sequencer).await;
 
     // Step 3: Submit a new transaction
     let signing_key = create_signing_key_for_account1();
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         acc1_account_id,
         1, // Next nonce
         acc2_account_id,
@@ -1374,6 +1416,7 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
 #[tokio::test]
 async fn user_tx_that_chain_calls_clock_is_dropped() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
 
     let clock_reader = test_programs::clock_reader();
 
@@ -1412,7 +1455,8 @@ async fn user_tx_that_chain_calls_clock_is_dropped() {
         common::test_utils::test_fee_declaration(payer.account_id),
     )
     .expect("WriteSegment message should always be serializable");
-    let segment_witness_set = witness_for(&segment_message, &[&segment_key, &payer_signer]);
+    let segment_witness_set =
+        witness_for_zone(&segment_message, &zone, &[&segment_key, &payer_signer]);
     let segment_tx = LeeTransaction::Public(lee::PublicTransaction::new(
         segment_message,
         segment_witness_set,
@@ -1449,7 +1493,8 @@ async fn user_tx_that_chain_calls_clock_is_dropped() {
         common::test_utils::test_fee_declaration(payer.account_id),
     )
     .expect("CreateHeader message should always be serializable");
-    let header_witness_set = witness_for(&header_message, &[&header_key, &payer_signer]);
+    let header_witness_set =
+        witness_for_zone(&header_message, &zone, &[&header_key, &payer_signer]);
     let deploy_tx = LeeTransaction::Public(lee::PublicTransaction::new(
         header_message,
         header_witness_set,
@@ -1472,7 +1517,7 @@ async fn user_tx_that_chain_calls_clock_is_dropped() {
             common::test_utils::test_fee_declaration(payer.account_id),
         )
         .expect("Clock message should always be serializable");
-        let witness_set = witness_for(&message, &[&payer_signer]);
+        let witness_set = witness_for_zone(&message, &zone, &[&payer_signer]);
         LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
     };
 
@@ -1954,6 +1999,7 @@ async fn a_failed_publish_leaves_the_head_and_the_pin_alone() {
     let config = setup_sequencer_config();
     let channel = CannedChannel::empty().share();
     let (mut sequencer, mempool_handle) = start_sequencer_on(config, channel.clone()).await;
+    let zone = head_zone(&sequencer).await;
 
     let first = sequencer.run_production_turn().await.unwrap();
     let pin = sequencer.chain().lock().await.pin();
@@ -1965,7 +2011,8 @@ async fn a_failed_publish_leaves_the_head_and_the_pin_alone() {
     mempool_handle
         .push((
             TransactionOrigin::User,
-            common::test_utils::create_transaction_native_token_transfer(
+            common::test_utils::create_transaction_native_token_transfer_in(
+                &zone,
                 initial_public_user_accounts()[0].account_id,
                 0,
                 initial_public_user_accounts()[1].account_id,
@@ -2424,6 +2471,7 @@ async fn a_pin_short_of_signatures_leaves_its_deposit_to_finality() {
     let pins = Arc::clone(&channel.pins);
     let (mut sequencer, mempool_handle) =
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let zone = head_zone(&sequencer).await;
     let silent_peer = Ed25519Key::from_bytes(&[8; 32]).public_key();
     sequencer
         .channel_signer
@@ -2435,7 +2483,8 @@ async fn a_pin_short_of_signatures_leaves_its_deposit_to_finality() {
         })
         .await
         .expect("the channel-signing actor should accept a view");
-    let user_tx = common::test_utils::create_transaction_native_token_transfer(
+    let user_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         initial_public_user_accounts()[0].account_id,
         0,
         initial_public_user_accounts()[1].account_id,
@@ -3006,6 +3055,7 @@ async fn a_minted_deposit_whose_notes_its_pin_spent_stays_observed() {
 async fn follow_adopted_peer_block_applies_and_persists() {
     let config = setup_sequencer_config();
     let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+    let zone = head_zone(&sequencer).await;
     let genesis_meta = sequencer
         .storage_ref
         .ask(GetLatestBlockMeta)
@@ -3015,7 +3065,8 @@ async fn follow_adopted_peer_block_applies_and_persists() {
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         acc1,
         0,
         acc2,
@@ -3055,10 +3106,12 @@ async fn follow_adopted_peer_block_applies_and_persists() {
 async fn an_extension_repeating_our_own_entry_is_deduped() {
     let config = setup_sequencer_config();
     let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         acc1,
         0,
         acc2,
@@ -3104,10 +3157,12 @@ async fn an_extension_repeating_our_own_entry_is_deduped() {
 async fn a_conflict_dropping_our_block_reverts_it_and_requeues_its_user_txs() {
     let config = setup_sequencer_config();
     let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         acc1,
         0,
         acc2,
@@ -3157,10 +3212,12 @@ async fn a_conflict_after_finalization_requeues_nothing() {
     // it reverts nothing and requeues nothing.
     let config = setup_sequencer_config();
     let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         acc1,
         0,
         acc2,
@@ -3286,7 +3343,9 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
     // Produce block 2 (a user transfer), then "crash" before it finalizes.
     let (storage_weak, tx, genesis_entry) = {
         let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
-        let tx = common::test_utils::create_transaction_native_token_transfer(
+        let zone = head_zone(&sequencer).await;
+        let tx = common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             acc1,
             0,
             acc2,
@@ -3410,7 +3469,7 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
 
     // Produce block 2 and follow its finalization, which persists the final
     // snapshot; then "crash".
-    let storage_weak = {
+    let (zone, storage_weak) = {
         let (mut sequencer, mempool_handle) = start_sequencer(config.clone()).await;
         let tx = common::test_utils::produce_dummy_empty_transaction();
         mempool_handle
@@ -3426,7 +3485,10 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
                 ..empty_channel_update()
             })
             .await;
-        sequencer.storage_ref.downgrade()
+        (
+            head_zone(&sequencer).await,
+            sequencer.storage_ref.downgrade(),
+        )
     };
     storage_weak.wait_for_shutdown_with_result(|_| ()).await;
 
@@ -3437,6 +3499,16 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
     let chain = chain.lock().await;
     assert_eq!(chain.final_tip().expect("final tip set").block_id, 2);
     assert_eq!(chain.head_tip().expect("head tip set").block_id, 2);
+    // The restored state keeps the zone genesis entered, not the channel id it started in.
+    assert_ne!(zone, *config.bedrock_config.channel_id.as_ref());
+    assert_eq!(chain.head_state().zone(), zone);
+    let (snapshot, _) = sequencer
+        .storage_ref
+        .ask(GetFinalSnapshot)
+        .await
+        .unwrap()
+        .expect("the final snapshot is persisted");
+    assert_eq!(snapshot.zone(), zone);
 }
 
 #[tokio::test]
@@ -3509,6 +3581,7 @@ async fn a_published_block_that_does_not_apply_moves_only_the_pin() {
 async fn follow_update_persists_blocks_meta_and_state_atomically() {
     let config = setup_sequencer_config();
     let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
+    let zone = head_zone(&sequencer).await;
     let genesis_meta = sequencer
         .storage_ref
         .ask(GetLatestBlockMeta)
@@ -3518,7 +3591,8 @@ async fn follow_update_persists_blocks_meta_and_state_atomically() {
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         acc1,
         0,
         acc2,
@@ -3663,10 +3737,12 @@ async fn a_foreign_block_below_the_final_tip_settles_no_deposit_record() {
 async fn a_finalized_competitor_requeues_the_user_txs_of_our_block() {
     let config = setup_sequencer_config();
     let (mut sequencer, mempool_handle) = start_sequencer(config).await;
+    let zone = head_zone(&sequencer).await;
 
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         acc1,
         0,
         acc2,
@@ -3949,7 +4025,7 @@ fn stake_transaction(
         )
         .unwrap()
     };
-    let witness_set = witness_for(&message, &[funding_key, ownership_key]);
+    let witness_set = witness_for_zone(&message, &state.zone(), &[funding_key, ownership_key]);
     PublicTransaction::new(message, witness_set)
 }
 
@@ -4030,7 +4106,7 @@ fn unstake_request_transaction(
         },
     )
     .unwrap();
-    let witness_set = witness_for(&message, &[ownership_key]);
+    let witness_set = witness_for_zone(&message, &state.zone(), &[ownership_key]);
     PublicTransaction::new(message, witness_set)
 }
 
@@ -4558,7 +4634,7 @@ fn the_bootstrap_sequencer_can_request_an_unstake_of_its_genesis_stake() {
         },
     )
     .unwrap();
-    let witness_set = witness_for(&message, &[&bootstrap_stake_key(&config)]);
+    let witness_set = witness_for_zone(&message, &state.zone(), &[&bootstrap_stake_key(&config)]);
     let tx = PublicTransaction::new(message, witness_set);
 
     state
@@ -4629,18 +4705,23 @@ fn test_approval(
     seed: u8,
     sequencer_key: sequencer_stake_core::SequencerKey,
 ) -> sequencer_stake_core::SlashApproval {
-    test_approval_on(TEST_CHANNEL_ID, seed, sequencer_key)
+    test_approval_on(TEST_CHANNEL_ID, TEST_STAKE_SALT, seed, sequencer_key)
 }
 
-/// The same, over `channel_id` instead of the chain's own channel.
+/// The same, over `channel_id` and `salt` instead of the chain's own.
 fn test_approval_on(
     channel_id: [u8; 32],
+    salt: [u8; 32],
     seed: u8,
     sequencer_key: sequencer_stake_core::SequencerKey,
 ) -> sequencer_stake_core::SlashApproval {
     let key = Ed25519Key::from_bytes(&[seed; 32]);
-    let message =
-        sequencer_stake_core::slash_approval_message(channel_id, sequencer_key, TEST_INSCRIPTION);
+    let message = sequencer_stake_core::slash_approval_message(
+        channel_id,
+        salt,
+        sequencer_key,
+        TEST_INSCRIPTION,
+    );
     sequencer_stake_core::SlashApproval {
         signer: sequencer_stake_core::SequencerKey::new(key.public_key().to_bytes())
             .expect("a channel signing public key is a valid Ed25519 public key"),
@@ -5603,7 +5684,7 @@ async fn a_slash_lands_over_a_pending_partial_unstake() {
         crate::committee_discovery::read_config(state).expect("genesis writes the stake config")
     };
     let channel_id = config.channel_id.expect("genesis sets the channel id");
-    let approval = test_approval_on(channel_id, 0x45, offender);
+    let approval = test_approval_on(channel_id, config.salt, 0x45, offender);
 
     let slasher = sequencer.slasher_ref.clone();
     slasher
@@ -5730,6 +5811,7 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
         ..CannedChannel::empty()
     };
     let (mut sequencer, mempool_handle) = sequencer_with_a_full_exit(channel, 0x46).await;
+    let zone = head_zone(&sequencer).await;
     let payer = &initial_pub_accounts_private_keys()[0];
     let payer_signer = TestSigner::from(&payer.secret);
     let (ownership_id, _) = committee_ownership(0x46);
@@ -5757,7 +5839,7 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
         common::test_utils::test_fee_declaration(payer.account_id),
     )
     .unwrap();
-    let witness_set = witness_for(&message, &[&payer_signer]);
+    let witness_set = witness_for_zone(&message, &zone, &[&payer_signer]);
     let early = LeeTransaction::Public(PublicTransaction::new(message, witness_set));
     assert_eq!(
         sequencer.admit(&early).await.unwrap(),
@@ -5772,7 +5854,8 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
     let built = sequencer.build_block_from_mempool().await.unwrap();
 
     assert!(!built.block.body.transactions.contains(&early));
-    let retry = common::test_utils::create_transaction_native_token_transfer(
+    let retry = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         payer.account_id,
         0,
         initial_pub_accounts_private_keys()[1].account_id,
@@ -5919,7 +6002,7 @@ async fn a_slash_of_a_fully_pending_stake_is_not_a_release() {
         crate::committee_discovery::read_config(state).expect("genesis writes the stake config")
     };
     let channel_id = config.channel_id.expect("genesis sets the channel id");
-    let approval = test_approval_on(channel_id, 0x45, offender);
+    let approval = test_approval_on(channel_id, config.salt, 0x45, offender);
 
     let slasher = sequencer.slasher_ref.clone();
     slasher
@@ -6050,22 +6133,29 @@ fn an_approval_signed_over_another_channel_does_not_slash() {
     let mut state = committee_state(&seeds, amount);
     let ownership_id = committee_ownership(seeds[0]).0;
     let offender = test_sequencer_key(seeds[0]);
-    let other_zone = [0xC2; 32];
+    let other_channel = [0xC2; 32];
+    let other_salt = [0x5A; 32];
 
-    let replayed = slash_transaction(
-        ownership_id,
-        offender,
-        vec![
-            test_approval_on(other_zone, 0x45, offender),
-            test_approval_on(other_zone, 0x46, offender),
-        ],
-    );
-    assert!(
-        state
-            .transition_from_public_transaction(&replayed, 4, 0)
-            .is_err(),
-        "an approval for another zone must not burn stake here"
-    );
+    // Another channel, and another genesis on this channel.
+    for (channel_id, salt) in [
+        (other_channel, TEST_STAKE_SALT),
+        (TEST_CHANNEL_ID, other_salt),
+    ] {
+        let replayed = slash_transaction(
+            ownership_id,
+            offender,
+            vec![
+                test_approval_on(channel_id, salt, 0x45, offender),
+                test_approval_on(channel_id, salt, 0x46, offender),
+            ],
+        );
+        assert!(
+            state
+                .transition_from_public_transaction(&replayed, 4, 0)
+                .is_err(),
+            "an approval for another zone must not burn stake here"
+        );
+    }
     assert_eq!(
         state
             .get_account_by_id(slash_sink_id())
@@ -6075,8 +6165,8 @@ fn an_approval_signed_over_another_channel_does_not_slash() {
         0
     );
 
-    // The same signers over this chain's channel, so the channel id is the
-    // only thing that stood in the way.
+    // The same signers over this chain's channel and salt, so those are the
+    // only things that stood in the way.
     let here = slash_transaction(
         ownership_id,
         offender,
@@ -6185,6 +6275,7 @@ fn a_slash_without_enough_approvals_is_rejected() {
         let key = Ed25519Key::from_bytes(&[0x44; 32]);
         let message = sequencer_stake_core::slash_approval_message(
             TEST_CHANNEL_ID,
+            TEST_STAKE_SALT,
             sequencer_key,
             [0xFF; 32],
         );
@@ -6716,6 +6807,7 @@ async fn an_approved_change_has_room_in_a_full_block() {
         .channel_params
         .max_block_size = sequencer_stake_core::MIN_MAX_BLOCK_SIZE;
     let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
+    let zone = head_zone(&sequencer).await;
 
     // `clock`'s upgrade is pending, so a Cancel of it applies; a second accredited member joins
     // the node, since a threshold is at least two approvals.
@@ -6771,18 +6863,19 @@ async fn an_approved_change_has_room_in_a_full_block() {
         );
     }
 
-    let channel_id = sequencer
+    let (channel_id, salt) = sequencer
         .with_state(crate::committee_discovery::read_config)
         .await
-        .and_then(|committee| committee.channel_id)
+        .and_then(|committee| Some((committee.channel_id?, committee.salt)))
         .expect("genesis sets the channel id");
+    assert_eq!(salt, [7; 32], "genesis records the configured salt");
     let proposal = Proposal::Cancel {
         name: programs::CLOCK_NAME,
         first_segment,
         activation_height: ACTIVATION_HEIGHT,
     };
     let valid_until = ACTIVATION_HEIGHT - 1;
-    let message = system_upgrader_core::approval_message(channel_id, &proposal, valid_until);
+    let message = system_upgrader_core::approval_message(channel_id, salt, &proposal, valid_until);
     let own = Approval {
         signer: sequencer_stake_core::SequencerKey::new(
             sequencer.channel_signing_key.public_key().to_bytes(),
@@ -6816,8 +6909,8 @@ async fn an_approved_change_has_room_in_a_full_block() {
     let sign_key = create_signing_key_for_account1();
     let transfers: Vec<_> = (0..40_u128)
         .map(|nonce| {
-            common::test_utils::create_transaction_native_token_transfer(
-                acc1, nonce, acc2, 10, &sign_key,
+            common::test_utils::create_transaction_native_token_transfer_in(
+                &zone, acc1, nonce, acc2, 10, &sign_key,
             )
         })
         .collect();
@@ -6860,10 +6953,12 @@ async fn an_approved_change_has_room_in_a_full_block() {
 #[tokio::test]
 async fn a_transaction_dropped_at_build_time_frees_its_nonce() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
     let transfer_at = |nonce, amount| {
-        common::test_utils::create_transaction_native_token_transfer(
+        common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             accounts[0].account_id,
             nonce,
             accounts[1].account_id,
@@ -6909,10 +7004,12 @@ async fn an_orphaned_transaction_holds_its_nonce_again() {
     let channel = CannedChannel::empty().share();
     let (mut sequencer, mempool_handle) =
         start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
+    let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
     let transfer_at = |nonce, amount| {
-        common::test_utils::create_transaction_native_token_transfer(
+        common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             accounts[0].account_id,
             nonce,
             accounts[1].account_id,
@@ -6957,10 +7054,12 @@ async fn an_orphaned_transaction_that_finds_the_mempool_full_frees_its_nonce() {
         ..setup_sequencer_config()
     };
     let (mut sequencer, mempool_handle) = start_sequencer_on(config, channel.clone()).await;
+    let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
     let transfer_at = |nonce, amount| {
-        common::test_utils::create_transaction_native_token_transfer(
+        common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             accounts[0].account_id,
             nonce,
             accounts[1].account_id,
@@ -6983,7 +7082,8 @@ async fn an_orphaned_transaction_that_finds_the_mempool_full_frees_its_nonce() {
 
     // Another account's transaction fills the mempool, so the orphan cannot go back.
     let other = TestSigner::from(&accounts[1].secret);
-    let filler = common::test_utils::create_transaction_native_token_transfer(
+    let filler = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         accounts[1].account_id,
         0,
         accounts[0].account_id,
@@ -7006,9 +7106,11 @@ async fn an_orphaned_transaction_that_finds_the_mempool_full_frees_its_nonce() {
 #[tokio::test]
 async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
     let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
-    let tx = common::test_utils::create_transaction_native_token_transfer(
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         accounts[0].account_id,
         0,
         accounts[1].account_id,
@@ -7047,6 +7149,7 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
 #[tokio::test]
 async fn a_privacy_transaction_with_an_invalid_proof_takes_no_slot() {
     let (mut sequencer, _mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
     let signer = TestSigner::from(&accounts[0].secret);
     let account_id = accounts[0].account_id;
@@ -7065,9 +7168,10 @@ async fn a_privacy_transaction_with_an_invalid_proof_takes_no_slot() {
     };
     let junk = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
         message.clone(),
-        lee::test_utils::privacy_witness_for(
+        lee::test_utils::privacy_witness_for_zone(
             &message,
             lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![1, 2, 3]),
+            &zone,
             &[&signer],
         ),
     ));
@@ -7081,7 +7185,8 @@ async fn a_privacy_transaction_with_an_invalid_proof_takes_no_slot() {
         "{refused:?}"
     );
 
-    let transfer = common::test_utils::create_transaction_native_token_transfer(
+    let transfer = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
         account_id,
         0,
         accounts[1].account_id,

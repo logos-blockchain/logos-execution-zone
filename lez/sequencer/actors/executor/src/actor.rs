@@ -46,7 +46,7 @@ use crate::{
         GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath, GetProofsAndRoot,
         GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
         GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, ProduceBlock, SubmitSystemApproval, Transaction,
+        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
     },
 };
 
@@ -645,6 +645,23 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetChannelId> for Execu
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Reply(self.channel_id)
+    }
+}
+
+impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetZoneId> for ExecutorActor<S, B> {
+    type Reply = Result<[u8; 32]>;
+
+    async fn handle(
+        &mut self,
+        GetZoneId: GetZoneId,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .with_state(lee::V03State::zone)
+            .await)
     }
 }
 

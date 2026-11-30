@@ -29,7 +29,7 @@ use crate::{
         GetAccountView, GetBlock, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
         GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
         GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
-        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, ProduceBlock,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
         SubmitSystemApproval, Transaction,
     },
 };
@@ -131,6 +131,12 @@ mockall::mock! {
             msg: GetChannelId,
             ctx: &mut Context<Self, Reply<ChannelId>>
         ) -> Reply<ChannelId>;
+
+        pub fn handle_get_zone_id(
+            &mut self,
+            msg: GetZoneId,
+            ctx: &mut Context<Self, Result<[u8; 32]>>
+        ) -> Result<[u8; 32]>;
 
         pub fn handle_get_status(
             &mut self,
@@ -379,6 +385,18 @@ impl Message<GetChannelId> for MockExecutorActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_channel_id(msg, ctx)
+    }
+}
+
+impl Message<GetZoneId> for MockExecutorActor {
+    type Reply = Result<[u8; 32]>;
+
+    async fn handle(
+        &mut self,
+        msg: GetZoneId,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_zone_id(msg, ctx)
     }
 }
 

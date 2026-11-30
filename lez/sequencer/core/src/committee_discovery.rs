@@ -229,6 +229,7 @@ mod tests {
                     finality_depth: 5,
                 }),
                 channel_id: Some([0xC1; 32]),
+                salt: [0; 32],
                 entries: stakes
                     .iter()
                     .map(|staked| {
