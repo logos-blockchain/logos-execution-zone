@@ -1,8 +1,9 @@
 pub use ffi_types::{
     FfiActor, FfiBoundaryStep, FfiBoundaryStepKind, FfiDeclaredActor, FfiDelivery,
-    FfiEncryptedAccountData, FfiFeeDeclaration, FfiKeyType, FfiPrivateAction, FfiProvenFee,
-    FfiPublicAccountEvidence, FfiPublicAccountEvidenceKind, FfiPublicExecutionContext,
-    FfiPublication, FfiRecoveryBinding, FfiRootCall, FfiSigningKeyState, FfiWitnessEntry,
+    FfiEncryptedAccountData, FfiFeeDeclaration, FfiKeyType, FfiPdaBinding, FfiPrivateAction,
+    FfiProvenFee, FfiPublicAccountEvidence, FfiPublicAccountEvidenceKind,
+    FfiPublicExecutionContext, FfiPublication, FfiRecoveryBinding, FfiRootCall, FfiSigningKeyState,
+    FfiWitnessEntry,
 };
 use ffi_types::{empty_root_call, proven_fee_from_ffi};
 use indexer_service_protocol::{
@@ -14,7 +15,7 @@ use indexer_service_protocol::{
 use crate::api::types::{
     FfiAccountId, FfiBytes32, FfiHashType, FfiOption, FfiVec,
     vectors::{
-        FfiBoundaryStepList, FfiNonceList, FfiPrivateActionList, FfiProof,
+        FfiBoundaryStepList, FfiNonceList, FfiPdaBindingList, FfiPrivateActionList, FfiProof,
         FfiPublicAccountEvidenceList, FfiPublicationList, FfiRecoveryBindingList,
         FfiWitnessEntryList,
     },
@@ -185,6 +186,13 @@ impl From<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
                         .map(|binding| lee::RecoveryBinding::from(binding).into())
                         .collect()
                 },
+                pda_bindings: {
+                    let std_vec: Vec<FfiPdaBinding> = value.message.pda_bindings.into();
+                    std_vec
+                        .into_iter()
+                        .map(|binding| lee::PdaBinding::from(binding).into())
+                        .collect()
+                },
                 public_root: value.message.has_public_root.then(|| public_root.into()),
                 nonces: {
                     let std_vec: Vec<_> = value.message.nonces.into();
@@ -249,6 +257,8 @@ pub struct FfiPrivacyPreservingMessage {
     /// The fee declaration, paid by a public signer instead of inside the proof.
     pub has_fee: bool,
     pub fee: FfiFeeDeclaration,
+    /// Last, so every field before it keeps its v0.4.0 offset.
+    pub pda_bindings: FfiPdaBindingList,
 }
 
 impl From<PrivacyPreservingMessage> for FfiPrivacyPreservingMessage {
@@ -265,12 +275,18 @@ impl From<PrivacyPreservingMessage> for FfiPrivacyPreservingMessage {
             timestamp_validity_window,
             admission_evidence,
             proven_fee,
+            pda_bindings,
             fee,
         } = value;
 
         Self {
             has_proven_fee: proven_fee.is_some(),
             proven_fee: proven_fee.map(lee_core::ProvenFee::from).into(),
+            pda_bindings: pda_bindings
+                .into_iter()
+                .map(|binding| FfiPdaBinding::from(lee::PdaBinding::from(binding)))
+                .collect::<Vec<_>>()
+                .into(),
             has_fee: fee.is_some(),
             fee: fee
                 .map(|fee| lee::FeeDeclaration::from(fee).into())
@@ -731,6 +747,11 @@ mod tests {
                         ],
                     }),
                 }),
+                pda_bindings: vec![indexer_service_protocol::PdaBinding {
+                    program_account_id: account_id(77),
+                    seed: PdaSeed([78; 32]),
+                    account_id: account_id(79),
+                }],
                 fee: Some(FeeDeclaration {
                     payer: account_id(76),
                     gas_limit: 500_000,

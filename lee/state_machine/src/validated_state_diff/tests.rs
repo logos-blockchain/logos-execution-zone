@@ -97,6 +97,7 @@ fn privacy_garbage_proof_is_rejected() {
             validity: ValidityWindows::new_unbounded(),
             program_image_claims: vec![],
             proven_fee: None,
+            pda_bindings: BTreeSet::new(),
         },
         nonces: BTreeMap::new(),
         fee: None,

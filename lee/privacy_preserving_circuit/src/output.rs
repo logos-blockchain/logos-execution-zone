@@ -45,6 +45,7 @@ pub fn compute_circuit_output(
         mut private_accounts,
         boundary,
         async_messages,
+        pda_bindings,
     } = outcome;
     let async_messages =
         lee_core::publish_messages(async_messages, publication_modes, ciphertext_padding)
@@ -58,6 +59,7 @@ pub fn compute_circuit_output(
         validity,
         program_image_claims,
         proven_fee: None,
+        pda_bindings,
     };
 
     // Emit one action per private account, covering all its actor states.
@@ -413,6 +415,7 @@ mod tests {
                 private_accounts: private.into_iter().collect(),
                 boundary: Boundary::default(),
                 async_messages: Vec::new(),
+                pda_bindings: BTreeSet::new(),
             },
             PublicExecutionContext::default(),
             None,
@@ -633,6 +636,7 @@ mod tests {
                 .into(),
                 boundary: vec![fee_crossing(inbox, 30), BoundaryStep::EndPublicSubtree],
                 async_messages: Vec::new(),
+                pda_bindings: BTreeSet::new(),
             },
             PublicExecutionContext::default(),
             None,
@@ -713,6 +717,7 @@ mod tests {
                 private_accounts: [(owner.account_id(), Account::funded(100).data)].into(),
                 boundary: Boundary::default(),
                 async_messages: Vec::new(),
+                pda_bindings: BTreeSet::new(),
             },
             PublicExecutionContext::default(),
             None,

@@ -1,9 +1,9 @@
 //! Discovery and receipt of messages sent to this wallet's accounts.
 
-use std::{ffi::c_char, ptr};
+use std::{collections::BTreeSet, ffi::c_char, ptr};
 
 use common::HashType;
-use lee::privacy_preserving_transaction::circuit::ProgramCatalog;
+use lee::{Predictions, privacy_preserving_transaction::circuit::ProgramCatalog};
 use wallet::{AsyncDelivery, ExecutionFailureKind, Promotions, WalletCore};
 
 use crate::{
@@ -210,6 +210,50 @@ pub unsafe extern "C" fn wallet_ffi_receive_pending_message_with(
     cross_messages_json: *const c_char,
     out_result: *mut FfiTransferResult,
 ) -> FfiOperationError {
+    unsafe {
+        wallet_ffi_receive_pending_message_with_predictions(
+            handle,
+            position,
+            account_mentions,
+            account_mentions_size,
+            programs,
+            async_delivery,
+            cross_messages_json,
+            ptr::null(),
+            out_result,
+        )
+    }
+}
+
+/// Receive a pending message as `wallet_ffi_receive_pending_message_with` does, beside the private
+/// PDA bindings its predicted cross messages assume.
+///
+/// # Parameters
+/// - `pda_bindings_json`: The predicted private PDA bindings as JSON, or null for none; they need
+///   `cross_messages_json`
+/// - the others are as `wallet_ffi_receive_pending_message_with` takes them
+///
+/// # Returns
+/// As `wallet_ffi_receive_pending_message_with` does.
+///
+/// # Memory
+/// The result must be freed with `wallet_ffi_free_transfer_result()`.
+///
+/// # Safety
+/// - as for `wallet_ffi_receive_pending_message_with`
+/// - `pda_bindings_json` must be null or valid
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wallet_ffi_receive_pending_message_with_predictions(
+    handle: *mut WalletHandle,
+    position: u64,
+    account_mentions: *const FfiAccountMention,
+    account_mentions_size: usize,
+    programs: *const FfiProgramCatalog,
+    async_delivery: *const FfiAsyncDelivery,
+    cross_messages_json: *const c_char,
+    pda_bindings_json: *const c_char,
+    out_result: *mut FfiTransferResult,
+) -> FfiOperationError {
     let wrapper = match get_wallet(handle) {
         Ok(w) => w,
         Err(e) => return e,
@@ -237,6 +281,7 @@ pub unsafe extern "C" fn wallet_ffi_receive_pending_message_with(
             programs,
             async_delivery,
             cross_messages_json,
+            pda_bindings_json,
         )
     }
     .and_then(|sent| {
@@ -264,6 +309,10 @@ pub unsafe extern "C" fn wallet_ffi_receive_pending_message_with(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the receipt's arguments as its FFI entry point takes them"
+)]
 unsafe fn receive(
     wallet: &mut WalletCore<WalletClient>,
     position: u64,
@@ -272,20 +321,38 @@ unsafe fn receive(
     programs: *const FfiProgramCatalog,
     async_delivery: *const FfiAsyncDelivery,
     cross_messages_json: *const c_char,
+    pda_bindings_json: *const c_char,
 ) -> Result<Result<HashType, ExecutionFailureKind>, FfiOperationError> {
     let mut accounts = mentions(unsafe { list(account_mentions, account_mentions_size) }?)?;
     let programs = match unsafe { programs.as_ref() } {
         Some(programs) => programs.try_into()?,
         None => ProgramCatalog::default(),
     };
-    let cross_messages = if cross_messages_json.is_null() {
+    let predictions = if cross_messages_json.is_null() {
+        if !pda_bindings_json.is_null() {
+            print_error("Predicted PDA bindings need predicted cross messages");
+            return Err(FfiOperationError::InvalidArgument);
+        }
         None
     } else {
         let json = c_str_to_string(cross_messages_json, "cross messages")?;
-        Some(serde_json::from_str(&json).map_err(|e| {
+        let cross_messages = serde_json::from_str(&json).map_err(|e| {
             print_error(format!("Invalid cross messages: {e}"));
             FfiOperationError::SerializationError
-        })?)
+        })?;
+        let pda_bindings = if pda_bindings_json.is_null() {
+            BTreeSet::new()
+        } else {
+            let bindings = c_str_to_string(pda_bindings_json, "PDA bindings")?;
+            serde_json::from_str(&bindings).map_err(|e| {
+                print_error(format!("Invalid PDA bindings: {e}"));
+                FfiOperationError::SerializationError
+            })?
+        };
+        Some(Predictions {
+            cross_messages,
+            pda_bindings,
+        })
     };
     let async_delivery = match unsafe { async_delivery.as_ref() } {
         Some(delivery) => {
@@ -343,7 +410,7 @@ unsafe fn receive(
         pending,
         accounts,
         &programs,
-        cross_messages,
+        predictions,
         async_delivery,
     ))
     .map(|(tx_hash, _)| tx_hash))

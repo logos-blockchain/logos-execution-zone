@@ -420,6 +420,8 @@ pub struct PrivacyPreservingMessage {
     pub admission_evidence: Vec<PublicAccountEvidence>,
     /// The fee transfer's refund target and fallback, when the proof runs one.
     pub proven_fee: Option<ProvenFee>,
+    /// Addresses the proof attests as private PDAs of a program under a seed.
+    pub pda_bindings: Vec<PdaBinding>,
     /// The fee declaration, paid by a public signer instead of inside the proof.
     pub fee: Option<FeeDeclaration>,
 }
@@ -462,6 +464,13 @@ pub struct Proof(
 pub struct RecoveryBinding {
     pub address: AccountId,
     pub note: EncryptedNote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct PdaBinding {
+    pub program_account_id: AccountId,
+    pub seed: PdaSeed,
+    pub account_id: AccountId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]

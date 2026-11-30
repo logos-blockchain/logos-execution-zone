@@ -411,6 +411,7 @@ impl ValidatedStateDiff {
             message.public_context.clone(),
             execution.public_root.clone(),
             execution.boundary.clone(),
+            execution.pda_bindings.clone(),
         )
         .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
         let mut cycles_used = 0;
@@ -459,6 +460,7 @@ impl ValidatedStateDiff {
                     message.public_context.clone(),
                     None,
                     fallback.boundary.clone(),
+                    BTreeSet::new(),
                 )
                 .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
                 let payer = if let Some(BoundaryStep::PrivateToPublic(crossing)) =

@@ -7,8 +7,9 @@ use lee_core::{
     ShadowProgramWitness,
     account::{AccountId, Actor, ActorState, Cycles},
     execution_state::{
-        ExecutionEnvironment, ExecutionError, Placement, PredictedCrossMessages, PrivatePart,
+        ExecutionEnvironment, ExecutionError, Placement, Predictions, PrivatePart,
         PublicExecutionContext, TransactionEntry, TransitionView, WholeExecution,
+        WholeExecutionOutcome,
     },
     from_frame,
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
@@ -335,7 +336,7 @@ impl ExecutionEnvironment for Simulator<'_> {
 
 /// What a whole simulation derives for the prover.
 struct Simulated {
-    predicted_cross_messages: PredictedCrossMessages,
+    predictions: Predictions,
     public_promotions: BTreeSet<u64>,
     private_promotions: BTreeSet<u64>,
     presented: Vec<SenderPresentation>,
@@ -504,7 +505,7 @@ fn simulate_and_run(
     LeeError,
 > {
     let Simulated {
-        predicted_cross_messages,
+        predictions,
         public_promotions,
         private_promotions,
         presented,
@@ -523,7 +524,7 @@ fn simulate_and_run(
     // Given the simulated outputs, use them to prove the private part of the transaction.
     prove(
         input,
-        predicted_cross_messages,
+        predictions,
         programs,
         &mut |_, _| presented.next(),
         &mut |index, _| recorded.contains(&index),
@@ -633,15 +634,17 @@ fn simulate_whole(
 
     // Given the initial context and top level call, simulate a whole transaction and record
     // predicted public-private messages.
-    let predicted_cross_messages = WholeExecution::new(
+    let WholeExecutionOutcome {
+        predictions,
+        public: _,
+    } = WholeExecution::new(
         input.public_context.clone(),
         input.root.clone().map(|witness| witness.body),
         claim_bodies(input),
         input.fee,
         &input.private_witnesses,
     )?
-    .execute(&mut simulator)?
-    .predicted_cross_messages;
+    .execute(&mut simulator)?;
     let Simulator {
         recorder,
         selector,
@@ -649,7 +652,7 @@ fn simulate_whole(
         ..
     } = simulator;
     Ok(Simulated {
-        predicted_cross_messages,
+        predictions,
         public_promotions: selector.from_public.finish()?,
         private_promotions: selector.from_private.finish()?,
         presented: recorder.recorded,
@@ -657,14 +660,14 @@ fn simulate_whole(
     })
 }
 
-/// Like [`execute_and_prove`], but under the given predicted cross messages and the promotions
-/// `input` selects, with any further private async messages `select_promotion` chooses.
+/// Like [`execute_and_prove`], but under the given predictions and the promotions `input`
+/// selects, with any further private async messages `select_promotion` chooses.
 ///
 /// Settlement matches them against live public execution; a prover that did not derive them may
 /// produce a proof settlement refuses.
 pub fn execute_and_prove_with_cross_messages(
     input: ProvingInput,
-    predicted_cross_messages: PredictedCrossMessages,
+    predictions: impl Into<Predictions>,
     programs: &ProgramCatalog,
     mut present_sender: impl Presenter,
     mut select_promotion: impl FnMut(Placement, &MessageBody) -> bool,
@@ -672,7 +675,7 @@ pub fn execute_and_prove_with_cross_messages(
 ) -> Result<(PrivacyPreservingCircuitOutput, Proof), LeeError> {
     run_with_cross_messages(
         input,
-        predicted_cross_messages,
+        predictions.into(),
         programs,
         &mut present_sender,
         &mut select_promotion,
@@ -686,7 +689,7 @@ pub fn execute_and_prove_with_cross_messages(
 /// measuring the transaction before proving it.
 pub fn execute_unproven_with_cross_messages(
     input: ProvingInput,
-    predicted_cross_messages: PredictedCrossMessages,
+    predictions: impl Into<Predictions>,
     programs: &ProgramCatalog,
     mut present_sender: impl Presenter,
     mut select_promotion: impl FnMut(Placement, &MessageBody) -> bool,
@@ -694,7 +697,7 @@ pub fn execute_unproven_with_cross_messages(
 ) -> Result<PrivacyPreservingCircuitOutput, LeeError> {
     run_with_cross_messages(
         input,
-        predicted_cross_messages,
+        predictions.into(),
         programs,
         &mut present_sender,
         &mut select_promotion,
@@ -706,7 +709,7 @@ pub fn execute_unproven_with_cross_messages(
 
 fn run_with_cross_messages(
     input: ProvingInput,
-    mut predicted_cross_messages: PredictedCrossMessages,
+    mut predictions: Predictions,
     programs: &ProgramCatalog,
     present_sender: &mut dyn Presenter,
     select_promotion: &mut dyn FnMut(Placement, &MessageBody) -> bool,
@@ -721,12 +724,12 @@ fn run_with_cross_messages(
 > {
     // The fee's credit reaches a native actor, which calls nothing back.
     if input.fee.is_some() {
-        predicted_cross_messages.push(Vec::new());
+        predictions.cross_messages.push(Vec::new());
     }
     let requested = input.private_promotions.clone();
     prove(
         input,
-        predicted_cross_messages,
+        predictions,
         programs,
         &mut |presenting, actor| Some(present_sender.present(presenting, actor)),
         &mut |index, body| requested.contains(&index) || select_promotion(Placement::Private, body),
@@ -737,7 +740,7 @@ fn run_with_cross_messages(
 
 fn prove(
     mut input: ProvingInput,
-    predicted_cross_messages: PredictedCrossMessages,
+    predictions: Predictions,
     programs: &ProgramCatalog,
     choose: &mut dyn FnMut(Presenting, Actor) -> Option<SenderPresentation>,
     select: &mut dyn FnMut(u64, &MessageBody) -> bool,
@@ -771,7 +774,7 @@ fn prove(
         claim_bodies(&input),
         input.fee,
         &input.private_witnesses,
-        predicted_cross_messages.clone(),
+        predictions.clone(),
     )?
     .execute(&mut backend)?;
     if let Some(&index) = input
@@ -828,7 +831,7 @@ fn prove(
         responses,
         sender_presentations: recorder.recorded,
         publication_modes,
-        predicted_cross_messages,
+        predictions,
     };
 
     let circuit_input_payload = borsh::to_vec(&circuit_input)?;

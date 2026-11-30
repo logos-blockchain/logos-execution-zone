@@ -414,7 +414,7 @@ fn public_part(
     boundary: Boundary,
     script: &mut Script,
 ) -> Result<PublicOutcome, ExecutionError> {
-    PublicPart::new(public_context, Some(root), boundary)?.execute(script)
+    PublicPart::new(public_context, Some(root), boundary, BTreeSet::new())?.execute(script)
 }
 
 fn pipeline(
@@ -433,30 +433,38 @@ fn pipeline_in(
     scripted: impl Fn() -> Script,
 ) -> Pipeline {
     let mut whole_script = scripted();
-    let predicted_cross_messages = whole(context.clone(), witnesses, root(to), &mut whole_script)
+    let predictions = whole(context.clone(), witnesses, root(to), &mut whole_script)
         .unwrap()
-        .predicted_cross_messages;
+        .predictions;
     let mut private_script = scripted();
-    let boundary = private_part(
+    let PrivatePartOutcome {
+        boundary,
+        pda_bindings,
+        ..
+    } = PrivatePart::new(
         context.clone(),
-        witnesses,
         root(to),
-        predicted_cross_messages.clone(),
-        &mut private_script,
+        Vec::new(),
+        None,
+        witnesses,
+        predictions.clone(),
     )
     .unwrap()
-    .boundary;
+    .execute(&mut private_script)
+    .unwrap();
     let mut public_script = scripted();
-    public_part(
+    PublicPart::new(
         context.clone(),
-        root_call(to),
+        Some(root_call(to)),
         boundary.clone(),
-        &mut public_script,
+        pda_bindings,
     )
+    .unwrap()
+    .execute(&mut public_script)
     .unwrap();
     Pipeline {
         whole: whole_script,
-        predicted_cross_messages,
+        predicted_cross_messages: predictions.cross_messages,
         private: private_script,
         boundary,
         public: public_script,
@@ -2419,7 +2427,8 @@ fn claims_run_before_the_root_and_only_privately() {
     .unwrap()
     .execute(&mut whole_script)
     .unwrap()
-    .predicted_cross_messages;
+    .predictions
+    .cross_messages;
     assert_eq!(
         order(&whole_script),
         vec![(claimant, Some(sender)), (ENTRY, None)]
@@ -2496,7 +2505,8 @@ fn a_fee_transfer_runs_after_the_root_in_every_mode() {
     .unwrap()
     .execute(&mut whole_script)
     .unwrap()
-    .predicted_cross_messages;
+    .predictions
+    .cross_messages;
     assert_eq!(predicted, vec![Vec::new(), Vec::new()]);
     assert_eq!(
         order(&whole_script),
@@ -3591,7 +3601,8 @@ fn custody_callbacks(
         &mut whole_script,
     )
     .unwrap()
-    .predicted_cross_messages;
+    .predictions
+    .cross_messages;
     if forge {
         let forged = predicted_cross_messages[0]
             .last_mut()
@@ -4444,7 +4455,7 @@ fn a_generated_call_graph_runs_the_same_whole_and_split() {
             public_context(graph.public.clone()),
             &witnesses,
             TransactionEntry::Sync(entry.clone()),
-            whole_outcome.predicted_cross_messages,
+            whole_outcome.predictions.cross_messages,
             &mut private_script,
         )
         .unwrap_or_else(|error| panic!("seed {seed}: the private part failed: {error:?}"));
