@@ -36,6 +36,7 @@ axum.workspace = true
 kameo = { workspace = true, features = ["metrics"] }
 kameo_actors.workspace = true
 hex.workspace = true
+rand.workspace = true
 libp2p.workspace = true
 logging = { workspace = true, features = ["otel"] }
 metrics-exporter-prometheus.workspace = true

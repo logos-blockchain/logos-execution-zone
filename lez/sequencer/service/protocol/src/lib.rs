@@ -22,6 +22,13 @@ use serde_with::{DeserializeFromStr, SerializeDisplay, hex::Hex, serde_as};
 #[serde(transparent)]
 pub struct ChannelId(#[serde_as(as = "Hex")] pub [u8; 32]);
 
+/// The zone every signature binds to: sha256(channel id, genesis hash), so a chain recreated on a
+/// channel is a new zone.
+#[serde_as]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ZoneId(#[serde_as(as = "Hex")] pub [u8; 32]);
+
 /// The fee market priced off the head state: what a public transaction sizes
 /// its `max_fee` against, and what a private transaction prices its in-proof
 /// fee at.

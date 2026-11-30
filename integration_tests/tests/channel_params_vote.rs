@@ -16,10 +16,7 @@ use std::{collections::BTreeMap, fmt::Debug, time::Duration};
 use anyhow::{Context as _, Result, ensure};
 use common::transaction::LeeTransaction;
 use integration_tests::{get_account, init_logger, wait_for_inclusion, wait_until};
-use lee::{
-    AccountId, Actor,
-    test_utils::{TestSigner, witness_for},
-};
+use lee::{AccountId, Actor, test_utils::TestSigner};
 use lee_core::account::Nonce;
 use logos_blockchain_zone_sdk::{
     CommonHttpClient,
@@ -101,7 +98,7 @@ async fn withdraw_vote(ctx: &mut TestContext, index: usize) -> Result<()> {
 
 /// A signed but unfunded `WriteSegment` carrying `bytecode_len` bytes, which admission
 /// size-checks before the fee screen refuses it.
-fn unfunded_segment_write(bytecode_len: usize) -> Result<LeeTransaction> {
+fn unfunded_segment_write(zone: &[u8; 32], bytecode_len: usize) -> Result<LeeTransaction> {
     let segment_signer = TestSigner::new(220);
     let segment_id = segment_signer.account_id();
     let segment = Actor::new(segment_id, lee_core::program::PROGRAM_LOADER_ACCOUNT_ID);
@@ -114,7 +111,7 @@ fn unfunded_segment_write(bytecode_len: usize) -> Result<LeeTransaction> {
             next_segment: None,
         },
     )?;
-    let witness_set = witness_for(&message, &[&segment_signer]);
+    let witness_set = lee::test_utils::witness_for_zone(&message, zone, &[&segment_signer]);
     Ok(LeeTransaction::Public(lee::PublicTransaction::new(
         message,
         witness_set,
@@ -167,7 +164,10 @@ async fn channel_params_change_once_two_thirds_of_the_committee_vote() -> Result
     );
 
     // Its bytecode alone fills the voted limit, so only the voted params refuse it on size.
-    let segment_write = unfunded_segment_write(usize::try_from(new_params.max_block_size)?)?;
+    let segment_write = unfunded_segment_write(
+        &ctx.default_zone_id().await?,
+        usize::try_from(new_params.max_block_size)?,
+    )?;
     let before_vote = ctx
         .sequencer_client()
         .send_transaction(segment_write.clone())

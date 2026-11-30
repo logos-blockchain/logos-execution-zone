@@ -96,6 +96,8 @@ pub struct GossipActor {
     submit_system_approval: SystemApprovalSubmit,
     /// The committee the follow path last read; `None` filters nothing.
     accredited_keys: Option<HashSet<[u8; 32]>>,
+    /// The genesis salt approvals bind, read with the committee.
+    salt: Option<[u8; 32]>,
     /// Keys with stake on record at head.
     staked_keys: Option<HashSet<[u8; 32]>>,
     /// Channel-config candidates and signatures ride their own topic, so the
@@ -330,6 +332,7 @@ impl GossipActor {
             system_approvals_topic,
             submit_system_approval,
             accredited_keys: None,
+            salt: None,
             staked_keys: None,
             config_topic,
             config_sink,
@@ -591,8 +594,14 @@ impl GossipActor {
     ) {
         use self::validation::{ApprovalEvaluation, evaluate_approval};
 
-        let evaluation =
-            { evaluate_approval(data, self.channel_id, self.accredited_keys.as_ref()) };
+        let evaluation = {
+            evaluate_approval(
+                data,
+                self.channel_id,
+                self.salt,
+                self.accredited_keys.as_ref(),
+            )
+        };
         let acceptance = match evaluation {
             ApprovalEvaluation::Reject(reason) => {
                 tracing::debug!(%source, %reason, "Rejecting gossiped slash approval");
@@ -650,8 +659,12 @@ impl GossipActor {
     ) {
         use self::validation::{SystemApprovalEvaluation, evaluate_system_approval};
 
-        let evaluation =
-            evaluate_system_approval(data, self.channel_id, self.accredited_keys.as_ref());
+        let evaluation = evaluate_system_approval(
+            data,
+            self.channel_id,
+            self.salt,
+            self.accredited_keys.as_ref(),
+        );
         let acceptance = match evaluation {
             SystemApprovalEvaluation::Reject(reason) => {
                 tracing::debug!(%source, %reason, "Rejecting gossiped system_upgrader approval");
@@ -941,10 +954,12 @@ impl Message<StakeConfigUpdate> for GossipActor {
             accredited,
             staked,
             max_block_size,
+            salt,
         }: StakeConfigUpdate,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.accredited_keys = Some(accredited);
+        self.salt = Some(salt);
         self.staked_keys = Some(staked);
         self.max_block_size = max_block_size.unwrap_or(MAX_PUBLISHABLE_BLOCK_SIZE);
     }

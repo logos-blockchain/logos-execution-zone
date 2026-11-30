@@ -15,7 +15,7 @@ use sequencer_service_protocol::{
     Account, AccountId, Actor, Block, BlockId, ChannelId, Commitment, CommitmentPosition,
     CommitmentSetDigest, EncryptedNote, FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce,
     PageLimit, ProgramId, PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal,
-    SystemProposalApproval, SystemProposalReport, TransactionReceipt,
+    SystemProposalApproval, SystemProposalReport, TransactionReceipt, ZoneId,
 };
 use tracing::debug;
 
@@ -285,6 +285,14 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .await
             .map(|reply| ChannelId(*reply.0.as_ref()))
             .map_err(map_infallible_error)
+    }
+
+    async fn get_zone_id(&self) -> Result<ZoneId, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetZoneId)
+            .await
+            .map(ZoneId)
+            .map_err(map_executor_error)
     }
 
     async fn get_sequencer_status(&self) -> Result<SequencerStatus, ErrorObjectOwned> {

@@ -380,10 +380,13 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> OnlineState<S, B> {
                 let keys = keys
                     .into_iter()
                     .map(|key| {
-                        Ed25519PublicKey::from_bytes(&key.to_bytes())
-                            .expect("sequencer key was decoded from a valid Ed25519 public key")
+                        Ed25519PublicKey::from_bytes(&key.to_bytes()).map_err(|err| {
+                            Error::InvalidGenesisConfig(anyhow::anyhow!(
+                                "the channel refuses founding key {key:?}: {err:?}"
+                            ))
+                        })
                     })
-                    .collect();
+                    .collect::<Result<_>>()?;
                 bedrock_pool_ref
                     .ask(sequencer_bedrock_actor::protocol::CreateChannel {
                         channel_id,

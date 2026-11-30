@@ -35,9 +35,11 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             inscription,
             approvals,
         } => slash(input, sequencer_key, inscription, &approvals),
-        Message::InitChannelParams { params, channel_id } => {
-            init_channel_params(input, params, channel_id)
-        }
+        Message::InitChannelParams {
+            params,
+            channel_id,
+            salt,
+        } => init_channel_params(input, params, channel_id, salt),
         Message::RecordStake {
             sequencer_key,
             ownership,
@@ -230,6 +232,7 @@ fn init_channel_params(
     input: &ReceiveInput,
     params: ChannelParams,
     channel_id: [u8; 32],
+    salt: [u8; 32],
 ) -> Response {
     assert_root_origin(
         input,
@@ -245,6 +248,7 @@ fn init_channel_params(
     );
     config.channel_params = Some(params);
     config.channel_id = Some(channel_id);
+    config.salt = salt;
     Response::set_state(config.to_bytes())
 }
 
@@ -498,7 +502,8 @@ fn verify_approvals(
     inscription: [u8; 32],
     approvals: &[SlashApproval],
 ) {
-    let message = slash_approval_message(channel_id(config), sequencer_key, inscription);
+    let message =
+        slash_approval_message(channel_id(config), config.salt, sequencer_key, inscription);
     verify_signatures(
         config,
         approvals.iter().map(|approval| {
@@ -534,7 +539,13 @@ fn verify_committee_approvals(
             (
                 approval.signer,
                 approval.signature.as_slice(),
-                committee_approval_message(domain, channel_id, payload, approval.valid_until),
+                committee_approval_message(
+                    domain,
+                    channel_id,
+                    config.salt,
+                    payload,
+                    approval.valid_until,
+                ),
             )
         }),
         "the change carries fewer approvals than the threshold",
@@ -610,6 +621,7 @@ mod tests {
     const FUNDING: AccountId = AccountId::new([5; 32]);
     const INSCRIPTION: [u8; 32] = [8; 32];
     const CHANNEL_ID: [u8; 32] = [9; 32];
+    const SALT: [u8; 32] = [10; 32];
     const MINIMUM: u128 = 1_000;
     const DOMAIN: [u8; 32] = [11; 32];
     const PAYLOAD: &[u8] = b"a change";
@@ -655,6 +667,7 @@ mod tests {
         SequencerStakeConfig {
             channel_params: Some(genesis_params()),
             channel_id: Some(CHANNEL_ID),
+            salt: SALT,
             entries: entries.iter().copied().collect::<BTreeMap<_, _>>(),
             params_votes: votes.iter().copied().collect::<BTreeMap<_, _>>(),
         }
@@ -703,6 +716,7 @@ mod tests {
             signature: signer
                 .sign(&slash_approval_message(
                     CHANNEL_ID,
+                    SALT,
                     sequencer_key,
                     INSCRIPTION,
                 ))
@@ -1179,6 +1193,23 @@ mod tests {
         );
     }
 
+    /// The same committee on the same channel after a genesis with another salt.
+    fn committee_of_three_under_another_salt() -> Vec<u8> {
+        let mut config = SequencerStakeConfig::from_bytes(&committee_of_three()).unwrap();
+        config.salt = [12; 32];
+        config.to_bytes()
+    }
+
+    #[test]
+    #[should_panic(expected = "approval signature should verify against its signer")]
+    fn a_slash_approved_under_another_salt_is_refused() {
+        let _transition = at_config(
+            None,
+            &committee_of_three_under_another_salt(),
+            slash(vec![approval(2, key(1)), approval(3, key(1))]),
+        );
+    }
+
     #[test]
     #[should_panic(expected = "not the sequencer_stake config account")]
     fn a_slash_away_from_the_config_account_is_refused() {
@@ -1200,6 +1231,7 @@ mod tests {
             Message::InitChannelParams {
                 params: new_params(),
                 channel_id: CHANNEL_ID,
+                salt: SALT,
             },
         );
     }
@@ -1220,7 +1252,27 @@ mod tests {
                     ..genesis_params()
                 },
                 channel_id: CHANNEL_ID,
+                salt: SALT,
             },
+        );
+    }
+
+    #[test]
+    fn genesis_records_the_channel_and_the_salt() {
+        let transition = at_config(
+            None,
+            &SequencerStakeConfig::default().to_bytes(),
+            Message::InitChannelParams {
+                params: genesis_params(),
+                channel_id: CHANNEL_ID,
+                salt: SALT,
+            },
+        );
+
+        let config = decoded_config(&transition);
+        assert_eq!(
+            (config.channel_params, config.channel_id, config.salt),
+            (Some(genesis_params()), Some(CHANNEL_ID), SALT)
         );
     }
 
@@ -1659,6 +1711,7 @@ mod tests {
                 .sign(&committee_approval_message(
                     DOMAIN,
                     CHANNEL_ID,
+                    SALT,
                     payload,
                     valid_until,
                 ))
@@ -1690,6 +1743,19 @@ mod tests {
         let blocks = &transition.response.validity.blocks;
         assert!(blocks.is_valid_for(20), "valid through the earliest expiry");
         assert!(!blocks.is_valid_for(21), "and not past it");
+    }
+
+    #[test]
+    #[should_panic(expected = "approval signature should verify against its signer")]
+    fn approvals_under_another_salt_are_refused() {
+        let _transition = at_config(
+            None,
+            &committee_of_three_under_another_salt(),
+            verify(vec![
+                committee_approval(1, PAYLOAD, 30),
+                committee_approval(2, PAYLOAD, 30),
+            ]),
+        );
     }
 
     #[test]
@@ -1747,8 +1813,14 @@ mod tests {
             })
             .to_vec();
         assert_eq!(
-            committee_approval_message(SLASH_APPROVAL_DOMAIN, CHANNEL_ID, &payload, valid_until),
-            slash_approval_message(CHANNEL_ID, key(1), INSCRIPTION),
+            committee_approval_message(
+                SLASH_APPROVAL_DOMAIN,
+                CHANNEL_ID,
+                SALT,
+                &payload,
+                valid_until
+            ),
+            slash_approval_message(CHANNEL_ID, SALT, key(1), INSCRIPTION),
             "the two formats collide"
         );
 

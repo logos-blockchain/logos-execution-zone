@@ -25,6 +25,7 @@ use fee_core::{
 use lee::{GENESIS_BLOCK_ID, V03State};
 use lee_core::{BlockId, Timestamp, program::TransactionEvent};
 use sequencer_stake_core::SequencerKey;
+use sha2::{Digest as _, Sha256};
 
 use crate::{
     classify::{ClassifyError, FeeClass, classify},
@@ -307,7 +308,25 @@ pub fn apply_judged_block_to_state(
         clock_events,
     );
 
+    if is_genesis {
+        let zone = genesis_zone(&state.zone(), &block.header.hash);
+        *state = std::mem::take(state).with_zone(zone);
+    }
+
     Ok(block_events)
+}
+
+/// The zone a chain enters once its genesis applies; a re-genesis on the channel gets a new zone,
+/// so old signatures do not replay.
+#[must_use]
+pub fn genesis_zone(channel_id: &[u8; 32], genesis_hash: &HashType) -> [u8; 32] {
+    const DOMAIN: &[u8] = b"/LEZ/v0.4/GenesisZone";
+
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN);
+    hasher.update(channel_id);
+    hasher.update(genesis_hash.0);
+    hasher.finalize().into()
 }
 
 /// Collects a transaction's events into the block's event list, stamped with
@@ -819,7 +838,7 @@ mod tests {
     use common::{
         block::HashableBlockData,
         test_utils::{
-            create_transaction_native_token_transfer, produce_dummy_block,
+            create_transaction_native_token_transfer_in, produce_dummy_block,
             produce_dummy_empty_transaction, producer_account_for_testing, test_fee_declaration,
         },
         transaction::FeePayee,
@@ -829,7 +848,7 @@ mod tests {
         privacy_preserving_transaction::circuit::{Dependency, ProgramCatalog, ProgramKind},
         program::Program,
         public_transaction,
-        test_utils::{TestPrivateKeys, TestSigner, no_seal, update_witness, witness_for},
+        test_utils::{TestPrivateKeys, TestSigner, no_seal, update_witness, witness_for_zone},
     };
     use lee_core::{
         EphemeralSecretKey, PrivateAccountKind, PublicationMode, Recipient, RecipientEncryption,
@@ -1238,7 +1257,14 @@ mod tests {
 
         // Blocks 2..=11: one charged native transfer of 10 each (nonces 0..=9).
         for i in 0..10_u64 {
-            let tx = create_transaction_native_token_transfer(from, i.into(), to, 10, &signer);
+            let tx = create_transaction_native_token_transfer_in(
+                &state.zone(),
+                from,
+                i.into(),
+                to,
+                10,
+                &signer,
+            );
             let block = settled_block(i + 2, tip.hash, vec![tx], &state);
             apply_block(Some(&tip), &block, &mut state).expect("transfer applies");
             tip = tip_of(&block);
@@ -1310,8 +1336,14 @@ mod tests {
 
         // Accrue real revenue in the inbox with one legitimate charged transfer.
         let mut summary = BlockFeeSummary::default();
-        let transfer =
-            create_transaction_native_token_transfer(attacker, 0, recipient, 10, &attacker_signer);
+        let transfer = create_transaction_native_token_transfer_in(
+            &state.zone(),
+            attacker,
+            0,
+            recipient,
+            10,
+            &attacker_signer,
+        );
         settle_transaction(&transfer, &mut state, &opening, 2, 200, 0, &mut summary)
             .expect("the legitimate transfer settles");
         let inbox_revenue = state
@@ -1348,7 +1380,7 @@ mod tests {
             common::test_utils::test_fee_declaration(attacker),
         )
         .expect("drain message builds");
-        let witness = witness_for(&message, &[&attacker_signer]);
+        let witness = witness_for_zone(&message, &state.zone(), &[&attacker_signer]);
         let drain = LeeTransaction::Public(lee::PublicTransaction::new(message, witness));
 
         let mut drain_acc = BlockFeeSummary::default();
@@ -1385,7 +1417,7 @@ mod tests {
             test_fee_declaration(payer),
         )
         .expect("clock message builds");
-        let witness = lee::test_utils::witness_for(&message, &[&payer_key]);
+        let witness = witness_for_zone(&message, &state.zone(), &[&payer_key]);
         let tick = LeeTransaction::Public(PublicTransaction::new(message, witness));
         let tick_block = produce_dummy_block(2, Some(tip.hash), vec![tick]);
         let err = apply_block(Some(&tip), &tick_block, &mut state)
@@ -1499,7 +1531,8 @@ mod tests {
         // Move more than the payer owns: the guest's `checked_sub` panics, so the
         // action reverts after the reserve has already been taken.
         let over_balance = payer_before.checked_add(1).expect("balance + 1 fits u128");
-        let tx = create_transaction_native_token_transfer(
+        let tx = create_transaction_native_token_transfer_in(
+            &state.zone(),
             payer,
             payer_nonce_before,
             recipient,
@@ -1592,7 +1625,8 @@ mod tests {
         let tip = tip_of(&genesis);
         let producer = common::test_utils::producer_account_for_testing();
         // Its tip makes the fee transaction credit the producer.
-        let transfer = common::test_utils::create_transaction_native_token_transfer_with_fees(
+        let transfer = common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &state.zone(),
             accounts[0].account_id,
             0,
             accounts[1].account_id,
@@ -1650,7 +1684,7 @@ mod tests {
             test_fee_declaration(from),
         )
         .expect("test instruction must serialize");
-        let witness_set = witness_for(&message, &[&signer]);
+        let witness_set = witness_for_zone(&message, &state.zone(), &[&signer]);
         let pub_tx = PublicTransaction::new(message, witness_set).into();
 
         let block = settled_block(2, tip.hash, vec![pub_tx], &state);
@@ -2750,7 +2784,8 @@ mod tests {
         let tip = tip_of(&genesis);
 
         let accounts = initial_pub_accounts_private_keys();
-        let tx = create_transaction_native_token_transfer(
+        let tx = create_transaction_native_token_transfer_in(
+            &state.zone(),
             accounts[0].account_id,
             0,
             accounts[1].account_id,

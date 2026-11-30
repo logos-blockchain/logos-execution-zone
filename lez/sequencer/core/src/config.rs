@@ -16,6 +16,7 @@ pub use sequencer_genesis::GenesisAction;
 use sequencer_genesis::GenesisSpec;
 pub use sequencer_stake_core::ChannelParams;
 use serde::{Deserialize, Serialize};
+use serde_with::{hex::Hex, serde_as};
 use url::Url;
 
 /// Bytes reserved out of `max_block_size` for the block header plus the forced
@@ -127,11 +128,16 @@ pub struct BedrockConfig {
 }
 
 /// The values a new channel is created with.
+#[serde_as]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenesisConfig {
     /// The chain's initial params; every other node reads them from the chain.
     pub channel_params: ChannelParams,
+    /// Gives this genesis its own zone; a chain created again on a channel needs a new salt, or
+    /// the old chain's signatures replay on it.
+    #[serde_as(as = "Hex")]
+    pub salt: [u8; 32],
     #[serde(default)]
     pub actions: Vec<GenesisAction>,
 }
@@ -170,6 +176,7 @@ impl SequencerConfig {
     ) -> Result<GenesisSpec> {
         let mut spec = GenesisSpec {
             channel_id: *self.bedrock_config.channel_id.as_ref(),
+            salt: [0; 32],
             channel_params: default_channel_params(),
             actions: Vec::new(),
         };
@@ -178,6 +185,7 @@ impl SequencerConfig {
         };
 
         spec.channel_params = genesis.channel_params;
+        spec.salt = genesis.salt;
         spec.actions.clone_from(&genesis.actions);
         if let Some(sequencer_key) = bootstrap_sequencer_key
             && !sequencer_genesis::stakes_any_sequencer(&spec.actions)
@@ -187,6 +195,7 @@ impl SequencerConfig {
                     .context("Failed to load or create the stake secret")?;
             spec.actions.push(sequencer_genesis::self_stake(
                 sequencer_key,
+                &spec.channel_id,
                 &secret,
                 genesis.channel_params.minimum_sequencer_stake,
             ));
