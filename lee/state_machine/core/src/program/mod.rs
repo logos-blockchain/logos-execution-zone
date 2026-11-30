@@ -347,7 +347,7 @@ pub struct SyncMessage {
     pub to: Actor,
     pub message: MessageData,
     pub pda_seeds: BTreeSet<PdaSeed>,
-    /// Grants the sender attaches, each over an actor whose grant it holds.
+    /// Grants the sender attaches, each over an actor.
     pub grants: BTreeSet<Actor>,
 }
 

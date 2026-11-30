@@ -1313,27 +1313,54 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         }
     }
 
-    // A sync message carries exactly the grants its sender attaches, each of which it must hold. A
-    // private sender may name a grant it holds under any address of its account.
+    // A sync message carries exactly the grants its sender attaches. It holds each, or issues it
+    // under a seed of the message, which then delivers no seed. A private sender may name a grant
+    // it holds under any address of its account.
     fn attach(
         &self,
         sender: Actor,
         held: &BTreeSet<Actor>,
         attached: BTreeSet<Actor>,
+        pda_seeds: &mut BTreeSet<PdaSeed>,
     ) -> Result<BTreeSet<Actor>, ExecutionError> {
         let private_sender = self.is_private(&sender.account_id);
-        attached
-            .into_iter()
-            .map(|actor| {
-                let target = self.resolve(actor);
-                held.iter()
-                    .copied()
-                    .find(|&grant| {
-                        grant == actor || (private_sender && self.resolve(grant) == target)
-                    })
-                    .ok_or(ExecutionError::UnheldGrant { actor })
-            })
-            .collect()
+        let mut issues = false;
+        let mut carried = BTreeSet::new();
+        for actor in attached {
+            let target = self.resolve(actor);
+            let grant = held
+                .iter()
+                .copied()
+                .find(|&grant| grant == actor || (private_sender && self.resolve(grant) == target));
+            if grant.is_none() {
+                self.issue(sender, actor, pda_seeds)?;
+                issues = true;
+            }
+            carried.insert(grant.unwrap_or(actor));
+        }
+        if issues {
+            pda_seeds.clear();
+        }
+        Ok(carried)
+    }
+
+    // A program issues a grant only over a declared public actor of its own PDA.
+    fn issue(
+        &self,
+        issuer: Actor,
+        target: Actor,
+        pda_seeds: &BTreeSet<PdaSeed>,
+    ) -> Result<(), ExecutionError> {
+        let program = issuer.program_account_id;
+        let unheld = ExecutionError::UnheldGrant { actor: target };
+        if self.public_context.runs_publicly(target) {
+            return pda_seeds
+                .iter()
+                .any(|seed| AccountId::for_public_pda(&program, seed) == target.account_id)
+                .then_some(())
+                .ok_or(unheld);
+        }
+        Err(unheld)
     }
 
     // A private sender's grant over its own account carries the address it sends from; one over
@@ -1477,11 +1504,11 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         for SyncMessage {
             to,
             message,
-            pda_seeds,
+            mut pda_seeds,
             grants: attached,
         } in transition.response.sync_messages
         {
-            let attached = self.attach(actor, &grants, attached)?;
+            let attached = self.attach(actor, &grants, attached, &mut pda_seeds)?;
             // A private call to another actor of its own account names the account as is: the call
             // stays in the proof, and the receiver holds the caller's grant under the account.
             let within_account = private_sender
