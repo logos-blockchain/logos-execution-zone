@@ -36,6 +36,7 @@ kameo_actors.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_with = { workspace = true, features = ["hex"] }
 humantime-serde.workspace = true
 tempfile.workspace = true
 chrono.workspace = true

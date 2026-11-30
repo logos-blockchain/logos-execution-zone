@@ -87,11 +87,13 @@ pub fn evaluate_transaction(data: &[u8], max_block_size: u64) -> TxEvaluation {
 /// The accreditation check comes first so that a minted key buys no Ed25519
 /// verification on every node in the mesh.
 ///
-/// `Ignore` rather than `Reject` because accreditation is head-relative.
+/// `Ignore` rather than `Reject` because accreditation is head-relative. Without a committee there
+/// is no salt to check the signature against either, and the slasher checks it once it has one.
 #[must_use]
 pub fn evaluate_approval(
     data: &[u8],
     channel_id: [u8; 32],
+    salt: Option<[u8; 32]>,
     accredited_keys: Option<&HashSet<[u8; 32]>>,
 ) -> ApprovalEvaluation {
     let approval: Approval = match borsh::from_slice(data) {
@@ -103,7 +105,7 @@ pub fn evaluate_approval(
         return ApprovalEvaluation::Ignore("signer is not an accredited key".to_owned());
     }
 
-    if approval.verify(channel_id) {
+    if salt.is_none_or(|salt| approval.verify(channel_id, salt)) {
         ApprovalEvaluation::Accept(approval)
     } else {
         ApprovalEvaluation::Reject("approval signature does not verify".to_owned())
@@ -112,11 +114,13 @@ pub fn evaluate_approval(
 
 /// Decodes a gossiped `system_upgrader` approval, drops it if the committee does not accredit the
 /// key it names, then checks its signature. Accreditation comes first, as for slash approvals, so a
-/// minted key buys no signature check. Expiry is left to the pool, which knows the head.
+/// minted key buys no signature check. Expiry is left to the pool, which knows the head, and so is
+/// the signature while there is no committee to name the salt.
 #[must_use]
 pub fn evaluate_system_approval(
     data: &[u8],
     channel_id: [u8; 32],
+    salt: Option<[u8; 32]>,
     accredited_keys: Option<&HashSet<[u8; 32]>>,
 ) -> SystemApprovalEvaluation {
     let signed: SignedApproval = match borsh::from_slice(data) {
@@ -130,7 +134,9 @@ pub fn evaluate_system_approval(
         return SystemApprovalEvaluation::Ignore("signer is not an accredited key".to_owned());
     }
 
-    if system_upgrader_core::verify_approval(&signed.approval, channel_id, &signed.proposal) {
+    if salt.is_none_or(|salt| {
+        system_upgrader_core::verify_approval(&signed.approval, channel_id, salt, &signed.proposal)
+    }) {
         SystemApprovalEvaluation::Accept(signed)
     } else {
         SystemApprovalEvaluation::Reject("approval signature does not verify".to_owned())
@@ -180,6 +186,7 @@ mod tests {
     use super::*;
 
     const CHANNEL: [u8; 32] = [7; 32];
+    const SALT: [u8; 32] = [8; 32];
 
     /// A correctly signed approval, and the signer's key bytes.
     fn signed_approval(secret: [u8; 32]) -> (Vec<u8>, [u8; 32]) {
@@ -191,6 +198,7 @@ mod tests {
         };
         let message = sequencer_stake_core::slash_approval_message(
             CHANNEL,
+            SALT,
             offence.offender,
             offence.inscription,
         );
@@ -208,7 +216,7 @@ mod tests {
         let accredited_keys = HashSet::from([[1; 32]]);
         // Correctly signed, so only the accreditation check can drop it.
         assert!(matches!(
-            evaluate_approval(&bytes, CHANNEL, Some(&accredited_keys)),
+            evaluate_approval(&bytes, CHANNEL, Some(SALT), Some(&accredited_keys)),
             ApprovalEvaluation::Ignore(_)
         ));
     }
@@ -232,7 +240,7 @@ mod tests {
                 signer: sequencer_stake_core::SequencerKey::new(signer).unwrap(),
                 valid_until,
                 signature: key
-                    .sign(&approval_message(CHANNEL, &proposal, valid_until))
+                    .sign(&approval_message(CHANNEL, SALT, &proposal, valid_until))
                     .to_bytes()
                     .to_vec(),
             },
@@ -244,19 +252,28 @@ mod tests {
     fn system_approvals_are_screened_by_accreditation_then_signature() {
         let (bytes, signer) = signed_system_approval([5; 32], 40);
         assert!(matches!(
-            evaluate_system_approval(&bytes, CHANNEL, Some(&HashSet::from([signer]))),
+            evaluate_system_approval(&bytes, CHANNEL, Some(SALT), Some(&HashSet::from([signer]))),
             SystemApprovalEvaluation::Accept(_)
         ));
         assert!(matches!(
-            evaluate_system_approval(&bytes, CHANNEL, Some(&HashSet::from([[1; 32]]))),
+            evaluate_system_approval(&bytes, CHANNEL, Some(SALT), Some(&HashSet::from([[1; 32]]))),
             SystemApprovalEvaluation::Ignore(_)
         ));
         assert!(matches!(
-            evaluate_system_approval(&bytes, [6; 32], Some(&HashSet::from([signer]))),
+            evaluate_system_approval(&bytes, [6; 32], Some(SALT), Some(&HashSet::from([signer]))),
             SystemApprovalEvaluation::Reject(_)
         ));
         assert!(matches!(
-            evaluate_system_approval(&[0xff], CHANNEL, None),
+            evaluate_system_approval(
+                &bytes,
+                CHANNEL,
+                Some([6; 32]),
+                Some(&HashSet::from([signer]))
+            ),
+            SystemApprovalEvaluation::Reject(_)
+        ));
+        assert!(matches!(
+            evaluate_system_approval(&[0xff], CHANNEL, None, None),
             SystemApprovalEvaluation::Reject(_)
         ));
     }
@@ -266,8 +283,22 @@ mod tests {
         let (bytes, signer) = signed_approval([5; 32]);
         let accredited_keys = HashSet::from([signer]);
         assert!(matches!(
-            evaluate_approval(&bytes, CHANNEL, Some(&accredited_keys)),
+            evaluate_approval(&bytes, CHANNEL, Some(SALT), Some(&accredited_keys)),
             ApprovalEvaluation::Accept(_)
+        ));
+    }
+
+    #[test]
+    fn an_approval_for_another_genesis_on_the_channel_is_rejected() {
+        let (bytes, signer) = signed_approval([5; 32]);
+        assert!(matches!(
+            evaluate_approval(
+                &bytes,
+                CHANNEL,
+                Some([6; 32]),
+                Some(&HashSet::from([signer]))
+            ),
+            ApprovalEvaluation::Reject(_)
         ));
     }
 
@@ -275,7 +306,7 @@ mod tests {
     fn an_unknown_committee_filters_nothing() {
         let (bytes, _) = signed_approval([5; 32]);
         assert!(matches!(
-            evaluate_approval(&bytes, CHANNEL, None),
+            evaluate_approval(&bytes, CHANNEL, None, None),
             ApprovalEvaluation::Accept(_)
         ));
     }
@@ -284,7 +315,7 @@ mod tests {
     fn a_committee_accrediting_nobody_filters_everything() {
         let (bytes, _) = signed_approval([5; 32]);
         assert!(matches!(
-            evaluate_approval(&bytes, CHANNEL, Some(&HashSet::new())),
+            evaluate_approval(&bytes, CHANNEL, Some(SALT), Some(&HashSet::new())),
             ApprovalEvaluation::Ignore(_)
         ));
     }

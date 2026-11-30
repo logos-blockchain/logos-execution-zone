@@ -21,6 +21,7 @@
       "max_block_size": 1048576,
       "finality_depth": 35
     },
+    "salt": "6551f572c7b273c01087a660482d09dc4bdd872aaf619f90e8fe7513d31cb04f",
     "actions": [
       {
         "stake_sequencer": {
@@ -58,10 +59,10 @@
             132,
             121
           ],
-          "ownership_id": "3DpQ7crHm9mYi59LvGA2jPtXT929hRULYKuJBBam3jEr",
+          "ownership_id": "5BGAa68y77kWxdi4Fyoa5cuofJ42UhCDLqTA9ojp1hJg",
           "stake_entry": {
-            "auth_data": "00d09b81a9d7f33fdadc30104413f441b56305804f41a592f30b31f1bec8a047b29b8ca0d65ebaa03fb2c7a7df7453575d00ce956d20090c4eb7af0691ebee018280682766c9d220c33b59bc68d6cefac6772729e6c4052845effce2d33c56d7ae83c75274f05c6ef19377de60a36208543ae0494f90fd24952984d2fdad17c9a4",
-            "next": "00ba54ccf73eb5ce8f74189232d83734265dac87cabc2bdc267bf715a63252ae9c"
+            "auth_data": "002ee0d39067cc6862c7e3b2f72d79499624b798b96581d51062ad5b4b87dd41d9df30111dae4c4c3972258d95c44bd2a486d89e3d4807e3cd8b95844c7b5edb02f754159275a365edf5c4649a39472bdc22b9e622a357811d8184b29fc82cb974af72da1bc16a52101fe1c18b4eda93dec0d4be70e58d152c035cd3a1f6248fd0",
+            "next": "0080a602c1a27de8c250f4c7ae38a591a053d18b26d1a5cca50df7890feface6d5"
           }
         }
       },
@@ -101,10 +102,10 @@
             42,
             251
           ],
-          "ownership_id": "81XH42vBEN4XLLDttQvv2uapGtoUVBtVgPCZgX8YYQHS",
+          "ownership_id": "8xW4gAv4NgjZ6sqKt7FhtaRWBLDk4e3zReuFQLc5puvp",
           "stake_entry": {
-            "auth_data": "00cf080a9d8004a13d114fd3398cec0821542844a1b1522c5ee27e0e52f27be31d873c5f376eab0bd8852a85bd199a72f51a4022907e2ddb328f6fde3eddac63f770209712da7024381e1a726c4389f3644350ef86a3be74cce8c9ee432a505e62f270a1c8380c68b67e1ccd38becb932ab2da11a51108dec638086db6932a5dea",
-            "next": "00e80013da98a58f08aa23f1991fa4e1958f8f8477c413365f4026a640eb61d2a0"
+            "auth_data": "00693e87a7b84d7177c3cbf2551ca0fbd15b06986b80341eec209062f5edc7d7b5a87c7ca2b87ea411b4f94dec3fedac1fbc1eb26c474cddaaa15c0dc41142a1d9d5c1d248541158eae607eb13bde13cf116d2f4fdb705108b473d24218c19517cf910bf5f495aed6299a6070671c4f9f0a090fe778d98dc103c8377677570ac6b",
+            "next": "00db7fedb3d3d3b8deeebeae0187f592e1a9325dd164d02b406b5ba9cbbd6283ec"
           }
         }
       },
@@ -144,10 +145,10 @@
             113,
             209
           ],
-          "ownership_id": "4sxWS7CrTDKtyqeuSqSA9qBDWgUvwK3iJhjydyCGUiet",
+          "ownership_id": "9i9MpwfTfZDWQWG44RHDwN2s9HdyqTpA7e6fJL1WWHRG",
           "stake_entry": {
-            "auth_data": "000b9c8fac8ed11205f124738f82e9d9850534016cb80fbfd119cb5d0f8b902df5bcbd4c814efb923cb910b7aebd4a45cec1c64a1a31a5941d2c0e6d5a34dc33825789c417bccfe6773a30da44caadac34c4ca7f2ff1504aab8dda22cd493f8894b1c8132b7764c62e702602e30af066ceadc47727d205214b2c39afbdd00ff253",
-            "next": "00c66e462087952f1d4ca66a6a3fae67a55495b98824afef48b62991127f38f964"
+            "auth_data": "0085896ad5bc32a799deb9388b92078e4f48c485f2563322a4f7c3c2a65e9fc57d873e5fdfba326862cba2dd8c911b75c48cbd04f33ab5be47242e945449c00482dcdbfd3556a451db30cc59908c61924b52a99a3afe65b06d11195efc31ae4f9e82180b0ae4305dfd7114f30619dbefe84d114ab6bb71e1e311fefb01124101f0",
+            "next": "0049223c98dfa7ddfa42139aae0d96d5e0551736d63180c615dce95403ddfcb09f"
           }
         }
       },
@@ -187,10 +188,10 @@
             17,
             10
           ],
-          "ownership_id": "HGkYVqzWRoJoq7898iFLj2uNmC56f1bqxuQVWifPMvS7",
+          "ownership_id": "4BEzHRk8vAkhA3cVYAzaMrpK8CEH3A4fpAUTGdMzcPvJ",
           "stake_entry": {
-            "auth_data": "001dd441ec9d3b8350021ef1726e53ddcc777b0f1ead132d01564ab7a102bba496395bf7a99911ff8775d74e0f7818cb7f617681886ddcfff0574152758381e5efe9f467a48a1d5455b9b18a1c0d8449835d05f078fa81a5ae571f9f5b18c52a635c3cb7cf548f0fa9454e4251b9a0b983b53f34b399965614463398e536fa1877",
-            "next": "0049ee0c8de7012e99ff9b203a4001f025c4213b09d75153abb9cf3ee9fbeffaef"
+            "auth_data": "00c5421c5d7d40a93ab6e71bea6283a9ac166bb55072dbd5e658ada0dc50b17ded021bca251251d6a733115a1ec95c4287fc3b2cf32bb9d2894a3d98f1612853f80c24d4d9bd0da6a3bc2f2496b76a1d4c776d3067479aa4818027d8ad929944aa9ddf5d7663bdce4820f243383ee7264e46f89f3d1fe91d6efee87b172eaf1bb5",
+            "next": "008fbcaa7966e950519439c7fe9427d51024f8b9156b7ed3101c5c8455f50577ac"
           }
         }
       },

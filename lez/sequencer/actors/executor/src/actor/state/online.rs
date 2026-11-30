@@ -177,9 +177,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> OnlineState<S, B> {
             }
         }
 
-        // A joining node's config carries no channel params, so check the finalized chain's.
+        // A joining node's config carries no channel params, so check the chain's. Read them at
+        // the head: the genesis may not be final yet.
         if let Some(params) =
-            sequencer_core::committee_discovery::channel_params(chain.final_state())
+            sequencer_core::committee_discovery::channel_params(chain.head_state())
         {
             check_startup_channel_params(&params, &config)?;
         }
@@ -379,10 +380,13 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> OnlineState<S, B> {
                 let keys = keys
                     .into_iter()
                     .map(|key| {
-                        Ed25519PublicKey::from_bytes(&key.to_bytes())
-                            .expect("sequencer key was decoded from a valid Ed25519 public key")
+                        Ed25519PublicKey::from_bytes(&key.to_bytes()).map_err(|err| {
+                            Error::InvalidGenesisConfig(anyhow::anyhow!(
+                                "the channel refuses founding key {key:?}: {err:?}"
+                            ))
+                        })
                     })
-                    .collect();
+                    .collect::<Result<_>>()?;
                 bedrock_pool_ref
                     .ask(sequencer_bedrock_actor::protocol::CreateChannel {
                         channel_id,
