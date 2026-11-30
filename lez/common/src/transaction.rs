@@ -602,10 +602,8 @@ fn validate_bridge_account_modification(
     let bridge_program = programs::bridge_account_id();
     if let Some(account_id) = diff.public_diff().iter().find_map(|(account_id, post)| {
         (state
-            .get_account_by_id(*account_id)
-            .data
-            .actor_states
-            .get(&bridge_program)
+            .get_account_by_id_ref(*account_id)
+            .and_then(|pre| pre.data.actor_states.get(&bridge_program))
             != post.data.actor_states.get(&bridge_program))
         .then_some(account_id)
     }) {
