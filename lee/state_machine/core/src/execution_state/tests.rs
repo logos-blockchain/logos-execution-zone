@@ -1308,6 +1308,131 @@ fn a_program_seeds_each_actor_of_its_pda_it_needs() {
     );
 }
 
+fn held(script: &Script) -> Vec<(Actor, BTreeSet<Actor>)> {
+    script
+        .log
+        .iter()
+        .map(|input| (input.receiver, input.grants.clone()))
+        .collect()
+}
+
+// `router` sits on `pool`'s PDA under another program. `pool` calls it with the seed and each list
+// of grants, with and without the grant over `native` in hand. A message attaching only what its
+// sender holds is as it always was, and the seed authorizes `router`. One that issues delivers
+// exactly the actors it lists.
+#[test]
+fn a_seeded_message_authorizes_its_destination_unless_it_issues() {
+    let pool = actor(1, 9);
+    let seed = PdaSeed::new([5; 32]);
+    let vault = AccountId::for_public_pda(&pool.program_account_id, &seed);
+    let (native, router) = (Actor::new(vault, id(6)), Actor::new(vault, id(7)));
+    let delivered = |holds: bool, listed: &[Actor]| {
+        let call = seeded_to(router, seed).with_grants(listed.iter().copied());
+        let mut script = Script::default()
+            .on(pool, move |input: &ReceiveInput| {
+                let fetches = holds && input.from.is_none();
+                sending(vec![if fetches {
+                    seeded_to(native, seed)
+                } else {
+                    call.clone()
+                }])(input)
+            })
+            .on(native, sending(vec![send_to(pool).with_grants([native])]))
+            .on(router, sending(Vec::new()));
+        public_transaction(
+            public_context(vec![pool, native, router]),
+            pool,
+            &mut script,
+        )
+        .unwrap();
+        script.log.pop().unwrap().grants
+    };
+
+    for holds in [false, true] {
+        assert_eq!(delivered(holds, &[]), BTreeSet::from([router]));
+        assert_eq!(
+            delivered(holds, &[native, router]),
+            BTreeSet::from([native, router])
+        );
+    }
+    assert_eq!(delivered(false, &[native]), BTreeSet::from([native]));
+    assert_eq!(delivered(true, &[native]), BTreeSet::from([native, router]));
+}
+
+#[test]
+fn an_issued_grant_reaches_only_the_message_it_is_issued_on() {
+    let (pool, router, peer) = (actor(1, 9), actor(2, 8), actor(3, 8));
+    let seed = PdaSeed::new([5; 32]);
+    let balance = Actor::new(
+        AccountId::for_public_pda(&pool.program_account_id, &seed),
+        id(7),
+    );
+    let mut script = Script::default()
+        .on(
+            pool,
+            sending(vec![
+                seeded_to(router, seed).with_grants([balance]),
+                send_to(peer),
+                send_to(router),
+            ]),
+        )
+        .on(router, sending(Vec::new()))
+        .on(peer, sending(Vec::new()));
+
+    public_transaction(
+        public_context(vec![pool, router, peer, balance]),
+        pool,
+        &mut script,
+    )
+    .unwrap();
+
+    assert_eq!(
+        held(&script),
+        vec![
+            (pool, BTreeSet::new()),
+            (router, BTreeSet::from([balance])),
+            (peer, BTreeSet::new()),
+            (router, BTreeSet::new()),
+        ]
+    );
+}
+
+// Another program, another seed, and a transaction declaring no actor of the PDA or only another
+// one leave the grant unheld. A declared actor that is never called is not loaded.
+#[test]
+fn a_program_issues_a_grant_only_over_a_declared_actor_of_its_own_pda() {
+    let (pool, stranger, router) = (actor(1, 9), actor(2, 8), actor(3, 8));
+    let seed = PdaSeed::new([5; 32]);
+    let vault = AccountId::for_public_pda(&pool.program_account_id, &seed);
+    let (balance, sibling) = (Actor::new(vault, id(7)), Actor::new(vault, id(6)));
+    let run = |issuer: Actor, under: PdaSeed, declared: Vec<Actor>| {
+        let mut script = Script::default()
+            .on(
+                issuer,
+                sending(vec![seeded_to(router, under).with_grants([balance])]),
+            )
+            .on(router, sending(Vec::new()));
+        let actors = [vec![pool, stranger, router], declared].concat();
+        public_transaction(public_context(actors), issuer, &mut script)
+            .map(|outcome| (held(&script), outcome.accounts))
+    };
+
+    for (issuer, under, declared) in [
+        (stranger, seed, vec![balance]),
+        (pool, PdaSeed::new([6; 32]), vec![balance]),
+        (pool, seed, vec![]),
+        (pool, seed, vec![sibling]),
+    ] {
+        assert!(matches!(
+            run(issuer, under, declared),
+            Err(ExecutionError::UnheldGrant { actor }) if actor == balance
+        ));
+    }
+    let (seen, accounts) = run(pool, seed, vec![balance]).unwrap();
+    assert_eq!(seen[1], (router, BTreeSet::from([balance])));
+    assert!(accounts[&vault].actor_states.is_empty());
+}
+
 #[test]
 fn a_signer_grant_reaches_its_actor_only_where_attached() {
     let (signer, peer) = (actor(1, 9), actor(2, 9));
