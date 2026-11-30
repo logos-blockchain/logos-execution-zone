@@ -41,14 +41,14 @@ async fn committee_approvals(
     use sequencer_stake_core::ed25519_dalek::{Signer as _, SigningKey};
 
     let committee = get_account_view(ctx, system_upgrader_core::committee_actor()).await?;
-    let channel_id = sequencer_stake_core::SequencerStakeConfig::from_bytes(
+    let (channel_id, salt) = sequencer_stake_core::SequencerStakeConfig::from_bytes(
         committee
             .data
             .actor_state(programs::sequencer_stake_account_id()),
     )
-    .and_then(|config| config.channel_id)
+    .and_then(|config| Some((config.channel_id?, config.salt)))
     .context("the committee config has no channel id")?;
-    let message = system_upgrader_core::approval_message(channel_id, proposal, valid_until);
+    let message = system_upgrader_core::approval_message(channel_id, salt, proposal, valid_until);
 
     [
         config::CHANNEL_SIGNING_KEY,

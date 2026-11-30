@@ -220,6 +220,7 @@ fn apply_genesis_transactions(
     let genesis_txs: Vec<_> = std::iter::once(build_init_channel_params_transaction(
         spec.channel_params,
         spec.channel_id,
+        spec.salt,
     ))
     .chain(supply_txs)
     .chain(bootstrap_stake_txs)
@@ -515,6 +516,7 @@ fn build_supply_account_genesis_transaction(
 fn build_init_channel_params_transaction(
     channel_params: ChannelParams,
     channel_id: [u8; 32],
+    salt: [u8; 32],
 ) -> PublicTransaction {
     let config = Actor::new(
         system_accounts::sequencer_stake_config_account_id(),
@@ -527,6 +529,7 @@ fn build_init_channel_params_transaction(
         sequencer_stake_core::Message::InitChannelParams {
             params: channel_params,
             channel_id,
+            salt,
         },
     )
     .expect("Failed to build the InitChannelParams genesis message");
@@ -622,6 +625,23 @@ mod tests {
         first
             .transition_from_public_transaction(&signed_for_first, 1, 0)
             .expect("the transfer is valid in the zone it is signed for");
+    }
+
+    #[test]
+    fn genesis_writes_its_salt_into_the_stake_config() {
+        let (_, state, _) = genesis_block_and_state(&spec([7; 32]));
+        let config = sequencer_stake_core::SequencerStakeConfig::from_bytes(
+            state
+                .get_account_by_id(system_accounts::sequencer_stake_config_account_id())
+                .data
+                .actor_state(programs::sequencer_stake_account_id()),
+        )
+        .expect("genesis writes the stake config");
+
+        assert_eq!(
+            (config.channel_id, config.salt),
+            (Some(CHANNEL_ID), [7; 32])
+        );
     }
 
     #[test]

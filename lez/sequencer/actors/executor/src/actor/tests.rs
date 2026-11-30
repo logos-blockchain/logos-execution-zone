@@ -337,6 +337,7 @@ fn prepare_mock_storage_with_stake(
                     finality_depth: system_accounts::DEFAULT_FINALITY_DEPTH,
                 }),
                 channel_id: Some([0xC1; 32]),
+                salt: [0; 32],
                 entries,
                 params_votes: BTreeMap::new(),
             }

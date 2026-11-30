@@ -276,25 +276,34 @@ pub struct SignedApproval {
     pub approval: Approval,
 }
 
-/// Bytes a committee member signs. The channel id keeps an approval to one zone.
+/// Bytes a committee member signs. The channel id and the genesis salt keep an approval to one
+/// zone.
 #[must_use]
 pub fn approval_message(
     channel_id: [u8; 32],
+    salt: [u8; 32],
     proposal: &Proposal,
     valid_until: BlockId,
 ) -> Vec<u8> {
     committee_approval_message(
         APPROVAL_DOMAIN,
         channel_id,
+        salt,
         &proposal.to_bytes(),
         valid_until,
     )
 }
 
 /// Whether `approval`'s signature is its signer's over exactly what `sequencer_stake` verifies for
-/// `proposal` on the zone `channel_id`. Says nothing about committee membership.
+/// `proposal` on the zone of `channel_id` and the genesis `salt`. Says nothing about committee
+/// membership.
 #[must_use]
-pub fn verify_approval(approval: &Approval, channel_id: [u8; 32], proposal: &Proposal) -> bool {
+pub fn verify_approval(
+    approval: &Approval,
+    channel_id: [u8; 32],
+    salt: [u8; 32],
+    proposal: &Proposal,
+) -> bool {
     use sequencer_stake_core::ed25519_dalek::{Signature, VerifyingKey};
 
     let Ok(key) = VerifyingKey::from_bytes(&approval.signer.to_bytes()) else {
@@ -304,7 +313,7 @@ pub fn verify_approval(approval: &Approval, channel_id: [u8; 32], proposal: &Pro
         return false;
     };
     key.verify_strict(
-        &approval_message(channel_id, proposal, approval.valid_until),
+        &approval_message(channel_id, salt, proposal, approval.valid_until),
         &signature,
     )
     .is_ok()
@@ -375,6 +384,7 @@ mod tests {
     use super::*;
 
     const CHANNEL_ID: [u8; 32] = [5; 32];
+    const SALT: [u8; 32] = [8; 32];
 
     fn proposal() -> Proposal {
         Proposal::Schedule {
@@ -392,7 +402,7 @@ mod tests {
             signer: SequencerKey::new(key.verifying_key().to_bytes()).unwrap(),
             valid_until: 9,
             signature: key
-                .sign(&approval_message(channel_id, proposal, 9))
+                .sign(&approval_message(channel_id, SALT, proposal, 9))
                 .to_bytes()
                 .to_vec(),
         }
@@ -401,7 +411,7 @@ mod tests {
     #[test]
     fn an_approval_verifies_only_for_its_proposal_and_zone() {
         let approval = approval_of(&proposal(), CHANNEL_ID);
-        assert!(verify_approval(&approval, CHANNEL_ID, &proposal()));
+        assert!(verify_approval(&approval, CHANNEL_ID, SALT, &proposal()));
 
         let cancel = Proposal::Cancel {
             name: SystemProgramName::new(b"clock"),
@@ -409,18 +419,22 @@ mod tests {
             activation_height: 10,
         };
         assert!(
-            !verify_approval(&approval, CHANNEL_ID, &cancel),
+            !verify_approval(&approval, CHANNEL_ID, SALT, &cancel),
             "another action"
         );
         assert!(
-            !verify_approval(&approval, [6; 32], &proposal()),
-            "another zone"
+            !verify_approval(&approval, [6; 32], SALT, &proposal()),
+            "another channel"
+        );
+        assert!(
+            !verify_approval(&approval, CHANNEL_ID, [6; 32], &proposal()),
+            "another genesis on the same channel"
         );
 
         let mut extended = approval;
         extended.valid_until = 10;
         assert!(
-            !verify_approval(&extended, CHANNEL_ID, &proposal()),
+            !verify_approval(&extended, CHANNEL_ID, SALT, &proposal()),
             "a changed expiry"
         );
     }

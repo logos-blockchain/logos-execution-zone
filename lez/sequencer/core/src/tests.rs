@@ -77,6 +77,8 @@ use crate::{
 const TEST_INSCRIPTION: [u8; 32] = [0xA1; 32];
 /// The channel the slash fixtures are staked and signed on.
 const TEST_CHANNEL_ID: [u8; 32] = [0xC1; 32];
+/// The salt `system_accounts::sequencer_stake_config_account` leaves in the config.
+const TEST_STAKE_SALT: [u8; 32] = [0; 32];
 /// The tips the fee distribution tests pay out.
 const TIPS: u128 = 7;
 
@@ -4703,18 +4705,23 @@ fn test_approval(
     seed: u8,
     sequencer_key: sequencer_stake_core::SequencerKey,
 ) -> sequencer_stake_core::SlashApproval {
-    test_approval_on(TEST_CHANNEL_ID, seed, sequencer_key)
+    test_approval_on(TEST_CHANNEL_ID, TEST_STAKE_SALT, seed, sequencer_key)
 }
 
-/// The same, over `channel_id` instead of the chain's own channel.
+/// The same, over `channel_id` and `salt` instead of the chain's own.
 fn test_approval_on(
     channel_id: [u8; 32],
+    salt: [u8; 32],
     seed: u8,
     sequencer_key: sequencer_stake_core::SequencerKey,
 ) -> sequencer_stake_core::SlashApproval {
     let key = Ed25519Key::from_bytes(&[seed; 32]);
-    let message =
-        sequencer_stake_core::slash_approval_message(channel_id, sequencer_key, TEST_INSCRIPTION);
+    let message = sequencer_stake_core::slash_approval_message(
+        channel_id,
+        salt,
+        sequencer_key,
+        TEST_INSCRIPTION,
+    );
     sequencer_stake_core::SlashApproval {
         signer: sequencer_stake_core::SequencerKey::new(key.public_key().to_bytes())
             .expect("a channel signing public key is a valid Ed25519 public key"),
@@ -5677,7 +5684,7 @@ async fn a_slash_lands_over_a_pending_partial_unstake() {
         crate::committee_discovery::read_config(state).expect("genesis writes the stake config")
     };
     let channel_id = config.channel_id.expect("genesis sets the channel id");
-    let approval = test_approval_on(channel_id, 0x45, offender);
+    let approval = test_approval_on(channel_id, config.salt, 0x45, offender);
 
     let slasher = sequencer.slasher_ref.clone();
     slasher
@@ -5995,7 +6002,7 @@ async fn a_slash_of_a_fully_pending_stake_is_not_a_release() {
         crate::committee_discovery::read_config(state).expect("genesis writes the stake config")
     };
     let channel_id = config.channel_id.expect("genesis sets the channel id");
-    let approval = test_approval_on(channel_id, 0x45, offender);
+    let approval = test_approval_on(channel_id, config.salt, 0x45, offender);
 
     let slasher = sequencer.slasher_ref.clone();
     slasher
@@ -6126,22 +6133,29 @@ fn an_approval_signed_over_another_channel_does_not_slash() {
     let mut state = committee_state(&seeds, amount);
     let ownership_id = committee_ownership(seeds[0]).0;
     let offender = test_sequencer_key(seeds[0]);
-    let other_zone = [0xC2; 32];
+    let other_channel = [0xC2; 32];
+    let other_salt = [0x5A; 32];
 
-    let replayed = slash_transaction(
-        ownership_id,
-        offender,
-        vec![
-            test_approval_on(other_zone, 0x45, offender),
-            test_approval_on(other_zone, 0x46, offender),
-        ],
-    );
-    assert!(
-        state
-            .transition_from_public_transaction(&replayed, 4, 0)
-            .is_err(),
-        "an approval for another zone must not burn stake here"
-    );
+    // Another channel, and another genesis on this channel.
+    for (channel_id, salt) in [
+        (other_channel, TEST_STAKE_SALT),
+        (TEST_CHANNEL_ID, other_salt),
+    ] {
+        let replayed = slash_transaction(
+            ownership_id,
+            offender,
+            vec![
+                test_approval_on(channel_id, salt, 0x45, offender),
+                test_approval_on(channel_id, salt, 0x46, offender),
+            ],
+        );
+        assert!(
+            state
+                .transition_from_public_transaction(&replayed, 4, 0)
+                .is_err(),
+            "an approval for another zone must not burn stake here"
+        );
+    }
     assert_eq!(
         state
             .get_account_by_id(slash_sink_id())
@@ -6151,8 +6165,8 @@ fn an_approval_signed_over_another_channel_does_not_slash() {
         0
     );
 
-    // The same signers over this chain's channel, so the channel id is the
-    // only thing that stood in the way.
+    // The same signers over this chain's channel and salt, so those are the
+    // only things that stood in the way.
     let here = slash_transaction(
         ownership_id,
         offender,
@@ -6261,6 +6275,7 @@ fn a_slash_without_enough_approvals_is_rejected() {
         let key = Ed25519Key::from_bytes(&[0x44; 32]);
         let message = sequencer_stake_core::slash_approval_message(
             TEST_CHANNEL_ID,
+            TEST_STAKE_SALT,
             sequencer_key,
             [0xFF; 32],
         );
@@ -6848,18 +6863,19 @@ async fn an_approved_change_has_room_in_a_full_block() {
         );
     }
 
-    let channel_id = sequencer
+    let (channel_id, salt) = sequencer
         .with_state(crate::committee_discovery::read_config)
         .await
-        .and_then(|committee| committee.channel_id)
+        .and_then(|committee| Some((committee.channel_id?, committee.salt)))
         .expect("genesis sets the channel id");
+    assert_eq!(salt, [7; 32], "genesis records the configured salt");
     let proposal = Proposal::Cancel {
         name: programs::CLOCK_NAME,
         first_segment,
         activation_height: ACTIVATION_HEIGHT,
     };
     let valid_until = ACTIVATION_HEIGHT - 1;
-    let message = system_upgrader_core::approval_message(channel_id, &proposal, valid_until);
+    let message = system_upgrader_core::approval_message(channel_id, salt, &proposal, valid_until);
     let own = Approval {
         signer: sequencer_stake_core::SequencerKey::new(
             sequencer.channel_signing_key.public_key().to_bytes(),

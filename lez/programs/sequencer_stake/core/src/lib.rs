@@ -120,11 +120,13 @@ pub enum Message {
         approvals: Vec<SlashApproval>,
     },
 
-    /// Sets the channel params and the channel id once, at genesis; rejected once they are set.
+    /// Sets the channel params, the channel id and the genesis salt once, at genesis; rejected
+    /// once they are set.
     InitChannelParams {
         params: ChannelParams,
         /// Bedrock `ChannelId`, raw to avoid Bedrock types.
         channel_id: [u8; 32],
+        salt: [u8; 32],
     },
 
     RecordStake {
@@ -260,6 +262,9 @@ pub struct SequencerStakeConfig {
     /// The Bedrock channel this chain writes to, set by the same message;
     /// scopes a slash approval to this zone.
     pub channel_id: Option<[u8; 32]>,
+    /// The genesis salt, set by the same message. Approvals bind it next to the channel id, so a
+    /// chain created again on the channel refuses the old chain's approvals.
+    pub salt: [u8; 32],
     pub entries: BTreeMap<SequencerKey, SequencerEntry>,
     /// Each key's standing [`Message::VoteChannelParams`] vote.
     pub params_votes: BTreeMap<SequencerKey, ChannelParams>,
@@ -383,33 +388,37 @@ const fn two_thirds_rounded_up(n: usize) -> usize {
     n.saturating_sub(n.checked_div(3).expect("the divisor is not zero"))
 }
 
-/// Bytes an approver signs. The channel id keeps the approval to one zone and
+/// Bytes an approver signs. The channel id and the genesis salt keep the approval to one zone and
 /// the inscription keeps it single use.
 #[must_use]
 pub fn slash_approval_message(
     channel_id: [u8; 32],
+    salt: [u8; 32],
     sequencer_key: SequencerKey,
     inscription: [u8; 32],
 ) -> Vec<u8> {
-    let mut message = Vec::with_capacity(128);
+    let mut message = Vec::with_capacity(160);
     message.extend_from_slice(&SLASH_APPROVAL_DOMAIN);
     message.extend_from_slice(&channel_id);
+    message.extend_from_slice(&salt);
     message.extend_from_slice(&sequencer_key.to_bytes());
     message.extend_from_slice(&inscription);
     message
 }
 
-/// Bytes a committee member signs to approve `payload`: the channel id keeps the approval to one
-/// zone, and `domain` to one kind of change.
+/// Bytes a committee member signs to approve `payload`: the channel id and the genesis salt keep
+/// the approval to one zone, and `domain` to one kind of change.
 #[must_use]
 pub fn committee_approval_message(
     domain: [u8; 32],
     channel_id: [u8; 32],
+    salt: [u8; 32],
     payload: &[u8],
     valid_until: BlockId,
 ) -> Vec<u8> {
     let mut message = domain.to_vec();
     message.extend_from_slice(&channel_id);
+    message.extend_from_slice(&salt);
     message.extend_from_slice(payload);
     message.extend_from_slice(&valid_until.to_le_bytes());
     message
@@ -523,6 +532,7 @@ mod tests {
                 finality_depth: 5,
             }),
             channel_id: Some([0xC1; 32]),
+            salt: [0x5A; 32],
             entries,
             params_votes: BTreeMap::from([(
                 test_key(2),
@@ -733,6 +743,7 @@ mod tests {
                 finality_depth: 5,
             }),
             channel_id: Some([0xC1; 32]),
+            salt: [0x5A; 32],
             entries: BTreeMap::from([(staying, entry(1_000, 0)), (leaving, entry(1_000, 1_000))]),
             params_votes: BTreeMap::new(),
         };
@@ -777,10 +788,11 @@ mod tests {
 
         let mut signed = vec![2; 32];
         signed.extend_from_slice(&[8; 32]);
+        signed.extend_from_slice(&[9; 32]);
         signed.extend_from_slice(&[3, 4]);
         signed.extend_from_slice(&5_u64.to_le_bytes());
         assert_eq!(
-            committee_approval_message([2; 32], [8; 32], &[3, 4], 5),
+            committee_approval_message([2; 32], [8; 32], [9; 32], &[3, 4], 5),
             signed
         );
     }
