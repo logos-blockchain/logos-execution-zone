@@ -83,7 +83,7 @@ impl SystemApprovals {
             "the signer is not an accredited committee member"
         );
         ensure!(
-            verify_approval(&approval, channel_id, &proposal),
+            verify_approval(&approval, channel_id, committee.salt, &proposal),
             "the approval's signature does not verify"
         );
         let approved_already = self
@@ -186,6 +186,7 @@ mod tests {
     use super::*;
 
     const CHANNEL_ID: [u8; 32] = [5; 32];
+    const SALT: [u8; 32] = [6; 32];
     const ACTIVATION_HEIGHT: BlockId = 50;
 
     fn key(seed: u8) -> SigningKey {
@@ -207,6 +208,7 @@ mod tests {
                 finality_depth: 1,
             }),
             channel_id: Some(CHANNEL_ID),
+            salt: SALT,
             entries: (1..=3)
                 .map(|seed| {
                     (
@@ -240,7 +242,7 @@ mod tests {
                 signer: sequencer_key(seed),
                 valid_until,
                 signature: key(seed)
-                    .sign(&approval_message(CHANNEL_ID, &proposal, valid_until))
+                    .sign(&approval_message(CHANNEL_ID, SALT, &proposal, valid_until))
                     .to_bytes()
                     .to_vec(),
             },
@@ -377,6 +379,13 @@ mod tests {
         assert!(
             pool.add(signed(1, 20), &committee(), 21).is_err(),
             "already expired"
+        );
+
+        let mut regenesis = committee();
+        regenesis.salt = [7; 32];
+        assert!(
+            pool.add(signed(1, 20), &regenesis, 1).is_err(),
+            "another genesis on the same channel"
         );
     }
 }

@@ -426,8 +426,13 @@ async fn submit_committee_transfer(
             })?
             .secret,
     );
-    let transaction = common::test_utils::create_transaction_native_token_transfer(
-        sender, nonce.0, receiver, amount, &signer,
+    let zone = sequencer
+        .client()
+        .get_zone_id()
+        .await
+        .map_err(StepError::query_failed)?;
+    let transaction = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone.0, sender, nonce.0, receiver, amount, &signer,
     );
     let transaction_hash = sequencer
         .client()

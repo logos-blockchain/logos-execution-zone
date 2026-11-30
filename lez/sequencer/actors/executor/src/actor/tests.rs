@@ -103,6 +103,7 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
         },
         genesis: Some(sequencer_core::config::GenesisConfig {
             channel_params: sequencer_core::config::default_channel_params(),
+            salt: [7; 32],
             actions: Vec::new(),
         }),
         metrics_listen_address: None,
@@ -336,6 +337,7 @@ fn prepare_mock_storage_with_stake(
                     finality_depth: system_accounts::DEFAULT_FINALITY_DEPTH,
                 }),
                 channel_id: Some([0xC1; 32]),
+                salt: [0; 32],
                 entries,
                 params_votes: BTreeMap::new(),
             }

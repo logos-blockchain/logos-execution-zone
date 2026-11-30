@@ -658,7 +658,7 @@ fn apply_with_retries(
 mod tests {
     use common::{
         HashType,
-        test_utils::{create_transaction_native_token_transfer, produce_dummy_block},
+        test_utils::{create_transaction_native_token_transfer_in, produce_dummy_block},
     };
     use lee::test_utils::TestSigner;
     use testnet_initial_state::{initial_pub_accounts_private_keys, initial_state};
@@ -719,7 +719,8 @@ mod tests {
         let signer = TestSigner::from(&accounts[0].secret);
         let mut on_block1 = ChainState::new(claimed_initial_state());
         on_block1.apply_extension(vec![entry(1, MsgId::root(), Some(&blocks[0]))]);
-        let tx = create_transaction_native_token_transfer(
+        let tx = create_transaction_native_token_transfer_in(
+            &on_block1.head_state().zone(),
             accounts[0].account_id,
             0,
             accounts[1].account_id,
@@ -1674,7 +1675,14 @@ mod tests {
         let genesis = produce_dummy_block(1, None, vec![]);
         chain.apply_extension(vec![entry(1, MsgId::root(), Some(&genesis))]);
 
-        let tx = create_transaction_native_token_transfer(from, 0, to, 10, &signer);
+        let tx = create_transaction_native_token_transfer_in(
+            &chain.head_state().zone(),
+            from,
+            0,
+            to,
+            10,
+            &signer,
+        );
         let block2 = settled(chain.head_state(), 2, genesis.header.hash, vec![tx]);
         chain.apply_extension(vec![entry(2, msg(1), Some(&block2))]);
 

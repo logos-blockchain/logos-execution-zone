@@ -90,6 +90,8 @@ pub struct StakeConfigUpdate {
     /// The chain's `max_block_size`, which transactions are capped at; [`None`] if the config
     /// carries no channel params.
     pub max_block_size: Option<u64>,
+    /// The genesis salt approvals bind.
+    pub salt: [u8; 32],
 }
 
 /// The block's gas budget: the gas the included transactions were actually
@@ -1960,6 +1962,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
                 .channel_params
                 .as_ref()
                 .map(|params| params.max_block_size),
+            salt: config.salt,
         };
         // Every head move lands here, but the config changes on almost none.
         if self.stake_config != update {

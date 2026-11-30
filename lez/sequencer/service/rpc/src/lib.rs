@@ -8,7 +8,7 @@ use sequencer_service_protocol::{
     Account, AccountId, Actor, Block, BlockId, ChannelId, Commitment, CommitmentPosition,
     CommitmentSetDigest, EncryptedNote, HashType, LeeTransaction, MembershipProof, Nonce,
     PageLimit, ProgramId, PublicationsPage, SequencerStatus, SystemProposalReport,
-    TransactionReceipt,
+    TransactionReceipt, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
 
@@ -153,6 +153,10 @@ pub trait Rpc {
 
     #[method(name = "getChannelId")]
     async fn get_channel_id(&self) -> Result<ChannelId, ErrorObjectOwned>;
+
+    /// The zone of the head state, which every signature is bound to.
+    #[method(name = "getZoneId")]
+    async fn get_zone_id(&self) -> Result<ZoneId, ErrorObjectOwned>;
 
     /// What the sequencer is doing: bootstrapping from the channel, or online.
     #[method(name = "getSequencerStatus")]

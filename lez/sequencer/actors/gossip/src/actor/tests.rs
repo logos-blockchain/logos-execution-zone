@@ -32,6 +32,7 @@ use super::{
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig};
 
 const CHANNEL: [u8; 32] = [1; 32];
+const SALT: [u8; 32] = [2; 32];
 
 /// A spawned gossip actor plus the identity captured before spawning.
 struct TestNode {
@@ -141,6 +142,7 @@ fn approval(secret: [u8; 32], inscription: [u8; 32]) -> Approval {
     };
     let message = sequencer_stake_core::slash_approval_message(
         CHANNEL,
+        SALT,
         offence.offender,
         offence.inscription,
     );
@@ -559,7 +561,7 @@ async fn a_system_approval_published_by_one_node_reaches_the_others() {
             signer: SequencerKey::new(key.verifying_key().to_bytes()).expect("valid key"),
             valid_until: 40,
             signature: key
-                .sign(&approval_message(CHANNEL, &proposal, 40))
+                .sign(&approval_message(CHANNEL, SALT, &proposal, 40))
                 .to_bytes()
                 .to_vec(),
         },
