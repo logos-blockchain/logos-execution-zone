@@ -2,8 +2,8 @@
 #
 # The sequencer run through Logos Core: logosctl with the lez_core module from the
 # blockchain-modules-release catalog, rather than the `sequencer_service` binary built from source.
-# It takes the same SEQUENCER_* variables, ports, volume and health check as
-# lez/sequencer/service/Dockerfile.
+# SEQUENCER_START_OPTIONS holds `start_sequencer`'s options as JSON (the `sequencer_service start`
+# options, `gossip_bootstrap_peers` an array); override it, or the command, to configure the node.
 
 ARG LOGOSCTL_VERSION=0.3.2
 ARG LEZ_CORE_VERSION=0.7.1
@@ -55,8 +55,7 @@ FROM debian:trixie-slim
 LABEL source="https://github.com/logos-blockchain/logos-execution-zone" \
   description="LEZ sequencer, run by logosctl with the lez_core module"
 
-# curl: the health check. jq: the entrypoint turns SEQUENCER_* into start options.
-RUN apt-get update && apt-get install -y --no-install-recommends curl jq ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -u 1000 -s /bin/bash sequencer_service_user \
@@ -65,8 +64,7 @@ RUN useradd -m -u 1000 -s /bin/bash sequencer_service_user \
 
 COPY --from=builder /build/logosctl-app /opt/logosctl
 COPY --from=builder /build/session/modules /opt/modules
-COPY lez/sequencer/service/logosctl/entrypoint.sh /usr/local/bin/lez-sequencer
-RUN ln -s /opt/logosctl/AppRun /usr/local/bin/logosctl && chmod +x /usr/local/bin/lez-sequencer
+RUN ln -s /opt/logosctl/AppRun /usr/local/bin/logosctl
 
 USER sequencer_service_user
 
@@ -80,16 +78,20 @@ VOLUME /var/lib/sequencer_service
 EXPOSE 3040
 EXPOSE 9000
 
-# Defaults for `start`, as env so a deployment can override each one the same way.
 ENV SEQUENCER_HOME=/var/lib/sequencer_service
-ENV SEQUENCER_RPC_LISTEN_ADDRESS=0.0.0.0:3040
-ENV SEQUENCER_METRICS_LISTEN_ADDRESS=0.0.0.0:9000
+ENV SEQUENCER_START_OPTIONS='{"rpc_listen_address":"0.0.0.0:3040","metrics_listen_address":"0.0.0.0:9000"}'
 ENV RUST_LOG=info,risc0_zkvm=warn,kameo=warn
 # One JSON object per log line, for log collectors. `LOG_FORMAT=text` for plain lines.
 ENV LOG_FORMAT=json
 
-# Follows the ops server when SEQUENCER_METRICS_LISTEN_ADDRESS is overridden.
-HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
-  CMD curl -fsS -o /dev/null "http://$SEQUENCER_METRICS_LISTEN_ADDRESS/health" || exit 1
+# Healthy once the sequencer is up and reports its height.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD logosctl call lez_core getStatus | grep -q height
 
-ENTRYPOINT ["lez-sequencer"]
+# The container lives as long as the logosctl daemon.
+CMD logosctl daemon start & \
+  until logosctl daemon status >/dev/null 2>&1; do sleep 1; done; \
+  logosctl module load lez_core \
+  && logosctl call lez_core init_logger info \
+  && logosctl call lez_core start_sequencer "$SEQUENCER_HOME" "$SEQUENCER_START_OPTIONS" \
+  && wait
