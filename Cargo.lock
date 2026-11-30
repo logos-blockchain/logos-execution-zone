@@ -1978,7 +1978,6 @@ dependencies = [
  "lee_core",
  "logging",
  "programs",
- "rand 0.8.6",
  "sequencer_core",
  "sequencer_executor_actor",
  "sequencer_gossip_actor",
