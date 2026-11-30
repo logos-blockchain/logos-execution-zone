@@ -24,7 +24,9 @@ use libp2p::{
     multiaddr::Protocol,
     swarm::{NetworkBehaviour, Swarm, SwarmEvent},
 };
-use logos_blockchain_key_management_system_service::keys::{Ed25519Key, Ed25519PublicKey};
+use logos_blockchain_zone_sdk::key_management_system_service::keys::{
+    Ed25519Key, Ed25519PublicKey,
+};
 use sequencer_channel_signing_actor::protocol::Wire;
 use sequencer_core::{
     StakeConfigUpdate,
@@ -94,6 +96,8 @@ pub struct GossipActor {
     submit_system_approval: SystemApprovalSubmit,
     /// The committee the follow path last read; `None` filters nothing.
     accredited_keys: Option<HashSet<[u8; 32]>>,
+    /// The genesis salt approvals bind, read with the committee.
+    salt: Option<[u8; 32]>,
     /// Keys with stake on record at head.
     staked_keys: Option<HashSet<[u8; 32]>>,
     /// Channel-config candidates and signatures ride their own topic, so the
@@ -121,13 +125,33 @@ pub struct GossipActor {
     local_peer_id: PeerId,
 }
 
-/// Submits a gossiped transaction to the node's admission door (fee screen +
-/// mempool push, the executor actor in production).
-///
-/// The verdict never affects mesh acceptance: admission is priced off the
-/// local head state, which drifts, so peers legitimately disagree.
+/// Submits a gossiped transaction to the node's admission door (fee screen,
+/// authentication and mempool push, the executor actor in production).
 pub type IngestSubmit =
-    Arc<dyn Fn(LeeTransaction) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+    Arc<dyn Fn(LeeTransaction) -> BoxFuture<'static, IngestVerdict> + Send + Sync>;
+
+/// The admission door's verdict on a gossiped transaction.
+#[derive(Debug)]
+pub enum IngestVerdict {
+    Admitted,
+    /// Refused off the local head state (fee, authentication, mempool room), which drifts, so
+    /// peers legitimately disagree: the transaction is still forwarded.
+    Refused(String),
+    /// Can never be valid, whatever the head: not forwarded, and its sender is penalized.
+    Invalid(String),
+}
+
+impl IngestVerdict {
+    /// The mesh acceptance to report, and whether the transaction is marked seen so a
+    /// rebroadcast is not submitted again.
+    const fn mesh_handling(&self) -> (gossipsub::MessageAcceptance, bool) {
+        match self {
+            Self::Admitted => (gossipsub::MessageAcceptance::Accept, true),
+            Self::Refused(_) => (gossipsub::MessageAcceptance::Accept, false),
+            Self::Invalid(_) => (gossipsub::MessageAcceptance::Reject, true),
+        }
+    }
+}
 
 /// Hands a gossiped `system_upgrader` approval to the node's approval pool (the executor actor in
 /// production), which checks it against the head's committee.
@@ -308,6 +332,7 @@ impl GossipActor {
             system_approvals_topic,
             submit_system_approval,
             accredited_keys: None,
+            salt: None,
             staked_keys: None,
             config_topic,
             config_sink,
@@ -524,20 +549,31 @@ impl GossipActor {
                 if self.seen.contains(&hash) {
                     gossipsub::MessageAcceptance::Ignore
                 } else {
-                    // Through the admission door (fee screen + mempool push).
-                    // Advisory: the tx is forwarded either way, and a refused
-                    // one stays unseen so a rebroadcast can retry once e.g.
-                    // its payer is funded or the mempool has room.
-                    match (self.submit)(*tx).await {
-                        Ok(()) => {
-                            self.seen.insert(hash);
-                        }
-                        Err(reason) => {
+                    // Through the admission door (fee screen, authentication,
+                    // mempool push). A refusal is advisory: the tx is forwarded,
+                    // and stays unseen so a rebroadcast can retry once e.g. its
+                    // payer is funded or the mempool has room. An invalid tx is
+                    // neither forwarded nor checked again.
+                    let verdict = (self.submit)(*tx).await;
+                    match &verdict {
+                        IngestVerdict::Admitted => {}
+                        IngestVerdict::Refused(reason) => {
                             tracing::debug!(tx_hash = %hash, %reason, "Not admitting gossiped tx");
                         }
+                        IngestVerdict::Invalid(reason) => {
+                            tracing::debug!(
+                                tx_hash = %hash,
+                                %source,
+                                %reason,
+                                "Rejecting gossiped tx"
+                            );
+                        }
                     }
-
-                    gossipsub::MessageAcceptance::Accept
+                    let (acceptance, seen) = verdict.mesh_handling();
+                    if seen {
+                        self.seen.insert(hash);
+                    }
+                    acceptance
                 }
             }
         };
@@ -558,8 +594,14 @@ impl GossipActor {
     ) {
         use self::validation::{ApprovalEvaluation, evaluate_approval};
 
-        let evaluation =
-            { evaluate_approval(data, self.channel_id, self.accredited_keys.as_ref()) };
+        let evaluation = {
+            evaluate_approval(
+                data,
+                self.channel_id,
+                self.salt,
+                self.accredited_keys.as_ref(),
+            )
+        };
         let acceptance = match evaluation {
             ApprovalEvaluation::Reject(reason) => {
                 tracing::debug!(%source, %reason, "Rejecting gossiped slash approval");
@@ -617,8 +659,12 @@ impl GossipActor {
     ) {
         use self::validation::{SystemApprovalEvaluation, evaluate_system_approval};
 
-        let evaluation =
-            evaluate_system_approval(data, self.channel_id, self.accredited_keys.as_ref());
+        let evaluation = evaluate_system_approval(
+            data,
+            self.channel_id,
+            self.salt,
+            self.accredited_keys.as_ref(),
+        );
         let acceptance = match evaluation {
             SystemApprovalEvaluation::Reject(reason) => {
                 tracing::debug!(%source, %reason, "Rejecting gossiped system_upgrader approval");
@@ -908,10 +954,12 @@ impl Message<StakeConfigUpdate> for GossipActor {
             accredited,
             staked,
             max_block_size,
+            salt,
         }: StakeConfigUpdate,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.accredited_keys = Some(accredited);
+        self.salt = Some(salt);
         self.staked_keys = Some(staked);
         self.max_block_size = max_block_size.unwrap_or(MAX_PUBLISHABLE_BLOCK_SIZE);
     }

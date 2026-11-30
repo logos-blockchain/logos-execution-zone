@@ -1,11 +1,11 @@
 use indexer_service_protocol::{
     AccountId, BoundaryStep, FeeDeclaration, FeeReceipt, PrivacyPreservingMessage,
     PrivacyPreservingTransaction, ProvenFee, PublicExecutionContext, PublicMessage,
-    PublicTransaction, RootCall, TransactionReceipt, WitnessSet,
+    PublicTransaction, RootCall, TransactionReceipt, WitnessEntry, WitnessSet,
 };
 use leptos::prelude::*;
 
-use super::ActorList;
+use super::{ActorList, DeclaredActorList};
 
 /// Public transaction details component
 #[component]
@@ -26,16 +26,13 @@ pub fn PublicTxDetails(
         admission_evidence: _,
     } = message;
     let public_actors = public_context.actors;
-    let WitnessSet {
-        signatures_and_public_keys,
-        proof,
-    } = witness_set;
+    let WitnessSet { entries, proof } = witness_set;
 
     let program_id_str = to.program_account_id.to_string();
     let message_str = format!("{} bytes", data.len());
     let root_actors = vec![to];
     let proof_len = proof.map_or(0, |p| p.0.len());
-    let signatures_count = signatures_and_public_keys.len();
+    let witness_entries_str = witness_entries(&entries);
     let signer_nonces_str = signer_nonces(&nonces);
     let (fee_payer_str, fee_amounts_str) = fee_strs(fee, "None (exempt)");
 
@@ -56,8 +53,8 @@ pub fn PublicTxDetails(
                     <span class="info-value">{format!("{proof_len} bytes")}</span>
                 </div>
                 <div class="info-row">
-                    <span class="info-label">"Signatures:"</span>
-                    <span class="info-value">{signatures_count.to_string()}</span>
+                    <span class="info-label">"Witness Entries:"</span>
+                    <span class="info-value hash">{witness_entries_str}</span>
                 </div>
                 <div class="info-row">
                     <span class="info-label">"Fee Payer:"</span>
@@ -79,7 +76,7 @@ pub fn PublicTxDetails(
             <ActorList actors=root_actors />
 
             <h3>"Public Actors"</h3>
-            <ActorList actors=public_actors />
+            <DeclaredActorList actors=public_actors />
         </div>
     }
 }
@@ -116,14 +113,16 @@ pub fn PrivacyPreservingTxDetails(
         "None (exempt)"
     };
     let (fee_payer_str, fee_amounts_str) = fee_strs(fee, none_label);
-    let (refund_target_str, fallback_str) = proven_fee.map_or_else(
-        || ("-".to_owned(), "-"),
+    let (refund_target_str, tip_str, fallback_str) = proven_fee.map_or_else(
+        || ("-".to_owned(), "-".to_owned(), "-"),
         |ProvenFee {
              refund_to,
+             tip,
              fallback,
          }| {
             (
                 refund_to.map_or_else(|| "Payer's alias".to_owned(), |id| id.to_string()),
+                tip.to_string(),
                 if fallback.is_some() {
                     "Committed"
                 } else {
@@ -136,6 +135,7 @@ pub fn PrivacyPreservingTxDetails(
         actors: public_actors,
         authorized_accounts,
         promotions: _,
+        private_signers: _,
     } = public_context;
     let private_action_count = private_actions.len();
     let public_actor_count = public_actors.len();
@@ -165,10 +165,7 @@ pub fn PrivacyPreservingTxDetails(
         }
     }
     let signer_nonces_str = signer_nonces(&nonces);
-    let WitnessSet {
-        signatures_and_public_keys: _,
-        proof,
-    } = witness_set;
+    let WitnessSet { entries: _, proof } = witness_set;
     let proof_len = proof.map_or(0, |p| p.0.len());
 
     view! {
@@ -204,6 +201,10 @@ pub fn PrivacyPreservingTxDetails(
                     <span class="info-value hash">{refund_target_str}</span>
                 </div>
                 <div class="info-row">
+                    <span class="info-label">"Proven Fee Tip:"</span>
+                    <span class="info-value">{tip_str}</span>
+                </div>
+                <div class="info-row">
                     <span class="info-label">"Proven Fee Fallback:"</span>
                     <span class="info-value">{fallback_str}</span>
                 </div>
@@ -228,7 +229,7 @@ pub fn PrivacyPreservingTxDetails(
             <ReceiptRows receipt=receipt />
 
             <h3>"Declared Public Actors"</h3>
-            <ActorList actors=public_actors />
+            <DeclaredActorList actors=public_actors />
 
             <h3>"Boundary Public Deliveries"</h3>
             <ActorList actors=delivery_receivers />
@@ -297,6 +298,21 @@ fn fee_strs(fee: Option<FeeDeclaration>, none_label: &str) -> (String, String) {
             )
         },
     )
+}
+
+fn witness_entries(entries: &[WitnessEntry]) -> String {
+    entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "{} (next: {:?} {})",
+                hex::encode(&entry.auth_data),
+                entry.next.key_type,
+                hex::encode(entry.next.key_commitment)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn signer_nonces(nonces: &[(AccountId, u128)]) -> String {

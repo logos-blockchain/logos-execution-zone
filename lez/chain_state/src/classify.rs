@@ -12,9 +12,7 @@
 //! Omitting it is rejected outright ([`ClassifyError::MissingFeeDeclaration`],
 //! [`ClassifyError::MissingPrivateFee`]).
 
-use common::transaction::{
-    LeeTransaction, is_cross_zone_lock, is_sequencer_stake_operation, validate_reward_target,
-};
+use common::transaction::{LeeTransaction, is_sequencer_stake_operation, validate_reward_target};
 use fee_core::{assess::FeeTxView, market};
 use lee::{FeeDeclaration, privacy_preserving_transaction::Message as PrivateMessage};
 use lee_core::{
@@ -38,7 +36,7 @@ pub enum ClassifyError {
     #[error("unserializable transaction: {0}")]
     Unserializable(#[from] borsh::io::Error),
     /// A user public transaction omitted its required fee declaration. Only the
-    /// system-shaped exemptions (bridge deposit, cross-zone dispatch, genesis)
+    /// system-shaped exemptions (bridge deposit, system upgrade, genesis)
     /// may omit it; exempting an arbitrary one would execute it for free.
     #[error("user public transaction omits its required fee declaration")]
     MissingFeeDeclaration,
@@ -206,20 +204,15 @@ pub fn classify(tx: &LeeTransaction, is_genesis: bool) -> Result<FeeClass, Class
                 payer,
                 reserve,
                 data_bytes: tx.charged_bytes()?,
+                tip: execution.proven_fee.as_ref().map_or(0, |fee| fee.tip),
             }));
         }
         LeeTransaction::Public(public_tx) => public_tx,
     };
 
     // System injections carry an empty witness set and are enumerated by
-    // shape: bridge deposits and cross-zone dispatches.
+    // shape: bridge deposits and system upgrades.
     if common::transaction::is_system_injection(tx) {
-        return Ok(FeeClass::Exempt);
-    }
-
-    // A cross-zone outbound lock is signed by the holder but has no spendable
-    // account to charge: its funds move from the holding PDA into escrow.
-    if is_cross_zone_lock(tx) {
         return Ok(FeeClass::Exempt);
     }
 
@@ -263,8 +256,7 @@ mod tests {
                 to,
                 message: borsh::to_vec(message).expect("serializes"),
             },
-            inherited_authorizations: BTreeSet::new(),
-            inherits_entry_authorizations: true,
+            grants: BTreeSet::new(),
             pda_seeds: BTreeSet::new(),
         })
     }
@@ -289,7 +281,7 @@ mod tests {
         let class = classify(&tx, false).unwrap();
         assert!(matches!(
             class,
-            FeeClass::Charged(FeeTxView::Private { payer, reserve: 42, data_bytes })
+            FeeClass::Charged(FeeTxView::Private { payer, reserve: 42, data_bytes, tip: 0 })
                 if payer == self::payer().account_id && data_bytes == size
         ));
     }
@@ -349,6 +341,7 @@ mod tests {
             message.execution.boundary = crediting();
             message.execution.proven_fee = Some(lee_core::ProvenFee {
                 refund_to: Some(target),
+                tip: 7,
                 fallback: None,
             });
             tx(message)
@@ -359,7 +352,11 @@ mod tests {
         ));
         assert!(matches!(
             classify(&targeting(AccountId::new([3; 32])), false),
-            Ok(FeeClass::Charged(FeeTxView::Private { reserve: 42, .. }))
+            Ok(FeeClass::Charged(FeeTxView::Private {
+                reserve: 42,
+                tip: 7,
+                ..
+            }))
         ));
     }
 
@@ -377,6 +374,7 @@ mod tests {
             };
             message.execution.proven_fee = proven_fee.then_some(lee_core::ProvenFee {
                 refund_to: None,
+                tip: 0,
                 fallback: None,
             });
             if crossing_inbox {
@@ -424,9 +422,10 @@ mod tests {
             message.execution.boundary = vec![credit.clone(), BoundaryStep::EndPublicSubtree];
             message.execution.proven_fee = Some(lee_core::ProvenFee {
                 refund_to: None,
+                tip: 0,
                 fallback: Some(lee_core::FeeFallback {
-                    action: lee_core::PrivateAction::default(),
                     boundary,
+                    ..lee_core::FeeFallback::default()
                 }),
             });
             LeeTransaction::PrivacyPreserving(PrivacyPreservingTransaction::new(

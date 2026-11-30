@@ -7,7 +7,7 @@ use std::{collections::HashSet, path::Path, sync::Arc};
 
 use anyhow::{Context as _, Result};
 use kameo::actor::Spawn as _;
-use logos_blockchain_key_management_system_service::keys::UnsecuredEd25519Key;
+use logos_blockchain_zone_sdk::key_management_system_service::keys::UnsecuredEd25519Key;
 use sequencer_storage_actor::{
     StorageActor,
     protocol::{
@@ -123,7 +123,6 @@ async fn generate_prebuilt_fixture(dest: &Path) -> Result<()> {
     let state = Arc::new(state);
     storage_ref
         .ask(AtomicUpdate {
-            checkpoint: None,
             blocks: vec![],
             channel_view: None,
             head_tip: Some(tip.clone()),
@@ -133,7 +132,6 @@ async fn generate_prebuilt_fixture(dest: &Path) -> Result<()> {
             finalized_up_to: None,
             new_deposit_events: vec![],
             finalized_deposit_records: HashSet::new(),
-            finalized_dispatch_records: HashSet::new(),
             consumed_withdrawals: HashSet::new(),
             new_withdraw_intents: HashSet::new(),
             zone_anchor: None,

@@ -8,9 +8,6 @@ use lee_core::{
     account::{AccountId, Actor},
 };
 pub use sequencer_bedrock_actor::protocol::{ChannelId, MsgId, Slot};
-// TODO: Move to this module once sequencer_core will be in internal implementation detail of
-// executor.
-pub use sequencer_storage_actor::protocol::{CrossZoneMessageKey, DeadLetterRequeue};
 
 /// The widest range a [`GetBlockRange`] may span.
 pub const MAX_BLOCK_RANGE_LEN: usize = 1024;
@@ -159,6 +156,8 @@ pub struct GetRecoveryBinding {
 
 pub struct GetChannelId;
 
+pub struct GetZoneId;
+
 pub struct GetStatus;
 
 /// What the executor is doing.
@@ -166,28 +165,16 @@ pub struct GetStatus;
 pub enum ExecutorStatus {
     /// Replaying the channel's finalized history up to the last slot the node has finalized.
     Bootstrapping {
-        /// The slot bootstrapping completes at: the last one the node had finalized, as of the
-        /// latest batch. [`None`] before the first batch.
+        /// The slot bootstrapping completes at: the last one the node had finalized when
+        /// following the channel started. [`None`] if it could not be read.
         target: Option<Slot>,
-        /// The slot the finalized history is replayed up to, [`None`] before the first batch.
+        /// The slot the finalized history is replayed up to, [`None`] before the first update.
         replayed_up_to: Option<Slot>,
         /// Height of the chain replayed so far, [`None`] while it is empty.
         height: Option<BlockId>,
     },
     /// Following the channel and producing blocks on its turns.
     Online { height: BlockId, is_our_turn: bool },
-}
-
-pub struct GetCrossZoneDeadLetters;
-
-#[derive(Reply)]
-pub struct GetCrossZoneDeadLettersReply {
-    pub total_retired: u64,
-    pub retained: Vec<sequencer_storage_actor::protocol::DeadLetterDispatch>,
-}
-
-pub struct RequeueCrossZoneDeadLetter {
-    pub message_key: CrossZoneMessageKey,
 }
 
 /// The `system_upgrader` changes the approval pool holds approvals of.
@@ -203,11 +190,6 @@ pub struct GetSystemProposalsReply {
 /// A committee member's approval of a `system_upgrader` change, for the producer's pool.
 pub struct SubmitSystemApproval {
     pub approval: system_upgrader_core::SignedApproval,
-}
-
-#[derive(Reply)]
-pub struct RequeueCrossZoneDeadLetterReply {
-    pub outcome: sequencer_storage_actor::protocol::DeadLetterRequeue,
 }
 
 pub struct GetBlockByHash {

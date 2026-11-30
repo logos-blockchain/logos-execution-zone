@@ -10,13 +10,12 @@ use common::{
 };
 use lee::{Account, AccountId, Actor, V03State};
 use lee_core::BlockId;
-use logos_blockchain_core::header::HeaderId;
-use logos_blockchain_zone_sdk::Slot;
+use logos_blockchain_zone_sdk::{Slot, core::header::HeaderId};
 use storage::indexer::RocksDBIO;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 
-use crate::{event_filter::EventFilter, status::CrossZoneHalt};
+use crate::event_filter::EventFilter;
 
 #[derive(Clone)]
 pub struct IndexerStore {
@@ -26,16 +25,16 @@ pub struct IndexerStore {
 }
 
 impl IndexerStore {
-    /// Starting database at the start of new chain.
-    /// Creates files if necessary.
+    /// Opens the database for a new chain on channel `channel_id`, creating files if needed.
     pub fn open_db(
         location: &Path,
-        cross_zone: bool,
+        channel_id: [u8; 32],
         genesis_seed: Vec<(AccountId, Account)>,
         event_filter: EventFilter,
     ) -> Result<Self> {
-        let initial_state =
-            testnet_initial_state::initial_state(cross_zone).with_public_accounts(genesis_seed);
+        let initial_state = testnet_initial_state::initial_state()
+            .with_zone(channel_id)
+            .with_public_accounts(genesis_seed);
 
         // In production `genesis_seed` is empty: configs and holdings are
         // reconstructed by replaying the genesis block, so this state matches the
@@ -47,16 +46,15 @@ impl IndexerStore {
             "Genesis fingerprint computed"
         );
         let dbio = RocksDBIO::open_or_create(location, &initial_state)?;
-        // Presence cannot change on a chain: an existing store keeps its seeded
-        // genesis, so a disagreement here is an operator error.
+        // An existing store keeps its seeded genesis, so a disagreement here
+        // means the store was built by a different build.
         if let Some(stored) = dbio.get_breakpoint_opt(0)?
             && stored.genesis_fingerprint() != initial_state.genesis_fingerprint()
         {
             error!(
                 stored_fingerprint = %hex::encode(stored.genesis_fingerprint()),
                 "Stored genesis fingerprint does not match the configured one; the store keeps \
-                 running on its own genesis. Did cross_zone presence change since this chain was \
-                 created?"
+                 running on its own genesis"
             );
         }
 
@@ -214,22 +212,6 @@ impl IndexerStore {
     /// the slot was recorded.
     pub fn get_tip_slot(&self) -> Result<Option<Slot>> {
         Ok(self.dbio.get_meta_tip_slot_in_db()?.map(Slot::from))
-    }
-
-    pub fn get_cross_zone_halt(&self) -> Result<Option<CrossZoneHalt>> {
-        let Some(bytes) = self.dbio.get_cross_zone_halt_bytes()? else {
-            return Ok(None);
-        };
-        let halt: Option<CrossZoneHalt> = serde_json::from_slice(&bytes)
-            .context("Failed to deserialize stored cross-zone halt record")?;
-        Ok(halt)
-    }
-
-    pub fn set_cross_zone_halt(&self, halt: &Option<CrossZoneHalt>) -> Result<()> {
-        let bytes =
-            serde_json::to_vec(halt).context("Failed to serialize cross-zone halt record")?;
-        self.dbio.put_cross_zone_halt_bytes(&bytes)?;
-        Ok(())
     }
 
     pub fn get_stall_reason(&self) -> Result<Option<StallReason>> {
@@ -436,7 +418,7 @@ fn open_with(home: &Path, filter: EventFilter) -> IndexerStore {
     // sequencer holds, so charged blocks can credit it on the accept path.
     IndexerStore::open_db(
         home,
-        true,
+        [0; 32],
         vec![common::test_utils::producer_seed()],
         filter,
     )
@@ -485,30 +467,6 @@ mod stall_reason_tests {
         store.set_stall_reason(&None).expect("clear");
         assert!(store.get_stall_reason().expect("get").is_none());
     }
-
-    #[tokio::test]
-    async fn cross_zone_halt_roundtrips_and_clears() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store = open_default(dir.path());
-
-        assert!(store.get_cross_zone_halt().expect("get").is_none());
-
-        let halt = crate::status::CrossZoneHalt {
-            block_id: 9,
-            block_hash: HashType([0xAB_u8; 32]),
-            src_zone: hex::encode([2_u8; 32]),
-            src_block_id: 5,
-            src_tx_index: 1,
-            verdict: "re-derivation mismatch".to_owned(),
-        };
-        store
-            .set_cross_zone_halt(&Some(halt.clone()))
-            .expect("set halt");
-        assert_eq!(store.get_cross_zone_halt().expect("get"), Some(halt));
-
-        store.set_cross_zone_halt(&None).expect("clear");
-        assert!(store.get_cross_zone_halt().expect("get").is_none());
-    }
 }
 
 /// A block whose forced fee transaction carries the summary its transactions
@@ -554,7 +512,7 @@ fn settled_test_block(
 /// an unclaimed account is rejected.
 #[cfg(test)]
 fn claimed_build_state() -> lee::V03State {
-    testnet_initial_state::initial_state(true)
+    testnet_initial_state::initial_state()
         .with_public_accounts([common::test_utils::producer_seed()])
 }
 
@@ -562,8 +520,14 @@ fn claimed_build_state() -> lee::V03State {
 mod tests {
     use std::collections::{BTreeMap, HashMap, HashSet};
 
-    use common::test_utils::{create_transaction_native_token_transfer, produce_dummy_block};
-    use lee::Actor;
+    use common::test_utils::{
+        create_transaction_native_token_transfer, create_transaction_native_token_transfer_in,
+        produce_dummy_block,
+    };
+    use lee::{
+        Actor,
+        test_utils::{TestSigner, witness_for_zone},
+    };
     use lee_core::program::{ProgramEvent, Response};
     use storage::{DBIO as _, indexer::indexer_cells::EventFilterSegmentsCellOwned};
     use tempfile::tempdir;
@@ -579,20 +543,21 @@ mod tests {
         }
     }
 
-    fn emitter_header_key() -> lee::PrivateKey {
-        lee::PrivateKey::try_new([201; 32]).unwrap()
+    fn emitter_header_signer() -> TestSigner {
+        TestSigner::new(201)
     }
 
     fn emitter_header_account_id() -> AccountId {
-        AccountId::from(&lee::PublicKey::new_from_private_key(&emitter_header_key()))
+        emitter_header_signer().account_id()
     }
 
     // Deploys the `scripted` test guest through `program_loader`, chunked into `WriteSegment`s.
     // A funded genesis account co-signs every transaction as payer, since new accounts can't
     // self-pay.
-    fn deploy_emitter_txs() -> Vec<LeeTransaction> {
+    fn deploy_emitter_txs(zone: &[u8; 32]) -> Vec<LeeTransaction> {
         let payer = &initial_pub_accounts_private_keys()[0];
-        let header_key = emitter_header_key();
+        let payer_signer = TestSigner::from(&payer.secret);
+        let header_signer = emitter_header_signer();
         let header_id = emitter_header_account_id();
         let loader = lee_core::program::PROGRAM_LOADER_ACCOUNT_ID;
 
@@ -603,17 +568,12 @@ mod tests {
         let chunks: Vec<&[u8]> = user_elf
             .chunks(program_loader_core::MAX_SEGMENT_DATA_LEN)
             .collect();
-        // Base 210 avoids colliding with `emitter_header_key`'s [201; 32].
-        let segment_keys: Vec<lee::PrivateKey> = (0..chunks.len())
-            .map(|i| {
-                lee::PrivateKey::try_new([u8::try_from(i).unwrap().saturating_add(210); 32])
-                    .unwrap()
-            })
+        // Base 210 avoids colliding with `emitter_header_signer`'s seed 201.
+        let segment_signers: Vec<TestSigner> = (0..chunks.len())
+            .map(|i| TestSigner::new(u8::try_from(i).unwrap().saturating_add(210)))
             .collect();
-        let segment_ids: Vec<AccountId> = segment_keys
-            .iter()
-            .map(|key| AccountId::from(&lee::PublicKey::new_from_private_key(key)))
-            .collect();
+        let segment_ids: Vec<AccountId> =
+            segment_signers.iter().map(TestSigner::account_id).collect();
 
         let mut txs = Vec::with_capacity(chunks.len().saturating_add(1));
         let mut payer_nonce = 0_u128;
@@ -621,7 +581,7 @@ mod tests {
             let to = Actor::new(segment_ids[i], loader);
             let segment_message = lee::public_transaction::Message::try_new_with_fees(
                 to,
-                vec![to],
+                vec![(to, lee::Authority::Signer)],
                 BTreeMap::from([
                     (segment_ids[i], lee_core::account::Nonce(0)),
                     (payer.account_id, lee_core::account::Nonce(payer_nonce)),
@@ -633,9 +593,10 @@ mod tests {
                 common::test_utils::test_fee_declaration(payer.account_id),
             )
             .expect("WriteSegment message should always be serializable");
-            let segment_witness_set = lee::public_transaction::WitnessSet::for_message(
+            let segment_witness_set = witness_for_zone(
                 &segment_message,
-                &[&segment_keys[i], &payer.pub_sign_key],
+                zone,
+                &[&segment_signers[i], &payer_signer],
             );
             txs.push(LeeTransaction::Public(lee::PublicTransaction::new(
                 segment_message,
@@ -647,7 +608,7 @@ mod tests {
         let header_to = Actor::new(header_id, loader);
         let header_message = lee::public_transaction::Message::try_new_with_fees(
             header_to,
-            vec![header_to],
+            vec![(header_to, lee::Authority::Signer)],
             BTreeMap::from([
                 (header_id, lee_core::account::Nonce(0)),
                 (payer.account_id, lee_core::account::Nonce(payer_nonce)),
@@ -659,10 +620,8 @@ mod tests {
             common::test_utils::test_fee_declaration(payer.account_id),
         )
         .expect("CreateHeader message should always be serializable");
-        let header_witness_set = lee::public_transaction::WitnessSet::for_message(
-            &header_message,
-            &[&header_key, &payer.pub_sign_key],
-        );
+        let header_witness_set =
+            witness_for_zone(&header_message, zone, &[&header_signer, &payer_signer]);
         txs.push(LeeTransaction::Public(lee::PublicTransaction::new(
             header_message,
             header_witness_set,
@@ -671,9 +630,10 @@ mod tests {
         txs
     }
 
-    fn invoke_emitter_tx(events: Vec<ProgramEvent>) -> LeeTransaction {
+    fn invoke_emitter_tx(zone: &[u8; 32], events: Vec<ProgramEvent>) -> LeeTransaction {
         // create message with payer so that it's not rejected due to missing fee declaration
         let payer = &initial_pub_accounts_private_keys()[0];
+        let payer_signer = TestSigner::from(&payer.secret);
         // The payer's next nonce after `deploy_emitter_txs`'s chunked deploy.
         let user_elf = test_programs::scripted()
             .user_elf()
@@ -686,7 +646,7 @@ mod tests {
         let to = Actor::new(header_id, header_id);
         let message = lee::public_transaction::Message::try_new_with_fees(
             to,
-            vec![to],
+            vec![(to, lee::Authority::None)],
             BTreeMap::from([(payer.account_id, payer_nonce.into())]),
             test_guest_core::Script {
                 response: Response {
@@ -698,8 +658,7 @@ mod tests {
             common::test_utils::test_fee_declaration(payer.account_id),
         )
         .expect("script serializes");
-        let witness_set =
-            lee::public_transaction::WitnessSet::for_message(&message, &[&payer.pub_sign_key]);
+        let witness_set = witness_for_zone(&message, zone, &[&payer_signer]);
         LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
     }
 
@@ -719,11 +678,12 @@ mod tests {
             AcceptOutcome::Applied(_)
         ));
 
+        let zone = build_state.zone();
         let deploy_block = settled_test_block(
             &mut build_state,
             2,
             Some(genesis.header.hash),
-            deploy_emitter_txs(),
+            deploy_emitter_txs(&zone),
         );
         assert!(matches!(
             store
@@ -733,7 +693,7 @@ mod tests {
             AcceptOutcome::Applied(_)
         ));
 
-        let invoke = invoke_emitter_tx(vec![emitted(0), emitted(1)]);
+        let invoke = invoke_emitter_tx(&zone, vec![emitted(0), emitted(1)]);
         let invoke_hash = invoke.hash();
         let invoke_block = settled_test_block(
             &mut build_state,
@@ -756,13 +716,13 @@ mod tests {
     fn a_fresh_store_keeps_the_initial_states_pinned_recovery_bindings() {
         let home = tempdir().unwrap();
         let storage =
-            IndexerStore::open_db(home.as_ref(), false, Vec::new(), EventFilter::default())
+            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::default())
                 .unwrap();
         let genesis = storage.dbio.get_breakpoint_opt(0).unwrap().unwrap();
 
         assert_eq!(
             genesis.genesis_fingerprint(),
-            testnet_initial_state::initial_state(false).genesis_fingerprint()
+            testnet_initial_state::initial_state().genesis_fingerprint()
         );
         for binding in testnet_initial_state::initial_recovery_bindings() {
             assert_eq!(
@@ -791,7 +751,7 @@ mod tests {
         let initial_accounts = initial_pub_accounts_private_keys();
         let from = initial_accounts[0].account_id;
         let to = initial_accounts[1].account_id;
-        let sign_key = initial_accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&initial_accounts[0].secret);
 
         // Genesis (block 1): fee/clock only.
         let mut build_state = claimed_build_state();
@@ -816,7 +776,14 @@ mod tests {
 
         // Blocks 2..=11: one charged native transfer of 10 each (nonces 0..=9).
         for i in 0..10_u64 {
-            let tx = create_transaction_native_token_transfer(from, i.into(), to, 10, &sign_key);
+            let tx = create_transaction_native_token_transfer_in(
+                &build_state.zone(),
+                from,
+                i.into(),
+                to,
+                10,
+                &signer,
+            );
             let block = settled_test_block(&mut build_state, i + 2, Some(prev_hash), vec![tx]);
             prev_hash = block.header.hash;
             assert!(matches!(
@@ -861,7 +828,7 @@ mod tests {
         let initial_accounts = initial_pub_accounts_private_keys();
         let from = initial_accounts[0].account_id;
         let to = initial_accounts[1].account_id;
-        let sign_key = initial_accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&initial_accounts[0].secret);
 
         let mut build_state = claimed_build_state();
         let initial_from = build_state
@@ -881,7 +848,14 @@ mod tests {
         store.accept_block(&genesis, Slot::from(0)).await.unwrap();
 
         for i in 0..10_u64 {
-            let tx = create_transaction_native_token_transfer(from, i.into(), to, 10, &sign_key);
+            let tx = create_transaction_native_token_transfer_in(
+                &build_state.zone(),
+                from,
+                i.into(),
+                to,
+                10,
+                &signer,
+            );
             let block = settled_test_block(&mut build_state, i + 2, Some(prev_hash), vec![tx]);
             prev_hash = block.header.hash;
             store.accept_block(&block, Slot::from(0)).await.unwrap();
@@ -1099,12 +1073,12 @@ mod tests {
         let initial_accounts = initial_pub_accounts_private_keys();
         let from = initial_accounts[0].account_id;
         let to = initial_accounts[1].account_id;
-        let sign_key = initial_accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&initial_accounts[0].secret);
 
         let genesis = produce_dummy_block(1, None, vec![]);
         store.accept_block(&genesis, Slot::from(0)).await.unwrap();
 
-        let tx = create_transaction_native_token_transfer(from, 0, to, 10, &sign_key);
+        let tx = create_transaction_native_token_transfer(from, 0, to, 10, &signer);
         let block = produce_dummy_block(2, Some(genesis.header.hash), vec![tx]);
         store.accept_block(&block, Slot::from(0)).await.unwrap();
 
@@ -1132,7 +1106,7 @@ mod tests {
 
         // What every upgrading deployment looks like: blocks already ingested, but no
         // segment history, because filtering did not exist when they were written.
-        let initial_state = testnet_initial_state::initial_state(true);
+        let initial_state = testnet_initial_state::initial_state();
         let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
         dbio.del::<EventFilterSegmentsCellOwned>(()).unwrap();
         drop(dbio);
@@ -1315,13 +1289,14 @@ mod tests {
         let home = tempdir().unwrap();
         drop(open_with(home.as_ref(), EventFilter::Archival));
 
-        let initial_state = testnet_initial_state::initial_state(true);
+        let initial_state = testnet_initial_state::initial_state();
         let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
         dbio.put_event_filter_segments_bytes(b"garbage").unwrap();
         drop(dbio);
 
         assert!(
-            IndexerStore::open_db(home.as_ref(), true, Vec::new(), EventFilter::Archival).is_err()
+            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::Archival)
+                .is_err()
         );
     }
 
@@ -1332,14 +1307,15 @@ mod tests {
 
         let bad: Vec<(EventFilter, BlockId)> =
             vec![(EventFilter::Archival, 5), (EventFilter::Archival, 0)];
-        let initial_state = testnet_initial_state::initial_state(true);
+        let initial_state = testnet_initial_state::initial_state();
         let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
         dbio.put_event_filter_segments_bytes(&borsh::to_vec(&bad).unwrap())
             .unwrap();
         drop(dbio);
 
         assert!(
-            IndexerStore::open_db(home.as_ref(), true, Vec::new(), EventFilter::Archival).is_err()
+            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::Archival)
+                .is_err()
         );
     }
 
@@ -1349,14 +1325,15 @@ mod tests {
         drop(open_with(home.as_ref(), EventFilter::Archival));
 
         let ahead: Vec<(EventFilter, BlockId)> = vec![(EventFilter::Archival, 1)];
-        let initial_state = testnet_initial_state::initial_state(true);
+        let initial_state = testnet_initial_state::initial_state();
         let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
         dbio.put_event_filter_segments_bytes(&borsh::to_vec(&ahead).unwrap())
             .unwrap();
         drop(dbio);
 
         assert!(
-            IndexerStore::open_db(home.as_ref(), true, Vec::new(), EventFilter::Archival).is_err()
+            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::Archival)
+                .is_err()
         );
     }
 
@@ -1379,7 +1356,7 @@ mod tests {
 #[cfg(test)]
 mod accept_tests {
     use common::{HashType, block::HashableBlockData, test_utils::produce_dummy_block};
-    use lee::Actor;
+    use lee::{Actor, test_utils::TestSigner};
 
     use super::*;
 
@@ -1574,7 +1551,7 @@ mod accept_tests {
         let accounts = initial_pub_accounts_private_keys();
         let from = accounts[0].account_id;
         let to = accounts[1].account_id;
-        let sign_key = accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&accounts[0].secret);
 
         let mut build_state = claimed_build_state();
         let genesis = produce_dummy_block(1, None, vec![]);
@@ -1586,8 +1563,13 @@ mod accept_tests {
             .expect("accept genesis");
 
         // Block 2: a single transfer of 10.
-        let tx = common::test_utils::create_transaction_native_token_transfer(
-            from, 0, to, 10, &sign_key,
+        let tx = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
+            from,
+            0,
+            to,
+            10,
+            &signer,
         );
         let block = crate::block_store::settled_test_block(
             &mut build_state,
@@ -1646,7 +1628,7 @@ mod accept_tests {
         let accounts = initial_pub_accounts_private_keys();
         let from = accounts[0].account_id;
         let to = accounts[1].account_id;
-        let sign_key = accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&accounts[0].secret);
 
         // Build a short chain: genesis (1) -> block 2 -> block 3, so the tip is 3.
         let mut build_state = claimed_build_state();
@@ -1658,8 +1640,13 @@ mod accept_tests {
             .await
             .expect("accept genesis");
 
-        let tx2 = common::test_utils::create_transaction_native_token_transfer(
-            from, 0, to, 10, &sign_key,
+        let tx2 = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
+            from,
+            0,
+            to,
+            10,
+            &signer,
         );
         let block2 = crate::block_store::settled_test_block(
             &mut build_state,
@@ -1672,8 +1659,13 @@ mod accept_tests {
             AcceptOutcome::Applied(_)
         ));
 
-        let tx3 = common::test_utils::create_transaction_native_token_transfer(
-            from, 1, to, 10, &sign_key,
+        let tx3 = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
+            from,
+            1,
+            to,
+            10,
+            &signer,
         );
         let block3 = crate::block_store::settled_test_block(
             &mut build_state,
@@ -1733,7 +1725,7 @@ mod accept_tests {
         let accounts = initial_pub_accounts_private_keys();
         let from = accounts[0].account_id;
         let to = accounts[1].account_id;
-        let sign_key = accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&accounts[0].secret);
 
         let mut build_state = claimed_build_state();
         let initial_from = build_state
@@ -1753,12 +1745,13 @@ mod accept_tests {
         // Blocks 2..=101: one charged transfer of 1 each; block 100 crosses the
         // interval.
         for i in 0..100_u64 {
-            let tx = common::test_utils::create_transaction_native_token_transfer(
+            let tx = common::test_utils::create_transaction_native_token_transfer_in(
+                &build_state.zone(),
                 from,
                 i.into(),
                 to,
                 1,
-                &sign_key,
+                &signer,
             );
             let block = crate::block_store::settled_test_block(
                 &mut build_state,
@@ -1806,7 +1799,7 @@ mod accept_tests {
             );
             let message = lee::public_transaction::Message::try_new(
                 to,
-                vec![to],
+                vec![(to, lee::Authority::None)],
                 std::collections::BTreeMap::new(),
                 bridge_core::Message::Deposit {
                     l1_deposit_op_id: [7_u8; 32],

@@ -7,13 +7,13 @@ use std::{
 
 use anyhow::{Context as _, anyhow};
 use async_trait::async_trait;
-use logos_blockchain_key_management_system_service::keys::{
-    ED25519_SECRET_KEY_SIZE, UnsecuredEd25519Key,
+use logos_blockchain_zone_sdk::{
+    key_management_system_service::keys::{ED25519_SECRET_KEY_SIZE, UnsecuredEd25519Key},
+    testing_framework_app::{AppDeployment, AppHostEnv, DeployContext},
+    testing_framework_core::scenario::DynError,
 };
 use sequencer_core::config::GenesisAction;
 use sequencer_service_rpc::SequencerClientBuilder;
-use testing_framework_app::{AppDeployment, AppHostEnv, DeployContext};
-use testing_framework_core::scenario::DynError;
 
 use super::LezSequencerClient;
 use crate::{
@@ -175,6 +175,7 @@ impl LezSequencerRegistryClient {
         // the ones the channel is created with.
         let generated = test_fixtures::config::genesis_sequencer_stakes(
             &signing_keys,
+            test_fixtures::config::bedrock_channel_id(),
             self.0.config.channel_params,
         )
         .context("failed to build founding sequencer stakes")?;

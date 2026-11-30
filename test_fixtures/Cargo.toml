@@ -36,7 +36,6 @@ futures.workspace = true
 hex.workspace = true
 jsonrpsee = { workspace = true, features = ["ws-client"] }
 kameo.workspace = true
-kameo_actors.workspace = true
 tracing.workspace = true
 num-bigint.workspace = true
 serde.workspace = true
@@ -48,4 +47,7 @@ tokio-util.workspace = true
 url.workspace = true
 time.workspace = true
 
-logos-blockchain-key-management-system-service.workspace = true
+logos-blockchain-zone-sdk.workspace = true
+
+[dev-dependencies]
+lee = { workspace = true, features = ["test-signer"] }

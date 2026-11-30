@@ -5,6 +5,8 @@ use std::num::NonZero;
 use sequencer_stake_core::{SequencerKey, SequencerStakeConfig};
 use tracing::warn;
 
+use crate::Ed25519PublicKey;
+
 /// What the live Bedrock channel config holds.
 #[derive(Clone, Copy, Debug)]
 pub struct LiveChannel<'keys> {
@@ -71,13 +73,25 @@ pub fn committee_update(
         .iter()
         .filter(|(_, entry)| entry.is_accredited(minimum_sequencer_stake))
         .map(|(key, _)| *key)
+        // Dropped before the comparison, so a key the channel refuses costs its seat rather than
+        // a config op retried on every event.
+        .filter(|key| {
+            let accepted = Ed25519PublicKey::from_bytes(&key.to_bytes()).is_ok();
+            if !accepted {
+                warn!(
+                    ?key,
+                    "The channel refuses this staked key, leaving it out of the committee"
+                );
+            }
+            accepted
+        })
         .collect();
     desired.sort_unstable();
 
     if desired.is_empty() {
         warn!(
-            "No staked sequencer key meets the minimum; leaving the live committee untouched \
-             since a channel cannot have zero accredited keys"
+            "No staked sequencer key meets the minimum and is accepted by the channel; leaving \
+             the live committee untouched since a channel cannot have zero accredited keys"
         );
         return None;
     }
@@ -152,7 +166,7 @@ pub fn channel_params(state: &lee::V03State) -> Option<crate::config::ChannelPar
 mod tests {
 
     use lee_core::account::Account;
-    use logos_blockchain_key_management_system_service::keys::Ed25519Key;
+    use logos_blockchain_zone_sdk::key_management_system_service::keys::Ed25519Key;
     use sequencer_stake_core::{PendingUnstake, SequencerEntry};
 
     use super::*;
@@ -215,6 +229,7 @@ mod tests {
                     finality_depth: 5,
                 }),
                 channel_id: Some([0xC1; 32]),
+                salt: [0; 32],
                 entries: stakes
                     .iter()
                     .map(|staked| {

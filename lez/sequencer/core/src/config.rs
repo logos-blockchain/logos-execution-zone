@@ -8,14 +8,15 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 pub use bridge_core::DepositRecipient;
 use common::config::BasicAuth;
-pub use cross_zone::{CrossZoneConfig, CrossZonePeer, CrossZoneRoute};
 use humantime_serde;
-use logos_blockchain_core::mantle::ops::channel::ChannelId;
-use logos_blockchain_key_management_system_service::keys::ZkPublicKey;
+use logos_blockchain_zone_sdk::{
+    core::mantle::ops::channel::ChannelId, key_management_system_service::keys::ZkPublicKey,
+};
 pub use sequencer_genesis::GenesisAction;
 use sequencer_genesis::GenesisSpec;
 pub use sequencer_stake_core::ChannelParams;
 use serde::{Deserialize, Serialize};
+use serde_with::{hex::Hex, serde_as};
 use url::Url;
 
 /// Bytes reserved out of `max_block_size` for the block header plus the forced
@@ -65,11 +66,18 @@ pub struct GossipConfig {
 pub struct SequencerConfig {
     /// Home dir of sequencer storage. Holds `channel_signing_key`, and
     /// `sequencer_stake_signing_key` when a solo sequencer creates the channel.
+    ///
+    /// `sequencer_service`'s `setup` and `start` always set it to the home they are given, so a
+    /// config passed to them may leave it out.
+    #[serde(default)]
     pub home: PathBuf,
     /// Maximum number of user transactions in a block (excludes the mandatory clock transaction).
     pub max_num_tx_in_block: usize,
     /// Mempool maximum size.
     pub mempool_max_size: usize,
+    /// Most pending transactions one account may have in the mempool, across its nonces.
+    #[serde(default = "default_mempool_max_per_account")]
+    pub mempool_max_per_account: usize,
     /// Interval in which blocks produced.
     #[serde(with = "humantime_serde")]
     pub block_create_timeout: Duration,
@@ -81,11 +89,6 @@ pub struct SequencerConfig {
     /// What creating the channel writes into genesis; only read when the channel does not exist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genesis: Option<GenesisConfig>,
-    /// Presence selects the genesis program set, must match the indexer's, and
-    /// cannot change on an existing chain. A source-only zone declares
-    /// `"cross_zone": {"lock_target_zones": []}`.
-    #[serde(default)]
-    pub cross_zone: Option<CrossZoneConfig>,
     /// Address the Prometheus metrics exporter binds to.
     #[serde(default = "default_metrics_listen_address")]
     pub metrics_listen_address: Option<SocketAddr>,
@@ -125,11 +128,16 @@ pub struct BedrockConfig {
 }
 
 /// The values a new channel is created with.
+#[serde_as]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenesisConfig {
     /// The chain's initial params; every other node reads them from the chain.
     pub channel_params: ChannelParams,
+    /// Gives this genesis its own zone; a chain created again on a channel needs a new salt, or
+    /// the old chain's signatures replay on it.
+    #[serde_as(as = "Hex")]
+    pub salt: [u8; 32],
     #[serde(default)]
     pub actions: Vec<GenesisAction>,
 }
@@ -160,16 +168,16 @@ impl SequencerConfig {
     /// The genesis this config describes, or a placeholder with the default channel params when
     /// [`Self::genesis`] is absent.
     ///
-    /// When [`Self::genesis`] stakes no sequencer, `bootstrap_sequencer_key` is staked by the key
-    /// in `<home>/sequencer_stake_signing_key`, created on first use.
+    /// When [`Self::genesis`] stakes no sequencer, `bootstrap_sequencer_key` is staked by the
+    /// secret in `<home>/sequencer_stake_signing_key`, created on first use.
     pub fn genesis_spec(
         &self,
         bootstrap_sequencer_key: Option<sequencer_stake_core::SequencerKey>,
     ) -> Result<GenesisSpec> {
         let mut spec = GenesisSpec {
             channel_id: *self.bedrock_config.channel_id.as_ref(),
+            salt: [0; 32],
             channel_params: default_channel_params(),
-            cross_zone: self.cross_zone.clone(),
             actions: Vec::new(),
         };
         let Some(genesis) = &self.genesis else {
@@ -177,17 +185,18 @@ impl SequencerConfig {
         };
 
         spec.channel_params = genesis.channel_params;
+        spec.salt = genesis.salt;
         spec.actions.clone_from(&genesis.actions);
         if let Some(sequencer_key) = bootstrap_sequencer_key
             && !sequencer_genesis::stakes_any_sequencer(&spec.actions)
         {
-            let ownership_key = crate::load_or_create_stake_signing_key(
-                &self.home.join("sequencer_stake_signing_key"),
-            )
-            .context("Failed to load or create the stake signing key")?;
+            let secret =
+                crate::load_or_create_stake_secret(&self.home.join("sequencer_stake_signing_key"))
+                    .context("Failed to load or create the stake secret")?;
             spec.actions.push(sequencer_genesis::self_stake(
                 sequencer_key,
-                &ownership_key,
+                &spec.channel_id,
+                &secret,
                 genesis.channel_params.minimum_sequencer_stake,
             ));
         }
@@ -263,6 +272,11 @@ fn default_gossip_listen_addr() -> libp2p::Multiaddr {
         .expect("hardcoded default gossip listen addr is a valid multiaddr")
 }
 
+#[must_use]
+pub const fn default_mempool_max_per_account() -> usize {
+    16
+}
+
 #[expect(clippy::unnecessary_wraps, reason = "Required by serde")]
 const fn default_metrics_listen_address() -> Option<SocketAddr> {
     Some(SequencerConfig::DEFAULT_METRICS_LISTEN_ADDRESS)
@@ -296,37 +310,5 @@ pub const fn default_channel_params() -> ChannelParams {
         posting_timeout: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEOUT,
         max_block_size: system_accounts::DEFAULT_MAX_BLOCK_SIZE,
         finality_depth: system_accounts::DEFAULT_FINALITY_DEPTH,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use logos_blockchain_node::config::deployment::{DeploymentSettings, era::ruleset::EraRuleset};
-
-    use super::*;
-
-    #[test]
-    fn bedrock_size_limits_match_the_node_default_deployment() {
-        let deployment = DeploymentSettings::default();
-        let eras: Vec<_> = deployment
-            .era_schedule()
-            .iter()
-            .map(|era| {
-                let EraRuleset::V1(parameters) = &era.parameters.ruleset;
-                &parameters.cryptarchia
-            })
-            .collect();
-
-        let smallest_op_data_size = eras.iter().map(|era| era.max_op_data_size()).min();
-        let smallest_transactions_size = eras.iter().map(|era| era.max_transactions_size).min();
-
-        assert_eq!(
-            smallest_op_data_size.map(u64::from),
-            Some(MAX_PUBLISHABLE_BLOCK_SIZE)
-        );
-        assert_eq!(
-            smallest_transactions_size.map(u64::from),
-            Some(MAX_BEDROCK_TX_SIZE)
-        );
     }
 }

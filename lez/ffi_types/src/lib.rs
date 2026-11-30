@@ -5,13 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use common::HashType;
 use indexer_service_protocol as protocol;
 use lee::{
-    AccountId, Actor, BoundaryStep, Delivery, EphemeralPublicKey, FeeDeclaration, MessageBody,
-    MessageEnvelope, PublicAccountEvidence, PublicExecutionContext, PublicKey, Publication,
-    RootCall, Signature, error::LeeError,
+    AccountId, Actor, Authority, BoundaryStep, Delivery, EphemeralPublicKey, FeeDeclaration,
+    MessageBody, MessageEnvelope, PublicAccountEvidence, PublicExecutionContext, PublicKey,
+    Publication, RootCall, Signature, error::LeeError,
 };
 use lee_core::{
     Commitment, EncryptedNote, FeeFallback, Nullifier, PrivateAction, ProvenFee, RecoveryBinding,
-    SealedMessage, account::Nonce, encryption::Ciphertext, program::PdaSeed,
+    SealedMessage,
+    account::Nonce,
+    encryption::Ciphertext,
+    program::PdaSeed,
+    signing_key::{KeyType, SigningKeyState},
 };
 
 /// 32-byte array type for `AccountId`, keys, hashes, etc.
@@ -203,13 +207,15 @@ pub type FfiVecU8 = FfiVec<u8>;
 
 pub type FfiActorList = FfiVec<FfiActor>;
 
+pub type FfiDeclaredActorList = FfiVec<FfiDeclaredActor>;
+
 pub type FfiAccountIdList = FfiVec<FfiAccountId>;
 
 pub type FfiNonceList = FfiVec<FfiNonceEntry>;
 
 pub type FfiMessageDataList = FfiVec<u8>;
 
-pub type FfiSignaturePubKeyList = FfiVec<FfiSignaturePubKeyEntry>;
+pub type FfiWitnessEntryList = FfiVec<FfiWitnessEntry>;
 
 pub type FfiBoundaryStepList = FfiVec<FfiBoundaryStep>;
 
@@ -362,7 +368,8 @@ pub enum FfiPublicAccountEvidenceKind {
 #[repr(C)]
 pub struct FfiPublicAccountEvidence {
     pub kind: FfiPublicAccountEvidenceKind,
-    pub key: FfiPublicKey,
+    /// The account's initial key, for `Key` evidence.
+    pub key: FfiSigningKeyState,
     pub program: FfiAccountId,
     pub seed: FfiBytes32,
 }
@@ -378,7 +385,7 @@ impl From<PublicAccountEvidence> for FfiPublicAccountEvidence {
             },
             PublicAccountEvidence::Pda { program, seed } => Self {
                 kind: FfiPublicAccountEvidenceKind::Pda,
-                key: FfiPublicKey::default(),
+                key: FfiSigningKeyState::default(),
                 program: program.into(),
                 seed: pda_seed_to_ffi(seed),
             },
@@ -391,7 +398,7 @@ impl TryFrom<FfiPublicAccountEvidence> for PublicAccountEvidence {
 
     fn try_from(value: FfiPublicAccountEvidence) -> Result<Self, Self::Error> {
         match value.kind {
-            FfiPublicAccountEvidenceKind::Key => PublicKey::try_new(value.key.data).map(Self::Key),
+            FfiPublicAccountEvidenceKind::Key => Ok(Self::Key(value.key.into())),
             FfiPublicAccountEvidenceKind::Pda => Ok(Self::Pda {
                 program: value.program.into(),
                 seed: ffi_to_pda_seed(value.seed),
@@ -405,8 +412,7 @@ pub struct FfiDelivery {
     pub from: FfiActor,
     pub to: FfiActor,
     pub message: FfiMessageDataList,
-    pub inherited_authorizations: FfiAccountIdList,
-    pub inherits_entry_authorizations: bool,
+    pub grants: FfiActorList,
     pub pda_seeds: FfiPdaSeedList,
 }
 
@@ -414,8 +420,7 @@ impl From<Delivery<Actor>> for FfiDelivery {
     fn from(value: Delivery<Actor>) -> Self {
         let Delivery {
             envelope: MessageEnvelope { from, to, message },
-            inherited_authorizations,
-            inherits_entry_authorizations,
+            grants,
             pda_seeds,
         } = value;
 
@@ -423,8 +428,7 @@ impl From<Delivery<Actor>> for FfiDelivery {
             from: from.into(),
             to: to.into(),
             message: message.into(),
-            inherited_authorizations: inherited_authorizations_to_ffi(inherited_authorizations),
-            inherits_entry_authorizations,
+            grants: grants_to_ffi(grants),
             pda_seeds: pda_seeds
                 .into_iter()
                 .map(pda_seed_to_ffi)
@@ -442,10 +446,7 @@ impl From<FfiDelivery> for Delivery<Actor> {
                 to: value.to.into(),
                 message: value.message.into(),
             },
-            inherited_authorizations: inherited_authorizations_from_ffi(
-                value.inherited_authorizations,
-            ),
-            inherits_entry_authorizations: value.inherits_entry_authorizations,
+            grants: grants_from_ffi(value.grants),
             pda_seeds: {
                 let std_vec: Vec<_> = value.pda_seeds.into();
                 std_vec.into_iter().map(ffi_to_pda_seed).collect()
@@ -616,11 +617,40 @@ impl From<FfiPublication> for Publication {
     }
 }
 
+/// A declared public actor and whether the transaction's signatures authorize it.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FfiDeclaredActor {
+    pub actor: FfiActor,
+    pub signer: bool,
+}
+
+impl From<(Actor, Authority)> for FfiDeclaredActor {
+    fn from((actor, authority): (Actor, Authority)) -> Self {
+        Self {
+            actor: actor.into(),
+            signer: authority == Authority::Signer,
+        }
+    }
+}
+
+impl From<FfiDeclaredActor> for (Actor, Authority) {
+    fn from(value: FfiDeclaredActor) -> Self {
+        let authority = if value.signer {
+            Authority::Signer
+        } else {
+            Authority::None
+        };
+        (value.actor.into(), authority)
+    }
+}
+
 #[repr(C)]
 pub struct FfiPublicExecutionContext {
-    pub actors: FfiActorList,
+    pub actors: FfiDeclaredActorList,
     pub authorized_accounts: FfiAccountIdList,
     pub promotions: FfiPromotionList,
+    pub private_signers: FfiActorList,
 }
 
 impl From<PublicExecutionContext> for FfiPublicExecutionContext {
@@ -629,6 +659,7 @@ impl From<PublicExecutionContext> for FfiPublicExecutionContext {
             actors,
             authorized_accounts,
             promotions,
+            private_signers,
         } = value;
 
         Self {
@@ -643,21 +674,30 @@ impl From<PublicExecutionContext> for FfiPublicExecutionContext {
                 .collect::<Vec<_>>()
                 .into(),
             promotions: promotions.into_iter().collect::<Vec<_>>().into(),
+            private_signers: private_signers
+                .into_iter()
+                .map(Into::into)
+                .collect::<Vec<_>>()
+                .into(),
         }
     }
 }
 
-impl From<FfiPublicExecutionContext> for PublicExecutionContext {
-    fn from(value: FfiPublicExecutionContext) -> Self {
-        let actors: Vec<FfiActor> = value.actors.into();
+impl TryFrom<FfiPublicExecutionContext> for PublicExecutionContext {
+    type Error = LeeError;
+
+    fn try_from(value: FfiPublicExecutionContext) -> Result<Self, Self::Error> {
+        let actors: Vec<FfiDeclaredActor> = value.actors.into();
         let authorized_accounts: Vec<FfiAccountId> = value.authorized_accounts.into();
         let promotions: Vec<u64> = value.promotions.into();
+        let private_signers: Vec<FfiActor> = value.private_signers.into();
 
-        Self {
-            actors: actors.into_iter().map(Into::into).collect(),
+        Ok(Self {
+            actors: lee::actor_map(actors.into_iter().map(Into::into))?,
             authorized_accounts: authorized_accounts.into_iter().map(Into::into).collect(),
             promotions: promotions.into_iter().collect(),
-        }
+            private_signers: private_signers.into_iter().map(Into::into).collect(),
+        })
     }
 }
 
@@ -704,24 +744,42 @@ impl From<FfiPrivateAction> for PrivateAction {
 pub struct FfiProvenFee {
     pub has_refund_to: bool,
     pub refund_to: FfiAccountId,
+    pub tip: u64,
     pub has_fallback: bool,
-    pub fallback_action: FfiPrivateAction,
+    pub fallback_nullifier: FfiBytes32,
+    pub fallback_root: FfiBytes32,
+    pub fallback_commitment: FfiBytes32,
+    /// Under the ephemeral key of the private action spending `fallback_nullifier`.
+    pub fallback_ciphertext: FfiVecU8,
     pub fallback_boundary: FfiBoundaryStepList,
 }
 
 impl From<Option<ProvenFee>> for FfiProvenFee {
     fn from(value: Option<ProvenFee>) -> Self {
-        let (refund_to, fallback) = value.map_or((None, None), |fee| (fee.refund_to, fee.fallback));
-        let has_fallback = fallback.is_some();
-        let FeeFallback { action, boundary } = fallback.unwrap_or_else(|| FeeFallback {
-            action: PrivateAction::default(),
-            boundary: Vec::new(),
+        let (refund_to, tip, fallback) = value.map_or((None, 0, None), |fee| {
+            (fee.refund_to, fee.tip, fee.fallback)
         });
+        let has_fallback = fallback.is_some();
+        let FeeFallback {
+            nullifier,
+            root,
+            commitment,
+            ciphertext,
+            boundary,
+        } = fallback.unwrap_or_default();
         Self {
             has_refund_to: refund_to.is_some(),
             refund_to: refund_to.unwrap_or_default().into(),
+            tip,
             has_fallback,
-            fallback_action: action.into(),
+            fallback_nullifier: FfiBytes32 {
+                data: nullifier.to_byte_array(),
+            },
+            fallback_root: FfiBytes32 { data: root },
+            fallback_commitment: FfiBytes32 {
+                data: commitment.to_byte_array(),
+            },
+            fallback_ciphertext: ciphertext.into_inner().into(),
             fallback_boundary: boundary
                 .into_iter()
                 .map(Into::into)
@@ -782,17 +840,105 @@ impl From<EncryptedNote> for FfiEncryptedAccountData {
     }
 }
 
+/// A signing key's type.
 #[repr(C)]
-pub struct FfiSignaturePubKeyEntry {
-    pub signature: FfiSignature,
-    pub public_key: FfiPublicKey,
+#[derive(Clone, Copy, Default)]
+pub enum FfiKeyType {
+    #[default]
+    Schnorr = 0,
 }
 
-impl From<(Signature, PublicKey)> for FfiSignaturePubKeyEntry {
-    fn from(value: (Signature, PublicKey)) -> Self {
+/// A signing key's type and 32-byte commitment.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FfiSigningKeyState {
+    pub key_type: FfiKeyType,
+    pub key_commitment: FfiBytes32,
+}
+
+impl From<SigningKeyState> for FfiSigningKeyState {
+    fn from(value: SigningKeyState) -> Self {
         Self {
-            signature: value.0.into(),
-            public_key: value.1.into(),
+            key_type: match value.key_type {
+                KeyType::Schnorr => FfiKeyType::Schnorr,
+            },
+            key_commitment: FfiBytes32::from_bytes(value.key_commitment),
+        }
+    }
+}
+
+impl From<protocol::SigningKeyState> for FfiSigningKeyState {
+    fn from(value: protocol::SigningKeyState) -> Self {
+        SigningKeyState::from(value).into()
+    }
+}
+
+impl From<FfiSigningKeyState> for protocol::SigningKeyState {
+    fn from(value: FfiSigningKeyState) -> Self {
+        SigningKeyState::from(value).into()
+    }
+}
+
+impl From<FfiSigningKeyState> for SigningKeyState {
+    fn from(value: FfiSigningKeyState) -> Self {
+        Self {
+            key_type: match value.key_type {
+                FfiKeyType::Schnorr => KeyType::Schnorr,
+            },
+            key_commitment: value.key_commitment.data,
+        }
+    }
+}
+
+/// One signer's authentication data, and the key it rotates to.
+#[repr(C)]
+pub struct FfiWitnessEntry {
+    pub auth_data: FfiVecU8,
+    pub next: FfiSigningKeyState,
+}
+
+impl From<protocol::WitnessEntry> for FfiWitnessEntry {
+    fn from(value: protocol::WitnessEntry) -> Self {
+        let protocol::WitnessEntry {
+            auth_data,
+            next:
+                protocol::SigningKeyState {
+                    key_type,
+                    key_commitment,
+                },
+        } = value;
+
+        Self {
+            auth_data: auth_data.into(),
+            next: FfiSigningKeyState {
+                key_type: match key_type {
+                    protocol::KeyType::Schnorr => FfiKeyType::Schnorr,
+                },
+                key_commitment: FfiBytes32::from_bytes(key_commitment),
+            },
+        }
+    }
+}
+
+impl From<FfiWitnessEntry> for protocol::WitnessEntry {
+    fn from(value: FfiWitnessEntry) -> Self {
+        let FfiWitnessEntry {
+            auth_data,
+            next:
+                FfiSigningKeyState {
+                    key_type,
+                    key_commitment,
+                },
+        } = value;
+
+        Self {
+            auth_data: auth_data.into(),
+            next: protocol::SigningKeyState {
+                key_type: match key_type {
+                    FfiKeyType::Schnorr => protocol::KeyType::Schnorr,
+                },
+                key_commitment: key_commitment.data,
+            },
         }
     }
 }
@@ -804,12 +950,19 @@ pub fn proven_fee_from_ffi(has_fee: bool, fee: FfiProvenFee) -> Option<ProvenFee
     let FfiProvenFee {
         has_refund_to,
         refund_to,
+        tip,
         has_fallback,
-        fallback_action,
+        fallback_nullifier,
+        fallback_root,
+        fallback_commitment,
+        fallback_ciphertext,
         fallback_boundary,
     } = fee;
     let fallback = FeeFallback {
-        action: fallback_action.into(),
+        nullifier: Nullifier::from_byte_array(fallback_nullifier.data),
+        root: fallback_root.data,
+        commitment: Commitment::from_byte_array(fallback_commitment.data),
+        ciphertext: Ciphertext::from_inner(fallback_ciphertext.into()),
         boundary: Vec::from(fallback_boundary)
             .into_iter()
             .map(BoundaryStep::from)
@@ -817,6 +970,7 @@ pub fn proven_fee_from_ffi(has_fee: bool, fee: FfiProvenFee) -> Option<ProvenFee
     };
     has_fee.then(|| ProvenFee {
         refund_to: has_refund_to.then(|| AccountId::from(refund_to)),
+        tip,
         fallback: has_fallback.then_some(fallback),
     })
 }
@@ -834,8 +988,7 @@ fn empty_delivery() -> FfiDelivery {
         from: FfiActor::default(),
         to: FfiActor::default(),
         message: Vec::new().into(),
-        inherited_authorizations: Vec::new().into(),
-        inherits_entry_authorizations: false,
+        grants: Vec::new().into(),
         pda_seeds: Vec::new().into(),
     }
 }
@@ -856,20 +1009,16 @@ fn empty_sealed_message() -> FfiSealedMessage {
     }
 }
 
-fn inherited_authorizations_to_ffi(
-    inherited_authorizations: BTreeSet<AccountId>,
-) -> FfiAccountIdList {
-    inherited_authorizations
+fn grants_to_ffi(grants: BTreeSet<Actor>) -> FfiActorList {
+    grants
         .into_iter()
         .map(Into::into)
         .collect::<Vec<_>>()
         .into()
 }
 
-fn inherited_authorizations_from_ffi(
-    inherited_authorizations: FfiAccountIdList,
-) -> BTreeSet<AccountId> {
-    let std_vec: Vec<FfiAccountId> = inherited_authorizations.into();
+fn grants_from_ffi(grants: FfiActorList) -> BTreeSet<Actor> {
+    let std_vec: Vec<FfiActor> = grants.into();
     std_vec.into_iter().map(Into::into).collect()
 }
 
@@ -921,6 +1070,22 @@ mod tests {
     }
 
     #[test]
+    fn a_context_declaring_an_actor_twice_is_refused() {
+        let context = FfiPublicExecutionContext {
+            actors: vec![
+                FfiDeclaredActor::from((actor(1, 2), Authority::None)),
+                FfiDeclaredActor::from((actor(1, 2), Authority::Signer)),
+            ]
+            .into(),
+            authorized_accounts: Vec::new().into(),
+            promotions: Vec::new().into(),
+            private_signers: Vec::new().into(),
+        };
+
+        assert!(PublicExecutionContext::try_from(context).is_err());
+    }
+
+    #[test]
     fn boundary_steps_decode_only_the_payload_their_kind_selects() {
         let delivery = Delivery {
             envelope: MessageEnvelope {
@@ -928,8 +1093,7 @@ mod tests {
                 to: actor(2, 3),
                 message: vec![4],
             },
-            inherited_authorizations: BTreeSet::from([account_id(5)]),
-            inherits_entry_authorizations: true,
+            grants: BTreeSet::from([actor(5, 6)]),
             pda_seeds: BTreeSet::from([PdaSeed::new([6; 32])]),
         };
         let cross_message = Delivery {
@@ -938,8 +1102,7 @@ mod tests {
                 to: actor(9, 10),
                 message: vec![11],
             },
-            inherited_authorizations: BTreeSet::from([account_id(12)]),
-            inherits_entry_authorizations: false,
+            grants: BTreeSet::from([actor(4, 70)]),
             pda_seeds: BTreeSet::from([PdaSeed::new([13; 32])]),
         };
         let zeroed = || unsafe { std::mem::zeroed::<FfiBoundaryStep>() };
@@ -976,9 +1139,13 @@ mod tests {
     #[test]
     fn each_shared_component_roundtrips_over_the_ffi() {
         let public_context = PublicExecutionContext {
-            actors: BTreeSet::from([actor(1, 2), actor(3, 4)]),
+            actors: BTreeMap::from([
+                (actor(1, 2), Authority::None),
+                (actor(3, 4), Authority::Signer),
+            ]),
             authorized_accounts: BTreeSet::from([account_id(5), account_id(6)]),
             promotions: BTreeSet::from([7, 8]),
+            private_signers: BTreeSet::from([actor(21, 22)]),
         };
         let sealed = SealedMessage {
             commitment: Commitment::from_byte_array([9; 32]),
@@ -998,10 +1165,13 @@ mod tests {
             tip: 1,
             max_fee: 42,
         };
-        let signer = lee::PrivateKey::try_new([1; 32]).expect("valid key");
+        let signer = lee::signature::PublicAccountSecret::new([1; 32]);
 
         assert_eq!(
-            roundtrip::<FfiPublicExecutionContext, _>(public_context.clone()),
+            PublicExecutionContext::try_from(FfiPublicExecutionContext::from(
+                public_context.clone()
+            ))
+            .unwrap(),
             public_context
         );
         assert_eq!(roundtrip::<FfiSealedMessage, _>(sealed.clone()), sealed);
@@ -1009,7 +1179,7 @@ mod tests {
         assert_eq!(roundtrip::<FfiRootCall, _>(root.clone()), root);
         assert_eq!(roundtrip::<FfiFeeDeclaration, _>(fee), fee);
         for evidence in [
-            PublicAccountEvidence::Key(PublicKey::new_from_private_key(&signer)),
+            PublicAccountEvidence::Key(lee::signature::initial_key(&signer)),
             PublicAccountEvidence::Pda {
                 program: account_id(19),
                 seed: PdaSeed::new([20; 32]),

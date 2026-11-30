@@ -1,7 +1,8 @@
 //! Signs a committee member's approval of a `system_upgrader` change, offline.
 //!
 //! Reads `<home>/channel_signing_key` (the node's sequencer key) and the zone's channel id from the
-//! given sequencer config, and prints the signed approval as hex-encoded borsh, ready to submit to
+//! given sequencer config, takes the zone's genesis salt from `--salt` or else the config's
+//! genesis, and prints the signed approval as hex-encoded borsh, ready to submit to
 //! the nodes, and the proposal's hash on stderr, for committee members to compare. Never touches
 //! the network, and never creates a key.
 //!
@@ -39,6 +40,10 @@ struct Args {
     /// The fewest blocks a `Schedule`'s activation height may lead the tip by.
     #[clap(long, default_value_t = DEFAULT_MIN_LEAD)]
     min_lead: BlockId,
+    /// The zone's genesis salt as 64 hex digits, as the `sequencer_stake` config records it.
+    /// Defaults to the config's `genesis.salt`, which only the node that created the channel has.
+    #[clap(long, value_parser = parse_salt)]
+    salt: Option<[u8; 32]>,
     #[clap(subcommand)]
     proposal: ProposalArgs,
 }
@@ -145,6 +150,12 @@ fn parse_image_id(hex: &str) -> Result<ProgramId> {
     Ok(image_id)
 }
 
+fn parse_salt(hex: &str) -> Result<[u8; 32]> {
+    hex::decode(hex)?
+        .try_into()
+        .map_err(|_bytes| anyhow!("a salt is 32 bytes"))
+}
+
 /// The `valid_until` to sign, refusing one that is useless or a `Schedule` that can't land in
 /// time.
 fn valid_until(
@@ -200,6 +211,7 @@ fn main() -> Result<()> {
         tip,
         valid_until: requested,
         min_lead,
+        salt,
         proposal,
     } = Args::parse();
 
@@ -211,8 +223,11 @@ fn main() -> Result<()> {
     let key =
         sequencer_core::load_signing_key(&home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE))?;
     let channel_id: [u8; 32] = config.bedrock_config.channel_id.into();
+    let salt = salt
+        .or_else(|| config.genesis.as_ref().map(|genesis| genesis.salt))
+        .ok_or_else(|| anyhow!("the config has no genesis, so --salt is required"))?;
 
-    let message = system_upgrader_core::approval_message(channel_id, &proposal, valid_until);
+    let message = system_upgrader_core::approval_message(channel_id, salt, &proposal, valid_until);
     let signed = SignedApproval {
         proposal,
         approval: Approval {

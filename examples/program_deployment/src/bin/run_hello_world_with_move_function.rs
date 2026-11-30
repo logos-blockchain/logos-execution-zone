@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use clap::{Parser, Subcommand};
 use common::transaction::LeeTransaction;
 use lee::{
-    AccountId, Actor, PublicTransaction, privacy_preserving_transaction::circuit::ProgramCatalog,
-    program::Program, public_transaction,
+    AccountId, Actor, Authority, PublicTransaction,
+    privacy_preserving_transaction::circuit::ProgramCatalog, program::Program, public_transaction,
 };
 use program_deployment::{admission_evidence, deploy_or_reuse, fee_paid_by};
 use sequencer_service_rpc::{RpcClient as _, SequencerClient};
@@ -115,7 +115,8 @@ async fn main() {
             let message = (WRITE_FUNCTION_ID, greeting.into_bytes());
             let account_id = account_id.parse().unwrap();
             let account = Actor::new(account_id, program_account_id);
-            let (fee, payer_nonce, payer_key) = fee_paid_by(&wallet_core, cli.payer).await.unwrap();
+            let (fee, payer_nonce, payer_signer) =
+                fee_paid_by(&wallet_core, cli.payer).await.unwrap();
             let nonces = BTreeMap::from([(cli.payer, payer_nonce)]);
             let message = public_transaction::Message {
                 admission_evidence: admission_evidence(&wallet_core, account_id)
@@ -123,14 +124,18 @@ async fn main() {
                     .collect(),
                 ..public_transaction::Message::try_new_with_fees(
                     account,
-                    vec![account],
+                    vec![(account, Authority::None)],
                     nonces,
                     message,
                     fee,
                 )
                 .unwrap()
             };
-            let witness_set = public_transaction::WitnessSet::for_message(&message, &[&payer_key]);
+            let witness_set = public_transaction::WitnessSet::sign(
+                &message,
+                &wallet_core.zone().await.unwrap(),
+                &[payer_signer],
+            );
             let tx = PublicTransaction::new(message, witness_set);
 
             // Submit the transaction
@@ -165,7 +170,8 @@ async fn main() {
             let source = Actor::new(from, program_account_id);
             let destination = Actor::new(to, program_account_id);
             let message = (MOVE_DATA_FUNCTION_ID, moved, to);
-            let (fee, payer_nonce, payer_key) = fee_paid_by(&wallet_core, cli.payer).await.unwrap();
+            let (fee, payer_nonce, payer_signer) =
+                fee_paid_by(&wallet_core, cli.payer).await.unwrap();
             let nonces = BTreeMap::from([(cli.payer, payer_nonce)]);
             let message = public_transaction::Message {
                 admission_evidence: [from, to]
@@ -174,14 +180,18 @@ async fn main() {
                     .collect(),
                 ..public_transaction::Message::try_new_with_fees(
                     source,
-                    vec![source, destination],
+                    vec![(source, Authority::None), (destination, Authority::None)],
                     nonces,
                     message,
                     fee,
                 )
                 .unwrap()
             };
-            let witness_set = public_transaction::WitnessSet::for_message(&message, &[&payer_key]);
+            let witness_set = public_transaction::WitnessSet::sign(
+                &message,
+                &wallet_core.zone().await.unwrap(),
+                &[payer_signer],
+            );
             let tx = PublicTransaction::new(message, witness_set);
 
             // Submit the transaction

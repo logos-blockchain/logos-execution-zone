@@ -5,15 +5,15 @@ use std::collections::BTreeMap;
 use lee_core::account::Nonce;
 
 use crate::{
-    Account, AccountData, AccountId, Actor, ActorState, BedrockStatus, Block, BlockBody,
+    Account, AccountData, AccountId, Actor, ActorState, Authority, BedrockStatus, Block, BlockBody,
     BlockHeader, BlockId, BlockIngestError, BoundaryStep, Ciphertext, Commitment,
-    CommitmentSetDigest, CrossZoneHalt, Delivery, EncryptedNote, EphemeralPublicKey, EventRecord,
-    FeeDeclaration, FeeFallback, FeeReceipt, HashType, IndexerStatus, IndexerSyncState,
-    MessageEnvelope, Nullifier, PdaSeed, PeerHealth, PeerStatus, PrivacyPreservingMessage,
-    PrivacyPreservingTransaction, PrivateAction, Proof, ProvenFee, PublicAccountEvidence,
-    PublicExecutionContext, PublicKey, PublicMessage, PublicTransaction, Publication,
-    RecoveryBinding, RootCall, SealedMessage, Selector, Signature, StallReason, Transaction,
-    TransactionReceipt, ValidityWindow, WitnessSet,
+    CommitmentSetDigest, DeclaredActor, Delivery, EncryptedNote, EphemeralPublicKey, EventRecord,
+    FeeDeclaration, FeeFallback, FeeReceipt, HashType, IndexerStatus, IndexerSyncState, KeyType,
+    MessageEnvelope, Nullifier, PdaSeed, PrivacyPreservingMessage, PrivacyPreservingTransaction,
+    PrivateAction, Proof, ProvenFee, PublicAccountEvidence, PublicExecutionContext, PublicKey,
+    PublicMessage, PublicTransaction, Publication, RecoveryBinding, RootCall, SealedMessage,
+    Selector, Signature, SigningKeyState, StallReason, Transaction, TransactionReceipt,
+    ValidityWindow, WitnessEntry, WitnessSet,
 };
 
 // ============================================================================
@@ -325,7 +325,7 @@ impl TryFrom<PublicMessage> for lee::public_transaction::Message {
             admission_evidence,
         } = value;
         Ok(Self {
-            public_context: public_context.into(),
+            public_context: public_context.try_into()?,
             execution: lee::public_transaction::PublicExecution { root: root.into() },
             nonces: nonce_map(nonces)?,
             fee: fee.map(Into::into),
@@ -374,7 +374,7 @@ impl TryFrom<PublicAccountEvidence> for lee::PublicAccountEvidence {
 
     fn try_from(value: PublicAccountEvidence) -> Result<Self, Self::Error> {
         match value {
-            PublicAccountEvidence::Key(key) => Ok(Self::Key(key.try_into()?)),
+            PublicAccountEvidence::Key(key) => Ok(Self::Key(key.into())),
             PublicAccountEvidence::Pda { program, seed } => Ok(Self::Pda {
                 program: program.into(),
                 seed: seed.into(),
@@ -421,17 +421,12 @@ impl<S: Into<T>, T> From<lee_core::execution_state::Delivery<S>> for Delivery<T>
     fn from(value: lee_core::execution_state::Delivery<S>) -> Self {
         let lee_core::execution_state::Delivery {
             envelope,
-            inherited_authorizations,
-            inherits_entry_authorizations,
+            grants,
             pda_seeds,
         } = value;
         Self {
             envelope: envelope.into(),
-            inherited_authorizations: inherited_authorizations
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            inherits_entry_authorizations,
+            grants: grants.into_iter().map(Into::into).collect(),
             pda_seeds: pda_seeds.into_iter().map(Into::into).collect(),
         }
     }
@@ -441,17 +436,12 @@ impl<S: Into<T>, T> From<Delivery<S>> for lee_core::execution_state::Delivery<T>
     fn from(value: Delivery<S>) -> Self {
         let Delivery {
             envelope,
-            inherited_authorizations,
-            inherits_entry_authorizations,
+            grants,
             pda_seeds,
         } = value;
         Self {
             envelope: envelope.into(),
-            inherited_authorizations: inherited_authorizations
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            inherits_entry_authorizations,
+            grants: grants.into_iter().map(Into::into).collect(),
             pda_seeds: pda_seeds.into_iter().map(Into::into).collect(),
         }
     }
@@ -485,33 +475,67 @@ impl From<BoundaryStep> for lee_core::execution_state::BoundaryStep {
     }
 }
 
+impl From<lee_core::execution_state::Authority> for Authority {
+    fn from(value: lee_core::execution_state::Authority) -> Self {
+        match value {
+            lee_core::execution_state::Authority::None => Self::None,
+            lee_core::execution_state::Authority::Signer => Self::Signer,
+        }
+    }
+}
+
+impl From<Authority> for lee_core::execution_state::Authority {
+    fn from(value: Authority) -> Self {
+        match value {
+            Authority::None => Self::None,
+            Authority::Signer => Self::Signer,
+        }
+    }
+}
+
 impl From<lee_core::execution_state::PublicExecutionContext> for PublicExecutionContext {
     fn from(value: lee_core::execution_state::PublicExecutionContext) -> Self {
         let lee_core::execution_state::PublicExecutionContext {
             actors,
             authorized_accounts,
             promotions,
+            private_signers,
         } = value;
         Self {
-            actors: actors.into_iter().map(Into::into).collect(),
+            actors: actors
+                .into_iter()
+                .map(|(actor, authority)| DeclaredActor {
+                    actor: actor.into(),
+                    authority: authority.into(),
+                })
+                .collect(),
             authorized_accounts: authorized_accounts.into_iter().map(Into::into).collect(),
             promotions: promotions.into_iter().collect(),
+            private_signers: private_signers.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-impl From<PublicExecutionContext> for lee_core::execution_state::PublicExecutionContext {
-    fn from(value: PublicExecutionContext) -> Self {
+impl TryFrom<PublicExecutionContext> for lee_core::execution_state::PublicExecutionContext {
+    type Error = lee::error::LeeError;
+
+    fn try_from(value: PublicExecutionContext) -> Result<Self, Self::Error> {
         let PublicExecutionContext {
             actors,
             authorized_accounts,
             promotions,
+            private_signers,
         } = value;
-        Self {
-            actors: actors.into_iter().map(Into::into).collect(),
+        Ok(Self {
+            actors: lee::actor_map(
+                actors
+                    .into_iter()
+                    .map(|DeclaredActor { actor, authority }| (actor.into(), authority.into())),
+            )?,
             authorized_accounts: authorized_accounts.into_iter().map(Into::into).collect(),
             promotions: promotions.into_iter().collect(),
-        }
+            private_signers: private_signers.into_iter().map(Into::into).collect(),
+        })
     }
 }
 
@@ -627,13 +651,18 @@ impl From<lee_core::ProvenFee> for ProvenFee {
     fn from(value: lee_core::ProvenFee) -> Self {
         let lee_core::ProvenFee {
             refund_to,
+            tip,
             fallback,
         } = value;
         Self {
             refund_to: refund_to.map(Into::into),
-            fallback: fallback.map(|lee_core::FeeFallback { action, boundary }| FeeFallback {
-                action: action.into(),
-                boundary: boundary.into_iter().map(Into::into).collect(),
+            tip,
+            fallback: fallback.map(|fallback| FeeFallback {
+                nullifier: fallback.nullifier.into(),
+                root: fallback.root.into(),
+                commitment: fallback.commitment.into(),
+                ciphertext: fallback.ciphertext.into(),
+                boundary: fallback.boundary.into_iter().map(Into::into).collect(),
             }),
         }
     }
@@ -643,13 +672,18 @@ impl From<ProvenFee> for lee_core::ProvenFee {
     fn from(value: ProvenFee) -> Self {
         let ProvenFee {
             refund_to,
+            tip,
             fallback,
         } = value;
         Self {
             refund_to: refund_to.map(Into::into),
-            fallback: fallback.map(|FeeFallback { action, boundary }| lee_core::FeeFallback {
-                action: action.into(),
-                boundary: boundary.into_iter().map(Into::into).collect(),
+            tip,
+            fallback: fallback.map(|fallback| lee_core::FeeFallback {
+                nullifier: fallback.nullifier.into(),
+                root: fallback.root.into(),
+                commitment: fallback.commitment.into(),
+                ciphertext: fallback.ciphertext.into(),
+                boundary: fallback.boundary.into_iter().map(Into::into).collect(),
             }),
         }
     }
@@ -688,7 +722,7 @@ impl TryFrom<PrivacyPreservingMessage> for lee::privacy_preserving_transaction::
         let private_actions = private_actions.into_iter().map(Into::into).collect();
 
         Ok(Self {
-            public_context: public_context.into(),
+            public_context: public_context.try_into()?,
             execution: lee_core::ProvenExecution {
                 boundary: boundary.into_iter().map(Into::into).collect(),
                 async_messages: async_messages.into_iter().map(Into::into).collect(),
@@ -723,14 +757,72 @@ impl TryFrom<PrivacyPreservingMessage> for lee::privacy_preserving_transaction::
 // WitnessSet conversions
 // ============================================================================
 
+impl From<lee_core::signing_key::KeyType> for KeyType {
+    fn from(value: lee_core::signing_key::KeyType) -> Self {
+        match value {
+            lee_core::signing_key::KeyType::Schnorr => Self::Schnorr,
+        }
+    }
+}
+
+impl From<KeyType> for lee_core::signing_key::KeyType {
+    fn from(value: KeyType) -> Self {
+        match value {
+            KeyType::Schnorr => Self::Schnorr,
+        }
+    }
+}
+
+impl From<lee_core::signing_key::SigningKeyState> for SigningKeyState {
+    fn from(value: lee_core::signing_key::SigningKeyState) -> Self {
+        let lee_core::signing_key::SigningKeyState {
+            key_type,
+            key_commitment,
+        } = value;
+        Self {
+            key_type: key_type.into(),
+            key_commitment,
+        }
+    }
+}
+
+impl From<SigningKeyState> for lee_core::signing_key::SigningKeyState {
+    fn from(value: SigningKeyState) -> Self {
+        let SigningKeyState {
+            key_type,
+            key_commitment,
+        } = value;
+        Self {
+            key_type: key_type.into(),
+            key_commitment,
+        }
+    }
+}
+
+impl From<lee::public_transaction::WitnessEntry> for WitnessEntry {
+    fn from(value: lee::public_transaction::WitnessEntry) -> Self {
+        let lee::public_transaction::WitnessEntry { auth_data, next } = value;
+        Self {
+            auth_data,
+            next: next.into(),
+        }
+    }
+}
+
+impl From<WitnessEntry> for lee::public_transaction::WitnessEntry {
+    fn from(value: WitnessEntry) -> Self {
+        let WitnessEntry { auth_data, next } = value;
+        Self {
+            auth_data,
+            next: next.into(),
+        }
+    }
+}
+
 impl From<lee::public_transaction::WitnessSet> for WitnessSet {
     fn from(value: lee::public_transaction::WitnessSet) -> Self {
         Self {
-            signatures_and_public_keys: value
-                .signatures_and_public_keys()
-                .iter()
-                .map(|(sig, pk)| (sig.clone().into(), pk.clone().into()))
-                .collect(),
+            entries: value.into_raw_parts().into_iter().map(Into::into).collect(),
             proof: None,
         }
     }
@@ -738,12 +830,9 @@ impl From<lee::public_transaction::WitnessSet> for WitnessSet {
 
 impl From<lee::privacy_preserving_transaction::witness_set::WitnessSet> for WitnessSet {
     fn from(value: lee::privacy_preserving_transaction::witness_set::WitnessSet) -> Self {
-        let (sigs_and_pks, proof) = value.into_raw_parts();
+        let (entries, proof) = value.into_raw_parts();
         Self {
-            signatures_and_public_keys: sigs_and_pks
-                .into_iter()
-                .map(|(sig, pk)| (sig.into(), pk.into()))
-                .collect(),
+            entries: entries.into_iter().map(Into::into).collect(),
             proof: Some(proof.into()),
         }
     }
@@ -753,17 +842,10 @@ impl TryFrom<WitnessSet> for lee::privacy_preserving_transaction::witness_set::W
     type Error = lee::error::LeeError;
 
     fn try_from(value: WitnessSet) -> Result<Self, Self::Error> {
-        let WitnessSet {
-            signatures_and_public_keys,
-            proof,
-        } = value;
-        let signatures_and_public_keys = signatures_and_public_keys
-            .into_iter()
-            .map(|(sig, pk)| Ok((sig.into(), pk.try_into()?)))
-            .collect::<Result<Vec<_>, Self::Error>>()?;
+        let WitnessSet { entries, proof } = value;
 
         Ok(Self::from_raw_parts(
-            signatures_and_public_keys,
+            entries.into_iter().map(Into::into).collect(),
             proof
                 .map(Into::into)
                 .ok_or_else(|| lee::error::LeeError::InvalidInput("Missing proof".to_owned()))?,
@@ -800,18 +882,12 @@ impl TryFrom<PublicTransaction> for lee::PublicTransaction {
             message,
             witness_set,
         } = value;
-        let WitnessSet {
-            signatures_and_public_keys,
-            proof: _,
-        } = witness_set;
+        let WitnessSet { entries, proof: _ } = witness_set;
 
         Ok(Self::new(
             message.try_into()?,
             lee::public_transaction::WitnessSet::from_raw_parts(
-                signatures_and_public_keys
-                    .into_iter()
-                    .map(|(sig, pk)| Ok((sig.into(), pk.try_into()?)))
-                    .collect::<Result<Vec<_>, Self::Error>>()?,
+                entries.into_iter().map(Into::into).collect(),
             ),
         ))
     }
@@ -1111,62 +1187,6 @@ impl From<indexer_core::status::IndexerSyncState> for IndexerSyncState {
             indexer_core::status::IndexerSyncState::CaughtUp => Self::CaughtUp,
             indexer_core::status::IndexerSyncState::Error => Self::Error,
             indexer_core::status::IndexerSyncState::Stalled => Self::Stalled,
-            indexer_core::status::IndexerSyncState::Halted => Self::Halted,
-        }
-    }
-}
-
-impl From<indexer_core::status::CrossZoneHalt> for CrossZoneHalt {
-    fn from(value: indexer_core::status::CrossZoneHalt) -> Self {
-        let indexer_core::status::CrossZoneHalt {
-            block_id,
-            block_hash,
-            src_zone,
-            src_block_id,
-            src_tx_index,
-            verdict,
-        } = value;
-
-        Self {
-            block_id,
-            block_hash: block_hash.into(),
-            src_zone,
-            src_block_id,
-            src_tx_index,
-            verdict,
-        }
-    }
-}
-
-impl From<indexer_core::status::PeerHealth> for PeerHealth {
-    fn from(value: indexer_core::status::PeerHealth) -> Self {
-        match value {
-            indexer_core::status::PeerHealth::Live => Self::Live,
-            indexer_core::status::PeerHealth::Lagging => Self::Lagging,
-            indexer_core::status::PeerHealth::Holed => Self::Holed,
-            indexer_core::status::PeerHealth::Suspended => Self::Suspended,
-            indexer_core::status::PeerHealth::PinMismatch => Self::PinMismatch,
-            indexer_core::status::PeerHealth::Halted => Self::Halted,
-        }
-    }
-}
-
-impl From<indexer_core::status::PeerStatus> for PeerStatus {
-    fn from(value: indexer_core::status::PeerStatus) -> Self {
-        let indexer_core::status::PeerStatus {
-            zone,
-            verified_tip_block_id,
-            cursor_slot,
-            stuck_slot_attempts,
-            health,
-        } = value;
-
-        Self {
-            zone,
-            verified_tip_block_id,
-            cursor_slot,
-            stuck_slot_attempts,
-            health: health.into(),
         }
     }
 }
@@ -1272,8 +1292,6 @@ impl From<indexer_core::status::IndexerStatus> for IndexerStatus {
             sync,
             indexed_block_id,
             stall_reason,
-            cross_zone_halt,
-            cross_zone_peers,
         } = value;
 
         Self {
@@ -1281,8 +1299,6 @@ impl From<indexer_core::status::IndexerStatus> for IndexerStatus {
             last_error: sync.last_error,
             indexed_block_id,
             stall_reason: stall_reason.map(Into::into),
-            cross_zone_halt: cross_zone_halt.map(Into::into),
-            cross_zone_peers: cross_zone_peers.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1343,7 +1359,27 @@ fn nonce_map(
 mod tests {
     use std::collections::BTreeSet;
 
+    use lee::test_utils::{TestSigner, witness_for};
+
     use super::*;
+
+    #[test]
+    fn a_context_declaring_an_actor_twice_is_refused() {
+        let declared = |authority| DeclaredActor {
+            actor: lee_core::account::Actor::new(
+                lee_core::account::AccountId::new([1; 32]),
+                lee_core::account::AccountId::new([2; 32]),
+            )
+            .into(),
+            authority,
+        };
+        let context = PublicExecutionContext {
+            actors: vec![declared(Authority::None), declared(Authority::Signer)],
+            ..PublicExecutionContext::default()
+        };
+
+        assert!(lee_core::execution_state::PublicExecutionContext::try_from(context).is_err());
+    }
 
     #[test]
     fn a_nested_account_round_trips_through_the_indexer_mirror() {
@@ -1396,20 +1432,20 @@ mod tests {
     /// protocol recomputes to a different hash than the one on chain.
     #[test]
     fn public_fee_declaration_survives_roundtrip() {
-        let signer = lee::PrivateKey::try_new([1_u8; 32]).expect("valid key");
-        let signer_id = lee::AccountId::from(&lee::PublicKey::new_from_private_key(&signer));
+        let signer = TestSigner::new(1);
+        let signer_id = signer.account_id();
 
         let fee = lee::FeeDeclaration::new(signer_id, 2_000_000, 0, u128::MAX >> 1);
         let to = lee::Actor::new(signer_id, lee::AccountId::new([7; 32]));
         let message = lee::public_transaction::Message::try_new_with_fees(
             to,
-            vec![to],
+            lee::test_utils::signed_by(vec![to], [signer_id]),
             BTreeMap::from([(signer_id, 0_u128.into())]),
             0_u32,
             fee,
         )
         .expect("message builds");
-        let witness_set = lee::public_transaction::WitnessSet::for_message(&message, &[&signer]);
+        let witness_set = witness_for(&message, &[&signer]);
         let tx = lee::PublicTransaction::new(message, witness_set);
         let original_hash = tx.hash();
         assert_eq!(tx.message().fee, Some(fee));
@@ -1432,18 +1468,18 @@ mod tests {
     /// A fee-exempt public transaction round-trips with `fee: None`.
     #[test]
     fn public_exempt_message_survives_roundtrip() {
-        let signer = lee::PrivateKey::try_new([1_u8; 32]).expect("valid key");
-        let signer_id = lee::AccountId::from(&lee::PublicKey::new_from_private_key(&signer));
+        let signer = TestSigner::new(1);
+        let signer_id = signer.account_id();
 
         let to = lee::Actor::new(signer_id, lee::AccountId::new([7; 32]));
         let message = lee::public_transaction::Message::try_new(
             to,
-            vec![to],
+            lee::test_utils::signed_by(vec![to], [signer_id]),
             BTreeMap::from([(signer_id, 0_u128.into())]),
             0_u32,
         )
         .expect("message builds");
-        let witness_set = lee::public_transaction::WitnessSet::for_message(&message, &[&signer]);
+        let witness_set = witness_for(&message, &[&signer]);
         let tx = lee::PublicTransaction::new(message, witness_set);
         let original_hash = tx.hash();
 
@@ -1463,9 +1499,8 @@ mod tests {
     }
 
     fn admission_evidence() -> Vec<lee::PublicAccountEvidence> {
-        let signer = lee::PrivateKey::try_new([1; 32]).expect("valid key");
         vec![
-            lee::PublicAccountEvidence::Key(lee::PublicKey::new_from_private_key(&signer)),
+            TestSigner::new(1).evidence(),
             lee::PublicAccountEvidence::Pda {
                 program: account_id(2),
                 seed: lee_core::program::PdaSeed::new([3; 32]),
@@ -1478,7 +1513,7 @@ mod tests {
         let message = lee::public_transaction::Message::new(
             actor(3, 4),
             vec![12],
-            vec![actor(5, 6)],
+            lee::test_utils::signed_by(vec![actor(5, 6)], [account_id(13)]),
             BTreeMap::from([(account_id(13), lee_core::account::Nonce(7))]),
             Some(lee::FeeDeclaration::new(account_id(8), 9, 10, 11)),
             admission_evidence(),
@@ -1499,7 +1534,7 @@ mod tests {
         let mut mirrored = PublicMessage::from(lee::public_transaction::Message::new(
             actor(1, 2),
             vec![3],
-            vec![actor(1, 2)],
+            lee::test_utils::signed_by(vec![actor(1, 2)], [account_id(1)]),
             BTreeMap::from([(account_id(1), lee_core::account::Nonce(4))]),
             None,
             Vec::new(),
@@ -1520,8 +1555,7 @@ mod tests {
                 to: actor(4, 5),
                 message: vec![6],
             },
-            inherited_authorizations: BTreeSet::new(),
-            inherits_entry_authorizations: true,
+            grants: BTreeSet::new(),
             pda_seeds: BTreeSet::new(),
         };
         let clear = lee_core::program::Publication::Clear(lee_core::program::MessageEnvelope {
@@ -1532,14 +1566,19 @@ mod tests {
         let message = lee::privacy_preserving_transaction::message::Message {
             public_context: lee_core::execution_state::PublicExecutionContext {
                 promotions: BTreeSet::from([27, 28]),
+                private_signers: BTreeSet::from([actor(29, 92)]),
                 ..lee_core::execution_state::PublicExecutionContext::default()
             },
             execution: lee_core::ProvenExecution {
                 // The proof commits to its fee, so a mirror dropping it breaks verification.
                 proven_fee: Some(lee_core::ProvenFee {
                     refund_to: Some(account_id(70)),
+                    tip: 9,
                     fallback: Some(lee_core::FeeFallback {
-                        action: lee_core::PrivateAction::default(),
+                        nullifier: lee_core::Nullifier::default(),
+                        root: [0; 32],
+                        commitment: lee_core::Commitment::default(),
+                        ciphertext: lee_core::encryption::Ciphertext::from_inner(vec![24; 3]),
                         boundary: vec![
                             lee_core::execution_state::BoundaryStep::PrivateToPublic(
                                 repeated.clone(),
@@ -1557,8 +1596,7 @@ mod tests {
                                 to: actor(8, 9),
                                 message: vec![10],
                             },
-                            inherited_authorizations: BTreeSet::from([account_id(14)]),
-                            inherits_entry_authorizations: true,
+                            grants: BTreeSet::from([actor(14, 90), actor(3, 91)]),
                             pda_seeds: BTreeSet::from([lee_core::program::PdaSeed::new([15; 32])]),
                         },
                     ),
@@ -1569,8 +1607,7 @@ mod tests {
                                 to: actor(41, 42),
                                 message: vec![43],
                             },
-                            inherited_authorizations: BTreeSet::new(),
-                            inherits_entry_authorizations: true,
+                            grants: BTreeSet::new(),
                             pda_seeds: BTreeSet::new(),
                         },
                     ),
@@ -1582,8 +1619,7 @@ mod tests {
                                 to: actor(18, 19),
                                 message: vec![20],
                             },
-                            inherited_authorizations: BTreeSet::new(),
-                            inherits_entry_authorizations: false,
+                            grants: BTreeSet::new(),
                             pda_seeds: BTreeSet::new(),
                         },
                     ),

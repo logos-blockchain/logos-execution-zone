@@ -5,10 +5,10 @@ use std::{
 };
 
 use anyhow::Result;
-use keycard_wallet::KeycardWallet;
 use lee::{
-    AccountId, PrivateKey, PublicAccountEvidence, PublicKey, Recipient, RecipientEncryption,
-    Signature,
+    AccountId, Authority, Presenter, Presenting, PublicAccountEvidence, Recipient,
+    RecipientEncryption,
+    signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key},
 };
 use lee_core::{
     AuthorizationSecretKey, Commitment, CommitmentPosition, CommitmentSetDigest, DummyInput,
@@ -20,10 +20,13 @@ use lee_core::{
     encryption::{Ciphertext, EncryptedNote, MlKem768EncapsulationKey, ViewingPublicKey},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::PdaSeed,
+    signing_key::{KeyType, SigningKeyState},
 };
 use rand::{RngCore as _, rngs::OsRng};
 
-use crate::{ExecutionFailureKind, PendingMessage, WalletCore, WalletSequencerClient};
+use crate::{
+    ExecutionFailureKind, PendingMessage, WalletCore, WalletSequencerClient, keycard_support,
+};
 
 /// Length every note ciphertext the wallet emits is padded up to.
 ///
@@ -39,7 +42,12 @@ pub enum AccountIdentity {
     Public(AccountId),
     /// A public account without signing. Would not try to sign, even if account is owned.
     PublicNoSign(AccountId),
-    PublicForeign(PublicKey),
+    /// A public account this wallet does not hold, named by its initial key. Built with
+    /// [`AccountIdentity::public_foreign`].
+    PublicForeign {
+        account_id: AccountId,
+        initial_key: SigningKeyState,
+    },
     PublicPda {
         program: AccountId,
         seed: PdaSeed,
@@ -80,7 +88,14 @@ impl fmt::Debug for AccountIdentity {
         match self {
             Self::Public(id) => f.debug_tuple("Public").field(id).finish(),
             Self::PublicNoSign(id) => f.debug_tuple("PublicNoSign").field(id).finish(),
-            Self::PublicForeign(pk) => f.debug_tuple("PublicForeign").field(pk).finish(),
+            Self::PublicForeign {
+                account_id,
+                initial_key,
+            } => f
+                .debug_struct("PublicForeign")
+                .field("account_id", account_id)
+                .field("initial_key", initial_key)
+                .finish(),
             Self::PublicPda { program, seed } => f
                 .debug_struct("PublicPda")
                 .field("program", program)
@@ -123,6 +138,16 @@ impl fmt::Debug for AccountIdentity {
 }
 
 impl AccountIdentity {
+    /// A public account this wallet does not hold, named by its initial key; `None` for a key of
+    /// a type that cannot be initial.
+    #[must_use]
+    pub fn public_foreign(initial_key: SigningKeyState) -> Option<Self> {
+        AccountId::for_initial_key(&initial_key).map(|account_id| Self::PublicForeign {
+            account_id,
+            initial_key,
+        })
+    }
+
     #[must_use]
     /// Note: `PublicNoSign` still counts as public, the variant just suppresses the signing-key
     /// lookup.
@@ -131,7 +156,7 @@ impl AccountIdentity {
             &self,
             Self::Public(_)
                 | Self::PublicNoSign(_)
-                | Self::PublicForeign(_)
+                | Self::PublicForeign { .. }
                 | Self::PublicPda { .. }
                 | Self::PublicKeycard { .. }
         )
@@ -143,9 +168,10 @@ impl AccountIdentity {
     pub fn public_account_id(&self) -> Option<lee::AccountId> {
         match self {
             Self::Public(id) | Self::PublicNoSign(id) => Some(*id),
-            Self::PublicForeign(pk) => Some(AccountId::from(pk)),
+            Self::PublicForeign { account_id, .. } | Self::PublicKeycard { account_id, .. } => {
+                Some(*account_id)
+            }
             Self::PublicPda { program, seed } => Some(AccountId::for_public_pda(program, seed)),
-            Self::PublicKeycard { account_id, .. } => Some(*account_id),
             Self::PrivateOwned(_)
             | Self::PrivateForeign { .. }
             | Self::PrivateShared { .. }
@@ -160,7 +186,7 @@ impl AccountIdentity {
                 Self::PublicNoSign(account_id)
             }
             Self::PublicNoSign(_)
-            | Self::PublicForeign(_)
+            | Self::PublicForeign { .. }
             | Self::PublicPda { .. }
             | Self::PrivateOwned(_)
             | Self::PrivateForeign { .. }
@@ -184,9 +210,10 @@ impl AccountIdentity {
     pub fn account_id(&self) -> AccountId {
         match self {
             Self::Public(id) | Self::PublicNoSign(id) | Self::PrivateOwned(id) => *id,
-            Self::PublicForeign(pk) => AccountId::from(pk),
+            Self::PublicForeign { account_id, .. } | Self::PublicKeycard { account_id, .. } => {
+                *account_id
+            }
             Self::PublicPda { program, seed } => AccountId::for_public_pda(program, seed),
-            Self::PublicKeycard { account_id, .. } => *account_id,
             Self::PrivateForeign { npk, vpk, kind } => {
                 AccountId::for_private_account(npk, vpk, kind)
             }
@@ -250,16 +277,6 @@ impl AccountMention {
         self
     }
 
-    // A private account that only receives takes part without spending authority.
-    #[must_use]
-    pub const fn receiving(self) -> Self {
-        if self.identity.is_private() {
-            self.without_authorization()
-        } else {
-            self
-        }
-    }
-
     fn normalized(mut self) -> Self {
         if let AccountIdentity::PublicNoSign(account_id) = self.identity {
             self.identity = AccountIdentity::Public(account_id);
@@ -297,18 +314,20 @@ struct PreparedAccount {
 struct Row {
     account: usize,
     program_account_id: AccountId,
+    authorizes: bool,
 }
 
 /// An account's prepared state and credentials.
 enum State {
     Public {
         account: PreparedAccount,
-        sk: Option<PrivateKey>,
+        secret: Option<PublicAccountSecret>,
+        /// The type of the account's current key, which a signing account signs with.
+        key_type: KeyType,
         admission: Admission,
     },
     PublicKeycard {
         account: PreparedAccount,
-        key_path: String,
     },
     Private(Box<AccountPreparedData>),
 }
@@ -344,16 +363,16 @@ impl State {
 
     fn is_authorized(&self) -> bool {
         match self {
-            Self::Public { sk, .. } => sk.is_some(),
+            Self::Public { secret, .. } => secret.is_some(),
             Self::PublicKeycard { .. } => true,
             Self::Private(pre) => pre.kind.is_authorized(),
         }
     }
 
-    fn selected(&self, selector: Actor) -> SelectedActorState {
+    fn selected(&self, selector: Actor, authorizes: bool) -> SelectedActorState {
         SelectedActorState {
             selector,
-            is_authorized: self.is_authorized(),
+            is_authorized: authorizes && self.is_authorized(),
             data: self
                 .account()
                 .account
@@ -364,16 +383,46 @@ impl State {
     }
 }
 
+/// Presents a private account under a fresh random alias for each message or grant, except a grant
+/// over a mentioned actor with openings, under the alias its mention names, and otherwise the fee
+/// payer's native actor, under the alias its refund is bound to.
+pub struct WalletPresenter {
+    private: HashSet<AccountId>,
+    fee_alias: Option<(AccountId, [u8; 32])>,
+    mention_openings: HashMap<Actor, [u8; 32]>,
+}
+
+impl Presenter for WalletPresenter {
+    fn present(&mut self, presenting: Presenting, actor: Actor) -> SenderPresentation {
+        if presenting == Presenting::Grant
+            && let Some(&opening) = self.mention_openings.get(&actor)
+        {
+            return SenderPresentation::Blinded(opening);
+        }
+        if let Some((payer, opening)) = self.fee_alias
+            && actor == Actor::native_balance(payer)
+        {
+            return SenderPresentation::Blinded(opening);
+        }
+        if self.private.contains(&actor.account_id) {
+            SenderPresentation::Blinded(random_bytes())
+        } else {
+            SenderPresentation::Canonical
+        }
+    }
+}
+
 pub struct AccountManager {
     states: Vec<State>,
     rows: Vec<Row>,
     /// A private account named to pay the fee; prepared like a mention but outside the root call.
     fee_payer: Option<AccountId>,
-    pin: Option<String>,
     dummy_commitment_root: CommitmentSetDigest,
     message_path: Option<MembershipProof>,
     /// The membership path of each received message the transaction claims before its root.
     claim_paths: Vec<MembershipProof>,
+    /// Each private mention with openings under the alias its first opening gives it.
+    mention_openings: HashMap<Actor, [u8; 32]>,
 }
 
 impl AccountManager {
@@ -400,10 +449,20 @@ impl AccountManager {
         let mut states: Vec<State> = Vec::new();
         let mut rows = Vec::with_capacity(mentions.len());
         let mut prepared: HashMap<AccountId, (usize, AccountIdentity, bool)> = HashMap::new();
-        let mut pin = None;
+        let mut mention_openings = HashMap::new();
         // Whether the transaction itself authorizes the fee payer; if not, the payer's key
         // authorizes only the fee entry.
         let mut payer_authorized = false;
+        let mentions: Vec<_> = mentions
+            .into_iter()
+            .map(AccountMention::normalized)
+            .collect();
+        // An account signs, or its witness authorizes, when any of its mentions authorizes.
+        let signing: HashSet<AccountId> = mentions
+            .iter()
+            .filter(|mention| mention.authorizes)
+            .map(|mention| mention.identity.account_id())
+            .collect();
 
         for mention in mentions {
             let AccountMention {
@@ -411,13 +470,16 @@ impl AccountManager {
                 program_account_id,
                 authorizes,
                 address_openings,
-            } = mention.normalized();
+            } = mention;
             let account_id = identity.account_id();
             let is_payer = fee_payer == Some(account_id);
+            let marks_signer = authorizes;
             payer_authorized |= is_payer && authorizes;
             // The payer's witness takes its authorization key however it is mentioned, scoped to
-            // the fee entry below unless the transaction authorizes it.
-            let authorizes = authorizes || is_payer;
+            // the fee entry below unless the transaction authorizes it; its rows authorize only as
+            // mentioned.
+            let account_authorizes =
+                signing.contains(&account_id) || (is_payer && !identity.is_public());
             let actor_state_selector = Actor::new(account_id, program_account_id);
 
             let known =
@@ -426,7 +488,8 @@ impl AccountManager {
                     .map(|(index, prepared_identity, prepared_authorizes)| {
                         (
                             *index,
-                            *prepared_identity == identity && *prepared_authorizes == authorizes,
+                            *prepared_identity == identity
+                                && *prepared_authorizes == account_authorizes,
                         )
                     });
 
@@ -452,22 +515,30 @@ impl AccountManager {
                             wallet,
                             identity.clone(),
                             actor_state_selector,
-                            authorizes,
-                            &mut pin,
+                            account_authorizes,
                         )
                         .await?,
                     );
-                    prepared.insert(account_id, (index, identity, authorizes));
+                    prepared.insert(account_id, (index, identity, account_authorizes));
                     index
                 }
             };
 
             if let State::Private(pre) = &mut states[index] {
+                if let Some(&opening) = address_openings.first() {
+                    mention_openings
+                        .entry(actor_state_selector)
+                        .or_insert(opening);
+                }
+                if marks_signer {
+                    pre.signer_programs.insert(program_account_id);
+                }
                 pre.address_openings.extend(address_openings);
             }
             rows.push(Row {
                 account: index,
                 program_account_id,
+                authorizes,
             });
         }
 
@@ -478,7 +549,6 @@ impl AccountManager {
                     AccountIdentity::PrivateOwned(payer),
                     Actor::native_balance(payer),
                     true,
-                    &mut pin,
                 )
                 .await?,
             );
@@ -511,10 +581,10 @@ impl AccountManager {
             states,
             rows,
             fee_payer,
-            pin,
             dummy_commitment_root,
             message_path,
             claim_paths,
+            mention_openings,
         })
     }
 
@@ -529,7 +599,7 @@ impl AccountManager {
     pub fn selected_actor_states(&self) -> Vec<SelectedActorState> {
         self.rows
             .iter()
-            .map(|row| self.states[row.account].selected(self.row_selector(row)))
+            .map(|row| self.states[row.account].selected(self.row_selector(row), row.authorizes))
             .collect()
     }
 
@@ -539,22 +609,60 @@ impl AccountManager {
             .iter()
             .filter(|row| !matches!(self.states[row.account], State::Private(_)))
             .map(|row| {
-                let actor_state = self.states[row.account].selected(self.row_selector(row));
+                let actor_state =
+                    self.states[row.account].selected(self.row_selector(row), row.authorizes);
                 (actor_state.selector, actor_state.data)
             })
             .collect()
     }
 
-    // In mention order, deduplicated.
-    pub fn public_actors(&self) -> Vec<Actor> {
-        let mut actors = Vec::new();
+    /// The declared public actors in mention order, deduplicated, each `Signer` when a mention of
+    /// it authorizes and its account signs.
+    pub fn public_actor_authority(&self) -> Vec<(Actor, Authority)> {
+        let mut actors: Vec<(Actor, Authority)> = Vec::new();
         for row in &self.rows {
+            let state = &self.states[row.account];
+            if matches!(state, State::Private(_)) {
+                continue;
+            }
             let actor = self.row_selector(row);
-            if !matches!(self.states[row.account], State::Private(_)) && !actors.contains(&actor) {
-                actors.push(actor);
+            let authority = if row.authorizes && state.is_authorized() {
+                Authority::Signer
+            } else {
+                Authority::None
+            };
+            match actors.iter_mut().find(|(declared, _)| *declared == actor) {
+                Some((_, declared)) if authority == Authority::Signer => *declared = authority,
+                Some(_) => {}
+                None => actors.push((actor, authority)),
             }
         }
         actors
+    }
+
+    /// The actors an authorized private witness marks, under the alias their mention names, which a
+    /// public root holds grants over.
+    pub fn private_signers(&self) -> BTreeSet<Actor> {
+        self.private_states()
+            .filter(|pre| pre.kind.is_authorized())
+            .flat_map(|pre| {
+                pre.signer_programs
+                    .iter()
+                    .map(|&program| Actor::new(pre.pre_state.account_id, program))
+            })
+            .filter_map(|actor| {
+                self.mention_openings.get(&actor).map(|opening| {
+                    Actor::new(actor.account_id.blinded(opening), actor.program_account_id)
+                })
+            })
+            .collect()
+    }
+
+    pub fn signer_actors(&self) -> Vec<Actor> {
+        self.public_actor_authority()
+            .into_iter()
+            .filter_map(|(actor, authority)| (authority == Authority::Signer).then_some(actor))
+            .collect()
     }
 
     /// The public accounts whose signature this transaction carries.
@@ -564,11 +672,11 @@ impl AccountManager {
             .filter_map(|state| match state {
                 State::Public {
                     account,
-                    sk: Some(_),
+                    secret: Some(_),
                     ..
                 }
                 | State::PublicKeycard { account, .. } => Some(account.account_id),
-                State::Public { sk: None, .. } | State::Private(_) => None,
+                State::Public { secret: None, .. } | State::Private(_) => None,
             })
             .collect()
     }
@@ -578,7 +686,7 @@ impl AccountManager {
             .iter()
             .filter_map(|state| match state {
                 State::Public {
-                    sk: None,
+                    secret: None,
                     admission: Admission::Evidence(evidence),
                     ..
                 } => Some(evidence.clone()),
@@ -592,7 +700,7 @@ impl AccountManager {
             .iter()
             .filter_map(|state| match state {
                 State::Public {
-                    sk: None,
+                    secret: None,
                     admission: Admission::Missing,
                     ..
                 }
@@ -610,32 +718,20 @@ impl AccountManager {
             .filter_map(|state| match state {
                 State::Public {
                     account,
-                    sk: Some(_),
+                    secret: Some(_),
                     ..
                 }
                 | State::PublicKeycard { account, .. } => {
                     Some((account.account_id, account.account.nonce))
                 }
-                State::Public { sk: None, .. } | State::Private(_) => None,
+                State::Public { secret: None, .. } | State::Private(_) => None,
             })
             .collect()
     }
 
     pub fn shared_secrets(&self) -> Vec<SharedSecretKey> {
         self.private_states()
-            .map(|pre| {
-                let nonce = pre
-                    .pre_state
-                    .account
-                    .nonce
-                    .private_account_nonce_increment(&pre.kind.nsk());
-                let esk = lee_core::EphemeralSecretKey::new(
-                    &pre.pre_state.account_id,
-                    &pre.random_seed,
-                    &nonce,
-                );
-                SharedSecretKey::encapsulate_deterministic(&pre.vpk, &esk).0
-            })
+            .map(|pre| SharedSecretKey::encapsulate_deterministic(&pre.vpk, &note_esk(pre)).0)
             .collect()
     }
 
@@ -723,29 +819,20 @@ impl AccountManager {
                         },
                     },
                     address_openings: pre.address_openings.clone(),
+                    signer_programs: pre.signer_programs.clone(),
                 })
             })
             .collect()
     }
 
-    // A private account presents a fresh random alias for each message, except the fee payer's
-    // native actor, which presents under the alias its refund is bound to.
-    pub fn presenter(
-        &self,
-        fee_alias: Option<(AccountId, [u8; 32])>,
-    ) -> impl FnMut(Actor) -> SenderPresentation + Send + 'static {
-        let private: HashSet<AccountId> = self
-            .private_states()
-            .map(|pre| pre.pre_state.account_id)
-            .collect();
-        move |sender| match fee_alias {
-            Some((payer, opening)) if sender == Actor::native_balance(payer) => {
-                SenderPresentation::Blinded(opening)
-            }
-            _ if private.contains(&sender.account_id) => {
-                SenderPresentation::Blinded(random_bytes())
-            }
-            _ => SenderPresentation::Canonical,
+    pub fn presenter(&self, fee_alias: Option<(AccountId, [u8; 32])>) -> WalletPresenter {
+        WalletPresenter {
+            private: self
+                .private_states()
+                .map(|pre| pre.pre_state.account_id)
+                .collect(),
+            fee_alias,
+            mention_openings: self.mention_openings.clone(),
         }
     }
 
@@ -824,14 +911,15 @@ impl AccountManager {
                 kind,
                 opening: Some(opening),
             },
-            esk: EphemeralSecretKey(random_bytes()),
+            // The payer's own note key: the circuit then makes one encapsulation for both.
+            esk: note_esk(pre),
         })
     }
 
     /// The account that pays this transaction's fee: the first public signing
     /// account that holds a balance. Its ordinary signature covers the message,
     /// so it is fee-authorized without a separate fee witness. Non-signing
-    /// public accounts (`sk: None`) are skipped.
+    /// public accounts (`secret: None`) are skipped.
     ///
     /// If no signing account is funded, falls back to the first signing account.
     /// A fee-exempt transaction carries a vestigial fee declaration the sequencer
@@ -864,7 +952,7 @@ impl AccountManager {
         for index in 0..self.states.len() {
             let (State::Public {
                 account,
-                sk: Some(_),
+                secret: Some(_),
                 ..
             }
             | State::PublicKeycard { account, .. }) = &mut self.states[index]
@@ -894,71 +982,41 @@ impl AccountManager {
         Ok(first_signer)
     }
 
-    /// Whether `account_id` is a public account whose signature [`Self::sign_message`] produces.
+    /// Whether `account_id` is a public account whose key [`Self::signing_keys`] produces.
     pub fn signs_for(&self, account_id: AccountId) -> bool {
         self.states.iter().any(|state| match state {
             State::Public {
                 account,
-                sk: Some(_),
+                secret: Some(_),
                 ..
             }
             | State::PublicKeycard { account, .. } => account.account_id == account_id,
-            State::Public { sk: None, .. } | State::Private(_) => false,
+            State::Public { secret: None, .. } | State::Private(_) => false,
         })
     }
 
-    pub fn public_account_ids(&self) -> Vec<AccountId> {
+    /// What `WitnessSet::sign` takes for each public account whose secret the wallet holds,
+    /// signing at its nonce in `nonces`. A Keycard account gets none: it cannot rotate its key.
+    pub fn signing_keys(&self, nonces: &BTreeMap<AccountId, Nonce>) -> Vec<Signer> {
         self.states
             .iter()
             .filter_map(|state| match state {
-                State::Public { account, .. } | State::PublicKeycard { account, .. } => {
-                    Some(account.account_id)
+                State::Public {
+                    account,
+                    secret: Some(secret),
+                    key_type,
+                    ..
+                } => {
+                    let nonce = *nonces
+                        .get(&account.account_id)
+                        .expect("every signing account is in the message's nonces");
+                    Some(signer(secret, nonce, *key_type))
                 }
-                State::Private(_) => None,
+                State::Public { secret: None, .. }
+                | State::PublicKeycard { .. }
+                | State::Private(_) => None,
             })
             .collect()
-    }
-
-    pub fn public_non_keycard_account_auth(&self) -> Vec<&PrivateKey> {
-        self.states
-            .iter()
-            .filter_map(|state| match state {
-                State::Public { sk, .. } => sk.as_ref(),
-                State::PublicKeycard { .. } | State::Private(_) => None,
-            })
-            .collect()
-    }
-
-    pub fn sign_message(&self, message_hash: [u8; 32]) -> Result<Vec<(Signature, PublicKey)>> {
-        let mut sigs: Vec<(Signature, PublicKey)> = self
-            .public_non_keycard_account_auth()
-            .into_iter()
-            .map(|key| {
-                (
-                    Signature::new(key, &message_hash),
-                    PublicKey::new_from_private_key(key),
-                )
-            })
-            .collect();
-
-        let keycard_paths: Vec<&str> = self
-            .states
-            .iter()
-            .filter_map(|state| match state {
-                State::PublicKeycard { key_path, .. } => Some(key_path.as_str()),
-                State::Private(_) | State::Public { .. } => None,
-            })
-            .collect();
-
-        if let Some(pin) = self.pin.clone() {
-            let mut wallet = KeycardWallet::new()?;
-            wallet.connect(&pin)?;
-            for path in keycard_paths {
-                sigs.push(wallet.sign_message_for_path(path, &message_hash)?);
-            }
-        }
-
-        Ok(sigs)
     }
 }
 
@@ -969,6 +1027,18 @@ struct AccountPreparedData {
     proof: Option<MembershipProof>,
     random_seed: [u8; 32],
     address_openings: BTreeSet<[u8; 32]>,
+    /// Programs whose actor on this account the transaction's root may act on.
+    signer_programs: BTreeSet<AccountId>,
+}
+
+/// The ephemeral key the circuit encrypts `pre`'s successor note under.
+fn note_esk(pre: &AccountPreparedData) -> EphemeralSecretKey {
+    let nonce = pre
+        .pre_state
+        .account
+        .nonce
+        .private_account_nonce_increment(&pre.kind.nsk());
+    EphemeralSecretKey::new(&pre.pre_state.account_id, &pre.random_seed, &nonce)
 }
 
 /// Builds a witness kind from the account kind and the key holding the account.
@@ -1029,31 +1099,29 @@ async fn prepare_account<C: WalletSequencerClient>(
     identity: AccountIdentity,
     actor_state_selector: Actor,
     authorizes: bool,
-    pin: &mut Option<String>,
 ) -> Result<State, ExecutionFailureKind> {
     let account_id = actor_state_selector.account_id;
-    let owned_key = wallet.get_account_public_signing_key(account_id);
-    let (sk, evidence) = match identity {
-        AccountIdentity::Public(_) => (
-            owned_key.filter(|_| authorizes).cloned(),
-            owned_key.map(key_evidence),
-        ),
-        AccountIdentity::PublicKeycard { key_path, .. } if authorizes => {
+    let owned_secret = wallet
+        .storage
+        .key_chain()
+        .pub_account_secret(account_id)
+        .cloned();
+    let owned_evidence = owned_secret
+        .as_ref()
+        .map(|secret| PublicAccountEvidence::Key(initial_key(secret)));
+    let (secret, evidence) = match identity {
+        AccountIdentity::Public(_) => (owned_secret.filter(|_| authorizes), owned_evidence),
+        AccountIdentity::PublicKeycard { .. } if authorizes => {
+            keycard_support::ensure_available().map_err(ExecutionFailureKind::SignError)?;
             let (account, _) = prepare_public_account(wallet, actor_state_selector).await?;
-            if pin.is_none() {
-                *pin = Some(
-                    crate::utils::read_pin()
-                        .map_err(ExecutionFailureKind::SignError)?
-                        .as_str()
-                        .to_owned(),
-                );
-            }
-            return Ok(State::PublicKeycard { account, key_path });
+            return Ok(State::PublicKeycard { account });
         }
         AccountIdentity::PublicNoSign(_) | AccountIdentity::PublicKeycard { .. } => {
-            (None, owned_key.map(key_evidence))
+            (None, owned_evidence)
         }
-        AccountIdentity::PublicForeign(pk) => (None, Some(PublicAccountEvidence::Key(pk))),
+        AccountIdentity::PublicForeign { initial_key, .. } => {
+            (None, Some(PublicAccountEvidence::Key(initial_key)))
+        }
         AccountIdentity::PublicPda { program, seed } => {
             (None, Some(PublicAccountEvidence::Pda { program, seed }))
         }
@@ -1102,10 +1170,18 @@ async fn prepare_account<C: WalletSequencerClient>(
             ))));
         }
     };
+    let key_type = match secret {
+        Some(_) => wallet
+            .current_key_type(account_id)
+            .await
+            .map_err(ExecutionFailureKind::SequencerError)?,
+        None => INITIAL_KEY_TYPE,
+    };
     let (account, present) = prepare_public_account(wallet, actor_state_selector).await?;
     Ok(State::Public {
         account,
-        sk,
+        secret,
+        key_type,
         admission: Admission::of(present, evidence),
     })
 }
@@ -1116,10 +1192,6 @@ fn regular_key(ask: AuthorizationSecretKey, authorizes: bool) -> RegularKey {
     } else {
         RegularKey::Nullifying(NullifierSecretKey::from(&ask))
     }
-}
-
-fn key_evidence(key: &PrivateKey) -> PublicAccountEvidence {
-    PublicAccountEvidence::Key(PublicKey::new_from_private_key(key))
 }
 
 fn private_shared_acc_preparation<C: WalletSequencerClient>(
@@ -1151,6 +1223,7 @@ fn prepared_data(
         proof: None,
         random_seed: random_bytes(),
         address_openings: BTreeSet::new(),
+        signer_programs: BTreeSet::new(),
     }
 }
 
@@ -1304,7 +1377,7 @@ pub fn recipient<C: WalletSequencerClient>(
         ),
         AccountIdentity::Public(_)
         | AccountIdentity::PublicNoSign(_)
-        | AccountIdentity::PublicForeign(_)
+        | AccountIdentity::PublicForeign { .. }
         | AccountIdentity::PublicPda { .. }
         | AccountIdentity::PublicKeycard { .. } => return None,
     };
@@ -1314,6 +1387,12 @@ pub fn recipient<C: WalletSequencerClient>(
         kind,
         opening: None,
     })
+}
+
+/// What `WitnessSet::sign` takes for an account signing at `nonce` with its key of type
+/// `current`. The wallet's transactions rotate to a Schnorr key.
+pub fn signer(secret: &PublicAccountSecret, nonce: Nonce, current: KeyType) -> Signer {
+    Signer::new(secret, nonce, current, KeyType::Schnorr)
 }
 
 pub fn random_bytes() -> [u8; 32] {
@@ -1390,6 +1469,7 @@ mod tests {
             proof: None,
             random_seed: [0; 32],
             address_openings: BTreeSet::new(),
+            signer_programs: BTreeSet::new(),
         }))
     }
 
@@ -1403,7 +1483,8 @@ mod tests {
         };
         State::Public {
             account,
-            sk: None,
+            secret: None,
+            key_type: KeyType::Schnorr,
             admission: Admission::Present,
         }
     }
@@ -1413,14 +1494,15 @@ mod tests {
     }
 
     fn public_signing_state_with(seed: u8, account: Account) -> State {
-        let sk = lee::PrivateKey::try_new([seed; 32]).expect("valid key");
-        let account_id = lee::AccountId::from(&lee::PublicKey::new_from_private_key(&sk));
+        let secret = PublicAccountSecret::new([seed; 32]);
+        let account_id = lee::signature::public_account_id(&secret);
         State::Public {
             account: PreparedAccount {
                 account_id,
                 account,
             },
-            sk: Some(sk),
+            secret: Some(secret),
+            key_type: KeyType::Schnorr,
             admission: Admission::Present,
         }
     }
@@ -1452,16 +1534,17 @@ mod tests {
             .map(|account| Row {
                 account,
                 program_account_id: NATIVE_TOKEN_PROGRAM_ID,
+                authorizes: true,
             })
             .collect();
         AccountManager {
             states,
             rows,
             fee_payer: None,
-            pin: None,
             dummy_commitment_root: [0; 32],
             message_path: None,
             claim_paths: Vec::new(),
+            mention_openings: HashMap::new(),
         }
     }
 
@@ -1479,7 +1562,59 @@ mod tests {
             proof: None,
             random_seed: [0; 32],
             address_openings: BTreeSet::new(),
+            signer_programs: BTreeSet::new(),
         }))
+    }
+
+    // Each witness marks `PROGRAM` and holds two openings; only the authorized one whose actor was
+    // mentioned with an opening is declared, once, under that mention's opening.
+    #[test]
+    fn private_signers_declare_one_alias_per_actor_an_authorized_witness_marks() {
+        const PROGRAM: AccountId = AccountId::new([5; 32]);
+        let marked = |seed: u8, kind: Option<WitnessKind>| {
+            let State::Private(mut pre) = private_signing_state(seed, 0) else {
+                unreachable!("a signing state is private");
+            };
+            if let Some(kind) = kind {
+                pre.kind = kind;
+            }
+            pre.signer_programs.insert(PROGRAM);
+            pre.address_openings
+                .extend([[seed; 32], [seed.wrapping_add(100); 32]]);
+            State::Private(pre)
+        };
+        let states = vec![
+            marked(1, None),
+            marked(
+                2,
+                Some(WitnessKind::Pda {
+                    nsk: NullifierSecretKey::from(&AuthorizationSecretKey([2; 32])),
+                    binding: (AccountId::new([7; 32]), PdaSeed::new([8; 32])),
+                }),
+            ),
+            marked(
+                3,
+                Some(WitnessKind::Regular(RegularKey::FeeOnly(
+                    AuthorizationSecretKey([3; 32]),
+                ))),
+            ),
+            marked(4, None),
+        ];
+        let ids: Vec<AccountId> = states.iter().map(State::account_id).collect();
+        let manager = AccountManager {
+            // The fourth is marked but its mention carried no opening.
+            mention_openings: HashMap::from([
+                (Actor::new(ids[0], PROGRAM), [1; 32]),
+                (Actor::new(ids[1], PROGRAM), [2; 32]),
+                (Actor::new(ids[2], PROGRAM), [3; 32]),
+            ]),
+            ..manager(states)
+        };
+
+        assert_eq!(
+            manager.private_signers(),
+            BTreeSet::from([Actor::new(ids[0].blinded(&[1; 32]), PROGRAM)])
+        );
     }
 
     #[test]
@@ -1515,6 +1650,15 @@ mod tests {
         let recovery = manager.fee_recovery(payer_id, [7; 32]).unwrap();
         assert_eq!(recovery.recipient.account_id(), payer_id);
         assert_eq!(recovery.recipient.address(), payer_id.blinded(&[7; 32]));
+        // Under the key the circuit derives for the payer's note, so it encapsulates once for both.
+        let nsk = NullifierSecretKey::from(&AuthorizationSecretKey([3; 32]));
+        let nonce = Account::funded(1)
+            .nonce
+            .private_account_nonce_increment(&nsk);
+        assert_eq!(
+            recovery.esk.0,
+            EphemeralSecretKey::new(&payer_id, &[0; 32], &nonce).0
+        );
     }
 
     #[test]
@@ -1531,7 +1675,7 @@ mod tests {
 
     #[test]
     fn fee_payer_skips_a_non_signing_public_account() {
-        // A tracked but unsignable public account (sk: None, e.g.
+        // A tracked but unsignable public account (secret: None, e.g.
         // definition PDA passed as a non-signing input) must not be
         // designated payer -- the first funded signing account is chosen instead.
         let signing = public_signing_state(3, 1_000);
@@ -1640,8 +1784,9 @@ mod tests {
             unreachable!("public_signing_state builds a public account");
         };
         let signing_id = account.account_id;
-        let manager = manager(vec![public_state(), signing]);
-        let non_signing_id = manager.public_account_ids()[0];
+        let non_signing = public_state();
+        let non_signing_id = non_signing.account_id();
+        let manager = manager(vec![non_signing, signing]);
         assert!(manager.signs_for(signing_id));
         assert!(!manager.signs_for(non_signing_id));
     }
@@ -1701,6 +1846,7 @@ mod tests {
             proof: None,
             random_seed: [0; 32],
             address_openings: BTreeSet::new(),
+            signer_programs: BTreeSet::new(),
         };
 
         let manager = manager(vec![State::Private(Box::new(pre))]);
@@ -1733,6 +1879,7 @@ mod tests {
             proof: Some((0, Vec::new())),
             random_seed: [0; 32],
             address_openings: BTreeSet::new(),
+            signer_programs: BTreeSet::new(),
         }));
 
         let manager = manager(vec![owned]);
@@ -1759,10 +1906,7 @@ mod tests {
             },
         };
 
-        let signing = manager(vec![State::PublicKeycard {
-            account: account(),
-            key_path: "m/44'/60'/0'/0/0".to_owned(),
-        }]);
+        let signing = manager(vec![State::PublicKeycard { account: account() }]);
         assert!(signing.selected_actor_states()[0].is_authorized);
         assert_eq!(signing.signers(), HashSet::from([account_id]));
         assert_eq!(
@@ -1772,7 +1916,8 @@ mod tests {
 
         let unsigned = manager(vec![State::Public {
             account: account(),
-            sk: None,
+            secret: None,
+            key_type: KeyType::Schnorr,
             admission: Admission::Present,
         }]);
         assert!(!unsigned.selected_actor_states()[0].is_authorized);
@@ -1782,8 +1927,8 @@ mod tests {
 
     #[test]
     fn only_an_absent_non_signing_public_account_carries_admission_evidence() {
-        let key = lee::PrivateKey::try_new([9; 32]).expect("valid key");
-        let key_evidence = PublicAccountEvidence::Key(lee::PublicKey::new_from_private_key(&key));
+        let key_evidence =
+            PublicAccountEvidence::Key(initial_key(&PublicAccountSecret::new([9; 32])));
         assert_eq!(
             Admission::of(false, Some(key_evidence.clone())),
             Admission::Evidence(key_evidence.clone())
@@ -1794,19 +1939,19 @@ mod tests {
         );
         assert_eq!(Admission::of(false, None), Admission::Missing);
 
-        let signer = lee::PrivateKey::try_new([8; 32]).expect("valid key");
-        let signer_evidence =
-            PublicAccountEvidence::Key(lee::PublicKey::new_from_private_key(&signer));
+        let signer = PublicAccountSecret::new([8; 32]);
+        let signer_evidence = PublicAccountEvidence::Key(initial_key(&signer));
         let pda = PublicAccountEvidence::Pda {
             program: AccountId::new([4; 32]),
             seed: PdaSeed::new([5; 32]),
         };
-        let public = |sk, admission| State::Public {
+        let public = |secret, admission| State::Public {
             account: PreparedAccount {
                 account_id: AccountId::new([1; 32]),
                 account: Account::default(),
             },
-            sk,
+            secret,
+            key_type: KeyType::Schnorr,
             admission,
         };
         let manager = manager(vec![
@@ -1826,15 +1971,15 @@ mod tests {
 
     #[test]
     fn admitted_accounts_are_signers_and_accounts_present_or_carrying_evidence() {
-        let signer = lee::PrivateKey::try_new([8; 32]).expect("valid key");
-        let signer_evidence =
-            PublicAccountEvidence::Key(lee::PublicKey::new_from_private_key(&signer));
-        let public = |tag, sk, admission| State::Public {
+        let signer = PublicAccountSecret::new([8; 32]);
+        let signer_evidence = PublicAccountEvidence::Key(initial_key(&signer));
+        let public = |tag, secret, admission| State::Public {
             account: PreparedAccount {
                 account_id: AccountId::new([tag; 32]),
                 account: Account::default(),
             },
-            sk,
+            secret,
+            key_type: KeyType::Schnorr,
             admission,
         };
         let pda = PublicAccountEvidence::Pda {
@@ -1852,7 +1997,6 @@ mod tests {
                     account_id: AccountId::new([5; 32]),
                     account: Account::default(),
                 },
-                key_path: "m/44'/60'/0'/0/0".to_owned(),
             },
             public(6, None, Admission::Missing),
             public(7, None, Admission::Present),
@@ -1867,18 +2011,14 @@ mod tests {
 
     #[test]
     fn a_public_foreign_identity_names_its_keys_account_and_is_kept_without_signing() {
-        let pk = lee::PublicKey::new_from_private_key(
-            &lee::PrivateKey::try_new([9; 32]).expect("valid key"),
-        );
-        let foreign = AccountIdentity::PublicForeign(pk.clone());
+        let key = initial_key(&PublicAccountSecret::new([9; 32]));
+        let account_id = AccountId::for_initial_key(&key).expect("an initial key");
+        let foreign = AccountIdentity::public_foreign(key).expect("an initial key");
 
         assert!(foreign.is_public());
-        assert_eq!(foreign.account_id(), AccountId::from(&pk));
-        assert_eq!(foreign.public_account_id(), Some(AccountId::from(&pk)));
-        assert_eq!(
-            foreign.without_signing(),
-            AccountIdentity::PublicForeign(pk)
-        );
+        assert_eq!(foreign.account_id(), account_id);
+        assert_eq!(foreign.public_account_id(), Some(account_id));
+        assert_eq!(foreign.clone().without_signing(), foreign);
     }
 
     #[test]
@@ -2048,25 +2188,76 @@ mod tests {
             proof: None,
             random_seed: [0; 32],
             address_openings: BTreeSet::from([[9; 32]]),
+            signer_programs: BTreeSet::new(),
         }))])
         .presenter(None);
 
-        let factors: HashSet<[u8; 32]> =
-            std::iter::repeat_with(|| present(Actor::native_balance(private)))
-                .take(3)
-                .map(|presentation| {
-                    let SenderPresentation::Blinded(factor) = presentation else {
-                        panic!("a private account presents an alias");
-                    };
-                    factor
-                })
-                .collect();
+        let factors: HashSet<[u8; 32]> = std::iter::repeat_with(|| {
+            present.present(Presenting::Sender, Actor::native_balance(private))
+        })
+        .take(3)
+        .map(|presentation| {
+            let SenderPresentation::Blinded(factor) = presentation else {
+                panic!("a private account presents an alias");
+            };
+            factor
+        })
+        .collect();
 
         assert_eq!(factors.len(), 3);
         assert!(!factors.contains(&[9; 32]));
         assert_eq!(
-            present(Actor::native_balance(public)),
+            present.present(Presenting::Sender, Actor::native_balance(public)),
             SenderPresentation::Canonical
+        );
+    }
+
+    #[test]
+    fn the_presenter_presents_a_grant_over_a_mentioned_actor_under_its_mention_opening() {
+        let private = AccountId::new([1; 32]);
+        let mentioned = Actor::native_balance(private);
+        let other = Actor::new(private, AccountId::new([3; 32]));
+        let mut present = AccountManager {
+            mention_openings: HashMap::from([(mentioned, [9; 32])]),
+            ..manager(vec![State::Private(Box::new(AccountPreparedData {
+                kind: WitnessKind::Regular(RegularKey::Nullifying([4; 32])),
+                vpk: ViewingPublicKey::from_seed(&[0; 32], &[0; 32]),
+                pre_state: PreparedAccount {
+                    account_id: private,
+                    account: Account::default(),
+                },
+                proof: None,
+                random_seed: [0; 32],
+                address_openings: BTreeSet::from([[9; 32]]),
+                signer_programs: BTreeSet::new(),
+            }))])
+        }
+        .presenter(None);
+
+        let pinned = SenderPresentation::Blinded([9; 32]);
+        assert_eq!(present.present(Presenting::Grant, mentioned), pinned);
+        assert_eq!(present.present(Presenting::Grant, mentioned), pinned);
+        assert_ne!(present.present(Presenting::Grant, other), pinned);
+        assert_ne!(present.present(Presenting::Sender, mentioned), pinned);
+    }
+
+    #[test]
+    fn the_presenter_presents_a_mentioned_fee_payers_grant_under_its_mention_opening() {
+        let payer = AccountId::new([1; 32]);
+        let balance = Actor::native_balance(payer);
+        let mut present = AccountManager {
+            mention_openings: HashMap::from([(balance, [9; 32])]),
+            ..manager(Vec::new())
+        }
+        .presenter(Some((payer, [8; 32])));
+
+        assert_eq!(
+            present.present(Presenting::Grant, balance),
+            SenderPresentation::Blinded([9; 32])
+        );
+        assert_eq!(
+            present.present(Presenting::Sender, balance),
+            SenderPresentation::Blinded([8; 32])
         );
     }
 }

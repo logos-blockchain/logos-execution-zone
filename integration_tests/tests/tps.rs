@@ -18,12 +18,13 @@ use anyhow::{Context as _, Result};
 use common::transaction::LeeTransaction;
 use integration_tests::{config::SequencerPartialConfig, no_seal};
 use lee::{
-    Account, AccountId, Actor, PrivacyPreservingTransaction, PrivateKey, ProvingInput,
-    PublicAccountEvidence, PublicExecutionContext, PublicKey, PublicTransaction,
-    SenderPresentation,
+    Account, AccountId, Actor, PrivacyPreservingTransaction, ProvingInput, PublicExecutionContext,
+    PublicTransaction, SenderPresentation,
     privacy_preserving_transaction::{self as pptx, circuit},
     program::Program,
     public_transaction as putx,
+    signature::PublicAccountSecret,
+    test_utils::{TestSigner, privacy_witness_for},
 };
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
@@ -49,7 +50,7 @@ const TPS_ACCOUNT_SUPPLY: u64 = 10_000_000;
 const TPS_TRANSFER_GAS_LIMIT: u64 = 100_000;
 
 pub(crate) struct TpsTestManager {
-    public_keypairs: Vec<(PrivateKey, AccountId)>,
+    public_keypairs: Vec<(TestSigner, AccountId)>,
     target_tps: u64,
 }
 
@@ -61,10 +62,9 @@ impl TpsTestManager {
             .map(|i| {
                 let mut private_key_bytes = [0_u8; 32];
                 private_key_bytes[..8].copy_from_slice(&i.to_le_bytes());
-                let private_key = PrivateKey::try_new(private_key_bytes).unwrap();
-                let public_key = PublicKey::new_from_private_key(&private_key);
-                let account_id = AccountId::from(&public_key);
-                (private_key, account_id)
+                let signer = TestSigner::from(&PublicAccountSecret::new(private_key_bytes));
+                let account_id = signer.account_id();
+                (signer, account_id)
             })
             .collect();
         Self {
@@ -83,7 +83,7 @@ impl TpsTestManager {
     }
 
     /// Build a batch of public transactions to submit to the node.
-    pub fn build_public_txs(&self) -> Vec<PublicTransaction> {
+    pub fn build_public_txs(&self, zone: &[u8; 32]) -> Vec<PublicTransaction> {
         // Create valid public transactions
         let public_txs: Vec<PublicTransaction> = self
             .public_keypairs
@@ -94,7 +94,7 @@ impl TpsTestManager {
                 let recipient = Actor::native_balance(pair[1].1);
                 let message = putx::Message::try_new_with_fees(
                     sender,
-                    vec![sender, recipient],
+                    lee::test_utils::signed_by(vec![sender, recipient], [pair[0].1]),
                     BTreeMap::from([(pair[0].1, Nonce(0_u128))]),
                     lee_core::native_token::Message::Transfer {
                         to: recipient.account_id,
@@ -106,8 +106,7 @@ impl TpsTestManager {
                     lee::FeeDeclaration::new(pair[0].1, TPS_TRANSFER_GAS_LIMIT, 0, DEFAULT_MAX_FEE),
                 )
                 .unwrap();
-                let witness_set =
-                    lee::public_transaction::WitnessSet::for_message(&message, &[&pair[0].0]);
+                let witness_set = lee::test_utils::witness_for_zone(&message, zone, &[&pair[0].0]);
                 PublicTransaction::new(message, witness_set)
             })
             .collect();
@@ -121,10 +120,8 @@ impl TpsTestManager {
     fn generate_genesis(&self) -> Vec<GenesisAction> {
         self.public_keypairs
             .iter()
-            .map(|(private_key, _)| GenesisAction::SupplyAccount {
-                recipient: DepositRecipient::Identified(PublicAccountEvidence::Key(
-                    PublicKey::new_from_private_key(private_key),
-                )),
+            .map(|(signer, _)| GenesisAction::SupplyAccount {
+                recipient: DepositRecipient::Identified(signer.evidence()),
                 balance: TPS_ACCOUNT_SUPPLY,
             })
             .collect()
@@ -165,7 +162,7 @@ pub async fn tps_test() -> Result<()> {
     let target_time = tps_test.target_time();
     tracing::info!(?target_time, num_transactions, target_tps, "TPS test begin");
 
-    let txs = tps_test.build_public_txs();
+    let txs = tps_test.build_public_txs(&ctx.default_zone_id().await?);
     let now = Instant::now();
 
     let mut tx_hashes = vec![];
@@ -294,6 +291,9 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
                         membership_proof: proof,
                     },
                     address_openings: BTreeSet::new(),
+                    signer_programs: BTreeSet::from([
+                        lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID,
+                    ]),
                 },
                 PrivateWitness {
                     vpk: recipient_vpk,
@@ -303,6 +303,9 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
                         commitment_root: DUMMY_COMMITMENT_HASH,
                     },
                     address_openings: BTreeSet::new(),
+                    signer_programs: BTreeSet::from([
+                        lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID,
+                    ]),
                 },
             ],
             dummy_inputs: Vec::new(),
@@ -319,6 +322,6 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
     )
     .unwrap();
     let message = pptx::message::Message::from_circuit_output(BTreeMap::new(), output);
-    let witness_set = pptx::witness_set::WitnessSet::for_message(&message, proof, &[]);
+    let witness_set = privacy_witness_for(&message, proof, &[]);
     pptx::PrivacyPreservingTransaction::new(message, witness_set)
 }

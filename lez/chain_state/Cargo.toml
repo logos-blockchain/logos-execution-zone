@@ -15,7 +15,6 @@ lee_core = { workspace = true, features = ["host"] }
 programs.workspace = true
 sequencer_stake_core.workspace = true
 system_accounts.workspace = true
-logos-blockchain-core.workspace = true
 logos-blockchain-zone-sdk.workspace = true
 
 anyhow.workspace = true
@@ -25,6 +24,7 @@ futures.workspace = true
 hex.workspace = true
 tracing.workspace = true
 serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
@@ -39,6 +39,7 @@ test-utils = []
 clock_core.workspace = true
 program_loader_core.workspace = true
 system_upgrader_core.workspace = true
+common = { workspace = true, features = ["test-utils"] }
 lee = { workspace = true, features = ["test-utils"] }
 testnet_initial_state.workspace = true
 serde_json.workspace = true

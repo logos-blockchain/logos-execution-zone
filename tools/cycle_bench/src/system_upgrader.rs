@@ -26,6 +26,7 @@ pub const SCHEDULE_BLOCK: BlockId = 1;
 pub const ACTIVATION_HEIGHT: BlockId = 2;
 
 const CHANNEL_ID: [u8; 32] = [5; 32];
+const SALT: [u8; 32] = [6; 32];
 const VALID_UNTIL: BlockId = 100;
 
 /// The state an upgrade runs against, and the new code's segment chain.
@@ -182,7 +183,9 @@ fn staging(upgrade: &Upgrade) -> Actor {
 fn producer_tx(actors: &[Actor], message: &Message) -> PublicTransaction {
     let message = public_transaction::Message::try_new(
         registry_actor(),
-        std::iter::once(registry_actor()).chain(actors.iter().copied()),
+        std::iter::once(registry_actor())
+            .chain(actors.iter().copied())
+            .map(|actor| (actor, lee::Authority::None)),
         BTreeMap::new(),
         message,
     )
@@ -220,7 +223,7 @@ fn approvals(proposal: &Proposal, committee_size: usize) -> Vec<Approval> {
                 signer: sequencer_key(&key),
                 valid_until: VALID_UNTIL,
                 signature: key
-                    .sign(&approval_message(CHANNEL_ID, proposal, VALID_UNTIL))
+                    .sign(&approval_message(CHANNEL_ID, SALT, proposal, VALID_UNTIL))
                     .to_bytes()
                     .to_vec(),
             }
@@ -263,6 +266,7 @@ fn committee_config(committee_size: usize) -> (Actor, ActorState) {
             finality_depth: 1,
         }),
         channel_id: Some(CHANNEL_ID),
+        salt: SALT,
         entries,
         params_votes: BTreeMap::new(),
     };

@@ -9,6 +9,7 @@ include = [
   "FfiBoundaryStepList",
   "FfiBytes32",
   "FfiBytes64",
+  "FfiDeclaredActorList",
   "FfiPromotionList",
   "FfiEncryptedAccountData",
   "FfiFeeDeclaration",
@@ -21,7 +22,7 @@ include = [
   "FfiRecoveryBindingList",
   "FfiRootCall",
   "FfiPublicationList",
-  "FfiSignaturePubKeyList",
   "FfiU128",
   "FfiVecU8",
+  "FfiWitnessEntryList",
 ]

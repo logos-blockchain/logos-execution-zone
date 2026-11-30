@@ -16,25 +16,30 @@ use integration_tests::{
     TIME_TO_WAIT_FOR_BLOCK_SECONDS, TestContext, no_seal, utils::account_balance,
 };
 use lee::{
-    AccountId, Actor, PrivateKey, PublicAccountEvidence, PublicKey,
-    execute_and_prove_with_cross_messages, privacy_preserving_transaction, program::Program,
+    Actor, execute_and_prove_with_cross_messages, privacy_preserving_transaction,
+    program::Program,
     public_transaction,
+    signature::PublicAccountSecret,
+    test_utils::{TestSigner, privacy_witness_for},
 };
 use lee_core::{RootCall, execution_state::TransactionEntry};
-use logos_blockchain_core::mantle::{
-    Note, Value,
-    gas::GasCost,
-    ledger::{Inputs, NoteId, Utxo},
-    ops::{OpId as _, OpRef, channel::deposit::DepositOp},
-};
-use logos_blockchain_http_api_common::{
-    bodies::{
-        channel::{ChannelDepositRequestBody, ChannelDepositResponseBody},
-        wallet::transfer_funds::WalletTransferFundsRequestBody,
+use logos_blockchain_zone_sdk::{
+    CommonHttpClient,
+    core::mantle::{
+        Note, Value,
+        gas::GasCost,
+        ledger::{Inputs, NoteId, Utxo},
+        ops::{OpId as _, OpRef, channel::deposit::DepositOp},
     },
-    paths::CHANNEL_DEPOSIT,
+    http_api_common::{
+        bodies::{
+            channel::{ChannelDepositRequestBody, ChannelDepositResponseBody},
+            wallet::transfer_funds::WalletTransferFundsRequestBody,
+        },
+        paths::CHANNEL_DEPOSIT,
+    },
+    node_types::ApiBlock,
 };
-use logos_blockchain_zone_sdk::{CommonHttpClient, node_types::ApiBlock};
 use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder,
@@ -59,11 +64,14 @@ async fn public_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
     let receipt = Actor::new(receipt_id, programs::bridge_account_id());
     let message = public_transaction::Message::try_new(
         receipt,
-        vec![
-            receipt,
-            Actor::native_balance(bridge_account_id),
-            Actor::native_balance(recipient_id),
-        ],
+        lee::test_utils::signed_by(
+            vec![
+                receipt,
+                Actor::native_balance(bridge_account_id),
+                Actor::native_balance(recipient_id),
+            ],
+            [],
+        ),
         BTreeMap::new(),
         bridge_core::Message::Deposit {
             l1_deposit_op_id: [0_u8; 32],
@@ -111,11 +119,14 @@ async fn public_bridge_deposit_with_zero_amount_is_rejected() -> anyhow::Result<
     let receipt = Actor::new(receipt_id, programs::bridge_account_id());
     let message = public_transaction::Message::try_new(
         receipt,
-        vec![
-            receipt,
-            Actor::native_balance(bridge_account_id),
-            Actor::native_balance(recipient_id),
-        ],
+        lee::test_utils::signed_by(
+            vec![
+                receipt,
+                Actor::native_balance(bridge_account_id),
+                Actor::native_balance(recipient_id),
+            ],
+            [],
+        ),
         BTreeMap::new(),
         bridge_core::Message::Deposit {
             l1_deposit_op_id: [0_u8; 32],
@@ -201,7 +212,10 @@ async fn private_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
                 to: receipt,
                 message: deposit,
             }),
-            public_context: lee::PublicExecutionContext::new(public_actors, []),
+            public_context: lee::PublicExecutionContext::new(
+                lee::test_utils::signed_by(public_actors, []),
+                [],
+            ),
             private_witnesses: Vec::new(),
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
@@ -222,7 +236,7 @@ async fn private_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
     let message =
         privacy_preserving_transaction::Message::from_circuit_output(BTreeMap::new(), output);
 
-    let witness_set = privacy_preserving_transaction::WitnessSet::for_message(&message, proof, &[]);
+    let witness_set = privacy_witness_for(&message, proof, &[]);
     let attack_tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
         message,
         witness_set,
@@ -254,7 +268,7 @@ async fn private_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
 /// channel for `recipient` and returns the channel note the deposit re-creates.
 async fn submit_bedrock_deposit(
     ctx: &TestContext,
-    recipient: PublicKey,
+    recipient: &TestSigner,
     amount: u64,
 ) -> anyhow::Result<NoteId> {
     let node = CommonHttpClient::new(None);
@@ -297,11 +311,12 @@ async fn submit_bedrock_deposit(
     let note_id = note_id.context("The Bedrock wallet never held a note of the deposit amount")?;
 
     // Bounded per era now; a recipient is far under any era's limit.
-    let metadata = logos_blockchain_core::mantle::ops::channel::deposit::Metadata::new_unchecked(
-        borsh::to_vec(&DepositMetadata {
-            recipient: DepositRecipient::Identified(PublicAccountEvidence::Key(recipient)),
-        })?,
-    );
+    let metadata =
+        logos_blockchain_zone_sdk::core::mantle::ops::channel::deposit::Metadata::new_unchecked(
+            borsh::to_vec(&DepositMetadata {
+                recipient: DepositRecipient::Identified(recipient.evidence()),
+            })?,
+        );
     let deposit = DepositOp {
         channel_id: bedrock_channel_id(),
         inputs: Inputs::new(note_id),
@@ -362,8 +377,8 @@ async fn a_bedrock_deposit_seen_before_finality_is_minted_in_a_block_pinned_on_i
         .with_bedrock_settings("deployment-settings-slow-finality.yaml")
         .build()
         .await?;
-    let recipient = PublicKey::new_from_private_key(&PrivateKey::new_os_random());
-    let recipient_id = AccountId::from(&recipient);
+    let recipient = TestSigner::from(&PublicAccountSecret::new_os_random());
+    let recipient_id = recipient.account_id();
     let amount = 1_u64;
 
     // Subscribed before the deposit, so no block after it is missed.
@@ -372,7 +387,7 @@ async fn a_bedrock_deposit_seen_before_finality_is_minted_in_a_block_pinned_on_i
         .await
         .context("Failed to subscribe to Bedrock blocks")?;
     let mut blocks = std::pin::pin!(blocks);
-    let deposited_note = submit_bedrock_deposit(&ctx, recipient, amount).await?;
+    let deposited_note = submit_bedrock_deposit(&ctx, &recipient, amount).await?;
 
     let pinned_at = tokio::time::timeout(TIME_TO_FINALIZE_DEPOSIT_EVENT_ON_BEDROCK, async {
         while let Some(event) = blocks.next().await {
@@ -420,11 +435,11 @@ async fn a_bedrock_deposit_seen_before_finality_is_minted_in_a_block_pinned_on_i
 #[test]
 async fn a_bedrock_deposit_is_minted_exactly_once() -> anyhow::Result<()> {
     let ctx = TestContext::new().await?;
-    let recipient = PublicKey::new_from_private_key(&PrivateKey::new_os_random());
-    let recipient_id = AccountId::from(&recipient);
+    let recipient = TestSigner::from(&PublicAccountSecret::new_os_random());
+    let recipient_id = recipient.account_id();
     let amount = 1_u64;
 
-    submit_bedrock_deposit(&ctx, recipient, amount).await?;
+    submit_bedrock_deposit(&ctx, &recipient, amount).await?;
 
     tokio::time::timeout(TIME_TO_FINALIZE_DEPOSIT_EVENT_ON_BEDROCK, async {
         while account_balance(&ctx, recipient_id).await? < u128::from(amount) {

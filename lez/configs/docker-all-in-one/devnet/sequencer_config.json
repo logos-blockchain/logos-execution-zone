@@ -2,6 +2,7 @@
   "home": "/var/lib/sequencer_service",
   "max_num_tx_in_block": 20,
   "mempool_max_size": 10000,
+  "mempool_max_per_account": 16,
   "block_create_timeout": "10s",
   "retry_pending_blocks_timeout": "7s",
   "bedrock_config": {
@@ -20,6 +21,7 @@
       "max_block_size": 1048576,
       "finality_depth": 35
     },
+    "salt": "6551f572c7b273c01087a660482d09dc4bdd872aaf619f90e8fe7513d31cb04f",
     "actions": [
       {
         "stake_sequencer": {
@@ -57,8 +59,11 @@
             132,
             121
           ],
-          "ownership_public_key": "da7cba5adc37cc9042c8d9406611a20149569cc87673bbd699f6425dc6bdfb61",
-          "stake_signature": "85d2cbf097407f149b3b51be29c0c36d15dbe1b88291705ad8b1d0f30efbfa1318d14fe4b07b2d62903ed10c4877389aaf455fab14530bed9ffadee1121aad1b"
+          "ownership_id": "5BGAa68y77kWxdi4Fyoa5cuofJ42UhCDLqTA9ojp1hJg",
+          "stake_entry": {
+            "auth_data": "002ee0d39067cc6862c7e3b2f72d79499624b798b96581d51062ad5b4b87dd41d9df30111dae4c4c3972258d95c44bd2a486d89e3d4807e3cd8b95844c7b5edb02f754159275a365edf5c4649a39472bdc22b9e622a357811d8184b29fc82cb974af72da1bc16a52101fe1c18b4eda93dec0d4be70e58d152c035cd3a1f6248fd0",
+            "next": "0080a602c1a27de8c250f4c7ae38a591a053d18b26d1a5cca50df7890feface6d5"
+          }
         }
       },
       {
@@ -97,8 +102,11 @@
             42,
             251
           ],
-          "ownership_public_key": "ba22fdcb2ee514797606a6a5a63cde33cfa917262a8562c08ec63285989b42b9",
-          "stake_signature": "700222c47fd14bf1acaff9654f1a85cfb5faee37f1a84654616f02022b0eaa9e694dd520e489f30702cd83077000b16e34b452f7185639842bcbd3888e6fc3ab"
+          "ownership_id": "8xW4gAv4NgjZ6sqKt7FhtaRWBLDk4e3zReuFQLc5puvp",
+          "stake_entry": {
+            "auth_data": "00693e87a7b84d7177c3cbf2551ca0fbd15b06986b80341eec209062f5edc7d7b5a87c7ca2b87ea411b4f94dec3fedac1fbc1eb26c474cddaaa15c0dc41142a1d9d5c1d248541158eae607eb13bde13cf116d2f4fdb705108b473d24218c19517cf910bf5f495aed6299a6070671c4f9f0a090fe778d98dc103c8377677570ac6b",
+            "next": "00db7fedb3d3d3b8deeebeae0187f592e1a9325dd164d02b406b5ba9cbbd6283ec"
+          }
         }
       },
       {
@@ -137,8 +145,11 @@
             113,
             209
           ],
-          "ownership_public_key": "eac0de535800fcc3cdd8b3fc55582dfa1619cbe2cf337ac1fa818cea396851a5",
-          "stake_signature": "c4319bde0b6bfa802ba2b86d994f794a8bd86f8355fcb0b97d96e4a7c0119b702dcd821417e166599416ca7c32c4d8e0f731f481c5259017c8aea8b04efbb441"
+          "ownership_id": "9i9MpwfTfZDWQWG44RHDwN2s9HdyqTpA7e6fJL1WWHRG",
+          "stake_entry": {
+            "auth_data": "0085896ad5bc32a799deb9388b92078e4f48c485f2563322a4f7c3c2a65e9fc57d873e5fdfba326862cba2dd8c911b75c48cbd04f33ab5be47242e945449c00482dcdbfd3556a451db30cc59908c61924b52a99a3afe65b06d11195efc31ae4f9e82180b0ae4305dfd7114f30619dbefe84d114ab6bb71e1e311fefb01124101f0",
+            "next": "0049223c98dfa7ddfa42139aae0d96d5e0551736d63180c615dce95403ddfcb09f"
+          }
         }
       },
       {
@@ -177,15 +188,18 @@
             17,
             10
           ],
-          "ownership_public_key": "ca13f705471a0af8e0ed390e1fad2ff71b55b0453095fa4070f7d3a6a475e316",
-          "stake_signature": "22a6fbfc11d51b5e137fcdf8ef274142ef63feaae964eb575b1228e771aa1ea76a9a0c164896efa4154d57b300913108090a539cedb889301b8cc42fe73b8d36"
+          "ownership_id": "4BEzHRk8vAkhA3cVYAzaMrpK8CEH3A4fpAUTGdMzcPvJ",
+          "stake_entry": {
+            "auth_data": "00c5421c5d7d40a93ab6e71bea6283a9ac166bb55072dbd5e658ada0dc50b17ded021bca251251d6a733115a1ec95c4287fc3b2cf32bb9d2894a3d98f1612853f80c24d4d9bd0da6a3bc2f2496b76a1d4c776d3067479aa4818027d8ad929944aa9ddf5d7663bdce4820f243383ee7264e46f89f3d1fe91d6efee87b172eaf1bb5",
+            "next": "008fbcaa7966e950519439c7fe9427d51024f8b9156b7ed3101c5c8455f50577ac"
+          }
         }
       },
       {
         "supply_account": {
           "recipient": {
             "identified": {
-              "key": "b6eb0e598cb1fbcb8ffbb13bd9deef0e4ad4c6bb39382873f7b509e05f3214fa"
+              "key": "00f00d1e62fa5278307fbde46d84a022f571caff20c157b2831884cc3cc2ae4c29"
             }
           },
           "balance": 10000
@@ -195,7 +209,7 @@
         "supply_account": {
           "recipient": {
             "identified": {
-              "key": "97f49d1c817434bdefbeef2fa856d1602de6ca4ed6f72c6f3853be7e6fe97f47"
+              "key": "000223ea30d102c2f066dca058325ee30af21c23cf4dd9a16c3e4ab190ba0b49cb"
             }
           },
           "balance": 20000
@@ -215,7 +229,6 @@
       }
     ]
   },
-  "cross_zone": null,
   "metrics_listen_address": "0.0.0.0:9000",
   "gossip": {
     "listen_addr": "/ip4/0.0.0.0/udp/0/quic-v1",

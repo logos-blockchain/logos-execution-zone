@@ -12,20 +12,14 @@ workspace = true
 borsh.workspace = true
 test_fixtures.workspace = true
 lee_core = { workspace = true, features = ["test_utils"] }
-lee.workspace = true
+lee = { workspace = true, features = ["test-signer"] }
 sequencer_core.workspace = true
 sequencer_bedrock_actor = { workspace = true, features = ["actor"] }
 wallet.workspace = true
-common.workspace = true
+common = { workspace = true, features = ["test-utils"] }
 key_protocol.workspace = true
 serde_json.workspace = true
 bridge_core.workspace = true
-ping_core.workspace = true
-cross_zone.workspace = true
-cross_zone_outbox_core.workspace = true
-cross_zone_inbox_core.workspace = true
-bridge_lock_core.workspace = true
-wrapped_token_core.workspace = true
 indexer_service_rpc = { workspace = true, features = ["client"] }
 indexer_service.workspace = true
 sequencer_service_rpc = { workspace = true, features = ["client"] }
@@ -43,13 +37,7 @@ testnet_initial_state.workspace = true
 program_loader_core.workspace = true
 system_upgrader_core.workspace = true
 
-logos-blockchain-core.workspace = true
-logos-blockchain-http-api-common.workspace = true
-logos-blockchain-key-management-system-service.workspace = true
-logos-blockchain-testing-framework.workspace = true
-logos-blockchain-zone-sdk.workspace = true
-testing-framework-app.workspace = true
-testing-framework-core.workspace = true
+logos-blockchain-zone-sdk = { workspace = true, features = ["testing"] }
 
 # External dependencies.
 anyhow.workspace = true

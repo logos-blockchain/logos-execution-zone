@@ -1,18 +1,20 @@
 //! Fees a send declares, and what a dry run reports instead of sending.
 
-use lee::{AccountId, FeeDeclaration};
+use itertools::Itertools as _;
+use lee::{AccountId, Actor, FeeDeclaration};
 use sequencer_service_rpc::FeeStateQuote;
 
 use crate::account::AccountIdWithPrivacy;
 
 /// The in-proof fee of a privacy-preserving transaction.
 ///
-/// Its proof debits `reserve` from `payer`. The surplus over the fee charged is refunded to
-/// `refund_to`, or to the payer's alias.
+/// Its proof debits `reserve` from `payer` and pays `tip` of it to the producer. The surplus
+/// over the fee charged and the tip is refunded to `refund_to`, or to the payer's alias.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrivateFee {
     pub payer: AccountId,
     pub reserve: u128,
+    pub tip: u64,
     pub refund_to: Option<AccountId>,
 }
 
@@ -24,7 +26,7 @@ pub struct FeeParams {
     pub gas_limit: Option<u64>,
     /// Public: the fee cap, else the reserve at the headroom's base fees plus the tip.
     pub max_fee: Option<u128>,
-    /// Public: the tip, charged on top of the base fees.
+    /// The tip, charged on top of the base fees: declared, or paid inside the proof.
     pub tip: u64,
     /// Blocks of steepest base fee climb a fee is priced to cover, else the configured ones.
     pub headroom_blocks: Option<u64>,
@@ -59,6 +61,8 @@ pub enum DryRunReport {
         reserve_at_head: u128,
         /// Why the action reverts; a reverted action still pays its fee.
         revert_reason: Option<String>,
+        /// The declared public actors the signatures authorize.
+        signer_actors: Vec<Actor>,
     },
     Private {
         fee: PrivateFee,
@@ -79,6 +83,8 @@ pub enum DryRunReport {
         claims: usize,
         /// The part of the claims reaching the payer.
         swept: u128,
+        /// The declared public actors the signatures authorize.
+        signer_actors: Vec<Actor>,
     },
 }
 
@@ -115,6 +121,7 @@ impl std::fmt::Display for DryRunReport {
                 fee_at_head,
                 reserve_at_head,
                 revert_reason,
+                signer_actors,
                 ..
             } => {
                 writeln!(f, "Dry run: nothing sent")?;
@@ -133,6 +140,7 @@ impl std::fmt::Display for DryRunReport {
                     "  reserve at head:  {reserve_at_head} (max fee {})",
                     fee.max_fee
                 )?;
+                writeln!(f, "  signer authority: {}", actor_list(signer_actors))?;
                 match revert_reason {
                     Some(reason) => {
                         write!(f, "  action REVERTS:   {reason} (fee is still charged)")
@@ -151,6 +159,7 @@ impl std::fmt::Display for DryRunReport {
                 headroom_reserve,
                 claims,
                 swept,
+                signer_actors,
                 ..
             } => {
                 writeln!(f, "Dry run: nothing proven or sent")?;
@@ -167,8 +176,13 @@ impl std::fmt::Display for DryRunReport {
                     "  headroom:       {headroom_blocks} blocks, up to exec {exec_ceiling} / \
                      stor {stor_ceiling} ({headroom_reserve})"
                 )?;
-                writeln!(f, "  reserve:        {} (surplus refunded)", fee.reserve)?;
+                writeln!(
+                    f,
+                    "  reserve:        {} (tip {}, surplus refunded)",
+                    fee.reserve, fee.tip
+                )?;
                 writeln!(f, "  fee payer:      {}", fee.payer)?;
+                writeln!(f, "  signer authority: {}", actor_list(signer_actors))?;
                 writeln!(
                     f,
                     "  claims:         {claims} pending credit(s), {swept} to the payer"
@@ -182,4 +196,19 @@ impl std::fmt::Display for DryRunReport {
             }
         }
     }
+}
+
+fn actor_list(actors: &[Actor]) -> String {
+    if actors.is_empty() {
+        return "none".to_owned();
+    }
+    actors
+        .iter()
+        .format_with(", ", |actor, f| {
+            f(&format_args!(
+                "{} under {}",
+                actor.account_id, actor.program_account_id
+            ))
+        })
+        .to_string()
 }

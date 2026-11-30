@@ -118,6 +118,7 @@ pub fn sequencer_stake_config_account(
         sequencer_stake_core::SequencerStakeConfig {
             channel_params,
             channel_id,
+            salt: [0; 32],
             entries: BTreeMap::new(),
             params_votes: BTreeMap::new(),
         }

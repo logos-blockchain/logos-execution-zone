@@ -25,6 +25,7 @@ use fee_core::{
 use lee::{GENESIS_BLOCK_ID, V03State};
 use lee_core::{BlockId, Timestamp, program::TransactionEvent};
 use sequencer_stake_core::SequencerKey;
+use sha2::{Digest as _, Sha256};
 
 use crate::{
     classify::{ClassifyError, FeeClass, classify},
@@ -307,7 +308,25 @@ pub fn apply_judged_block_to_state(
         clock_events,
     );
 
+    if is_genesis {
+        let zone = genesis_zone(&state.zone(), &block.header.hash);
+        *state = std::mem::take(state).with_zone(zone);
+    }
+
     Ok(block_events)
+}
+
+/// The zone a chain enters once its genesis applies; a re-genesis on the channel gets a new zone,
+/// so old signatures do not replay.
+#[must_use]
+pub fn genesis_zone(channel_id: &[u8; 32], genesis_hash: &HashType) -> [u8; 32] {
+    const DOMAIN: &[u8] = b"/LEZ/v0.4/GenesisZone";
+
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN);
+    hasher.update(channel_id);
+    hasher.update(genesis_hash.0);
+    hasher.finalize().into()
 }
 
 /// Collects a transaction's events into the block's event list, stamped with
@@ -503,6 +522,7 @@ fn settle_private_transaction(
             payer,
             reserve,
             data_bytes,
+            tip: proven_tip,
         },
     ) = (transaction, view)
     else {
@@ -516,13 +536,13 @@ fn settle_private_transaction(
         accumulate_exec_gas(summary.gas_used_exec, market::PRIVATE_VERIFY_GAS).map_err(gas_cap)?;
     let gas_used_stor = accumulate_stor_gas(summary.gas_used_stor, *data_bytes).map_err(gas_cap)?;
     // The effects may use what is left of the block's execution gas, up to what the reserve
-    // pays for, so a public part running out of it is a charged revert and never costs more
-    // than was reserved.
+    // pays for past the tip, so running out of it is a charged revert.
+    let proven_tip = u128::from(*proven_tip);
     let cycle_budget = market::MAX_GAS_EXEC
         .checked_sub(gas_used_exec)
         .expect("the accumulator is cap-checked")
         .min(private_cycles_affordable(
-            *reserve,
+            reserve.saturating_sub(proven_tip),
             *data_bytes,
             opening.base_fee_exec,
             opening.base_fee_stor,
@@ -548,10 +568,13 @@ fn settle_private_transaction(
         opening.base_fee_exec,
         opening.base_fee_stor,
     );
-    let surplus = reserve.checked_sub(actual).ok_or_else(|| {
+    let required = actual
+        .checked_add(proven_tip)
+        .expect("a fee and a u64 tip fit u128");
+    let surplus = reserve.checked_sub(required).ok_or_else(|| {
         fee_validity(
             FeeError::PrivateFeeBelowRequired {
-                required: actual,
+                required,
                 reserve: *reserve,
             }
             .to_string(),
@@ -568,9 +591,8 @@ fn settle_private_transaction(
         .apply_state_diff(diff)
         .map_err(|err| fee_validity(format!("private action failed: {err}")))?;
 
-    // A surplus worth a note goes to the public refund target, else back to the payer if a
-    // recovery binding lets it be published there; dust and an unbound payer's surplus stay
-    // as tip.
+    // A surplus worth a note goes to the refund target, else to a bound payer; otherwise it
+    // adds to the tip.
     let refund_to = private_tx
         .message()
         .execution
@@ -579,9 +601,14 @@ fn settle_private_transaction(
         .and_then(|fee| fee.refund_to);
     let refundable = refund_to.is_some() || state.recovery_binding(*payer).is_some();
     let (refund, tip) = if surplus > market::MIN_PRIVATE_REFUND && refundable {
-        (surplus, 0)
+        (surplus, proven_tip)
     } else {
-        (0, surplus)
+        (
+            0,
+            proven_tip
+                .checked_add(surplus)
+                .expect("the tip and surplus fit in the reserve"),
+        )
     };
     if refund > 0 {
         let refund_msg = refund_to.map_or_else(
@@ -591,7 +618,7 @@ fn settle_private_transaction(
         let refund_diff = lee::ValidatedStateDiff::from_fee_settlement_invocation(
             refund_msg.execution.root.to,
             &refund_msg.execution.root.message,
-            &refund_msg.public_context.actors,
+            refund_msg.public_context.actors.clone(),
             &HashSet::new(),
             state,
             block_id,
@@ -678,7 +705,7 @@ fn settle_charged_transaction(
     let reserve_diff = lee::ValidatedStateDiff::from_fee_settlement_invocation(
         reserve_msg.execution.root.to,
         &reserve_msg.execution.root.message,
-        &reserve_msg.public_context.actors,
+        reserve_msg.public_context.actors.clone(),
         &payer_authorized,
         state,
         block_id,
@@ -767,7 +794,7 @@ fn settle_charged_transaction(
         let refund_diff = lee::ValidatedStateDiff::from_fee_settlement_invocation(
             refund_msg.execution.root.to,
             &refund_msg.execution.root.message,
-            &refund_msg.public_context.actors,
+            refund_msg.public_context.actors.clone(),
             &HashSet::new(),
             state,
             block_id,
@@ -811,7 +838,7 @@ mod tests {
     use common::{
         block::HashableBlockData,
         test_utils::{
-            create_transaction_native_token_transfer, produce_dummy_block,
+            create_transaction_native_token_transfer_in, produce_dummy_block,
             produce_dummy_empty_transaction, producer_account_for_testing, test_fee_declaration,
         },
         transaction::FeePayee,
@@ -821,7 +848,7 @@ mod tests {
         privacy_preserving_transaction::circuit::{Dependency, ProgramCatalog, ProgramKind},
         program::Program,
         public_transaction,
-        test_utils::{TestPrivateKeys, no_seal, update_witness},
+        test_utils::{TestPrivateKeys, TestSigner, no_seal, update_witness, witness_for_zone},
     };
     use lee_core::{
         EphemeralSecretKey, PrivateAccountKind, PublicationMode, Recipient, RecipientEncryption,
@@ -859,14 +886,14 @@ mod tests {
 
     #[test]
     fn genesis_applies_on_empty_tip() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
     }
 
     #[test]
     fn non_genesis_first_block_is_unexpected_id() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let block = produce_dummy_block(2, None, vec![]);
         let err = apply_block(None, &block, &mut state).expect_err("should reject");
         assert!(matches!(
@@ -880,7 +907,7 @@ mod tests {
 
     #[test]
     fn skip_ahead_block_is_unexpected_id() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -899,7 +926,7 @@ mod tests {
 
     #[test]
     fn broken_chain_link_detected() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -912,7 +939,7 @@ mod tests {
 
     #[test]
     fn hash_mismatch_detected() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let mut genesis = produce_dummy_block(1, None, vec![]);
         // Tampering with the header invalidates the stored hash.
         genesis.header.timestamp = 999;
@@ -922,7 +949,7 @@ mod tests {
 
     #[test]
     fn empty_block_rejected() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         // A block with no transactions at all (not even the mandatory clock tx).
         let block = HashableBlockData {
             receipts: Vec::new(),
@@ -938,7 +965,7 @@ mod tests {
 
     #[test]
     fn fee_state_advances_with_the_chain() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let mut tip = tip_of(&genesis);
@@ -980,7 +1007,7 @@ mod tests {
 
     #[test]
     fn missing_fee_tx_is_invalid_fee() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         // Correct clock tail but no fee tx before it.
         let block = HashableBlockData {
             receipts: Vec::new(),
@@ -999,7 +1026,7 @@ mod tests {
 
     #[test]
     fn nonzero_fee_summary_is_invalid_fee() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let bad_summary = fee_core::BlockFeeSummary {
             gas_used_exec: 1,
             ..fee_core::BlockFeeSummary::default()
@@ -1059,7 +1086,7 @@ mod tests {
 
     #[test]
     fn a_system_upgrader_tx_before_other_transactions_is_misplaced() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let block = block_with(vec![
             system_upgrader_tx(),
             produce_dummy_empty_transaction(),
@@ -1074,7 +1101,7 @@ mod tests {
 
     #[test]
     fn a_second_system_upgrader_tx_is_misplaced() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let block = block_with(vec![system_upgrader_tx(), system_upgrader_tx()]);
 
         let err = apply_block(None, &block, &mut state).expect_err("should reject");
@@ -1090,7 +1117,7 @@ mod tests {
             Registry, ScheduledUpgrade, SystemProgramName, registry_account_id,
         };
 
-        let mut registry = common::system_upgrades::registry(&initial_state(true)).unwrap();
+        let mut registry = common::system_upgrades::registry(&initial_state()).unwrap();
         registry.programs.insert(
             SystemProgramName::new(b"clock"),
             Some(ScheduledUpgrade {
@@ -1100,7 +1127,7 @@ mod tests {
                 activation_height: 1,
             }),
         );
-        let mut state = initial_state(true).with_public_accounts([(
+        let mut state = initial_state().with_public_accounts([(
             registry_account_id(),
             lee::Account::default().with_actor_state(
                 SYSTEM_UPGRADER_ACCOUNT_ID,
@@ -1122,14 +1149,14 @@ mod tests {
             Message, Registry, ScheduledUpgrade, loader_actor, registry_account_id, registry_actor,
         };
 
-        // `ping_receiver` can't handle the clock's tick, so the first tick it runs fails.
-        let new_code = programs::ping_receiver();
+        // `bridge` can't handle the clock's tick, so the first tick it runs fails.
+        let new_code = programs::bridge();
         let user_elf = new_code.user_elf().unwrap();
         let ids: Vec<AccountId> = (0..program_loader_core::segment_count(&user_elf))
             .map(|i| AccountId::new([0x40_u8.wrapping_add(u8::try_from(i).unwrap()); 32]))
             .collect();
         let segments = program_loader_core::build_segments(&user_elf, &ids).unwrap();
-        let mut registry = common::system_upgrades::registry(&initial_state(true)).unwrap();
+        let mut registry = common::system_upgrades::registry(&initial_state()).unwrap();
         registry.programs.insert(
             clock_core::CLOCK_NAME,
             Some(ScheduledUpgrade {
@@ -1139,7 +1166,7 @@ mod tests {
                 activation_height: 1,
             }),
         );
-        let mut state = initial_state(true)
+        let mut state = initial_state()
             .with_public_accounts([(
                 registry_account_id(),
                 lee::Account::default().with_actor_state(
@@ -1159,7 +1186,10 @@ mod tests {
         let apply = LeeTransaction::Public(PublicTransaction::new(
             public_transaction::Message::try_new(
                 registry_actor(),
-                [registry_actor(), loader_actor(&clock_core::CLOCK_NAME)],
+                [
+                    (registry_actor(), lee::Authority::None),
+                    (loader_actor(&clock_core::CLOCK_NAME), lee::Authority::None),
+                ],
                 BTreeMap::new(),
                 Message::Apply {
                     name: clock_core::CLOCK_NAME,
@@ -1180,7 +1210,7 @@ mod tests {
 
     #[test]
     fn a_block_over_an_undecodable_registry_parks_without_blaming_its_producer() {
-        let mut state = initial_state(true).with_public_accounts([(
+        let mut state = initial_state().with_public_accounts([(
             system_upgrader_core::registry_account_id(),
             lee::Account::default().with_actor_state(SYSTEM_UPGRADER_ACCOUNT_ID, vec![0xFF].into()),
         )]);
@@ -1193,7 +1223,7 @@ mod tests {
 
     #[test]
     fn missing_clock_tail_is_invalid_clock() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         // Last tx is not the expected clock invocation for the timestamp.
         let block = HashableBlockData {
             receipts: Vec::new(),
@@ -1212,12 +1242,11 @@ mod tests {
         // The producer's reward account is claimed from genesis, simulating the
         // stake a real sequencer holds before producing, so the charged blocks
         // below can credit it (crediting an unclaimed account is rejected).
-        let mut state =
-            initial_state(true).with_public_accounts([common::test_utils::producer_seed()]);
+        let mut state = initial_state().with_public_accounts([common::test_utils::producer_seed()]);
         let accounts = initial_pub_accounts_private_keys();
         let from = accounts[0].account_id;
         let to = accounts[1].account_id;
-        let sign_key = accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&accounts[0].secret);
         let initial_from = state.get_account_by_id(from).data.native_balance().unwrap();
         let initial_to = state.get_account_by_id(to).data.native_balance().unwrap();
 
@@ -1228,7 +1257,14 @@ mod tests {
 
         // Blocks 2..=11: one charged native transfer of 10 each (nonces 0..=9).
         for i in 0..10_u64 {
-            let tx = create_transaction_native_token_transfer(from, i.into(), to, 10, &sign_key);
+            let tx = create_transaction_native_token_transfer_in(
+                &state.zone(),
+                from,
+                i.into(),
+                to,
+                10,
+                &signer,
+            );
             let block = settled_block(i + 2, tip.hash, vec![tx], &state);
             apply_block(Some(&tip), &block, &mut state).expect("transfer applies");
             tip = tip_of(&block);
@@ -1282,13 +1318,13 @@ mod tests {
         // invoke the fee program's Refund to sweep the inbox to an attacker
         // account, and honest followers would apply the block. The apply-path
         // guard must reject it.
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
         let accounts = initial_pub_accounts_private_keys();
         let attacker = accounts[0].account_id;
-        let attacker_key = accounts[0].pub_sign_key.clone();
+        let attacker_signer = TestSigner::from(&accounts[0].secret);
         let recipient = accounts[1].account_id;
 
         let opening = FeeState::from_bytes(
@@ -1300,8 +1336,14 @@ mod tests {
 
         // Accrue real revenue in the inbox with one legitimate charged transfer.
         let mut summary = BlockFeeSummary::default();
-        let transfer =
-            create_transaction_native_token_transfer(attacker, 0, recipient, 10, &attacker_key);
+        let transfer = create_transaction_native_token_transfer_in(
+            &state.zone(),
+            attacker,
+            0,
+            recipient,
+            10,
+            &attacker_signer,
+        );
         settle_transaction(&transfer, &mut state, &opening, 2, 200, 0, &mut summary)
             .expect("the legitimate transfer settles");
         let inbox_revenue = state
@@ -1323,9 +1365,12 @@ mod tests {
         let message = lee::public_transaction::Message::try_new_with_fees(
             fee_state,
             vec![
-                fee_state,
-                lee::Actor::native_balance(system_accounts::fee_inbox_account_id()),
-                lee::Actor::native_balance(attacker),
+                (fee_state, lee::Authority::None),
+                (
+                    lee::Actor::native_balance(system_accounts::fee_inbox_account_id()),
+                    lee::Authority::None,
+                ),
+                (lee::Actor::native_balance(attacker), lee::Authority::Signer),
             ],
             BTreeMap::from([(attacker, state.get_account_by_id(attacker).nonce)]),
             fee_core::Message::Refund {
@@ -1335,7 +1380,7 @@ mod tests {
             common::test_utils::test_fee_declaration(attacker),
         )
         .expect("drain message builds");
-        let witness = lee::public_transaction::WitnessSet::for_message(&message, &[&attacker_key]);
+        let witness = witness_for_zone(&message, &state.zone(), &[&attacker_signer]);
         let drain = LeeTransaction::Public(lee::PublicTransaction::new(message, witness));
 
         let mut drain_acc = BlockFeeSummary::default();
@@ -1349,22 +1394,21 @@ mod tests {
 
     #[test]
     fn a_block_with_a_user_transaction_writing_the_clock_is_rejected() {
-        let mut state =
-            initial_state(true).with_public_accounts([common::test_utils::producer_seed()]);
+        let mut state = initial_state().with_public_accounts([common::test_utils::producer_seed()]);
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let tip = tip_of(&genesis);
 
         let accounts = initial_pub_accounts_private_keys();
         let payer = accounts[0].account_id;
-        let payer_key = accounts[0].pub_sign_key.clone();
+        let payer_key = TestSigner::from(&accounts[0].secret);
         let payer_nonce = state.get_account_by_id(payer).nonce;
         let clock = system_accounts::clock_actor();
         // A tick for block 2 passes the clock's own check, so only the restricted-account guard
         // can reject the block.
         let message = public_transaction::Message::try_new_with_fees(
             clock,
-            vec![clock],
+            vec![(clock, lee::Authority::None)],
             BTreeMap::from([(payer, payer_nonce)]),
             clock_core::Message::Tick {
                 timestamp: 200,
@@ -1373,7 +1417,7 @@ mod tests {
             test_fee_declaration(payer),
         )
         .expect("clock message builds");
-        let witness = public_transaction::WitnessSet::for_message(&message, &[&payer_key]);
+        let witness = witness_for_zone(&message, &state.zone(), &[&payer_key]);
         let tick = LeeTransaction::Public(PublicTransaction::new(message, witness));
         let tick_block = produce_dummy_block(2, Some(tip.hash), vec![tick]);
         let err = apply_block(Some(&tip), &tick_block, &mut state)
@@ -1395,13 +1439,13 @@ mod tests {
         // transfer were classified exempt, any signer could opt out of fees by
         // dropping the declaration. A correctly-signed transfer that omits the
         // fee must be rejected outright, and must move nothing.
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
         let accounts = initial_pub_accounts_private_keys();
         let sender = accounts[0].account_id;
-        let sender_key = accounts[0].pub_sign_key.clone();
+        let sender_signer = TestSigner::from(&accounts[0].secret);
         let recipient = accounts[1].account_id;
 
         let opening = FeeState::from_bytes(
@@ -1426,7 +1470,7 @@ mod tests {
             0,
             recipient,
             10,
-            &sender_key,
+            &sender_signer,
         );
         let mut summary = BlockFeeSummary::default();
         let err = settle_transaction(&free, &mut state, &opening, 2, 200, 0, &mut summary)
@@ -1456,13 +1500,13 @@ mod tests {
 
     #[test]
     fn a_charged_action_that_reverts_is_charged_not_block_rejected() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
         let accounts = initial_pub_accounts_private_keys();
         let payer = accounts[0].account_id;
-        let payer_key = accounts[0].pub_sign_key.clone();
+        let payer_signer = TestSigner::from(&accounts[0].secret);
         let recipient = accounts[1].account_id;
 
         let opening = FeeState::from_bytes(
@@ -1487,12 +1531,13 @@ mod tests {
         // Move more than the payer owns: the guest's `checked_sub` panics, so the
         // action reverts after the reserve has already been taken.
         let over_balance = payer_before.checked_add(1).expect("balance + 1 fits u128");
-        let tx = create_transaction_native_token_transfer(
+        let tx = create_transaction_native_token_transfer_in(
+            &state.zone(),
             payer,
             payer_nonce_before,
             recipient,
             over_balance,
-            &payer_key,
+            &payer_signer,
         );
 
         let mut summary = BlockFeeSummary::default();
@@ -1551,7 +1596,7 @@ mod tests {
 
     #[test]
     fn a_non_genesis_block_rewarding_a_system_account_is_rejected() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let tip = tip_of(&genesis);
@@ -1572,19 +1617,21 @@ mod tests {
 
     #[test]
     fn a_block_crediting_an_absent_producer_it_cannot_reach_is_rejected() {
-        let mut state = initial_state(true);
+        let mut state = initial_state();
         let accounts = initial_pub_accounts_private_keys();
+        let signer = TestSigner::from(&accounts[0].secret);
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let tip = tip_of(&genesis);
         let producer = common::test_utils::producer_account_for_testing();
         // Its tip makes the fee transaction credit the producer.
-        let transfer = common::test_utils::create_transaction_native_token_transfer_with_fees(
+        let transfer = common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &state.zone(),
             accounts[0].account_id,
             0,
             accounts[1].account_id,
             10,
-            &accounts[0].pub_sign_key,
+            &signer,
             lee::FeeDeclaration::new(accounts[0].account_id, 2_000_000, 1, u128::MAX >> 1),
         );
 
@@ -1611,7 +1658,7 @@ mod tests {
         // The producer's reward account is claimed from genesis, simulating the
         // stake a real sequencer holds before producing, so the charged blocks
         // below can credit it (crediting an unclaimed account is rejected).
-        let mut state = initial_state(true)
+        let mut state = initial_state()
             .with_public_accounts([common::test_utils::producer_seed()])
             .with_programs(vec![event_emitter()]);
 
@@ -1622,13 +1669,13 @@ mod tests {
 
         let accounts = initial_pub_accounts_private_keys();
         let from = accounts[0].account_id;
-        let sign_key = accounts[0].pub_sign_key.clone();
+        let signer = TestSigner::from(&accounts[0].secret);
         let emitter_id = AccountId::from_builtin_program(event_emitter().id());
 
         let emitter = Actor::new(from, emitter_id);
         let message = public_transaction::Message::try_new_with_fees(
             emitter,
-            vec![emitter],
+            vec![(emitter, lee::Authority::Signer)],
             BTreeMap::from([(from, Nonce(0))]),
             Script {
                 response: Response::keep_state().event(emitted(5)),
@@ -1637,7 +1684,7 @@ mod tests {
             test_fee_declaration(from),
         )
         .expect("test instruction must serialize");
-        let witness_set = public_transaction::WitnessSet::for_message(&message, &[&sign_key]);
+        let witness_set = witness_for_zone(&message, &state.zone(), &[&signer]);
         let pub_tx = PublicTransaction::new(message, witness_set).into();
 
         let block = settled_block(2, tip.hash, vec![pub_tx], &state);
@@ -1670,7 +1717,7 @@ mod tests {
             .collect();
         let state =
             // Block payouts credit the producer, which settlement admits only once it exists.
-            initial_state(true)
+            initial_state()
                 .with_public_accounts([common::test_utils::producer_seed()])
                 .with_private_accounts(senders.iter().map(|(keys, account)| {
                 (
@@ -1738,7 +1785,10 @@ mod tests {
                     .unwrap(),
                 }),
                 fee,
-                public_context: lee::PublicExecutionContext::new(public_actors, []),
+                public_context: lee::PublicExecutionContext::new(
+                    lee::test_utils::signed_by(public_actors, []),
+                    [],
+                ),
                 private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
@@ -1819,7 +1869,10 @@ mod tests {
                         .unwrap(),
                 }),
                 fee: Some(fee),
-                public_context: lee::PublicExecutionContext::new(public_actors, []),
+                public_context: lee::PublicExecutionContext::new(
+                    lee::test_utils::signed_by(public_actors, []),
+                    [],
+                ),
                 private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
@@ -1870,6 +1923,7 @@ mod tests {
             recipient: system_accounts::fee_inbox_account_id(),
             amount,
             refund_to: None,
+            tip: 0,
         }
     }
 
@@ -1930,7 +1984,7 @@ mod tests {
         declared: Option<lee::FeeDeclaration>,
     ) -> LeeTransaction {
         let signer_key =
-            declared.map(|_| initial_pub_accounts_private_keys()[1].pub_sign_key.clone());
+            declared.map(|_| TestSigner::from(&initial_pub_accounts_private_keys()[1].secret));
         let signer = declared.map(|_| public_payer());
         let public_actors = vec![
             root.to,
@@ -1957,7 +2011,10 @@ mod tests {
                 root: TransactionEntry::Sync(root),
                 claims: Vec::new(),
                 fee,
-                public_context: lee::PublicExecutionContext::new(public_actors, signer),
+                public_context: lee::PublicExecutionContext::new(
+                    lee::test_utils::signed_by(public_actors, signer),
+                    signer,
+                ),
                 private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
@@ -2000,14 +2057,10 @@ mod tests {
                 output,
             )
         };
-        let signing_keys: Vec<&lee::PrivateKey> = signer_key.iter().collect();
+        let signers: Vec<&TestSigner> = signer_key.iter().collect();
         LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
             message.clone(),
-            lee::privacy_preserving_transaction::WitnessSet::for_message(
-                &message,
-                proof,
-                &signing_keys,
-            ),
+            lee::test_utils::privacy_witness_for(&message, proof, &signers),
         ))
     }
 
@@ -2078,6 +2131,80 @@ mod tests {
         );
         assert_eq!(native_balance(&settled, recipient), recipient_pre + 10);
         assert_eq!(published_credit(&settled, alias), Some(surplus));
+    }
+
+    #[test]
+    fn a_private_transaction_pays_its_proven_tip_before_the_refund() {
+        const TIP: u64 = 5;
+        let (state, senders) = private_sender_state(&[0x58]);
+        let sender = &senders[0];
+        let alias = sender.0.account_id().blinded(&ALIAS_OPENING);
+        let recipient = initial_pub_accounts_private_keys()[0].account_id;
+        let build = |amount| {
+            private_tx(
+                &state,
+                sender,
+                recipient,
+                10,
+                Some(lee_core::FeeTransfer {
+                    tip: TIP,
+                    ..inbox_fee(amount, sender.0.account_id())
+                }),
+            )
+        };
+        let required = required_for(0, build);
+        let surplus = fee_core::market::MIN_PRIVATE_REFUND + 1;
+        let tx = build(required + u128::from(TIP) + surplus);
+
+        let mut settled = state.clone();
+        let mut summary = BlockFeeSummary::default();
+        let (_, receipt) = settle_transaction(
+            &tx,
+            &mut settled,
+            &FeeState::genesis(),
+            1,
+            100,
+            0,
+            &mut summary,
+        )
+        .expect("a reserve covering the fee and tip settles");
+        assert_eq!(summary.revenue_base, required);
+        assert_eq!(summary.revenue_tip, u128::from(TIP));
+        assert_eq!(receipt.fee.tip, u128::from(TIP));
+        assert_eq!(receipt.fee.refund, surplus);
+        assert_eq!(published_credit(&settled, alias), Some(surplus));
+
+        // A dust surplus adds to the proven tip.
+        let dust = fee_core::market::MIN_PRIVATE_REFUND;
+        let mut dust_summary = BlockFeeSummary::default();
+        let (_, dust_receipt) = settle_transaction(
+            &build(required + u128::from(TIP) + dust),
+            &mut state.clone(),
+            &FeeState::genesis(),
+            1,
+            100,
+            0,
+            &mut dust_summary,
+        )
+        .expect("settles");
+        assert_eq!(dust_summary.revenue_tip, u128::from(TIP) + dust);
+        assert_eq!(dust_receipt.fee.tip, u128::from(TIP) + dust);
+        assert_eq!(dust_receipt.fee.refund, 0);
+
+        // A reserve covering the fee but not the tip is not admissible.
+        let short = build(required + u128::from(TIP) - 1);
+        assert!(matches!(
+            settle_transaction(
+                &short,
+                &mut state.clone(),
+                &FeeState::genesis(),
+                1,
+                100,
+                0,
+                &mut BlockFeeSummary::default(),
+            ),
+            Err(BlockIngestError::InvalidFeeClass { .. })
+        ));
     }
 
     #[test]
@@ -2244,17 +2371,21 @@ mod tests {
         // The block has `budget` execution gas left after the proof's verification: the
         // scripted public root runs out of it, which settlement charges in full.
         let budget = 5_000;
+        let tip = 5;
         let build = |amount| {
             public_root_private_tx(
                 &state,
                 sender,
                 scripted,
-                inbox_fee(amount, sender.0.account_id()),
+                lee_core::FeeTransfer {
+                    tip,
+                    ..inbox_fee(amount, sender.0.account_id())
+                },
             )
         };
         let required = required_for(budget, build);
         let surplus = fee_core::market::MIN_PRIVATE_REFUND + 1;
-        let tx = build(required + surplus);
+        let tx = build(required + u128::from(tip) + surplus);
         let LeeTransaction::PrivacyPreserving(private_tx) = &tx else {
             unreachable!("a privacy-preserving transaction was built");
         };
@@ -2291,7 +2422,7 @@ mod tests {
                     gas_exec: fee_core::market::PRIVATE_VERIFY_GAS + budget,
                     gas_stor: summary.gas_used_stor,
                     fee_base: required,
-                    tip: 0,
+                    tip: u128::from(tip),
                     refund: surplus,
                 },
             }
@@ -2299,11 +2430,11 @@ mod tests {
         assert!(events.is_empty());
         assert_eq!(summary.gas_used_exec, fee_core::market::MAX_GAS_EXEC);
         assert_eq!(summary.revenue_base, required);
-        assert_eq!(summary.revenue_tip, 0);
+        assert_eq!(summary.revenue_tip, u128::from(tip));
         // The reserve reached the inbox and the surplus went back to the alias.
         assert_eq!(
             native_balance(&settled, system_accounts::fee_inbox_account_id()),
-            required
+            required + u128::from(tip)
         );
         assert_eq!(published_credit(&settled, alias), Some(surplus));
         // The payer's note is spent for the fallback's state; none of the other proven
@@ -2311,11 +2442,11 @@ mod tests {
         // fallback's own.)
         assert!(
             settled
-                .get_proof_for_commitment(&fallback.action.commitment)
+                .get_proof_for_commitment(&fallback.commitment)
                 .is_some()
         );
         for commitment in private_tx.message.execution.commitments() {
-            if commitment != fallback.action.commitment {
+            if commitment != fallback.commitment {
                 assert!(settled.get_proof_for_commitment(&commitment).is_none());
             }
         }
@@ -2330,18 +2461,24 @@ mod tests {
             initial_pub_accounts_private_keys()[0].account_id,
             AccountId::from_builtin_program(event_emitter().id()),
         );
-        // The block is empty, but the reserve pays for only `budget` cycles, which the scripted
-        // public root runs out of: a charged revert, not a fee above the reserve.
+        // The block is empty, but the reserve pays for only `budget` cycles past the tip, which
+        // the scripted public root runs out of: a charged revert, not a fee above the reserve.
         let budget = 5_000;
+        // Worth 100 cycles at the genesis base fee, so a budget that ignored it would show.
+        let tip = 800;
         let build = |amount| {
             public_root_private_tx(
                 &state,
                 sender,
                 scripted,
-                inbox_fee(amount, sender.0.account_id()),
+                lee_core::FeeTransfer {
+                    tip,
+                    ..inbox_fee(amount, sender.0.account_id())
+                },
             )
         };
-        let reserve = required_for(budget, build);
+        let required = required_for(budget, build);
+        let reserve = required + u128::from(tip);
         let tx = build(reserve);
 
         let mut settled = state;
@@ -2361,7 +2498,8 @@ mod tests {
             summary.gas_used_exec,
             fee_core::market::PRIVATE_VERIFY_GAS + budget
         );
-        assert_eq!(summary.revenue_base, reserve);
+        assert_eq!(summary.revenue_base, required);
+        assert_eq!(summary.revenue_tip, u128::from(tip));
         assert_eq!(
             native_balance(&settled, system_accounts::fee_inbox_account_id()),
             reserve
@@ -2598,7 +2736,7 @@ mod tests {
         // The payment's proven post-state is not the fallback's own.
         let paid = private_tx.message.execution.commitments();
         assert!(!paid.is_empty());
-        assert!(!paid.contains(&fallback.action.commitment));
+        assert!(!paid.contains(&fallback.commitment));
 
         let mut settled = state;
         let mut summary = BlockFeeSummary::default();
@@ -2630,7 +2768,7 @@ mod tests {
         assert_eq!(published_credit(&settled, unbound), None);
         assert!(
             settled
-                .get_proof_for_commitment(&fallback.action.commitment)
+                .get_proof_for_commitment(&fallback.commitment)
                 .is_some()
         );
         for commitment in paid {
@@ -2640,19 +2778,19 @@ mod tests {
 
     #[test]
     fn a_block_with_a_tampered_receipt_is_rejected() {
-        let mut state =
-            initial_state(true).with_public_accounts([common::test_utils::producer_seed()]);
+        let mut state = initial_state().with_public_accounts([common::test_utils::producer_seed()]);
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let tip = tip_of(&genesis);
 
         let accounts = initial_pub_accounts_private_keys();
-        let tx = create_transaction_native_token_transfer(
+        let tx = create_transaction_native_token_transfer_in(
+            &state.zone(),
             accounts[0].account_id,
             0,
             accounts[1].account_id,
             10,
-            &accounts[0].pub_sign_key,
+            &TestSigner::from(&accounts[0].secret),
         );
         let block = settled_block(2, tip.hash, vec![tx], &state);
         let receipt = block.body.receipts[0];
