@@ -31,7 +31,7 @@ wallet account get --raw --scope all --account-id Public/<id>
 }
 ```
 
-`actor_states` is keyed by program, because each program owns its own state on the account and cannot touch another's. Decode a value with whatever that program uses; for plain bytes, `echo <hex> | xxd -r -p`.
+A `Label:` line precedes the JSON when the account has one, so the output is not pure JSON. `actor_states` is keyed by program, because each program owns its own state on the account and cannot touch another's. Decode a value with whatever that program uses; for plain bytes, `echo <hex> | xxd -r -p`.
 
 Without `--raw` the wallet prints each program's state separately and decodes the ones it recognizes.
 

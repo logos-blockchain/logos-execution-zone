@@ -26,10 +26,14 @@ Put the message types in a separate `core` crate, as the shipped programs do (`l
 ## Building
 
 ```text
-cargo risczero build --manifest-path examples/program_deployment/methods/guest/Cargo.toml
+RISC0_DOCKER_CONTAINER_TAG=r0.1.91.1 \
+CARGO_TARGET_DIR=target/<methods dir> \
+  cargo risczero build --manifest-path <methods dir>/guest/Cargo.toml
 ```
 
-The output is one `.bin` file per binary in the guest crate.
+The output is one `.bin` file per binary in the guest crate, under `target/<methods dir>/riscv32im-risc0-zkvm-elf/docker/`.
+
+Pin the image tag. The image decides the image id, so a different builder gives a different id for identical source, and `just build-artifact` pins exactly this tag. Setting `CARGO_TARGET_DIR` keeps one guest crate's output away from another's, and is what the path above assumes.
 
 ## Deploying
 
