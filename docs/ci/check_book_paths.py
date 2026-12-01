@@ -20,32 +20,26 @@ TOP = (
     "docs/", "tools/", "test_fixtures/", "test_guest_core/", "build_utils/", "artifacts/",
 )
 
-# Paths that are known not to resolve in this tree, each with the reason it is
-# tolerated. Anything not listed here fails the build. Shrink this, never grow it
-# without a reason worth reading. Code in another repository is cited as
-# `<org>/<repo>: <path>` and skipped entirely rather than listed here.
+# Paths known not to resolve here, each with its reason. Anything unlisted fails
+# the build. Shrink this, never grow it. Another repository's code is cited as
+# `<org>/<repo>: <path>` and skipped rather than listed.
 KNOWN = {
-    # Created at runtime by `sequencer_service setup`, so it is a real path a
-    # reader will have and not one this repository ships.
+    # Created by `sequencer_service setup`, so a reader has it and the repo does not ship it.
     "lez/sequencer/service/sequencer_home": "runtime directory, created by setup",
-    # `docs/program-development-book` documents the plan/apply interface as
-    # released in v0.3.1. These two do not resolve here for reasons that are not
-    # breakage, so listing them keeps that book's other 92 citations under watch
-    # instead of excluding it wholesale.
+    # The plan/apply book is pinned to v0.3.1. Listing these two keeps its other
+    # citations under watch instead of excluding the book wholesale.
     "lee/state_machine/core/src/account/data.rs": "exists at v0.3.1, replaced on dev",
     "lee/state_machine/core/src/validation.rs": "deleted by PR 912, cited as history",
 }
 
 # Known and accepted limits:
 #   - A second path after a gloss, as `a.rs: see also b.rs`, is dropped. A
-#     whitespace tokeniser would catch it and would also split
-#     `docs/LEZ testnet v0.1 tutorials`, which cost ten false positives when
-#     tried. No live instance, so not worth that trade.
+#     tokeniser catches it and also splits `docs/LEZ testnet v0.1 tutorials`,
+#     which cost ten false positives when tried. No live instance.
 #   - Link anchors are not validated, only the file a link points at.
-#   - A citation is only checked when it starts with a TOP prefix, so a
-#     top-level file like `Justfile` and a path under a directory not listed
-#     above, as `target/` and `completions/`, go unchecked. Both have live
-#     instances. Widening TOP to bare filenames would match ordinary prose.
+#   - Only a citation starting with a TOP prefix is checked, so `Justfile` and
+#     paths under unlisted directories go unchecked. Both occur. Widening TOP to
+#     bare filenames would match ordinary prose.
 BRACE = re.compile(r"\{([^{}]*)\}")
 
 
@@ -60,9 +54,8 @@ def expand(path):
     return out
 
 
-# `logos-blockchain/lez-programs: programs/token/` cites another repository and
-# cannot be resolved here. Anchored at the start so it only skips a real
-# `<org>/<repo>: <path>` citation, not any path that happens to carry a gloss.
+# Another repository's citation, which cannot resolve here. Anchored so it skips
+# only a real `<org>/<repo>: <path>`, not any path carrying a gloss.
 CROSS_REPO = re.compile(r"^[\w.-]+/[\w.-]+:\s")
 
 # Splits a span that names several paths at once, as `a.rs and b.rs`.
@@ -71,8 +64,8 @@ SEPARATORS = re.compile(r"\s+and\s+|,\s+|;\s+")
 
 def candidates(span):
     """Yields each repository path a backticked span names, or nothing."""
-    # An in-repo path can carry a gloss too, and `lez/indexer: the indexer
-    # service` matches the org/repo shape. Only skip when it is not one of ours.
+    # `lez/indexer: the indexer service` matches the org/repo shape too, so only
+    # skip when the prefix is not one of ours.
     if CROSS_REPO.match(span) and not span.startswith(TOP):
         return
     # A trailing gloss, as `lee/.../data.rs: the account payload`. Keep the path.

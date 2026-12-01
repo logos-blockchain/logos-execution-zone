@@ -1,25 +1,13 @@
 #!/usr/bin/env python3
 """Checks that a chapter's verbatim code snippet still matches its source file.
 
-A snippet opts in with a marker line directly above its fence:
+A snippet opts in with `<!-- verbatim: <path> -->` above its fence. Every
+non-blank line must then appear in that file, in order, ignoring indentation,
+which tolerates a dropped `use` block and still fails when the code a reader
+would copy is gone. Unmarked snippets are condensed on purpose and not checked.
 
-    <!-- verbatim: test_programs/guest/src/bin/cooldown.rs -->
-    ```rust
-    ...
-    ```
-
-Every non-blank line of the fence must then appear in that file, in order, with
-leading whitespace ignored. That is weaker than an exact extract, which lets a
-chapter drop a `use` block or an inner comment, and strong enough to fail when
-the code a reader would copy no longer exists.
-
-Snippets without the marker are not checked: most are condensed or invented on
-purpose, and asserting otherwise would mean rewriting them to be quotable.
-
-Why not `{{#include}}`, which mdbook offers and which cannot drift at all: it
-needs anchor comments in the source, and the sources here compile into RISC Zero
-guests, where adding a comment changes the ELF and so moves the image id. The
-documentation is not worth regenerating artifacts for.
+Not `{{#include}}`, which cannot drift at all: it needs anchors in the source,
+and these sources compile into guests, where a comment moves the image id.
 """
 
 import os
@@ -41,9 +29,15 @@ def snippets(path):
         if not found:
             index += 1
             continue
+        # The fence must open on the next non-blank line. Searching further would let a
+        # marker with no fence of its own swallow the next marker's, skipping that one.
         start = index + 1
-        while start < len(lines) and not lines[start].lstrip().startswith("```"):
+        while start < len(lines) and not lines[start].strip():
             start += 1
+        if start >= len(lines) or not lines[start].lstrip().startswith("```"):
+            yield index + 1, found.group(1), None
+            index += 1
+            continue
         end = start + 1
         while end < len(lines) and not lines[end].lstrip().startswith("```"):
             end += 1
@@ -63,25 +57,26 @@ def main():
                 chapter = os.path.relpath(os.path.join(directory, name), src)
                 for number, cited, body in snippets(os.path.join(directory, name)):
                     checked += 1
+                    if body is None:
+                        failures.append(f"{book} {chapter}:{number} marks a snippet with no fence under it")
+                        continue
                     target = os.path.join(ROOT, cited)
                     if not os.path.isfile(target):
                         failures.append(f"{book} {chapter}:{number} cites {cited}, which does not exist")
                         continue
                     with open(target, encoding="utf-8") as handle:
                         source = [line.strip() for line in handle]
-                    position = 0
-                    for line in body:
-                        wanted = line.strip()
-                        if not wanted:
-                            continue
-                        try:
-                            position = source.index(wanted, position) + 1
-                        except ValueError:
-                            failures.append(
-                                f"{book} {chapter}:{number} quotes {cited} but it no longer has:\n"
-                                f"      {wanted}"
-                            )
-                            break
+                    wanted = [line.strip() for line in body if line.strip()]
+                    # One contiguous run, so a snippet cannot be assembled from lines of
+                    # unrelated items that merely appear in the right order.
+                    stripped = [line for line in source if line]
+                    if not any(
+                        stripped[at : at + len(wanted)] == wanted
+                        for at in range(len(stripped) - len(wanted) + 1)
+                    ):
+                        failures.append(
+                            f"{book} {chapter}:{number} no longer appears as one run in {cited}"
+                        )
 
     print(f"checked {checked} verbatim snippet(s)")
     if failures:
