@@ -49,7 +49,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
     match message {
         // A member's seat: check the owner, tell the vault.
         Message::Approve { vault, to, amount } => {
-            assert!(input.is_authorized && input.from.is_none(), "only the member uses the seat");
+            assert!(input.is_authorized() && input.from.is_none(), "only the member uses the seat");
             Response::keep_state()
                 .send_async(Actor::new(vault, program), &Message::Approved { to, amount })
         }

@@ -36,7 +36,7 @@ One line more:
 fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
     // `is_authorized` is set by the protocol: from the account's signature, or from a
     // PDA seed the sending program granted.
-    assert!(input.is_authorized, "Missing required authorization");
+    assert!(input.is_authorized(), "Missing required authorization");
 
     let mut bytes = input.pre_state.to_vec();
     bytes.extend(greeting);

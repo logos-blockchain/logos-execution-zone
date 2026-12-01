@@ -38,13 +38,13 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
     match message {
         Message::Transfer { to, amount } => {
-            assert!(input.is_authorized, "not your balance");
+            assert!(input.is_authorized(), "not your balance");
             let rest = balance.checked_sub(amount).expect("insufficient balance");
             Response::set_state(encode_balance(rest))
                 .send_async(token_actor(to), &Message::Credit(amount))
         }
         Message::Mint { to, amount } => {
-            assert!(input.is_authorized && me.account_id == ISSUER, "only the issuer mints");
+            assert!(input.is_authorized() && me.account_id == ISSUER, "only the issuer mints");
             Response::keep_state().send_async(token_actor(to), &Message::Credit(amount))
         }
         Message::Credit(amount) => {

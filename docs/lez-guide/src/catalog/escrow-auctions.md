@@ -39,7 +39,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
     match (input.from, message) {
         // Role 1, a party's seat: check the owner, pass the message on.
         (None, Message::Release { deal } | Message::Refund { deal }) => {
-            assert!(input.is_authorized, "only the owner uses this seat");
+            assert!(input.is_authorized(), "only the owner uses this seat");
             Response::keep_state().send_sync(Actor::new(deal, program), &message)
         }
 
@@ -107,12 +107,12 @@ Bidders submit bids nobody can see. After the deadline every bid is revealed and
 
 ```rust
 Message::Bid { auction, amount } => {
-    assert!(input.is_authorized && input.from.is_none());
+    assert!(input.is_authorized() && input.from.is_none());
     Response::set_state(write_once(&input.pre_state, encode(&(auction, amount))))
         .send_sync(auction_actor(auction), &Internal::Joined)
 }
 Message::RevealBid => {
-    assert!(input.is_authorized && input.from.is_none());
+    assert!(input.is_authorized() && input.from.is_none());
     let (auction, amount) = decode(&input.pre_state);
     Response::keep_state().send_sync(auction_actor(auction), &Internal::Reveal { amount })
 }

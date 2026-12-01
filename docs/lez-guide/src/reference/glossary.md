@@ -10,7 +10,9 @@
 
 **Admission.** The check that a public account may receive a message: it exists, it signed, evidence for it is supplied, or the sender granted its seed.
 
-**Authorization.** The `is_authorized` flag: the receiving account's owner signed or supplied the spending key, or a program granted the account's seed.
+**Grant.** Authority over one actor, carried by one delivery. The engine mints it from a signer mark on the root call, an authorized witness's marks, a PDA seed, or the fee entry. A program can pass on a grant it holds, with `with_grants` or `with_lent_grant`, and cannot create one.
+
+**Authorization.** `input.is_authorized()`: this delivery carries a grant over the receiver.
 
 **Blinded address.** A hash of an account id and a secret factor. A pseudonym for a private account.
 
@@ -60,7 +62,7 @@
 
 **Seat.** A participant's own actor of a shared program, through which they speak to the program's shared actor.
 
-**Seed grant.** A program authorizing one of its PDAs by attaching the seed to a SyncMessage.
+**Seed grant.** A program authorizing one actor of one of its PDAs, the destination of the seeded message, by attaching the seed to a SyncMessage. The PDA's other actors are untouched.
 
 **Sealed async message.** A stored message encrypted to its recipient.
 

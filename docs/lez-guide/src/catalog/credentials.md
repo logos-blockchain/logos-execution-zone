@@ -37,7 +37,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
     let me = input.receiver;
     match message {
         Message::Issue { to } => {
-            assert!(input.is_authorized && input.from.is_none(), "only the issuer issues");
+            assert!(input.is_authorized() && input.from.is_none(), "only the issuer issues");
             Response::keep_state().send_async(Actor::new(to, me.program_account_id), &Message::Badge)
         }
         Message::Badge => {
@@ -45,7 +45,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             Response::set_state(write_once(&input.pre_state, issuer.account_id.to_bytes()))
         }
         Message::Show { venue } => {
-            assert!(input.is_authorized && input.from.is_none(), "only the holder shows");
+            assert!(input.is_authorized() && input.from.is_none(), "only the holder shows");
             let issuer = AccountId::from_bytes(&input.pre_state).expect("no badge here");
             Response::keep_state().send_sync(venue, &Attested { issuer })
         }

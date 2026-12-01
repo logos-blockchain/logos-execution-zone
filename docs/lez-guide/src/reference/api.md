@@ -20,19 +20,20 @@ A panic anywhere fails the whole transaction.
 pub struct ReceiveInput {
     pub receiver: Actor,
     pub from: Option<Actor>,
-    pub is_authorized: bool,
+    pub grants: BTreeSet<Actor>,
     pub pre_state: ActorState,
     pub message: MessageData,      // Vec<u8>
 }
 
 input.from_own_program()           // sender is an actor of the receiver's program
+input.is_authorized()              // grants.contains(&receiver)
 ```
 
 | Field | Value |
 |---|---|
 | `receiver` | the actor this run is for |
 | `from` | the sending actor, at the address it presented. `None` when the transaction's author submitted the message. A collected stored message keeps its original sender. |
-| `is_authorized` | the receiving account is authorized: signature, spending key, or seed grant |
+| `grants` | the actors whose grants this delivery carries, and which this handler may attach to its own sync messages |
 | `pre_state` | the actor's state before this message; empty if never written |
 
 ## Actors and ids
@@ -115,6 +116,10 @@ These fail the transaction. All but the last come from the engine (`ExecutionErr
 | Error | Cause |
 |---|---|
 | `UndeclaredActor` | a SyncMessage to an actor the transaction did not declare and cannot run |
+| `UnheldGrant` | a SyncMessage attaches a grant its sender does not hold |
+| `UnsignedAuthority` | an actor marked `Signer` whose account did not sign |
+| `DuplicateActor` | the same actor declared twice |
+| `UnmarkedPrivateSigner` | a declared private signer that no authorized witness marks |
 | `UnadmittedPublicActor` | a message to a public account that does not exist and came with no evidence |
 | `TransitionInputMismatch` | a handler's proof was made for a different input |
 | `BoundaryMismatch`, `CrossMessageMismatch` | the public side did not do what the proof assumed |
@@ -130,7 +135,7 @@ A handler is a function. Build a `ReceiveInput` and call it:
 let input = ReceiveInput {
     receiver: Actor::new(account, PROGRAM),
     from: None,
-    is_authorized: true,
+    grants: BTreeSet::from([Actor::new(account, PROGRAM)]),
     pre_state: ActorState::from(state_bytes),
     message: borsh::to_vec(&message).unwrap(),
 };
