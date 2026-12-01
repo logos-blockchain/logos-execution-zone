@@ -45,7 +45,6 @@ async fn gossiped_transaction_reaches_producing_sequencer() -> Result<()> {
                 bedrock_channel: bedrock_channel_id,
             })
             .disable_wallet()
-            .disable_indexer()
             .with_sequencer_partial_config(partial)
             .with_follower_sequencer_partial_config(follower_partial)
             .with_gossip()

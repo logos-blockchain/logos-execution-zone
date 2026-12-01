@@ -11,7 +11,6 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-indexer_service_protocol.workspace = true
 hex.workspace = true
 
 # Leptos framework
@@ -45,9 +44,6 @@ web-sys = { version = "0.3", features = [
 ] }
 
 # Server-side dependencies (optional, enabled by features)
-indexer_service_rpc = { workspace = true, features = [
-  "client",
-], optional = true }
 jsonrpsee = { workspace = true, features = ["http-client"], optional = true }
 tokio = { workspace = true, optional = true }
 axum = { version = "0.8.8", optional = true }
@@ -62,7 +58,6 @@ logging = { workspace = true, optional = true }
 hydrate = ["leptos/hydrate", "tracing/log", "dep:log", "dep:console_log"]
 ssr = [
   "leptos/ssr",
-  "dep:indexer_service_rpc",
   "dep:jsonrpsee",
   "dep:tokio",
   "dep:axum",

@@ -10,9 +10,8 @@ use integration_tests::{
         default_public_accounts_for_wallet,
     },
     testing_framework::{
-        BedrockApp, BedrockCluster, IndexerApp, LezIndexerClient, LezLocalApp, LezRuntime,
+        BedrockApp, BedrockCluster, LezLocalApp, LezRuntime,
         LezSequencerClient, SequencerApp, WalletApp, shutdown_lez_deployment,
-        wait_for_indexer_to_catch_up,
     },
 };
 use lee::test_utils::TestSigner;
