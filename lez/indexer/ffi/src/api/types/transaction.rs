@@ -257,7 +257,6 @@ pub struct FfiPrivacyPreservingMessage {
     /// The fee declaration, paid by a public signer instead of inside the proof.
     pub has_fee: bool,
     pub fee: FfiFeeDeclaration,
-    /// Last, so every field before it keeps its v0.4.0 offset.
     pub pda_bindings: FfiPdaBindingList,
 }
 

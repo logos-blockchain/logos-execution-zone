@@ -626,9 +626,6 @@ typedef struct FfiPrivacyPreservingMessage {
    */
   bool has_fee;
   struct FfiFeeDeclaration fee;
-  /**
-   * Last, so every field before it keeps its v0.4.0 offset.
-   */
   FfiPdaBindingList pda_bindings;
 } FfiPrivacyPreservingMessage;
 
