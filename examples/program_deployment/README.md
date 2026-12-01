@@ -563,7 +563,12 @@ Account authorization allows a program to debit the balance. Programs may also r
 
 Regular public accounts are authorized by a signature; regular private accounts by knowledge of `ask`.
 
-Public and private PDAs are bound to an authority account and a seed. During a chained call, the authority program supplies the seed to authorize its PDAs for that call and its descendants.
+Public and private PDAs are bound to an authority account and a seed. On a chained call, the authority program authorizes its PDAs through the actors it attaches in `grants` and the seeds it supplies in `pda_seeds`. One of two rules applies to each call:
+
+- **The call issues a grant.** The program attaches an actor it does not hold, and one of the seeds derives that actor's account as its PDA. The call consumes all of its seeds and delivers exactly the attached grants.
+- **The call attaches only grants the program holds, or none.** The call carries its seeds, and a seed that derives the destination's account also authorizes the destination actor.
+
+The second rule matters when forwarding. Suppose a pool holds the grant over `vault.native`, the balance of its vault PDA, and calls another actor on that vault. If it attaches `vault.native` together with the vault's seed, the callee receives that grant and is also authorized itself. A program that means to pass only the grant it holds omits the seed.
 
 ## Running the example
 [tail_call_with_pda.rs](methods/guest/src/bin/tail_call_with_pda.rs) calls Hello World with Authorization on its PDA, passing the seed to authorize the account. The callee writes its own actor state; `tail_call_with_pda` remains the PDA's authority.
