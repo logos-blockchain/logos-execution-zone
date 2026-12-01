@@ -1,20 +1,22 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    num::NonZero,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use anyhow::{Result, ensure};
-use bridge_core::BridgeAmount;
+use anyhow::{Context as _, Result, ensure};
 pub use bridge_core::DepositRecipient;
 use common::config::BasicAuth;
-pub use cross_zone_inbox_core::{CrossZoneConfig, CrossZonePeer, CrossZoneRoute};
 use humantime_serde;
-use lee::{AccountId, PublicKey, Signature};
-use logos_blockchain_core::mantle::ops::channel::ChannelId;
-use logos_blockchain_key_management_system_service::keys::ZkPublicKey;
+use logos_blockchain_zone_sdk::{
+    core::mantle::ops::channel::ChannelId, key_management_system_service::keys::ZkPublicKey,
+};
+pub use sequencer_genesis::GenesisAction;
+use sequencer_genesis::GenesisSpec;
 pub use sequencer_stake_core::ChannelParams;
 use serde::{Deserialize, Serialize};
+use serde_with::{hex::Hex, serde_as};
 use url::Url;
 
 /// Bytes reserved out of `max_block_size` for the block header plus the forced
@@ -22,58 +24,29 @@ use url::Url;
 /// `max_block_size - BLOCK_OVERHEAD`.
 pub const BLOCK_OVERHEAD: u64 = 2_048;
 
-/// The largest usable `max_block_size`: an L2 block is published to Bedrock as
-/// a single inscription, which the L1 caps at this many bytes.
-#[expect(
-    clippy::as_conversions,
-    reason = "usize::try_from is not const & usize fits u64 on every supported target"
-)]
-pub const MAX_PUBLISHABLE_BLOCK_SIZE: u64 =
-    logos_blockchain_core::mantle::ops::channel::inscribe::MAX_BYTES as u64;
+/// The largest usable `max_block_size`, 7/8 of 2 MiB.
+///
+/// An L2 block is published to Bedrock as a single inscription, which an era
+/// caps at its `max_op_data_size`. Bedrock sets its limits per era, so this is
+/// the smallest one in the era schedule of the `logos-blockchain-node` default
+/// deployment.
+pub const MAX_PUBLISHABLE_BLOCK_SIZE: u64 = 0x001C_0000;
 
-/// The largest Bedrock transaction: the L1 caps a block's transactions at this
-/// many bytes.
-#[expect(
-    clippy::as_conversions,
-    reason = "usize::try_from is not const & usize fits u64 on every supported target"
-)]
-pub const MAX_BEDROCK_TX_SIZE: u64 =
-    logos_blockchain_core::block::MAX_BLOCK_TRANSACTIONS_SIZE as u64;
+const _: () = assert!(
+    sequencer_stake_core::MAX_MAX_BLOCK_SIZE == MAX_PUBLISHABLE_BLOCK_SIZE,
+    "the sequencer_stake program must bound max_block_size at Bedrock's inscription limit"
+);
+
+/// The largest Bedrock transaction, 2 MiB.
+///
+/// An era caps a block's transactions at its `max_transactions_size` bytes; this
+/// is the smallest one in the era schedule of the `logos-blockchain-node`
+/// default deployment.
+pub const MAX_BEDROCK_TX_SIZE: u64 = 0x0020_0000;
 
 /// Smallest nonzero `stale_refund_slots`, since a shorter window orphans blocks before L1 can
 /// mine them.
 const MIN_STALE_REFUND_SLOTS: u64 = 50;
-
-/// A transaction to be applied at genesis to supply initial balances.
-///
-/// Amounts are [`BridgeAmount`], not [`lee::Balance`]: every one is funded through the bridge's
-/// `Deposit`, so it has the bridge's range, while the balance it credits stays a `Balance`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GenesisAction {
-    SupplyAccount {
-        recipient: DepositRecipient,
-        balance: BridgeAmount,
-    },
-    /// Credits a private address with a pending native credit, published under the recovery
-    /// binding the initial state pins for it; its owner receives it.
-    SupplyPrivateAccount {
-        address: AccountId,
-        balance: BridgeAmount,
-    },
-    /// Funds a holder's holding PDA at genesis with one replayable genesis
-    /// credit; the balance-only PDA needs no claim.
-    SupplyBridgeLockHolding {
-        holder: AccountId,
-        amount: BridgeAmount,
-    },
-    /// Stakes `sequencer_key` at genesis.
-    StakeSequencer {
-        sequencer_key: sequencer_stake_core::SequencerKey,
-        ownership_public_key: PublicKey,
-        stake_signature: Signature,
-    },
-}
 
 /// Sequencer p2p gossip configuration. Absent (`None`) disables gossip
 /// entirely: no sockets, no background tasks.
@@ -93,11 +66,18 @@ pub struct GossipConfig {
 pub struct SequencerConfig {
     /// Home dir of sequencer storage. Holds `channel_signing_key`, and
     /// `sequencer_stake_signing_key` when a solo sequencer creates the channel.
+    ///
+    /// `sequencer_service`'s `setup` and `start` always set it to the home they are given, so a
+    /// config passed to them may leave it out.
+    #[serde(default)]
     pub home: PathBuf,
     /// Maximum number of user transactions in a block (excludes the mandatory clock transaction).
     pub max_num_tx_in_block: usize,
     /// Mempool maximum size.
     pub mempool_max_size: usize,
+    /// Most pending transactions one account may have in the mempool, across its nonces.
+    #[serde(default = "default_mempool_max_per_account")]
+    pub mempool_max_per_account: usize,
     /// Interval in which blocks produced.
     #[serde(with = "humantime_serde")]
     pub block_create_timeout: Duration,
@@ -109,11 +89,6 @@ pub struct SequencerConfig {
     /// What creating the channel writes into genesis; only read when the channel does not exist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genesis: Option<GenesisConfig>,
-    /// Presence selects the genesis program set, must match the indexer's, and
-    /// cannot change on an existing chain. A source-only zone declares
-    /// `"cross_zone": {}`.
-    #[serde(default)]
-    pub cross_zone: Option<CrossZoneConfig>,
     /// Address the Prometheus metrics exporter binds to.
     #[serde(default = "default_metrics_listen_address")]
     pub metrics_listen_address: Option<SocketAddr>,
@@ -148,14 +123,21 @@ pub struct BedrockConfig {
     pub priority_fee_percent: u64,
     #[serde(default = "default_stale_refund_slots")]
     pub stale_refund_slots: u64,
+    #[serde(default = "default_backfill_batch_slots")]
+    pub backfill_batch_slots: NonZero<u64>,
 }
 
 /// The values a new channel is created with.
+#[serde_as]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GenesisConfig {
-    /// Fixed for the chain's life; every other node reads them from the chain.
+    /// The chain's initial params; every other node reads them from the chain.
     pub channel_params: ChannelParams,
+    /// Gives this genesis its own zone; a chain created again on a channel needs a new salt, or
+    /// the old chain's signatures replay on it.
+    #[serde_as(as = "Hex")]
+    pub salt: [u8; 32],
     #[serde(default)]
     pub actions: Vec<GenesisAction>,
 }
@@ -181,6 +163,45 @@ impl SequencerConfig {
              {MIN_STALE_REFUND_SLOTS}"
         );
         Ok(config)
+    }
+
+    /// The genesis this config describes, or a placeholder with the default channel params when
+    /// [`Self::genesis`] is absent.
+    ///
+    /// When [`Self::genesis`] stakes no sequencer, `bootstrap_sequencer_key` is staked by the
+    /// secret in `<home>/sequencer_stake_signing_key`, created on first use.
+    pub fn genesis_spec(
+        &self,
+        bootstrap_sequencer_key: Option<sequencer_stake_core::SequencerKey>,
+    ) -> Result<GenesisSpec> {
+        let mut spec = GenesisSpec {
+            channel_id: *self.bedrock_config.channel_id.as_ref(),
+            salt: [0; 32],
+            channel_params: default_channel_params(),
+            actions: Vec::new(),
+        };
+        let Some(genesis) = &self.genesis else {
+            return Ok(spec);
+        };
+
+        spec.channel_params = genesis.channel_params;
+        spec.salt = genesis.salt;
+        spec.actions.clone_from(&genesis.actions);
+        if let Some(sequencer_key) = bootstrap_sequencer_key
+            && !sequencer_genesis::stakes_any_sequencer(&spec.actions)
+        {
+            let secret =
+                crate::load_or_create_stake_secret(&self.home.join("sequencer_stake_signing_key"))
+                    .context("Failed to load or create the stake secret")?;
+            spec.actions.push(sequencer_genesis::self_stake(
+                sequencer_key,
+                &spec.channel_id,
+                &secret,
+                genesis.channel_params.minimum_sequencer_stake,
+            ));
+        }
+
+        Ok(spec)
     }
 
     /// Where this sequencer's database lives, suffixed with the channel id like
@@ -251,6 +272,11 @@ fn default_gossip_listen_addr() -> libp2p::Multiaddr {
         .expect("hardcoded default gossip listen addr is a valid multiaddr")
 }
 
+#[must_use]
+pub const fn default_mempool_max_per_account() -> usize {
+    16
+}
+
 #[expect(clippy::unnecessary_wraps, reason = "Required by serde")]
 const fn default_metrics_listen_address() -> Option<SocketAddr> {
     Some(SequencerConfig::DEFAULT_METRICS_LISTEN_ADDRESS)
@@ -270,14 +296,19 @@ pub const fn default_stale_refund_slots() -> u64 {
     300
 }
 
-/// Production defaults for the values genesis fixes.
+#[must_use]
+pub const fn default_backfill_batch_slots() -> NonZero<u64> {
+    chain_state::zone_indexer::DEFAULT_BACKFILL_BATCH_SLOTS
+}
+
+/// Production defaults for the values genesis sets.
 #[must_use]
 pub const fn default_channel_params() -> ChannelParams {
     ChannelParams {
         minimum_sequencer_stake: system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE,
         posting_timeframe: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEFRAME,
         posting_timeout: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEOUT,
-        exit_delay: system_accounts::DEFAULT_SEQUENCER_EXIT_DELAY,
         max_block_size: system_accounts::DEFAULT_MAX_BLOCK_SIZE,
+        finality_depth: system_accounts::DEFAULT_FINALITY_DEPTH,
     }
 }

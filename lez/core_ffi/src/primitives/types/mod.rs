@@ -3,7 +3,11 @@ use core::slice;
 use common::HashType;
 use lee::{AccountId, FeeDeclaration, ProgramId, PublicKey, SharedSecretKey, Signature};
 use lee_core::{
-    NullifierPublicKey, account::Nonce, encryption::MlKem768EncapsulationKey, program::PdaSeed,
+    NullifierPublicKey,
+    account::Nonce,
+    encryption::MlKem768EncapsulationKey,
+    program::PdaSeed,
+    signing_key::{KeyType, SigningKeyState},
 };
 use sequencer_storage_actor::actor::event_filter::Selector;
 
@@ -255,31 +259,6 @@ impl FfiPrivateAccountKeys {
     }
 }
 
-/// Public key info for a public account.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct FfiPublicAccountKey {
-    pub public_key: FfiBytes32,
-}
-
-impl From<lee::PublicKey> for FfiPublicAccountKey {
-    fn from(value: lee::PublicKey) -> Self {
-        Self {
-            public_key: FfiBytes32::from_bytes(*value.value()),
-        }
-    }
-}
-
-impl TryFrom<&FfiPublicAccountKey> for lee::PublicKey {
-    type Error = PrimitiveOperationStatus;
-
-    fn try_from(value: &FfiPublicAccountKey) -> Result<Self, Self::Error> {
-        let public_key = Self::try_new(value.public_key.data)
-            .map_err(|_err| PrimitiveOperationStatus::CastError)?;
-        Ok(public_key)
-    }
-}
-
 #[repr(C)]
 #[derive(Debug)]
 pub struct FfiVec<T> {
@@ -378,7 +357,7 @@ impl<T> From<FfiOption<T>> for Option<T> {
 /// pointer): a fee-exempt transaction carries `has_fee == false` and a zeroed
 /// declaration.
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct FfiFeeDeclaration {
     pub payer: FfiAccountId,
     pub gas_limit: u64,
@@ -415,6 +394,54 @@ impl From<FfiFeeDeclaration> for FeeDeclaration {
     }
 }
 
+/// A signing key's type.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub enum FfiKeyType {
+    #[default]
+    Schnorr = 0,
+}
+
+/// A signing key's type and 32-byte commitment.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FfiSigningKeyState {
+    pub key_type: FfiKeyType,
+    pub key_commitment: FfiBytes32,
+}
+
+impl From<SigningKeyState> for FfiSigningKeyState {
+    fn from(value: SigningKeyState) -> Self {
+        let SigningKeyState {
+            key_type,
+            key_commitment,
+        } = value;
+
+        Self {
+            key_type: match key_type {
+                KeyType::Schnorr => FfiKeyType::Schnorr,
+            },
+            key_commitment: key_commitment.into(),
+        }
+    }
+}
+
+impl From<FfiSigningKeyState> for SigningKeyState {
+    fn from(value: FfiSigningKeyState) -> Self {
+        let FfiSigningKeyState {
+            key_type,
+            key_commitment,
+        } = value;
+
+        Self {
+            key_type: match key_type {
+                FfiKeyType::Schnorr => KeyType::Schnorr,
+            },
+            key_commitment: key_commitment.into(),
+        }
+    }
+}
+
 /// Free private account keys struct.
 ///
 /// # Safety
@@ -446,7 +473,7 @@ pub unsafe extern "C" fn primitives_ffi_free_private_account_keys_boxed(
     keys: *mut FfiPrivateAccountKeys,
 ) {
     if keys.is_null() {
-        log::error!("Trying to free a null pointer. Exiting");
+        tracing::error!("Trying to free a null pointer. Exiting");
         return;
     }
 
@@ -464,7 +491,7 @@ pub unsafe extern "C" fn primitives_ffi_free_private_account_keys(
     keys: *mut FfiPrivateAccountKeys,
 ) {
     if keys.is_null() {
-        log::error!("Trying to free a null pointer. Exiting");
+        tracing::error!("Trying to free a null pointer. Exiting");
         return;
     }
 

@@ -19,6 +19,18 @@ typedef enum FfiPublicAccountEvidenceKind {
 } FfiPublicAccountEvidenceKind;
 
 /**
+ * A signing key's type.
+ */
+typedef enum FfiKeyType {
+  Schnorr = 0,
+} FfiKeyType;
+
+typedef enum FfiPublicationKind {
+  FfiPublicationKind_Clear = 0,
+  FfiPublicationKind_Sealed,
+} FfiPublicationKind;
+
+/**
  * 32-byte array type for `AccountId`, keys, hashes, etc.
  */
 typedef struct FfiBytes32 {
@@ -71,8 +83,7 @@ typedef struct FfiDelivery {
   struct FfiActor from;
   struct FfiActor to;
   FfiMessageDataList message;
-  FfiAccountIdList inherited_authorizations;
-  bool inherits_entry_authorizations;
+  FfiActorList grants;
   FfiPdaSeedList pda_seeds;
 } FfiDelivery;
 
@@ -99,6 +110,22 @@ typedef struct FfiVec_FfiBoundaryStep FfiBoundaryStepList;
 typedef struct FfiBytes64 {
   uint8_t data[64];
 } FfiBytes64;
+
+/**
+ * A declared public actor and whether the transaction's signatures authorize it.
+ */
+typedef struct FfiDeclaredActor {
+  struct FfiActor actor;
+  bool signer;
+} FfiDeclaredActor;
+
+typedef struct FfiVec_FfiDeclaredActor {
+  struct FfiDeclaredActor *entries;
+  uintptr_t len;
+  uintptr_t capacity;
+} FfiVec_FfiDeclaredActor;
+
+typedef struct FfiVec_FfiDeclaredActor FfiDeclaredActorList;
 
 typedef struct FfiVec_u64 {
   uint64_t *entries;
@@ -168,16 +195,26 @@ typedef struct FfiVec_FfiPrivateAction {
 typedef struct FfiVec_FfiPrivateAction FfiPrivateActionList;
 
 typedef struct FfiPublicExecutionContext {
-  FfiActorList actors;
+  FfiDeclaredActorList actors;
   FfiAccountIdList authorized_accounts;
   FfiPromotionList promotions;
+  FfiActorList private_signers;
 } FfiPublicExecutionContext;
 
-typedef struct FfiBytes32 FfiPublicKey;
+/**
+ * A signing key's type and 32-byte commitment.
+ */
+typedef struct FfiSigningKeyState {
+  enum FfiKeyType key_type;
+  struct FfiBytes32 key_commitment;
+} FfiSigningKeyState;
 
 typedef struct FfiPublicAccountEvidence {
   enum FfiPublicAccountEvidenceKind kind;
-  FfiPublicKey key;
+  /**
+   * The account's initial key, for `Key` evidence.
+   */
+  struct FfiSigningKeyState key;
   FfiAccountId program;
   struct FfiBytes32 seed;
 } FfiPublicAccountEvidence;
@@ -212,36 +249,50 @@ typedef struct FfiRootCall {
   FfiMessageDataList message;
 } FfiRootCall;
 
-/**
- * One async message a proof publishes.
- */
+typedef struct FfiMessageBody {
+  struct FfiActor from;
+  struct FfiActor to;
+  FfiMessageDataList message;
+} FfiMessageBody;
+
 typedef struct FfiSealedMessage {
   struct FfiBytes32 commitment;
   FfiVecU8 epk;
   FfiVecU8 ciphertext;
 } FfiSealedMessage;
 
-typedef struct FfiVec_FfiSealedMessage {
-  struct FfiSealedMessage *entries;
+/**
+ * One async message a proof publishes. Both `body` and `sealed` are read and freed for every
+ * kind, so the part `kind` does not select must be empty, not uninitialized.
+ */
+typedef struct FfiPublication {
+  enum FfiPublicationKind kind;
+  struct FfiMessageBody body;
+  struct FfiSealedMessage sealed;
+} FfiPublication;
+
+typedef struct FfiVec_FfiPublication {
+  struct FfiPublication *entries;
   uintptr_t len;
   uintptr_t capacity;
-} FfiVec_FfiSealedMessage;
+} FfiVec_FfiPublication;
 
-typedef struct FfiVec_FfiSealedMessage FfiSealedMessageList;
+typedef struct FfiVec_FfiPublication FfiPublicationList;
 
-typedef struct FfiBytes64 FfiSignature;
+/**
+ * One signer's authentication data, and the key it rotates to.
+ */
+typedef struct FfiWitnessEntry {
+  FfiVecU8 auth_data;
+  struct FfiSigningKeyState next;
+} FfiWitnessEntry;
 
-typedef struct FfiSignaturePubKeyEntry {
-  FfiSignature signature;
-  FfiPublicKey public_key;
-} FfiSignaturePubKeyEntry;
-
-typedef struct FfiVec_FfiSignaturePubKeyEntry {
-  struct FfiSignaturePubKeyEntry *entries;
+typedef struct FfiVec_FfiWitnessEntry {
+  struct FfiWitnessEntry *entries;
   uintptr_t len;
   uintptr_t capacity;
-} FfiVec_FfiSignaturePubKeyEntry;
+} FfiVec_FfiWitnessEntry;
 
-typedef struct FfiVec_FfiSignaturePubKeyEntry FfiSignaturePubKeyList;
+typedef struct FfiVec_FfiWitnessEntry FfiWitnessEntryList;
 
 #endif  /* FFI_TYPES_H */

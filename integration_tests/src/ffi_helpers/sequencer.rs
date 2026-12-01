@@ -4,6 +4,8 @@ use std::{
     ffi::{CString, c_char},
     fs::File,
     io::Write as _,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::Path,
     time::Duration,
 };
 
@@ -23,14 +25,17 @@ use core_ffi::{
     },
     sequencer::{
         SequencerServiceFFI,
-        api::{lifecycle::InitializedSequencerServiceFFIResult, query::LastBlockIdResult},
+        api::{
+            lifecycle::InitializedSequencerServiceFFIResult,
+            query::{ExecutorStatusResult, FfiExecutorState, LastBlockIdResult},
+        },
     },
 };
-use lee::{Account, AccountId, PrivateKey, PublicAccountEvidence, PublicKey};
-use logos_blockchain_key_management_system_service::keys::{Ed25519Key, UnsecuredEd25519Key};
+use lee::{Account, AccountId, signature::PublicAccountSecret, test_utils::TestSigner};
 use logos_blockchain_zone_sdk::{
     CommonHttpClient,
     adapter::{Node as _, NodeHttpClient},
+    key_management_system_service::keys::{Ed25519Key, UnsecuredEd25519Key},
 };
 use sequencer_service::{DepositRecipient, GenesisAction};
 use tempfile::TempDir;
@@ -44,12 +49,13 @@ use test_fixtures::{
 };
 use wallet::{AccountIdentity, program_facades::sequencer_stake::SequencerStake};
 
-use crate::{
-    L2_TO_L1_TIMEOUT, account_balance, ffi_helpers::primitives::primitives_ffi_free_cstring,
-    get_account, new_account,
-};
+use crate::{L2_TO_L1_TIMEOUT, account_balance, get_account, new_account};
 
 unsafe extern "C" {
+    pub unsafe fn sequencer_ffi_query_executor_status(
+        sequencer: *const SequencerServiceFFI,
+    ) -> ExecutorStatusResult;
+
     pub unsafe fn sequencer_ffi_query_last_block(
         sequencer: *const SequencerServiceFFI,
     ) -> LastBlockIdResult;
@@ -61,7 +67,8 @@ unsafe extern "C" {
 
     pub unsafe fn sequencer_ffi_start_sequencer(
         runtime: *const Runtime,
-        config_path: *const c_char,
+        home: *const c_char,
+        overrides_json: *const c_char,
     ) -> InitializedSequencerServiceFFIResult;
 
     pub unsafe fn sequencer_ffi_query_account(
@@ -96,11 +103,16 @@ unsafe extern "C" {
         selector: *const FfiSelector,
     ) -> PointerResult<FfiVec<FfiEventRecord>, FfiOperationError>;
 
+    pub unsafe fn sequencer_ffi_is_healthy(sequencer: *const SequencerServiceFFI) -> bool;
+
     pub unsafe fn sequencer_ffi_stop_sequencer(sequencer: *mut SequencerServiceFFI);
 }
 
 /// Comfortably above `system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE`.
 pub const FUNDING_BALANCE: u128 = 2 * system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
+
+/// A loopback address whose port the kernel picks, so nodes running in parallel never collide.
+pub const EPHEMERAL_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
 /// Channel signing key of the sequencer that stakes its way in.
 pub const JOINER_SIGNING_KEY: [u8; 32] = [0x42; 32];
@@ -125,6 +137,33 @@ pub fn fast_blocks() -> SequencerPartialConfig {
         block_create_timeout: Duration::from_secs(5),
         priority_fee_percent: 150,
         ..SequencerPartialConfig::default()
+    }
+}
+
+/// Waits until `sequencer` is online, i.e. done bootstrapping from the channel.
+pub fn wait_for_sequencer_ffi_online(sequencer: &SequencerServiceFFI) -> Result<()> {
+    const TIMEOUT: Duration = Duration::from_secs(360);
+
+    let start = std::time::Instant::now();
+    loop {
+        // SAFETY: `sequencer` is a valid reference for the duration of the call.
+        let status = unsafe { sequencer_ffi_query_executor_status(std::ptr::from_ref(sequencer)) };
+        if status.error.is_error() {
+            anyhow::bail!("Failed to query the executor status: {:?}", status.error);
+        }
+        if status.state == FfiExecutorState::Online {
+            return Ok(());
+        }
+
+        let replayed_height = status.has_height.then_some(status.height);
+        if start.elapsed() >= TIMEOUT {
+            anyhow::bail!(
+                "Sequencer FFI did not come online within {TIMEOUT:?}, \
+                 last seen bootstrapping at height {replayed_height:?}"
+            );
+        }
+        tracing::debug!(?replayed_height, "Sequencer FFI is still bootstrapping");
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 
@@ -170,8 +209,9 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
         sequencer_stake_core::SequencerKey::new(joining_sequencer_key.to_bytes())
             .expect("a channel signing public key is a valid Ed25519 public key");
 
-    let funding_private_key = PrivateKey::new_os_random();
-    let funding_id = AccountId::from(&PublicKey::new_from_private_key(&funding_private_key));
+    let funding_private_key = PublicAccountSecret::new_os_random();
+    let funding_signer = TestSigner::from(&funding_private_key);
+    let funding_id = funding_signer.account_id();
 
     // Boxing to make pointers non-movable.
     let mut ctx = Box::new(
@@ -180,9 +220,7 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
                 ZoneTestContextBuilder::new(MultiNodeTestContextConfig::default())
                     .with_sequencer_partial_config(fast_blocks())
                     .with_genesis(vec![GenesisAction::SupplyAccount {
-                        recipient: DepositRecipient::Identified(PublicAccountEvidence::Key(
-                            PublicKey::new_from_private_key(&funding_private_key),
-                        )),
+                        recipient: DepositRecipient::Identified(funding_signer.evidence()),
                         balance: FUNDING_BALANCE.try_into().expect("Must fit"),
                     }]),
             )
@@ -197,26 +235,26 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
         .key_chain_mut()
         .add_imported_public_account(funding_private_key);
 
-    log::info!("Waiting for the genesis supply to land on the funding account");
+    tracing::info!("Waiting for the genesis supply to land on the funding account");
     ctx.block_on(|ctx| {
         poll_until("genesis supply to land", 60, || async {
             Ok(account_balance(ctx, funding_id).await? == FUNDING_BALANCE)
         })
     })?;
-    log::info!("Funded joining account {funding_id} with {FUNDING_BALANCE} native balance");
+    tracing::info!(%funding_id, balance = FUNDING_BALANCE, "Funded joining account");
 
     let ownership_id = ctx.block_on_mut(|ctx| async {
         new_account(ctx, false, None)
             .await
             .context("Failed to create a fresh stake ownership account")
     })?;
-    log::info!("Fresh stake ownership account: {ownership_id}");
+    tracing::info!(%ownership_id, "Fresh stake ownership account");
 
     let funds_id = system_accounts::stake_funds_account_id(&ownership_id);
 
-    log::info!(
-        "Submitting Stake transaction for sequencer key {}",
-        hex::encode(joining_sequencer_key.to_bytes())
+    tracing::info!(
+        sequencer_key = %hex::encode(joining_sequencer_key.to_bytes()),
+        "Submitting Stake transaction"
     );
     let stake_id = programs::sequencer_stake_account_id();
     ctx.block_on(|ctx| async {
@@ -231,7 +269,7 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
             .map_err(|err| anyhow::anyhow!("Failed to submit Stake transaction: {err:?}"))
     })?;
 
-    log::info!("Waiting for the Stake transaction's block to land");
+    tracing::info!("Waiting for the Stake transaction's block to land");
 
     ctx.block_on(|ctx| {
         poll_until("stake to take ownership", 60, || async {
@@ -271,9 +309,10 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
     )
     .context("ownership account data did not decode as a StakeRecord")?;
     assert_eq!(record.sequencer_key, joining_stake_key);
-    log::info!(
-        "Ownership account confirmed: {staked_balance} staked for sequencer key {}",
-        hex::encode(record.sequencer_key)
+    tracing::info!(
+        staked_balance,
+        sequencer_key = %hex::encode(record.sequencer_key),
+        "Ownership account confirmed"
     );
 
     let bedrock_url = addr_to_url(UrlProtocol::Http, ctx.ctx().bedrock_addr())
@@ -304,10 +343,9 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
         "joining sequencer key should have been discovered and accredited after the Stake
     transaction",
     )?;
-    log::info!(
-        "Bedrock channel now accredits {} key(s), including the joining sequencer key — self-join
-    complete",
-        channel_state.accredited_keys.len()
+    tracing::info!(
+        accredited_keys = channel_state.accredited_keys.len(),
+        "Bedrock channel now accredits the joining sequencer key, self-join complete"
     );
 
     // Only now start a node behind the key, against a channel that already has a chain.
@@ -328,23 +366,32 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
     file.write_all(&config_json)?;
     file.flush()?;
 
-    let config_c_string = CString::new(config_path.to_str().unwrap())?;
-
-    let raw_config_path = config_c_string.into_raw();
-
-    let sequencer_ffi_res =
-    // SAFETY: null runtime → the FFI creates and owns its own tokio runtime,
-    // so there is no external runtime whose address we must keep stable.
-    unsafe { sequencer_ffi_start_sequencer(std::ptr::null(), raw_config_path) };
-
-    // SAFETY: cstring was constructed from valid string.
-    unsafe {
-        primitives_ffi_free_cstring(raw_config_path);
-    }
+    // Null runtime: the FFI creates and owns its own tokio runtime, so there is
+    // no external runtime whose address we must keep stable.
+    // SAFETY: a null runtime is allowed.
+    let sequencer_ffi_res = unsafe {
+        start_sequencer_ffi(
+            std::ptr::null(),
+            temp_sequencer_dir.path(),
+            &config_path,
+            EPHEMERAL_ADDR,
+            EPHEMERAL_ADDR,
+        )
+    }?;
 
     if sequencer_ffi_res.error.is_error() {
         anyhow::bail!("Sequencer FFI error {:?}", sequencer_ffi_res.error);
     }
+
+    // SAFETY: the start succeeded, so the pointer is valid.
+    if let Err(err) = wait_for_sequencer_ffi_online(unsafe { &*sequencer_ffi_res.value }) {
+        // SAFETY: the pointer is valid and not used after this.
+        unsafe {
+            sequencer_ffi_stop_sequencer(sequencer_ffi_res.value);
+        }
+        return Err(err);
+    }
+    tracing::info!("Joining sequencer is online");
 
     Ok(JoiningSetup {
         node,
@@ -358,6 +405,53 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
 /// Sets up blocking context with one leader node
 /// and joins FFI node without staking flow.
 pub fn joining_setup_no_stake() -> Result<JoiningSetup> {
+    joining_setup_no_stake_on(EPHEMERAL_ADDR, EPHEMERAL_ADDR)
+}
+
+/// Like [`joining_setup_no_stake`], with the FFI node serving its RPC on `rpc_addr` and its ops
+/// server on `metrics_addr`.
+pub fn joining_setup_no_stake_on(
+    rpc_addr: SocketAddr,
+    metrics_addr: SocketAddr,
+) -> Result<JoiningSetup> {
+    no_stake_join(|runtime, home, config_path| {
+        // SAFETY: `no_stake_join` hands over a runtime borrowed from its context, which outlives
+        // the sequencer.
+        unsafe { start_sequencer_ffi(runtime, home, config_path, rpc_addr, metrics_addr) }
+    })
+}
+
+/// Starts an FFI node out of `home` with the config at `config_path`, serving its RPC on
+/// `rpc_addr` and its ops server on `metrics_addr`.
+///
+/// # Safety
+/// `runtime` must be null or a valid pointer to a [`Runtime`] that outlives the sequencer.
+pub unsafe fn start_sequencer_ffi(
+    runtime: *const Runtime,
+    home: &Path,
+    config_path: &Path,
+    rpc_addr: SocketAddr,
+    metrics_addr: SocketAddr,
+) -> Result<InitializedSequencerServiceFFIResult> {
+    let home = CString::new(home.to_str().context("Home is not UTF-8")?)?;
+    let overrides = CString::new(
+        serde_json::json!({
+            "config": config_path,
+            "rpc_listen_address": rpc_addr,
+            "metrics_listen_address": metrics_addr,
+        })
+        .to_string(),
+    )?;
+
+    // SAFETY: the caller guarantees `runtime` is null or valid, and the strings outlive the call.
+    Ok(unsafe { sequencer_ffi_start_sequencer(runtime, home.as_ptr(), overrides.as_ptr()) })
+}
+
+/// Sets up blocking context with one leader node, and joins an FFI node that `start` starts from
+/// its home and config, without staking flow.
+fn no_stake_join(
+    start: impl FnOnce(*const Runtime, &Path, &Path) -> Result<InitializedSequencerServiceFFIResult>,
+) -> Result<JoiningSetup> {
     let ctx = Box::new(
         MultiZoneTestContextBuilder::default()
             .with_zone(
@@ -391,26 +485,29 @@ pub fn joining_setup_no_stake() -> Result<JoiningSetup> {
     file.write_all(&config_json)?;
     file.flush()?;
 
-    let config_c_string = CString::new(config_path.to_str().unwrap())?;
-
-    let raw_config_path = config_c_string.into_raw();
-
     let borrowed_runtime =
         // SAFETY: Runtime from context is valid.
         unsafe { core_ffi::primitives::runtime::Runtime::from_borrowed(ctx.runtime()) };
 
-    let sequencer_ffi_res =
-        // SAFETY: Runtime borrowed from context is valid.
-        unsafe { sequencer_ffi_start_sequencer(&raw const borrowed_runtime, raw_config_path) };
-
-    // SAFETY: cstring was constructed from valid string.
-    unsafe {
-        primitives_ffi_free_cstring(raw_config_path);
-    }
+    let sequencer_ffi_res = start(
+        &raw const borrowed_runtime,
+        temp_sequencer_dir.path(),
+        &config_path,
+    )?;
 
     if sequencer_ffi_res.error.is_error() {
         anyhow::bail!("Sequencer FFI error {:?}", sequencer_ffi_res.error);
     }
+
+    // SAFETY: the start succeeded, so the pointer is valid.
+    if let Err(err) = wait_for_sequencer_ffi_online(unsafe { &*sequencer_ffi_res.value }) {
+        // SAFETY: the pointer is valid and not used after this.
+        unsafe {
+            sequencer_ffi_stop_sequencer(sequencer_ffi_res.value);
+        }
+        return Err(err);
+    }
+    tracing::info!("Joining sequencer is online");
 
     Ok(JoiningSetup {
         node,

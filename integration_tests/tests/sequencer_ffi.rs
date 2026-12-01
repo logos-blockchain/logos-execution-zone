@@ -7,6 +7,7 @@
 #![expect(
     clippy::cast_possible_truncation,
     clippy::as_conversions,
+    clippy::arithmetic_side_effects,
     reason = "We don't care about it in tests"
 )]
 
@@ -15,7 +16,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use core_ffi::primitives::types::{
     FfiOption,
-    actor::FfiActor,
+    actor::FfiDeclaredActor,
     transaction::{FfiTransaction, FfiTransactionKind},
 };
 use integration_tests::{
@@ -23,11 +24,12 @@ use integration_tests::{
     get_account,
 };
 use lee::{AccountId, Actor};
-use log::info;
-use logos_blockchain_key_management_system_service::keys::Ed25519Key;
-use logos_blockchain_zone_sdk::adapter::Node as _;
+use logos_blockchain_zone_sdk::{
+    adapter::Node as _, key_management_system_service::keys::Ed25519Key,
+};
 use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::config::bedrock_channel_id;
+use tracing::info;
 
 #[test]
 fn sequencer_ffi_join_setup_and_simple_queries_test() -> Result<()> {
@@ -50,7 +52,7 @@ fn sequencer_ffi_join_setup_and_simple_queries_test() -> Result<()> {
 
     let joined_at = ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())?;
     sequencer_ffi_helpers::wait_for_sequencer_ffi_block(sequencer_ffi, joined_at)?;
-    info!("Joining sequencer synced to block {joined_at}");
+    tracing::info!(joined_at, "Joining sequencer synced to block");
 
     // A tip past `joined_at` under the joining key is a block this node built.
     let mut poll_flag = false;
@@ -143,7 +145,10 @@ fn sequencer_ffi_join_setup_and_simple_queries_test() -> Result<()> {
             joiner_block_hash.data
         );
     }
-    info!("Leader and joining sequencer agree on all {common} shared blocks");
+    info!(
+        shared_blocks = common,
+        "Leader and joining sequencer agree on all shared blocks"
+    );
 
     let ownership_account = ctx.block_on(|ctx| async {
         get_account(ctx, ownership_id)
@@ -161,7 +166,7 @@ fn sequencer_ffi_join_setup_and_simple_queries_test() -> Result<()> {
         "an account the chain never touched is absent, not empty"
     );
 
-    info!("Leader and joining sequencer agree on {ownership_id} account");
+    info!(%ownership_id, "Leader and joining sequencer agree on the account");
 
     // SAFETY: sequencer_ffi created by FFI, it is valid.
     unsafe {
@@ -192,7 +197,7 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
 
     let joined_at = ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())?;
     sequencer_ffi_helpers::wait_for_sequencer_ffi_block(sequencer_ffi, joined_at)?;
-    info!("Joining sequencer synced to block {joined_at}");
+    tracing::info!(joined_at, "Joining sequencer synced to block");
 
     // A tip past `joined_at` under the joining key is a block this node built.
     let mut poll_flag = false;
@@ -312,7 +317,10 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
             ffi_block_hash.data
         );
     }
-    info!("Leader and joining sequencer agree on all {common} shared blocks");
+    info!(
+        shared_blocks = common,
+        "Leader and joining sequencer agree on all shared blocks"
+    );
 
     // Every block the joining sequencer produces distributes fees to its payout
     // account, which is this ownership account, so the number of transactions
@@ -359,7 +367,7 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
         anyhow::ensure!(
             actors
                 .iter()
-                .any(|actor| AccountId::from(actor.account_id) == owner_id),
+                .any(|declared| AccountId::from(declared.actor.account_id) == owner_id),
             "Transaction {i} does not declare {owner_id}"
         );
 
@@ -407,7 +415,10 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
         reward_txs >= 1,
         "expected at least one block reward against {owner_id}, got none"
     );
-    info!("Joining sequencer's ownership account indexes 1 Stake and {reward_txs} block reward(s)");
+    info!(
+        reward_txs,
+        "Joining sequencer's ownership account indexes 1 Stake and the block rewards"
+    );
 
     // SAFETY: FFI ensures validity of value.
     unsafe {
@@ -448,7 +459,7 @@ fn sequencer_ffi_starting_events_produced_correctly() -> Result<()> {
 
     let joined_at = ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())?;
     sequencer_ffi_helpers::wait_for_sequencer_ffi_block(sequencer_ffi, joined_at)?;
-    info!("Joining sequencer synced to block {joined_at}");
+    tracing::info!(joined_at, "Joining sequencer synced to block");
 
     // A tip past `joined_at` under the joining key is a block this node built.
     let mut poll_flag = false;
@@ -550,7 +561,7 @@ fn sequencer_ffi_starting_events_produced_correctly() -> Result<()> {
 }
 
 /// The root actor, declared actors and root message of a public `tx`, borrowed from the FFI.
-fn public_call(tx: &FfiTransaction) -> Option<(Actor, &[FfiActor], &[u8])> {
+fn public_call(tx: &FfiTransaction) -> Option<(Actor, &[FfiDeclaredActor], &[u8])> {
     let FfiTransactionKind::Public = tx.kind else {
         return None;
     };
@@ -567,4 +578,66 @@ fn public_call(tx: &FfiTransaction) -> Option<(Actor, &[FfiActor], &[u8])> {
         // SAFETY: as above.
         unsafe { std::slice::from_raw_parts(root.message.entries, root.message.len) },
     ))
+}
+
+/// A node started like `sequencer_service start` serves its RPC and ops server where told to.
+#[test]
+fn sequencer_ffi_serves_rpc_and_ops() -> Result<()> {
+    let rpc_addr = free_local_addr()?;
+    let metrics_addr = free_local_addr()?;
+    let sequencer_ffi_helpers::JoiningSetup {
+        ctx,
+        sequencer_ffi: sequencer_ffi_res,
+        sequencer_home: _sequencer_home,
+        ..
+    } = sequencer_ffi_helpers::joining_setup_no_stake_on(rpc_addr, metrics_addr)?;
+
+    let sequencer_ffi =
+    // SAFETY: sequencer_ffi_helpers::joining_setup_no_stake_on guarantees validity.
+    unsafe { &*sequencer_ffi_res.value };
+
+    // SAFETY: sequencer_ffi created by FFI, it is valid.
+    assert!(unsafe { sequencer_ffi_helpers::sequencer_ffi_is_healthy(sequencer_ffi) });
+
+    let health = http_get(metrics_addr, "/health")?;
+    assert!(
+        health.starts_with("HTTP/1.1 200") && health.contains(r#""status":"ok""#),
+        "{health}"
+    );
+    let metrics = http_get(metrics_addr, "/metrics")?;
+    assert!(metrics.starts_with("HTTP/1.1 200"), "{metrics}");
+
+    let rpc = test_fixtures::setup::sequencer_client(rpc_addr)?;
+    let rpc_block = ctx.runtime().block_on(rpc.get_last_block_id())?;
+    info!(rpc_block, "Joining sequencer answers on its RPC address");
+
+    // SAFETY: sequencer_ffi created by FFI, it is valid.
+    unsafe {
+        sequencer_ffi_helpers::sequencer_ffi_stop_sequencer(sequencer_ffi_res.value);
+    }
+
+    // Stopping released both addresses.
+    std::net::TcpListener::bind(rpc_addr).context("RPC address still taken")?;
+    std::net::TcpListener::bind(metrics_addr).context("Ops address still taken")?;
+
+    Ok(())
+}
+
+/// A loopback address nothing listens on.
+fn free_local_addr() -> Result<std::net::SocketAddr> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?)
+}
+
+/// The whole response to a plain `GET path`.
+fn http_get(addr: std::net::SocketAddr, path: &str) -> Result<String> {
+    use std::io::{Read as _, Write as _};
+
+    let mut stream = std::net::TcpStream::connect(addr)?;
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response)?;
+    Ok(response)
 }

@@ -25,18 +25,15 @@
 )]
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
     time::Instant,
 };
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use clock_core::{
-    CLOCK_01_PROGRAM_ACCOUNT_ID, CLOCK_10_PROGRAM_ACCOUNT_ID, CLOCK_50_PROGRAM_ACCOUNT_ID,
-    ClockAccountData,
-};
-use cycle_bench::{ppe, stats::Stats};
+use clock_core::{CLOCK_PROGRAM_ACCOUNT_ID, ClockAccountData};
+use cycle_bench::{ppe, stats::Stats, system_upgrader};
 use fee_core::{BlockFeeSummary, state::FeeState};
 use lee::program::Program;
 use lee_core::{
@@ -48,7 +45,7 @@ use lee_core::{
     },
     from_frame,
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID, encode_balance},
-    program::{MessageData, ReceiveInput, Transition},
+    program::{MessageData, PROGRAM_LOADER_ACCOUNT_ID, ReceiveInput, Transition},
 };
 use risc0_zkvm::{ExecutorEnv, default_executor, default_prover};
 use serde::Serialize;
@@ -72,6 +69,11 @@ struct Cli {
     /// Very slow.
     #[arg(long)]
     ppe: bool,
+
+    /// With --ppe, run only this fee case (0 = no fee, 1 = recovery under its own key, 2 =
+    /// recovery under the note key, 3 = public refund target) and nothing else.
+    #[arg(long, requires = "ppe")]
+    ppe_fee_case: Option<usize>,
 
     /// Iterations for executor wall-time sampling per case. First iter is
     /// discarded as warmup, remaining N feed the stats.
@@ -268,15 +270,22 @@ impl Case {
             fixtures,
             message,
         } = self;
-        let public_context = PublicExecutionContext {
-            actors: fixtures.iter().map(|f| f.actor).collect(),
-            authorized_accounts: fixtures
-                .iter()
-                .filter(|f| f.is_authorized)
-                .map(|f| f.actor.account_id)
-                .collect(),
-            ..PublicExecutionContext::default()
-        };
+        let signers: BTreeSet<AccountId> = fixtures
+            .iter()
+            .filter(|f| f.is_authorized)
+            .map(|f| f.actor.account_id)
+            .collect();
+        let public_context = PublicExecutionContext::new(
+            fixtures.iter().map(|f| {
+                let authority = if signers.contains(&f.actor.account_id) {
+                    lee::Authority::Signer
+                } else {
+                    lee::Authority::None
+                };
+                (f.actor, authority)
+            }),
+            signers.clone(),
+        );
         let mut meter = Meter {
             label,
             actor_states: fixtures.into_iter().map(|f| (f.actor, f.data)).collect(),
@@ -316,6 +325,16 @@ impl ExecutionEnvironment for Meter {
         if program_account_id == NATIVE_TOKEN_PROGRAM_ID {
             return Ok(native_token::handle_message(input)?);
         }
+        // Native, like the token program: no guest cycles to record.
+        if program_account_id == PROGRAM_LOADER_ACCOUNT_ID {
+            const ABSENT: &ActorState = &ActorState::empty();
+            let (transition, _) = program_loader_core::handle_message(input, |account_id| {
+                self.actor_states
+                    .get(&Actor::new(account_id, PROGRAM_LOADER_ACCOUNT_ID))
+                    .unwrap_or(ABSENT)
+            });
+            return Ok(transition);
+        }
         let (program_name, program) = guest(program_account_id)
             .ok_or_else(|| anyhow!("no guest is registered at {program_account_id}"))?;
         let (journal, row) = sample(
@@ -345,6 +364,16 @@ fn guest(program_account_id: AccountId) -> Option<(&'static str, Program)> {
         ("clock", programs::clock_account_id(), programs::clock()),
         ("fee", programs::fee_account_id(), programs::fee()),
         ("scripted", scripted_account_id(), test_programs::scripted()),
+        (
+            "system_upgrader",
+            programs::system_upgrader_account_id(),
+            programs::system_upgrader(),
+        ),
+        (
+            "sequencer_stake",
+            programs::sequencer_stake_account_id(),
+            programs::sequencer_stake(),
+        ),
     ]
     .into_iter()
     .find(|(_, account_id, _)| *account_id == program_account_id)
@@ -502,9 +531,9 @@ fn state_write_case(label: &'static str, bytes: usize) -> Result<Case> {
     )
 }
 
-fn clock_account(account_id: AccountId, block_id: BlockId) -> Fixture {
+fn clock_account(block_id: BlockId) -> Fixture {
     Fixture::new(
-        account_id,
+        CLOCK_PROGRAM_ACCOUNT_ID,
         false,
         programs::clock_account_id(),
         ClockAccountData {
@@ -516,20 +545,12 @@ fn clock_account(account_id: AccountId, block_id: BlockId) -> Fixture {
     )
 }
 
-fn clock_accounts_tick_at(block_id: BlockId) -> Vec<Fixture> {
-    vec![
-        clock_account(CLOCK_01_PROGRAM_ACCOUNT_ID, block_id),
-        clock_account(CLOCK_10_PROGRAM_ACCOUNT_ID, block_id),
-        clock_account(CLOCK_50_PROGRAM_ACCOUNT_ID, block_id),
-    ]
-}
-
-// A tick requires each clock account's pre-state one block below the message's.
+// A tick requires the clock's pre-state one block below the message's.
 fn tick_case(label: &'static str, block_id: BlockId) -> Result<Case> {
     Case::new(
         label,
-        Actor::new(CLOCK_01_PROGRAM_ACCOUNT_ID, programs::clock_account_id()),
-        clock_accounts_tick_at(block_id - 1),
+        clock_core::clock_actor(),
+        vec![clock_account(block_id - 1)],
         &clock_core::Message::Tick {
             timestamp: Timestamp::from(1_700_000_000_u64),
             block_id,
@@ -537,11 +558,28 @@ fn tick_case(label: &'static str, block_id: BlockId) -> Result<Case> {
     )
 }
 
-fn cases() -> Result<[Case; 7]> {
+/// `Schedule`'s guest work: `system_upgrader`'s and `sequencer_stake`'s approval checks.
+/// `Apply`'s chain walk runs natively in `program_loader`; the `system_upgrader` criterion bench
+/// times it.
+fn schedule_case(label: &'static str, committee_size: usize) -> Result<Case> {
+    let (actor_states, message) =
+        system_upgrader::schedule_guest_input(committee_size, &programs::bridge());
+    Case::new(
+        label,
+        system_upgrader_core::registry_actor(),
+        actor_states
+            .into_iter()
+            .map(|(actor, data)| {
+                Fixture::new(actor.account_id, false, actor.program_account_id, data)
+            })
+            .collect(),
+        &message,
+    )
+}
+
+fn cases() -> Result<[Case; 10]> {
     Ok([
-        tick_case("Tick (block_id+1, no multiples)", 1)?,
-        tick_case("Tick (10-block rollup)", 10)?,
-        tick_case("Tick (10 and 50-block rollups)", 50)?,
+        tick_case("Tick", 1)?,
         Case::new(
             "Distribute",
             fee_state_actor(),
@@ -563,6 +601,11 @@ fn cases() -> Result<[Case; 7]> {
         )?,
         state_write_case("Write 4 KiB", 4 * 1024)?,
         state_write_case("Write 64 KiB", 64 * 1024)?,
+        schedule_case("Schedule (committee 2)", 2)?,
+        schedule_case("Schedule (committee 4)", 4)?,
+        schedule_case("Schedule (committee 7)", 7)?,
+        schedule_case("Schedule (committee 10)", 10)?,
+        schedule_case("Schedule (committee 20)", 20)?,
     ])
 }
 
@@ -570,6 +613,13 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let prove = cli.prove;
     let exec_iters = cli.exec_iters.max(1);
+    #[cfg(feature = "ppe")]
+    if let Some(case) = cli.ppe_fee_case {
+        let results = ppe::run_all(Some(case));
+        anyhow::ensure!(!results.is_empty(), "no fee case {case}");
+        ppe::print_table(&results);
+        return Ok(());
+    }
     if prove {
         eprintln!("cycle_bench: prove mode ON, this will be slow (~minutes per program)");
     }
@@ -602,7 +652,11 @@ fn main() -> Result<()> {
     }
 
     #[cfg(feature = "ppe")]
-    let ppe_results = if cli.ppe { ppe::run_all() } else { Vec::new() };
+    let ppe_results = if cli.ppe {
+        ppe::run_all(None)
+    } else {
+        Vec::new()
+    };
     #[cfg(not(feature = "ppe"))]
     let ppe_results: Vec<ppe::PpeBenchResult> = {
         if cli.ppe {

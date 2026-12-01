@@ -1,8 +1,8 @@
 use crate::primitives::types::{
     FfiAccountId, FfiBytes32, FfiVec,
     actor::{
-        FfiActor, FfiBoundaryStep, FfiNonceEntry, FfiPrivateAction, FfiPublicAccountEvidence,
-        FfiRecoveryBinding, FfiSealedMessage, FfiSignaturePubKeyEntry,
+        FfiActor, FfiBoundaryStep, FfiDeclaredActor, FfiNonceEntry, FfiPrivateAction,
+        FfiPublicAccountEvidence, FfiPublication, FfiRecoveryBinding, FfiWitnessEntry,
     },
     transaction::FfiTransaction,
 };
@@ -17,17 +17,19 @@ pub type FfiProgramDeploymentMessage = FfiVecU8;
 
 pub type FfiActorList = FfiVec<FfiActor>;
 
+pub type FfiDeclaredActorList = FfiVec<FfiDeclaredActor>;
+
 pub type FfiAccountIdList = FfiVec<FfiAccountId>;
 
 pub type FfiNonceList = FfiVec<FfiNonceEntry>;
 
 pub type FfiMessageDataList = FfiVec<u8>;
 
-pub type FfiSignaturePubKeyList = FfiVec<FfiSignaturePubKeyEntry>;
+pub type FfiWitnessEntryList = FfiVec<FfiWitnessEntry>;
 
 pub type FfiBoundaryStepList = FfiVec<FfiBoundaryStep>;
 
-pub type FfiSealedMessageList = FfiVec<FfiSealedMessage>;
+pub type FfiPublicationList = FfiVec<FfiPublication>;
 
 pub type FfiPublicAccountEvidenceList = FfiVec<FfiPublicAccountEvidence>;
 

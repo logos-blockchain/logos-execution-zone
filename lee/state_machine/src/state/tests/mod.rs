@@ -18,14 +18,15 @@ use lee_core::{
     },
     program::{
         BlockValidityWindow, MessageEnvelope, PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramEvent,
-        ProgramId, ProgramSegment, SyncMessage, TimestampValidityWindow, TransactionEvent,
+        ProgramId, SyncMessage, TimestampValidityWindow, TransactionEvent,
     },
 };
+use program_loader_core::{LoaderActorState as _, ProgramSegment};
 use test_guest_core::{ForgeField, Script};
 
-pub use crate::test_utils::{TestPrivateKeys, init_witness, no_seal, update_witness};
+pub use crate::test_utils::{TestPrivateKeys, init_witness, no_seal, signed_by, update_witness};
 use crate::{
-    ProvingInput, PublicAccountEvidence, PublicExecutionContext, PublicKey, PublicTransaction,
+    ProvingInput, PublicAccountEvidence, PublicExecutionContext, PublicTransaction,
     SenderPresentation, Simulation, V03State,
     error::{InvalidProgramBehaviorError, LeeError},
     execute_and_prove, execute_and_prove_with_cross_messages,
@@ -33,12 +34,10 @@ use crate::{
         PrivacyPreservingTransaction,
         circuit::{ProgramCatalog, Proof},
         message::Message,
-        witness_set::WitnessSet,
     },
     program::Program,
     public_transaction,
-    signature::PrivateKey,
-    test_utils::signer_nonces,
+    test_utils::{TestSigner, privacy_witness_for, signer_nonces, witness_for},
 };
 
 mod chained_calls;
@@ -47,6 +46,7 @@ mod deploy;
 mod events;
 mod flash_swap;
 mod genesis;
+mod key_rotation;
 mod native_transfer;
 mod pending_messages;
 mod privacy_preserving;
@@ -68,7 +68,7 @@ impl V03State {
             crate::test_methods::flash_swap_initiator(),
             crate::test_methods::flash_swap_callback(),
         ])
-        .with_named_programs([(TWIN, crate::test_methods::scripted())])
+        .with_programs_at([(TWIN, crate::test_methods::scripted(), true)])
     }
 
     #[must_use]
@@ -77,16 +77,6 @@ impl V03State {
         let commitment = Commitment::new(&account_id, account);
         self.private_state.0.extend(&[commitment]);
         self
-    }
-}
-
-pub struct TestPublicKeys {
-    pub signing_key: PrivateKey,
-}
-
-impl TestPublicKeys {
-    pub fn account_id(&self) -> AccountId {
-        AccountId::from(&PublicKey::new_from_private_key(&self.signing_key))
     }
 }
 
@@ -138,8 +128,7 @@ pub fn credit(from: Actor, to: Actor, amount: Balance) -> Delivery<Actor> {
             to,
             message: borsh::to_vec(&NativeMessage::Credit(amount)).unwrap(),
         },
-        inherited_authorizations: BTreeSet::new(),
-        inherits_entry_authorizations: false,
+        grants: BTreeSet::new(),
         pda_seeds: BTreeSet::new(),
     }
 }
@@ -180,7 +169,7 @@ pub fn binding(
     let public = Actor::new(keys.account_id(), scripted_id());
     let (output, proof) = execute_and_prove(
         ProvingInput {
-            public_context: PublicExecutionContext::new(vec![public], []),
+            public_context: PublicExecutionContext::new(signed_by(vec![public], []), []),
             recoveries,
             ..proving_input(root(public, script))
         },
@@ -192,12 +181,10 @@ pub fn binding(
     )
     .unwrap();
     let message = Message {
-        admission_evidence: vec![PublicAccountEvidence::Key(PublicKey::new_from_private_key(
-            &keys.signing_key,
-        ))],
+        admission_evidence: vec![keys.evidence()],
         ..Message::from_circuit_output(BTreeMap::new(), output)
     };
-    let witness_set = WitnessSet::for_message(&message, proof, &[]);
+    let witness_set = privacy_witness_for(&message, proof, &[]);
     PrivacyPreservingTransaction::new(message, witness_set)
 }
 
@@ -206,26 +193,27 @@ pub fn public_tx(
     public_actors: Vec<Actor>,
     nonces: Vec<Nonce>,
     message: impl BorshSerialize,
-    signers: &[&PrivateKey],
+    signers: &[&TestSigner],
 ) -> PublicTransaction {
+    let nonces = signer_nonces(signers, nonces);
     let message = public_transaction::Message::try_new(
         to,
-        public_actors,
-        signer_nonces(signers, nonces),
+        signed_by(public_actors, nonces.keys().copied()),
+        nonces,
         message,
     )
     .unwrap();
-    let witness_set = public_transaction::WitnessSet::for_message(&message, signers);
+    let witness_set = witness_for(&message, signers);
     PublicTransaction::new(message, witness_set)
 }
 
 pub fn private_tx(
     (output, proof): (PrivacyPreservingCircuitOutput, Proof),
     nonces: Vec<Nonce>,
-    signers: &[&PrivateKey],
+    signers: &[&TestSigner],
 ) -> PrivacyPreservingTransaction {
     let message = Message::from_circuit_output(signer_nonces(signers, nonces), output);
-    let witness_set = WitnessSet::for_message(&message, proof, signers);
+    let witness_set = privacy_witness_for(&message, proof, signers);
     PrivacyPreservingTransaction::new(message, witness_set)
 }
 
@@ -240,10 +228,10 @@ pub fn execution_error<T: std::fmt::Debug>(result: Result<T, LeeError>) -> Execu
 
 fn transfer_transaction(
     from: AccountId,
-    from_key: &PrivateKey,
+    from_key: &TestSigner,
     from_nonce: u128,
     to: AccountId,
-    to_key: &PrivateKey,
+    to_key: &TestSigner,
     to_nonce: u128,
     balance: u128,
 ) -> PublicTransaction {
@@ -283,16 +271,12 @@ fn flash_swap_tx(
     )
 }
 
-fn test_public_account_keys_1() -> TestPublicKeys {
-    TestPublicKeys {
-        signing_key: PrivateKey::try_new([37; 32]).unwrap(),
-    }
+fn test_public_account_keys_1() -> TestSigner {
+    TestSigner::new(37)
 }
 
-fn test_public_account_keys_2() -> TestPublicKeys {
-    TestPublicKeys {
-        signing_key: PrivateKey::try_new([38; 32]).unwrap(),
-    }
+fn test_public_account_keys_2() -> TestSigner {
+    TestSigner::new(38)
 }
 
 pub fn test_private_account_keys_1() -> TestPrivateKeys {
@@ -338,7 +322,7 @@ fn force_insert_segment_chain(state: &mut V03State, elf: &[u8], key_seed: u8) ->
                         bytecode: chunks[i].to_vec(),
                         next_segment: segment_ids.get(i + 1).copied(),
                     }
-                    .to_bytes(),
+                    .to_loader_actor_state(),
                 ),
             ),
         );
@@ -359,6 +343,7 @@ pub fn init_pda_witness(keys: &TestPrivateKeys, binding: (AccountId, PdaSeed)) -
             commitment_root: DUMMY_COMMITMENT_HASH,
         },
         address_openings: BTreeSet::new(),
+        signer_programs: BTreeSet::new(),
     }
 }
 
@@ -380,11 +365,12 @@ pub fn update_pda_witness(
             membership_proof,
         },
         address_openings: BTreeSet::new(),
+        signer_programs: BTreeSet::new(),
     }
 }
 
 fn shielded_balance_transfer_for_tests(
-    sender_keys: &TestPublicKeys,
+    sender_keys: &TestSigner,
     recipient_keys: &TestPrivateKeys,
     balance_to_move: u128,
     state: &V03State,
@@ -396,7 +382,10 @@ fn shielded_balance_transfer_for_tests(
 
     let proven = execute_and_prove(
         ProvingInput {
-            public_context: PublicExecutionContext::new(vec![sender], [sender_id]),
+            public_context: PublicExecutionContext::new(
+                signed_by(vec![sender], [sender_id]),
+                [sender_id],
+            ),
             private_witnesses: vec![init_witness(recipient_keys)],
             ..proving_input(root(sender, &transfer(recipient_id, balance_to_move)))
         },
@@ -414,7 +403,7 @@ fn shielded_balance_transfer_for_tests(
     private_tx(
         proven,
         vec![state.get_account_by_id(sender_id).nonce],
-        &[&sender_keys.signing_key],
+        &[sender_keys],
     )
 }
 
@@ -471,7 +460,7 @@ fn deshielded_balance_transfer_for_tests(
 
     let proven = execute_and_prove(
         ProvingInput {
-            public_context: PublicExecutionContext::new(vec![recipient], []),
+            public_context: PublicExecutionContext::new(signed_by(vec![recipient], []), []),
             private_witnesses: vec![update_witness(
                 sender_keys,
                 sender_private_account.clone(),

@@ -7,9 +7,9 @@ use lee_core::CommitmentPosition;
 use sequencer_executor_actor::protocol::{
     GetAccount, GetAccountBalance, GetAccountNonces, GetAccountView, GetBlock, GetBlockRange,
     GetFeeQuote, GetLastBlockId, GetProofsAndRoot, GetPublications, GetRecoveryBinding,
-    GetTransaction, Transaction, TransactionOrigin,
+    GetTransaction, GetTransactionReceipt, Transaction, TransactionOrigin,
 };
-use sequencer_gossip_actor::protocol::PublishTransaction;
+use sequencer_gossip_actor::protocol::Publish;
 use wallet::{ExecutionFailureKind, WalletSequencerClient};
 
 use crate::sequencer::SequencerServiceFFI;
@@ -75,6 +75,15 @@ impl From<FfiSequencerClientError> for ExecutionFailureKind {
 impl WalletSequencerClient for SequencerServiceFFIWrapper {
     type Error = FfiSequencerClientError;
 
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        Ok(self
+            .0
+            .executor_ref()
+            .ask(sequencer_executor_actor::protocol::GetZoneId)
+            .send()
+            .await?)
+    }
+
     async fn get_account(
         &self,
         account_id: lee::AccountId,
@@ -84,8 +93,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .executor_ref()
             .ask(GetAccount { account_id })
             .send()
-            .await?
-            .account)
+            .await?)
     }
 
     async fn get_account_balance(&self, account_id: lee::AccountId) -> Result<u128, Self::Error> {
@@ -154,6 +162,18 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .await?)
     }
 
+    async fn get_transaction_receipt(
+        &self,
+        tx_hash: common::HashType,
+    ) -> Result<Option<common::block::TransactionReceipt>, Self::Error> {
+        Ok(self
+            .0
+            .executor_ref()
+            .ask(GetTransactionReceipt { tx_hash })
+            .send()
+            .await?)
+    }
+
     async fn send_transaction(
         &self,
         tx: common::transaction::LeeTransaction,
@@ -162,12 +182,12 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
 
         // TODO: Fix that code duplication, when `RpcServerActor` becomes real actor.
 
-        let authenticated_tx = tx
+        let checked_tx = tx
             .transaction_stateless_check()
             .map_err(anyhow::Error::from)
             .map_err(FfiSequencerClientError::ArgumentError)?;
 
-        if let Some((to, _)) = authenticated_tx.public_call()
+        if let Some((to, _)) = checked_tx.public_call()
             && sequencer_core::is_sequencer_only_program(to.program_account_id)
         {
             return Err(FfiSequencerClientError::ArgumentError(anyhow::anyhow!(
@@ -178,7 +198,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
         self.0
             .executor_ref()
             .ask(Transaction {
-                transaction: authenticated_tx.clone(),
+                transaction: checked_tx.clone(),
                 origin: TransactionOrigin::User,
             })
             .send()
@@ -186,7 +206,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
 
         if let Some(gossip_ref) = self.0.gossip_ref() {
             gossip_ref
-                .tell(PublishTransaction(authenticated_tx))
+                .tell(Publish::Transaction(Box::new(checked_tx)))
                 .await?;
         }
 
@@ -204,8 +224,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
                 actor_state_selector,
             })
             .send()
-            .await?
-            .account)
+            .await?)
     }
 
     async fn get_program_ids(
@@ -232,7 +251,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
         ),
         Self::Error,
     > {
-        Ok(self
+        let reply = self
             .0
             .executor_ref()
             .ask(GetProofsAndRoot {
@@ -240,7 +259,8 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
                 message_positions,
             })
             .send()
-            .await?)
+            .await?;
+        Ok((reply.proofs, reply.message_paths, reply.root))
     }
 
     async fn get_fee_state(&self) -> Result<wallet::FeeStateQuote, Self::Error> {
@@ -262,7 +282,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
         &self,
         from_position: CommitmentPosition,
         limit: common::PageLimit,
-    ) -> Result<Vec<(CommitmentPosition, lee::Publication)>, Self::Error> {
+    ) -> Result<lee::PublicationsPage, Self::Error> {
         Ok(self
             .0
             .executor_ref()
@@ -271,7 +291,8 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
                 limit,
             })
             .send()
-            .await?)
+            .await?
+            .page)
     }
 
     async fn get_recovery_binding(

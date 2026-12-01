@@ -8,11 +8,6 @@ ARTIFACTS := "artifacts"
 # Funded key of the local Bedrock node, `funding_pk` in bedrock/node-config.yaml.
 BEDROCK_FUNDING_PUBLIC_KEY := "2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26"
 
-# On macOS the integration-test binary links pyo3 against the CommandLineTools
-# Python framework with no embedded rpath, so it needs this to launch. Empty on
-# Linux/CI, which is unaffected.
-DEMO_ENV := if os() == "macos" { "DYLD_FALLBACK_FRAMEWORK_PATH=/Library/Developer/CommandLineTools/Library/Frameworks" } else { "" }
-
 # Build risc0 program artifacts and test fixture.
 build-artifacts:
     @echo "🔨 Building artifacts"
@@ -56,8 +51,8 @@ regenerate-test-fixture:
     @just resolve-bedrock-node
     RISC0_DEV_MODE=1 RUST_LOG=info cargo run -p test_fixtures --bin regenerate_test_fixture
 
-# Regenerate the four-node docker devnet's shared sequencer config and per-node keys (the genesis
-# stakes the whole committee, so the signatures are resigned; commit the result).
+# Regenerate the four-node docker devnet's shared sequencer config and per-node keys. The genesis
+# stakes the whole committee, so its stake signatures are re-signed; existing keys are kept.
 regenerate-devnet-configs:
     @echo "🕸️  Regenerating devnet sequencer config and keys"
     @cargo run -q -p devnet_configs
@@ -68,6 +63,9 @@ regenerate-dashboards:
     @echo "📊 Regenerating Grafana dashboards"
     @cargo build -q -p dashboard_gen
     @cargo run -q -p dashboard_gen -- sequencer > monitoring/grafana/dashboards/sequencer.json
+    @cargo run -q -p dashboard_gen -- network > monitoring/grafana/dashboards/network.json
+    @cargo run -q -p dashboard_gen -- actors > monitoring/grafana/dashboards/actors.json
+    @cargo run -q -p dashboard_gen -- messages > monitoring/grafana/dashboards/messages.json
 
 # Run criterion benches: fast crypto primitives, then the slow PPE verify (real proving setup).
 bench:
@@ -107,11 +105,12 @@ resolve-host-bedrock-node:
         --output-directory bedrock/.resolved-host \
         --target-directory target/bedrock-node-host
 
-# Run Prometheus + Grafana in docker. Grafana: http://localhost:3000 (anonymous
-# admin), Prometheus: http://localhost:9090. Scrapes the sequencer's /metrics.
+# Run Prometheus, Loki and Tempo (fed by Alloy) and Grafana in docker. Grafana: http://localhost:3000
+# (anonymous admin), Prometheus: http://localhost:9090, Loki: http://localhost:3100, Tempo: http://localhost:3200.
+# Scrapes the sequencers' /metrics, collects the stack's container logs, and takes traces over OTLP on :4318.
 run-monitoring:
-    @echo "📊 Running Prometheus (http://localhost:9090) + Grafana (http://localhost:3000)"
-    docker compose --profile monitoring up prometheus grafana
+    @echo "📊 Running Prometheus (http://localhost:9090), Loki (http://localhost:3100), Tempo (http://localhost:3200) + Grafana (http://localhost:3000)"
+    docker compose --profile monitoring up prometheus loki tempo alloy grafana
 
 # ---- Decentralized sequencing tools ----
 
@@ -176,30 +175,10 @@ get-sequencer-metrics:
 # Import test accounts supplied in sequencer configuration.
 wallet-import-test-accounts:
     @echo "⚙️ Initializing accounts"
-    just run-wallet account import public --private-key 7f273098f25b71e6c005a9519f2678da8d1c7f01f6a27778e2d9948abdf901fb
-    just run-wallet account import public --private-key f434f8741720014586ae43356d2aec6257da086222f604ddb75d69733b86fc4c
+    just run-wallet account import public --secret 10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d
+    just run-wallet account import public --secret 717940b1cc55e5d6b2066dbf1d9a3f26f212f4db08d02388177fcfedd8a9be1b
 
     just run-wallet account list
-
-# Demo: cross-zone ping. Boots two zones on one Bedrock and sends a message from
-# zone A to zone B, where the indexer re-derives and verifies it (Option B)
-# before ping_receiver records it. Dev mode, no proving.
-demo-cross-zone-ping:
-    @echo "📡 Cross-zone ping demo (message A → B, indexer-verified)"
-    {{DEMO_ENV}} RISC0_DEV_MODE=1 cargo test -p integration_tests --release --test cross_zone_verified -- --nocapture
-
-# Demo: cross-zone wrapped-token bridge. Locks a balance on zone A and mints the
-# wrapped token to a recipient on zone B over the same verified spine.
-demo-cross-zone-bridge:
-    @echo "🌉 Cross-zone bridge demo (lock on A, mint on B)"
-    {{DEMO_ENV}} RISC0_DEV_MODE=1 cargo test -p integration_tests --release --test cross_zone_bridge -- --nocapture
-
-# Demo: interactive cross-zone chat. Boots two zones on one Bedrock and serves a
-# local two-column web UI; type in one zone and watch the message cross into the
-# other. Two people can chat across the zones. Dev mode, no proving.
-cross-zone-chat:
-    @echo "💬 Cross-zone chat demo — open the printed localhost URL"
-    {{DEMO_ENV}} RISC0_DEV_MODE=1 cargo run -p cross_zone_chat --release
 
 # Clean runtime data
 clean:

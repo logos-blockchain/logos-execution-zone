@@ -4,13 +4,15 @@ use lee_core::{
     account::{AccountId, Actor, Nonce},
     execution_state::ExecutionError,
     program::SyncMessage,
+    signing_key::signature_program_id,
 };
 use test_guest_core::Script;
 
 use crate::{
-    PrivateKey, PublicKey, V03State,
+    V03State,
     error::{InvalidProgramBehaviorError, LeeError},
     state::tests::{public_tx, scripted_id, transfer},
+    test_utils::TestSigner,
     validated_state_diff::ValidatedStateDiff,
 };
 
@@ -21,10 +23,10 @@ fn public_diff_reflects_a_successful_transfer() {
     // A successful native transfer must record the debited sender in
     // `public_diff()`.  Catches the mutation that replaces `public_diff` with
     // `HashMap::new()` (which would hide every account change).
-    let from_key = PrivateKey::try_new([1_u8; 32]).unwrap();
-    let from = AccountId::from(&PublicKey::new_from_private_key(&from_key));
-    let to_key = PrivateKey::try_new([2_u8; 32]).unwrap();
-    let to = AccountId::from(&PublicKey::new_from_private_key(&to_key));
+    let from_key = TestSigner::new(1);
+    let from = from_key.account_id();
+    let to_key = TestSigner::new(2);
+    let to = to_key.account_id();
 
     let state = V03State::new().with_public_account_balances([(from, 100)]);
     let tx = public_tx(
@@ -64,9 +66,8 @@ fn privacy_garbage_proof_is_rejected() {
 
     use crate::{
         PrivacyPreservingTransaction,
-        privacy_preserving_transaction::{
-            circuit::Proof, message::Message, witness_set::WitnessSet,
-        },
+        privacy_preserving_transaction::{circuit::Proof, message::Message},
+        test_utils::privacy_witness_for,
     };
 
     let state = V03State::new();
@@ -75,9 +76,7 @@ fn privacy_garbage_proof_is_rejected() {
     // commitment satisfies the non-empty requirement, no signers makes the
     // nonce/signature checks vacuously true, and unbounded validity windows are valid
     // for any block/timestamp.
-    let account_id = AccountId::from(&PublicKey::new_from_private_key(
-        &PrivateKey::try_new([1_u8; 32]).unwrap(),
-    ));
+    let account_id = TestSigner::new(1).account_id();
     let commitment = Commitment::new(&account_id, &Account::default());
     let message = Message {
         public_context: PublicExecutionContext::default(),
@@ -88,7 +87,7 @@ fn privacy_garbage_proof_is_rejected() {
             public_root: None,
             private_actions: vec![PrivateAction {
                 nullifier: Nullifier::for_dummy(&[0; 32]),
-                root: [0; 32],
+                root: state.commitment_set_digest(),
                 commitment,
                 encrypted_post_state: EncryptedNote {
                     ciphertext: Ciphertext::from_inner(vec![]),
@@ -97,15 +96,16 @@ fn privacy_garbage_proof_is_rejected() {
             }],
             validity: ValidityWindows::new_unbounded(),
             program_image_claims: vec![],
-            fee: None,
+            proven_fee: None,
         },
         nonces: BTreeMap::new(),
+        fee: None,
         admission_evidence: vec![],
     };
 
     // Garbage proof bytes: not a valid borsh-encoded `InnerReceipt`.
     let garbage_proof = Proof::from_inner(vec![0xff_u8; 64]);
-    let witness_set = WitnessSet::for_message(&message, garbage_proof, &[]);
+    let witness_set = privacy_witness_for(&message, garbage_proof, &[]);
     let tx = PrivacyPreservingTransaction::new(message, witness_set);
 
     let result = ValidatedStateDiff::from_privacy_preserving_transaction(&tx, &state, 1, 0);
@@ -117,15 +117,15 @@ fn privacy_garbage_proof_is_rejected() {
     }
 }
 
-fn signer() -> (PrivateKey, AccountId) {
-    let key = PrivateKey::try_new([1_u8; 32]).unwrap();
-    let account_id = AccountId::from(&PublicKey::new_from_private_key(&key));
+fn signer() -> (TestSigner, AccountId) {
+    let key = TestSigner::new(1);
+    let account_id = key.account_id();
     (key, account_id)
 }
 
 fn metering_write_fixture() -> (V03State, crate::PublicTransaction) {
     let (from_key, from) = signer();
-    let to_key = PrivateKey::try_new([2_u8; 32]).unwrap();
+    let to_key = TestSigner::new(2);
 
     let state = V03State::new()
         .with_public_account_balances([(from, 100)])
@@ -252,9 +252,10 @@ fn metered_nonzero_exit_is_charged_its_metered_cycles() {
     let program_id = AccountId::from_builtin_program(crate::test_methods::exits_nonzero().id());
     let state = V03State::new()
         .with_public_account_balances([(from, 100)])
-        .with_named_programs(std::iter::once((
+        .with_programs_at(std::iter::once((
             program_id,
             crate::test_methods::exits_nonzero(),
+            true,
         )));
     let exiting = Actor::new(from, program_id);
     let tx = public_tx(exiting, vec![exiting], vec![Nonce(0)], (), &[&from_key]);
@@ -295,6 +296,7 @@ fn a_sent_transitions_nonzero_exit_adds_its_cycles_to_its_senders() {
                 to: exiting,
                 message: Vec::new(),
                 pda_seeds: BTreeSet::new(),
+                grants: BTreeSet::new(),
             })
         });
         let tx = public_tx(
@@ -335,10 +337,8 @@ fn a_sent_transitions_nonzero_exit_adds_its_cycles_to_its_senders() {
 #[test]
 fn metered_revert_reports_cycles_and_yields_a_nonce_only_diff() {
     let (mut state, tx) = metering_write_fixture();
-    let (_, from) = signer();
-    let to = AccountId::from(&PublicKey::new_from_private_key(
-        &PrivateKey::try_new([2_u8; 32]).unwrap(),
-    ));
+    let (from_key, from) = signer();
+    let to = TestSigner::new(2).account_id();
     let from_before = state.get_account_by_id(from);
 
     // A budget too small to finish the write: the action runs out of gas.
@@ -350,7 +350,8 @@ fn metered_revert_reports_cycles_and_yields_a_nonce_only_diff() {
     );
 
     // The revert is buried as a successful return: the diff carries no effects,
-    // only the signers' nonce advances, so the charged tx cannot be replayed.
+    // only the signers' nonce advances and key rotations, so the charged tx cannot
+    // be replayed.
     let diff = result.expect("a reverted action still yields an applicable diff");
     assert!(
         diff.public_diff().is_empty(),
@@ -361,7 +362,10 @@ fn metered_revert_reports_cycles_and_yields_a_nonce_only_diff() {
         .expect("the validated diff applies");
     assert_eq!(
         state.get_account_by_id(from).data,
-        from_before.data,
+        from_before.data.with_actor_state(
+            signature_program_id(),
+            from_key.key_state(Nonce(1)).encode()
+        ),
         "the write was reverted"
     );
     assert_eq!(state.get_account_by_id(from).nonce.0, 1);
@@ -443,6 +447,108 @@ fn a_send_to_an_undeclared_actor_from_a_later_transition_is_charged() {
     assert!(diff.public_diff().is_empty());
 }
 
+/// A signed `WriteSegment` linking to a `next_len`-byte segment, and that segment's stored size.
+fn loader_write_fixture(next_len: usize) -> (V03State, crate::PublicTransaction, u64) {
+    use lee_core::{
+        account::{Account, ActorState},
+        program::PROGRAM_LOADER_ACCOUNT_ID,
+    };
+    use program_loader_core::{LoaderActorState as _, ProgramSegment};
+
+    let next = AccountId::new([9; 32]);
+    let next_state = ProgramSegment {
+        bytecode: vec![7; next_len],
+        next_segment: None,
+    }
+    .to_loader_actor_state();
+    let next_state_len = u64::try_from(next_state.len()).unwrap();
+    let state = V03State::new().with_public_accounts([(
+        next,
+        Account::default()
+            .with_actor_state(PROGRAM_LOADER_ACCOUNT_ID, ActorState::from(next_state)),
+    )]);
+
+    let key = TestSigner::new(3);
+    let target = Actor::new(key.account_id(), PROGRAM_LOADER_ACCOUNT_ID);
+    let tx = public_tx(
+        target,
+        vec![target],
+        vec![Nonce(0)],
+        program_loader_core::Message::WriteSegment {
+            bytecode: vec![1, 2, 3],
+            next_segment: Some(next),
+        },
+        &[&key],
+    );
+    (state, tx, next_state_len)
+}
+
+#[test]
+fn loader_is_charged_for_the_actor_state_bytes_it_reads() {
+    let (state, tx, next_state_len) = loader_write_fixture(10_000);
+
+    let (_diff, charge) = ValidatedStateDiff::from_public_transaction_with_cycle_budget(
+        &tx,
+        &state,
+        1,
+        0,
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+    )
+    .expect("a signed segment write validates");
+
+    assert_eq!(
+        charge.cycles,
+        next_state_len * super::LOADER_CYCLES_PER_BYTE
+    );
+}
+
+#[test]
+fn loader_reads_beyond_the_budget_are_out_of_gas() {
+    let (state, tx, next_state_len) = loader_write_fixture(10_000);
+    let budget = next_state_len * super::LOADER_CYCLES_PER_BYTE - 1;
+
+    let result =
+        ValidatedStateDiff::from_public_transaction_with_cycle_budget(&tx, &state, 1, 0, budget);
+
+    assert!(matches!(result, Err(LeeError::OutOfGas { budget: b }) if b == budget));
+}
+
+#[test]
+fn a_simulated_loader_read_is_charged_as_settled() {
+    use lee_core::program::PROGRAM_LOADER_ACCOUNT_ID;
+
+    use crate::privacy_preserving_transaction::circuit::{
+        ProgramCatalog, Simulation, simulate_public_transaction,
+    };
+
+    let (state, tx, next_state_len) = loader_write_fixture(10_000);
+    let budget = crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET;
+    let (settled, settled_result) =
+        ValidatedStateDiff::from_public_transaction_metered(&tx, &state, 1, 0, budget);
+    let next = Actor::new(AccountId::new([9; 32]), PROGRAM_LOADER_ACCOUNT_ID);
+    let simulation = Simulation {
+        public_actor_states: [(
+            next,
+            state
+                .get_account_by_id(next.account_id)
+                .data
+                .actor_state(PROGRAM_LOADER_ACCOUNT_ID)
+                .clone(),
+        )]
+        .into(),
+        admitted_accounts: None,
+    };
+    let (simulated, simulated_result) =
+        simulate_public_transaction(&tx, &simulation, &ProgramCatalog::default(), budget);
+
+    assert!(settled_result.is_ok() && simulated_result.is_ok());
+    assert_eq!(
+        settled.cycles,
+        next_state_len * super::LOADER_CYCLES_PER_BYTE
+    );
+    assert_eq!(simulated, settled.cycles);
+}
+
 /// Charges `tx` both as settlement does and as a wallet simulates it, over the same state, and
 /// returns the charge both agree on: its cycles, and whether it reverts.
 fn charged_alike(
@@ -462,7 +568,7 @@ fn charged_alike(
             .message()
             .public_context
             .actors
-            .iter()
+            .keys()
             .map(|actor| {
                 let account = state.get_account_by_id(actor.account_id);
                 (
@@ -560,10 +666,7 @@ fn a_simulated_nonzero_exit_pays_what_it_ran_as_settled() {
     let exits = AccountId::from_builtin_program(crate::test_methods::exits_nonzero().id());
     let state = V03State::new()
         .with_public_account_balances([(from, 100)])
-        .with_named_programs(std::iter::once((
-            exits,
-            crate::test_methods::exits_nonzero(),
-        )));
+        .with_programs([crate::test_methods::exits_nonzero()]);
     let exiting = Actor::new(from, exits);
     let tx = public_tx(exiting, vec![exiting], vec![Nonce(0)], (), &[&from_key]);
     let budget = crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET;

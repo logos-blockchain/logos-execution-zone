@@ -3,15 +3,15 @@
     reason = "We prefer to group methods by functionality rather than by type for encoding"
 )]
 
-pub use fees::{FeeDeclaration, SignedMessage, is_fee_authorized};
+pub use fees::{FeeDeclaration, is_fee_authorized};
 pub use lee_core::{
-    DummyOutput, EncryptedNote, GENESIS_BLOCK_ID, MessageWitness, ProvingInput, Recipient,
-    RecipientEncryption, RecoveryBinding, RootCall, SealedMessage, SenderPresentation,
+    DummyOutput, EncryptedNote, GENESIS_BLOCK_ID, MessageWitness, ProvingInput, PublicationMode,
+    Recipient, RecipientEncryption, RecoveryBinding, RootCall, SealedMessage, SenderPresentation,
     SharedSecretKey,
     account::{Account, AccountData, AccountId, Actor, ActorState, Balance, Cycles, Fee, Gas},
     encryption::EphemeralPublicKey,
     execution_state::{
-        Boundary, BoundaryStep, Delivery, Placement, PredictedCrossMessages,
+        Authority, Boundary, BoundaryStep, Delivery, Placement, PredictedCrossMessages,
         PublicExecutionContext, TransactionEntry,
     },
     native_token,
@@ -26,17 +26,22 @@ pub use privacy_preserving_circuit::{
 pub use privacy_preserving_transaction::{
     PrivacyPreservingTransaction,
     circuit::{
-        Simulation, execute_and_prove, execute_and_prove_with_cross_messages,
-        simulate_privacy_preserving_transaction, simulate_public_transaction,
+        Presenter, Presenting, Simulation, execute_and_prove,
+        execute_and_prove_with_cross_messages, execute_and_prove_with_stats, execute_unproven,
+        execute_unproven_with_cross_messages, simulate_privacy_preserving_transaction,
+        simulate_public_transaction,
     },
 };
 pub use public_transaction::PublicTransaction;
 pub use signature::{PrivateKey, PublicKey, Signature};
-pub use state::V03State;
+pub use state::{GenesisBuilder, PublicationsPage, V03State};
 pub use transaction_message::{
-    InvalidTransaction, PublicAccountEvidence, TransactionMessage, nonce_map,
+    InvalidTransaction, MessageDomain, PublicAccountEvidence, SignedTransaction,
+    TransactionMessage, actor_map, nonce_map,
 };
-pub use validated_state_diff::{ExecutionCharge, ValidatedStateDiff};
+pub use validated_state_diff::{
+    ExecutionCharge, HeadAuthError, ValidatedStateDiff, authenticate_transaction_at_head,
+};
 
 pub mod encoding;
 pub mod error;
@@ -45,9 +50,9 @@ mod merkle_tree;
 pub mod privacy_preserving_transaction;
 pub mod program;
 pub mod public_transaction;
-mod signature;
+pub mod signature;
 mod state;
-#[cfg(any(test, feature = "test-utils"))]
+#[cfg(any(test, feature = "test-signer"))]
 pub mod test_utils;
 mod transaction_message;
 mod validated_state_diff;

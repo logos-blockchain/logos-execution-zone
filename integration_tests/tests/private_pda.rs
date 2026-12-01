@@ -12,8 +12,8 @@ use integration_tests::{
     verify_commitment_is_in_state,
 };
 use lee::{
-    AccountId, Actor, PrivateKey, PublicKey,
-    privacy_preserving_transaction::circuit::ProgramCatalog, program::Program,
+    AccountId, Actor, privacy_preserving_transaction::circuit::ProgramCatalog, program::Program,
+    test_utils::TestSigner,
 };
 use lee_core::{
     NullifierPublicKey, NullifierSecretKey, PrivateAccountKind,
@@ -53,7 +53,7 @@ async fn fund_private_pda(
         .send_tx(
             vec![
                 AccountIdentity::Public(sender).balance(),
-                pda.balance().receiving(),
+                pda.balance().without_authorization(),
             ],
             0,
             transfer,
@@ -139,8 +139,8 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     let proxy = test_programs::scripted();
     // The scripted proxy is deployed fresh below, so its header target must be a real key the
     // wallet signs for — `program_loader` requires `is_authorized` for `CreateHeader`.
-    let proxy_key = PrivateKey::try_new([209; 32]).unwrap();
-    let proxy_id = AccountId::from(&PublicKey::new_from_private_key(&proxy_key));
+    let proxy_signer = TestSigner::new(209);
+    let proxy_id = proxy_signer.account_id();
     let seed = PdaSeed::new([42; 32]);
     let amount: u128 = 100;
 
@@ -149,6 +149,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     // locally — one `WriteSegment` per `MAX_SEGMENT_DATA_LEN` chunk of the ELF (linked
     // tail-to-head), then a `CreateHeader` naming `proxy_id` itself as the header.
     let payer = &initial_pub_accounts_private_keys()[0];
+    let payer_signer = TestSigner::from(&payer.secret);
     let payer_nonce = get_account(&ctx, payer.account_id).await?.nonce;
 
     // Segments only ever hold `user_elf`.
@@ -157,20 +158,17 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
         .chunks(program_loader_core::MAX_SEGMENT_DATA_LEN)
         .collect();
     // Base 230 avoids colliding with other fixed account ids in this test.
-    let segment_keys: Vec<PrivateKey> = (0..chunks.len())
-        .map(|i| PrivateKey::try_new([u8::try_from(i).unwrap().saturating_add(230); 32]).unwrap())
+    let segment_signers: Vec<TestSigner> = (0..chunks.len())
+        .map(|i| TestSigner::new(u8::try_from(i).unwrap().saturating_add(230)))
         .collect();
-    let segment_ids: Vec<AccountId> = segment_keys
-        .iter()
-        .map(|key| AccountId::from(&PublicKey::new_from_private_key(key)))
-        .collect();
+    let segment_ids: Vec<AccountId> = segment_signers.iter().map(TestSigner::account_id).collect();
 
     let mut next_payer_nonce = payer_nonce.0;
     for i in (0..chunks.len()).rev() {
         let segment = Actor::new(segment_ids[i], lee_core::program::PROGRAM_LOADER_ACCOUNT_ID);
         let segment_message = lee::public_transaction::Message::try_new_with_fees(
             segment,
-            vec![segment],
+            lee::test_utils::signed_by(vec![segment], [segment_ids[i], payer.account_id]),
             BTreeMap::from([
                 (segment_ids[i], lee_core::account::Nonce(0)),
                 (payer.account_id, lee_core::account::Nonce(next_payer_nonce)),
@@ -181,9 +179,10 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
             },
             common::test_utils::test_fee_declaration(payer.account_id),
         )?;
-        let segment_witness_set = lee::public_transaction::WitnessSet::for_message(
+        let segment_witness_set = lee::test_utils::witness_for_zone(
             &segment_message,
-            &[&segment_keys[i], &payer.pub_sign_key],
+            &ctx.default_zone_id().await?,
+            &[&segment_signers[i], &payer_signer],
         );
         ctx.sequencer_client()
             .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
@@ -201,7 +200,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     let header = Actor::new(proxy_id, lee_core::program::PROGRAM_LOADER_ACCOUNT_ID);
     let header_message = lee::public_transaction::Message::try_new_with_fees(
         header,
-        vec![header],
+        lee::test_utils::signed_by(vec![header], [proxy_id, payer.account_id]),
         BTreeMap::from([
             (proxy_id, lee_core::account::Nonce(0)),
             (payer.account_id, lee_core::account::Nonce(next_payer_nonce)),
@@ -212,9 +211,10 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
         },
         common::test_utils::test_fee_declaration(payer.account_id),
     )?;
-    let header_witness_set = lee::public_transaction::WitnessSet::for_message(
+    let header_witness_set = lee::test_utils::witness_for_zone(
         &header_message,
-        &[&proxy_key, &payer.pub_sign_key],
+        &ctx.default_zone_id().await?,
+        &[&proxy_signer, &payer_signer],
     );
     ctx.sequencer_client()
         .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
@@ -244,7 +244,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
 
     // ── Receive ──────────────────────────────────────────────────────────────────────────────────
 
-    log::info!("Sending to alice_pda");
+    tracing::info!("Sending to alice_pda");
     fund_private_pda(
         ctx.wallet_mut(),
         sender,
@@ -256,7 +256,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     )
     .await?;
 
-    log::info!("Waiting for block");
+    tracing::info!("Waiting for block");
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
 
     // Sync so alice's wallet stores the PDA's first state.
@@ -286,7 +286,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     let recipient_vpk = ViewingPublicKey::from_seed(&[0_u8; 32], &[1_u8; 32]);
     let amount_spend: u128 = 13;
 
-    log::info!("Alice spending from alice_pda");
+    tracing::info!("Alice spending from alice_pda");
     spend_private_pda(
         ctx.wallet_mut(),
         alice_pda_id,
@@ -298,7 +298,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     )
     .await?;
 
-    log::info!("Waiting for block");
+    tracing::info!("Waiting for block");
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
 
     sync_private(&mut ctx).await?;
@@ -323,6 +323,6 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
         "alice_pda post-spend commitment not in state"
     );
 
-    log::info!("Private PDA receive-and-spend test passed");
+    tracing::info!("Private PDA receive-and-spend test passed");
     Ok(())
 }

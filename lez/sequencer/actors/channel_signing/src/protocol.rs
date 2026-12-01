@@ -1,14 +1,18 @@
+use std::num::NonZero;
+
 use kameo::Reply;
-use logos_blockchain_binary_codec::canonical::{BinaryDecodeExt as _, BinaryEncode as _};
-use logos_blockchain_core::{
-    events::DepositNote,
-    mantle::{
-        ops::channel::{ChannelKeyIndex, MsgId},
-        transactions::Ops,
+use logos_blockchain_zone_sdk::{
+    binary_codec::canonical::{BinaryDecodeExt as _, BinaryEncode as _},
+    core::{
+        events::DepositNote,
+        mantle::{
+            ops::channel::{ChannelKeyIndex, MsgId},
+            transactions::{Ops, TxDecodeContext},
+        },
+        proofs::channel_multi_sig_proof::{IndexedSignature, IndexedSignatures},
     },
-    proofs::channel_multi_sig_proof::IndexedSignature,
+    key_management_system_service::keys::{Ed25519PublicKey, Ed25519Signature},
 };
-use logos_blockchain_key_management_system_service::keys::{Ed25519PublicKey, Ed25519Signature};
 
 /// Tags the two message shapes on the wire. A draft is a whole
 /// transaction; a signature is worthless without the one it was signed over,
@@ -30,8 +34,8 @@ pub struct ConfigTarget {
     pub posting_timeframe: u32,
     pub posting_timeout: u32,
     /// Signatures the *next* config will have to carry, not this one.
-    pub configuration_threshold: u16,
-    pub transfer_threshold: u16,
+    pub configuration_threshold: NonZero<u16>,
+    pub transfer_threshold: NonZero<u16>,
 }
 
 /// What this node last saw of the live channel, plus the committee it should
@@ -68,8 +72,8 @@ pub enum Action {
 pub struct Submission {
     /// The draft they were signed over.
     pub tx_hash: [u8; 32],
-    /// Exactly the threshold, ascending by index.
-    pub signatures: Vec<IndexedSignature>,
+    /// Exactly the threshold.
+    pub signatures: IndexedSignatures,
 }
 
 /// A draft zone-sdk funded for the target the actor asked to build.
@@ -171,7 +175,15 @@ impl Wire {
         let (tag, payload) = bytes.split_first()?;
         match *tag {
             DRAFT => Some(Self::Draft(Draft {
-                tx: Box::new(Ops::decode_all(payload).ok()?),
+                // A draft is only signed once it matches this node's own target, so
+                // no op data bound is enforced here beyond the codec's own.
+                tx: Box::new(
+                    <Ops as logos_blockchain_zone_sdk::binary_codec::canonical::BinaryDecode>::decode_all(
+                        payload,
+                        &TxDecodeContext::UNBOUNDED,
+                    )
+                    .ok()?,
+                ),
             })),
             SIGNATURE => {
                 let (tx_hash, rest) = payload.split_at_checked(32)?;

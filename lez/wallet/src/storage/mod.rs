@@ -123,6 +123,7 @@ impl Storage {
     }
 
     pub fn check_label_availability(&self, label: &Label) -> Result<()> {
+        label.validate_for_account()?;
         if self.labels.contains_key(label) {
             Err(anyhow::anyhow!("Label `{label}` is already in use"))
         } else {
@@ -131,6 +132,7 @@ impl Storage {
     }
 
     pub fn add_label(&mut self, label: Label, account_id: AccountIdWithPrivacy) -> Result<()> {
+        label.validate_for_account()?;
         // Creating error beforehand to avoid cloning label.
         let err = anyhow::anyhow!("Label `{label}` is already in use");
 
@@ -329,10 +331,8 @@ mod tests {
             .key_chain_mut()
             .generate_new_privacy_preserving_transaction_key_chain(None);
 
-        let private_key = lee::PrivateKey::new_os_random();
-        storage
-            .key_chain_mut()
-            .add_imported_public_account(private_key);
+        let secret = lee::signature::PublicAccountSecret::new_os_random();
+        storage.key_chain_mut().add_imported_public_account(secret);
 
         let key_chain = key_protocol::key_management::KeyChain::new_os_random();
         let account = lee::Account::default();
@@ -535,6 +535,16 @@ mod tests {
             storage.labels_for_account(account_id).collect::<Vec<_>>(),
             vec![&another_label, &label]
         );
+    }
+
+    #[test]
+    fn labels_with_reserved_characters_are_rejected() {
+        let (mut storage, _) = Storage::new();
+        let account_id = AccountIdWithPrivacy::Public(lee::AccountId::default());
+        for bad in ["a@b", "x:sign", "pda:x", "a/b", "m/44'/0'"] {
+            assert!(storage.check_label_availability(&Label::new(bad)).is_err());
+            assert!(storage.add_label(Label::new(bad), account_id).is_err());
+        }
     }
 
     #[test]

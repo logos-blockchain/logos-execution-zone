@@ -1,22 +1,22 @@
 pub use ffi_types::{
-    FfiActor, FfiBoundaryStep, FfiBoundaryStepKind, FfiDelivery, FfiEncryptedAccountData,
-    FfiFeeDeclaration, FfiPrivateAction, FfiProvenFee, FfiPublicAccountEvidence,
-    FfiPublicAccountEvidenceKind, FfiPublicExecutionContext, FfiRecoveryBinding, FfiRootCall,
-    FfiSealedMessage, FfiSignaturePubKeyEntry,
+    FfiActor, FfiBoundaryStep, FfiBoundaryStepKind, FfiDeclaredActor, FfiDelivery,
+    FfiEncryptedAccountData, FfiFeeDeclaration, FfiKeyType, FfiPrivateAction, FfiProvenFee,
+    FfiPublicAccountEvidence, FfiPublicAccountEvidenceKind, FfiPublicExecutionContext,
+    FfiPublication, FfiRecoveryBinding, FfiRootCall, FfiSigningKeyState, FfiWitnessEntry,
 };
 use ffi_types::{empty_root_call, proven_fee_from_ffi};
 use indexer_service_protocol::{
-    HashType, PdaSeed, PrivacyPreservingMessage, PrivacyPreservingTransaction, Proof,
-    PublicAccountEvidence, PublicKey, PublicMessage, PublicTransaction, Signature, Transaction,
-    ValidityWindow, WitnessSet,
+    DeclaredActor, HashType, PdaSeed, PrivacyPreservingMessage, PrivacyPreservingTransaction,
+    Proof, PublicAccountEvidence, PublicExecutionContext, PublicMessage, PublicTransaction,
+    Transaction, ValidityWindow, WitnessSet,
 };
 
 use crate::api::types::{
-    FfiAccountId, FfiBytes32, FfiHashType, FfiOption, FfiPublicKey, FfiVec,
+    FfiAccountId, FfiBytes32, FfiHashType, FfiOption, FfiVec,
     vectors::{
         FfiBoundaryStepList, FfiNonceList, FfiPrivateActionList, FfiProof,
-        FfiPublicAccountEvidenceList, FfiRecoveryBindingList, FfiSealedMessageList,
-        FfiSignaturePubKeyList,
+        FfiPublicAccountEvidenceList, FfiPublicationList, FfiRecoveryBindingList,
+        FfiWitnessEntryList,
     },
 };
 
@@ -24,7 +24,7 @@ use crate::api::types::{
 pub struct FfiPublicTransactionBody {
     pub hash: FfiHashType,
     pub message: FfiPublicMessage,
-    pub witness_set: FfiSignaturePubKeyList,
+    pub witness_set: FfiWitnessEntryList,
 }
 
 impl From<PublicTransaction> for FfiPublicTransactionBody {
@@ -39,9 +39,9 @@ impl From<PublicTransaction> for FfiPublicTransactionBody {
             hash: hash.into(),
             message: message.into(),
             witness_set: witness_set
-                .signatures_and_public_keys
+                .entries
                 .into_iter()
-                .map(signature_entry)
+                .map(Into::into)
                 .collect::<Vec<_>>()
                 .into(),
         }
@@ -53,8 +53,7 @@ impl From<Box<FfiPublicTransactionBody>> for PublicTransaction {
         Self {
             hash: HashType(value.hash.data),
             message: PublicMessage {
-                public_context: lee::PublicExecutionContext::from(value.message.public_context)
-                    .into(),
+                public_context: context_from_ffi(value.message.public_context),
                 root: lee::RootCall::from(value.message.root).into(),
                 fee: value
                     .message
@@ -73,17 +72,9 @@ impl From<Box<FfiPublicTransactionBody>> for PublicTransaction {
                 },
             },
             witness_set: WitnessSet {
-                signatures_and_public_keys: {
-                    let std_vec: Vec<_> = value.witness_set.into();
-                    std_vec
-                        .into_iter()
-                        .map(|ffi_val| {
-                            (
-                                Signature(ffi_val.signature.data),
-                                PublicKey(ffi_val.public_key.data),
-                            )
-                        })
-                        .collect()
+                entries: {
+                    let std_vec: Vec<FfiWitnessEntry> = value.witness_set.into();
+                    std_vec.into_iter().map(Into::into).collect()
                 },
                 proof: None,
             },
@@ -112,7 +103,7 @@ impl From<PublicMessage> for FfiPublicMessage {
         } = value;
 
         Self {
-            public_context: lee::PublicExecutionContext::from(public_context).into(),
+            public_context: context_to_ffi(public_context),
             root: lee::RootCall::from(root).into(),
             nonces: nonces
                 .into_iter()
@@ -136,7 +127,7 @@ impl From<PublicMessage> for FfiPublicMessage {
 pub struct FfiPrivateTransactionBody {
     pub hash: FfiHashType,
     pub message: FfiPrivacyPreservingMessage,
-    pub witness_set: FfiSignaturePubKeyList,
+    pub witness_set: FfiWitnessEntryList,
     pub proof: FfiProof,
 }
 
@@ -152,9 +143,9 @@ impl From<PrivacyPreservingTransaction> for FfiPrivateTransactionBody {
             hash: hash.into(),
             message: message.into(),
             witness_set: witness_set
-                .signatures_and_public_keys
+                .entries
                 .into_iter()
-                .map(signature_entry)
+                .map(Into::into)
                 .collect::<Vec<_>>()
                 .into(),
             proof: witness_set
@@ -172,8 +163,7 @@ impl From<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
         Self {
             hash: HashType(value.hash.data),
             message: PrivacyPreservingMessage {
-                public_context: lee::PublicExecutionContext::from(value.message.public_context)
-                    .into(),
+                public_context: context_from_ffi(value.message.public_context),
                 boundary: {
                     let std_vec: Vec<FfiBoundaryStep> = value.message.boundary.into();
                     std_vec
@@ -182,10 +172,10 @@ impl From<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
                         .collect()
                 },
                 async_messages: {
-                    let std_vec: Vec<FfiSealedMessage> = value.message.async_messages.into();
+                    let std_vec: Vec<FfiPublication> = value.message.async_messages.into();
                     std_vec
                         .into_iter()
-                        .map(|sealed| lee::SealedMessage::from(sealed).into())
+                        .map(|publication| lee::Publication::from(publication).into())
                         .collect()
                 },
                 recovery_bindings: {
@@ -220,20 +210,20 @@ impl From<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
                         .map(public_account_evidence_from_ffi)
                         .collect()
                 },
-                fee: proven_fee_from_ffi(value.message.has_fee, value.message.fee).map(Into::into),
+                proven_fee: proven_fee_from_ffi(
+                    value.message.has_proven_fee,
+                    value.message.proven_fee,
+                )
+                .map(Into::into),
+                fee: value
+                    .message
+                    .has_fee
+                    .then(|| lee::FeeDeclaration::from(value.message.fee).into()),
             },
             witness_set: WitnessSet {
-                signatures_and_public_keys: {
-                    let std_vec: Vec<_> = value.witness_set.into();
-                    std_vec
-                        .into_iter()
-                        .map(|ffi_val| {
-                            (
-                                Signature(ffi_val.signature.data),
-                                PublicKey(ffi_val.public_key.data),
-                            )
-                        })
-                        .collect()
+                entries: {
+                    let std_vec: Vec<FfiWitnessEntry> = value.witness_set.into();
+                    std_vec.into_iter().map(Into::into).collect()
                 },
                 proof: Some(Proof(value.proof.into())),
             },
@@ -245,7 +235,7 @@ impl From<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
 pub struct FfiPrivacyPreservingMessage {
     pub public_context: FfiPublicExecutionContext,
     pub boundary: FfiBoundaryStepList,
-    pub async_messages: FfiSealedMessageList,
+    pub async_messages: FfiPublicationList,
     pub recovery_bindings: FfiRecoveryBindingList,
     pub has_public_root: bool,
     pub public_root: FfiRootCall,
@@ -254,8 +244,11 @@ pub struct FfiPrivacyPreservingMessage {
     pub block_validity_window: [u64; 2],
     pub timestamp_validity_window: [u64; 2],
     pub admission_evidence: FfiPublicAccountEvidenceList,
+    pub has_proven_fee: bool,
+    pub proven_fee: FfiProvenFee,
+    /// The fee declaration, paid by a public signer instead of inside the proof.
     pub has_fee: bool,
-    pub fee: FfiProvenFee,
+    pub fee: FfiFeeDeclaration,
 }
 
 impl From<PrivacyPreservingMessage> for FfiPrivacyPreservingMessage {
@@ -271,13 +264,18 @@ impl From<PrivacyPreservingMessage> for FfiPrivacyPreservingMessage {
             block_validity_window,
             timestamp_validity_window,
             admission_evidence,
+            proven_fee,
             fee,
         } = value;
 
         Self {
+            has_proven_fee: proven_fee.is_some(),
+            proven_fee: proven_fee.map(lee_core::ProvenFee::from).into(),
             has_fee: fee.is_some(),
-            fee: fee.map(lee_core::ProvenFee::from).into(),
-            public_context: lee::PublicExecutionContext::from(public_context).into(),
+            fee: fee
+                .map(|fee| lee::FeeDeclaration::from(fee).into())
+                .unwrap_or_default(),
+            public_context: context_to_ffi(public_context),
             boundary: boundary
                 .into_iter()
                 .map(|step| FfiBoundaryStep::from(lee::BoundaryStep::from(step)))
@@ -285,7 +283,7 @@ impl From<PrivacyPreservingMessage> for FfiPrivacyPreservingMessage {
                 .into(),
             async_messages: async_messages
                 .into_iter()
-                .map(|sealed| FfiSealedMessage::from(lee::SealedMessage::from(sealed)))
+                .map(|publication| FfiPublication::from(lee::Publication::from(publication)))
                 .collect::<Vec<_>>()
                 .into(),
             recovery_bindings: recovery_bindings
@@ -408,7 +406,7 @@ pub unsafe extern "C" fn free_ffi_transaction(val: FfiTransaction) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn free_ffi_transaction_opt(val: *mut FfiOption<FfiTransaction>) {
     if val.is_null() {
-        log::error!("Trying to free a null pointer. Exiting");
+        tracing::error!("Trying to free a null pointer. Exiting");
         return;
     }
     // Reclaim the outer box, then the inner transaction box (if any).
@@ -458,7 +456,7 @@ pub(crate) fn free_transaction_vec_value(val: FfiVec<FfiTransaction>) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn free_ffi_transaction_vec(val: *mut FfiVec<FfiTransaction>) {
     if val.is_null() {
-        log::error!("Trying to free a null pointer. Exiting");
+        tracing::error!("Trying to free a null pointer. Exiting");
         return;
     }
     // Reclaim the outer box, then the backing buffer and each transaction.
@@ -476,7 +474,7 @@ fn public_account_evidence_to_ffi(evidence: &PublicAccountEvidence) -> FfiPublic
         },
         PublicAccountEvidence::Pda { program, seed } => FfiPublicAccountEvidence {
             kind: FfiPublicAccountEvidenceKind::Pda,
-            key: FfiPublicKey::default(),
+            key: FfiSigningKeyState::default(),
             program: program.into(),
             seed: FfiBytes32 { data: seed.0 },
         },
@@ -485,20 +483,11 @@ fn public_account_evidence_to_ffi(evidence: &PublicAccountEvidence) -> FfiPublic
 
 fn public_account_evidence_from_ffi(evidence: &FfiPublicAccountEvidence) -> PublicAccountEvidence {
     match evidence.kind {
-        FfiPublicAccountEvidenceKind::Key => {
-            PublicAccountEvidence::Key(PublicKey(evidence.key.data))
-        }
+        FfiPublicAccountEvidenceKind::Key => PublicAccountEvidence::Key(evidence.key.into()),
         FfiPublicAccountEvidenceKind::Pda => PublicAccountEvidence::Pda {
             program: evidence.program.into(),
             seed: PdaSeed(evidence.seed.data),
         },
-    }
-}
-
-fn signature_entry((signature, public_key): (Signature, PublicKey)) -> FfiSignaturePubKeyEntry {
-    FfiSignaturePubKeyEntry {
-        signature: signature.into(),
-        public_key: public_key.into(),
     }
 }
 
@@ -525,12 +514,71 @@ const fn cast_ffi_validity_window(ffi_window: [u64; 2]) -> ValidityWindow {
     ValidityWindow((left, right))
 }
 
+// Converts the context as listed, so the protocol sees any duplicate when it maps it onto the
+// state machine.
+fn context_from_ffi(context: FfiPublicExecutionContext) -> PublicExecutionContext {
+    let actors: Vec<FfiDeclaredActor> = context.actors.into();
+    let authorized_accounts: Vec<FfiAccountId> = context.authorized_accounts.into();
+    let private_signers: Vec<FfiActor> = context.private_signers.into();
+    PublicExecutionContext {
+        actors: actors
+            .into_iter()
+            .map(|declared| {
+                let (actor, authority): (lee::Actor, lee::Authority) = declared.into();
+                DeclaredActor {
+                    actor: actor.into(),
+                    authority: authority.into(),
+                }
+            })
+            .collect(),
+        authorized_accounts: authorized_accounts
+            .into_iter()
+            .map(|account_id| lee::AccountId::from(account_id).into())
+            .collect(),
+        promotions: context.promotions.into(),
+        private_signers: private_signers
+            .into_iter()
+            .map(|actor| lee::Actor::from(actor).into())
+            .collect(),
+    }
+}
+
+fn context_to_ffi(context: PublicExecutionContext) -> FfiPublicExecutionContext {
+    let PublicExecutionContext {
+        actors,
+        authorized_accounts,
+        promotions,
+        private_signers,
+    } = context;
+    FfiPublicExecutionContext {
+        actors: actors
+            .into_iter()
+            .map(|DeclaredActor { actor, authority }| {
+                FfiDeclaredActor::from((lee::Actor::from(actor), lee::Authority::from(authority)))
+            })
+            .collect::<Vec<_>>()
+            .into(),
+        authorized_accounts: authorized_accounts
+            .into_iter()
+            .map(|account_id| FfiAccountId::from(lee::AccountId::from(account_id)))
+            .collect::<Vec<_>>()
+            .into(),
+        promotions: promotions.into(),
+        private_signers: private_signers
+            .into_iter()
+            .map(|actor| FfiActor::from(lee::Actor::from(actor)))
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use indexer_service_protocol::{
-        AccountId, Actor, BoundaryStep, Ciphertext, Commitment, CommitmentSetDigest, Delivery,
-        EncryptedNote, EphemeralPublicKey, FeeDeclaration, FeeFallback, MessageEnvelope, Nullifier,
-        PrivateAction, ProvenFee, PublicExecutionContext, RootCall, SealedMessage,
+        AccountId, Actor, Authority, BoundaryStep, Ciphertext, Commitment, CommitmentSetDigest,
+        DeclaredActor, Delivery, EncryptedNote, EphemeralPublicKey, FeeDeclaration, FeeFallback,
+        KeyType, MessageEnvelope, Nullifier, ProvenFee, PublicExecutionContext, Publication,
+        RootCall, SealedMessage, SigningKeyState,
     };
 
     use super::*;
@@ -548,7 +596,10 @@ mod tests {
 
     fn admission_evidence() -> Vec<PublicAccountEvidence> {
         vec![
-            PublicAccountEvidence::Key(PublicKey([1; 32])),
+            PublicAccountEvidence::Key(SigningKeyState {
+                key_type: KeyType::Schnorr,
+                key_commitment: [1; 32],
+            }),
             PublicAccountEvidence::Pda {
                 program: account_id(2),
                 seed: PdaSeed([3; 32]),
@@ -563,8 +614,7 @@ mod tests {
                 to,
                 message: vec![message],
             },
-            inherited_authorizations: vec![],
-            inherits_entry_authorizations: true,
+            grants: vec![],
             pda_seeds: vec![],
         }
     }
@@ -584,9 +634,13 @@ mod tests {
                 hash: HashType([4; 32]),
                 message: PublicMessage {
                     public_context: PublicExecutionContext {
-                        actors: vec![actor(6, 7)],
+                        actors: vec![DeclaredActor {
+                            actor: actor(6, 7),
+                            authority: Authority::None,
+                        }],
                         authorized_accounts: vec![account_id(10)],
                         promotions: vec![],
+                        private_signers: vec![],
                     },
                     root: RootCall {
                         to: actor(5, 8),
@@ -597,7 +651,7 @@ mod tests {
                     admission_evidence: admission_evidence(),
                 },
                 witness_set: WitnessSet {
-                    signatures_and_public_keys: vec![],
+                    entries: vec![],
                     proof: None,
                 },
             };
@@ -613,38 +667,45 @@ mod tests {
         // A repeated send to one actor, and not a palindrome: a set would collapse the
         // sequence and a reversal would show, and execution replays them in emission order.
         let repeated = delivery(actor(3, 53), actor(5, 6), 7);
+        let clear = Publication::Clear(MessageEnvelope {
+            from: actor(44, 94),
+            to: actor(45, 46),
+            message: vec![47],
+        });
         PrivacyPreservingTransaction {
             hash: HashType([4; 32]),
             message: PrivacyPreservingMessage {
                 public_context: PublicExecutionContext {
                     promotions: vec![22, 28],
+                    private_signers: vec![actor(23, 24)],
                     ..PublicExecutionContext::default()
                 },
                 boundary: vec![
                     BoundaryStep::PrivateToPublic(repeated.clone()),
                     BoundaryStep::PrivateToPublic(Delivery {
-                        inherited_authorizations: vec![account_id(15)],
+                        grants: vec![actor(15, 90)],
                         pda_seeds: vec![PdaSeed([16; 32])],
                         ..delivery(actor(12, 62), actor(9, 10), 11)
                     }),
                     BoundaryStep::PrivateToPublic(delivery(actor(40, 90), actor(41, 42), 43)),
                     BoundaryStep::PrivateToPublic(repeated.clone()),
                     BoundaryStep::PublicToPrivate(Delivery {
-                        inherits_entry_authorizations: false,
+                        grants: vec![actor(2, 91)],
                         ..delivery(actor(17, 18), actor(19, 20), 21)
                     }),
                     BoundaryStep::EndPrivateSubtree,
                     BoundaryStep::EndPublicSubtree,
                 ],
                 async_messages: vec![
-                    SealedMessage {
+                    Publication::Sealed(SealedMessage {
                         commitment: Commitment([23; 32]),
                         note: EncryptedNote {
                             epk: EphemeralPublicKey(vec![24; 2]),
                             ciphertext: Ciphertext(vec![25; 3]),
                         },
-                    };
-                    2
+                    }),
+                    clear.clone(),
+                    clear,
                 ],
                 recovery_bindings: vec![],
                 public_root: Some(RootCall {
@@ -656,27 +717,29 @@ mod tests {
                 block_validity_window: ValidityWindow((None, None)),
                 timestamp_validity_window: ValidityWindow((None, None)),
                 admission_evidence: admission_evidence(),
-                fee: Some(ProvenFee {
+                proven_fee: Some(ProvenFee {
                     refund_to: Some(account_id(70)),
+                    tip: 9,
                     fallback: Some(FeeFallback {
-                        action: PrivateAction {
-                            nullifier: Nullifier([71; 32]),
-                            root: CommitmentSetDigest([72; 32]),
-                            commitment: Commitment([73; 32]),
-                            encrypted_post_state: EncryptedNote {
-                                ciphertext: Ciphertext(vec![74; 3]),
-                                epk: EphemeralPublicKey(vec![75; 2]),
-                            },
-                        },
+                        nullifier: Nullifier([71; 32]),
+                        root: CommitmentSetDigest([72; 32]),
+                        commitment: Commitment([73; 32]),
+                        ciphertext: Ciphertext(vec![74; 3]),
                         boundary: vec![
                             BoundaryStep::PrivateToPublic(repeated),
                             BoundaryStep::EndPublicSubtree,
                         ],
                     }),
                 }),
+                fee: Some(FeeDeclaration {
+                    payer: account_id(76),
+                    gas_limit: 500_000,
+                    tip: 3,
+                    max_fee: 9_000_000,
+                }),
             },
             witness_set: WitnessSet {
-                signatures_and_public_keys: vec![],
+                entries: vec![],
                 proof: Some(Proof(vec![])),
             },
         }

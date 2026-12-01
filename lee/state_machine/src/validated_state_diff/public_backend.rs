@@ -6,10 +6,11 @@ use lee_core::{
     execution_state::{ExecutionEnvironment, ExecutionError, Placement, TransitionView},
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
     program::{MessageBody, PROGRAM_LOADER_ACCOUNT_ID, ReceiveInput, Transition},
+    signing_key::signature_program_id,
 };
-use log::debug;
+use tracing::debug;
 
-use super::{catch_program_loader_panic, loader_actor_state};
+use super::{loader_actor_state, run_program_loader};
 use crate::{
     V03State,
     error::{InvalidProgramBehaviorError, LeeError},
@@ -65,15 +66,20 @@ impl ExecutionEnvironment for PublicBackend<'_> {
     ) -> Result<Transition, LeeError> {
         let state = self.state;
         let program_account_id = input.receiver.program_account_id;
-        debug!("Program {program_account_id:?} input: {input:?}");
+        debug!(program = ?program_account_id, ?input, "Program input");
+        if program_account_id == signature_program_id() {
+            return Err(LeeError::UnknownProgram {
+                at_root: view.at_root(),
+            });
+        }
         let transition = if program_account_id == PROGRAM_LOADER_ACCOUNT_ID {
-            // `program_loader` runs as Rust, not a guest ELF, so there is no session to charge.
             const ABSENT: &ActorState = &ActorState::empty();
-            let (transition, new_commitment) = catch_program_loader_panic(|| {
-                program_loader_core::handle_message(input, |account_id| {
-                    loader_actor_state(view, state, account_id).unwrap_or(ABSENT)
-                })
-            })?;
+            let (transition, new_commitment) = run_program_loader(
+                input,
+                |account_id| loader_actor_state(view, state, account_id).unwrap_or(ABSENT),
+                self.cycle_budget,
+                self.cycles_used,
+            )?;
             self.program_commitments.extend(new_commitment);
             transition
         } else if program_account_id == NATIVE_TOKEN_PROGRAM_ID {
@@ -88,7 +94,7 @@ impl ExecutionEnvironment for PublicBackend<'_> {
             })?;
             program.handle_message_metered(input, self.cycle_budget, self.cycles_used)?
         };
-        debug!("Program {program_account_id:?} transition: {transition:?}");
+        debug!(program = ?program_account_id, ?transition, "Program transition");
         Ok(transition)
     }
 

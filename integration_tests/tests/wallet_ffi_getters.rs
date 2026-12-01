@@ -13,7 +13,7 @@ use anyhow::Result;
 use core_ffi::{
     error,
     primitives::types::{
-        FfiBytes32, FfiPrivateAccountKeys, FfiPublicAccountKey, account::FfiAccount,
+        FfiBytes32, FfiPrivateAccountKeys, FfiSigningKeyState, account::FfiAccount,
     },
     wallet::lifecycle::FfiCreateWalletOutput,
 };
@@ -23,8 +23,13 @@ use integration_tests::{
         primitives as primitives_ffi_helpers, sequencer as sequencer_ffi_helpers, wallet::*,
     },
 };
-use lee::{Account, AccountId, PublicKey};
-use lee_core::{native_token::NATIVE_TOKEN_PROGRAM_ID, program::PROGRAM_LOADER_ACCOUNT_ID};
+use lee::{Account, AccountId, test_utils::TestSigner};
+use lee_core::{
+    account::Nonce,
+    native_token::NATIVE_TOKEN_PROGRAM_ID,
+    program::PROGRAM_LOADER_ACCOUNT_ID,
+    signing_key::{SigningKeyState, signature_program_id},
+};
 
 #[test]
 fn test_wallet_ffi_get_balance_public() -> Result<()> {
@@ -36,7 +41,7 @@ fn test_wallet_ffi_get_balance_public() -> Result<()> {
         sequencer_home,
     } = sequencer_ffi_helpers::joining_setup(false)?;
 
-    log::info!("Joining sequencer home: {sequencer_home:?}");
+    tracing::info!(?sequencer_home, "Joining sequencer home");
 
     let account_id: AccountId = ctx.ctx().existing_public_accounts()[0];
     let home = tempfile::tempdir()?;
@@ -59,7 +64,7 @@ fn test_wallet_ffi_get_balance_public() -> Result<()> {
     };
     assert_eq!(balance, INITIAL_PUBLIC_BALANCES_FOR_WALLET[0]);
 
-    log::info!("Successfully retrieved account balance");
+    tracing::info!("Successfully retrieved account balance");
 
     unsafe {
         wallet_ffi_destroy(wallet_ffi_handle);
@@ -83,7 +88,7 @@ fn test_wallet_ffi_get_account_public() -> Result<()> {
         sequencer_home,
     } = sequencer_ffi_helpers::joining_setup(false)?;
 
-    log::info!("Joining sequencer home: {sequencer_home:?}");
+    tracing::info!(?sequencer_home, "Joining sequencer home");
 
     let account_id: AccountId = ctx.ctx().existing_public_accounts()[0];
     let home = tempfile::tempdir()?;
@@ -104,9 +109,20 @@ fn test_wallet_ffi_get_account_public() -> Result<()> {
         (&out_account).try_into().unwrap()
     };
 
+    // Genesis credits the account, and its key rotated with each of its two signatures.
+    let signer = TestSigner::from(
+        ctx.ctx()
+            .wallet()
+            .storage()
+            .key_chain()
+            .pub_account_secret(account_id)
+            .expect("the wallet holds the account"),
+    );
     assert_eq!(
         account.data,
-        Account::funded(INITIAL_PUBLIC_BALANCES_FOR_WALLET[0]).data
+        Account::funded(INITIAL_PUBLIC_BALANCES_FOR_WALLET[0])
+            .with_actor_state(signature_program_id(), signer.key_state(Nonce(2)).encode())
+            .data
     );
     assert_eq!(account.nonce.0, 2);
 
@@ -215,7 +231,7 @@ fn test_wallet_ffi_get_account_public() -> Result<()> {
         wallet_ffi_destroy(wallet_ffi_handle);
     }
 
-    log::info!("Successfully retrieved account with correct details");
+    tracing::info!("Successfully retrieved account with correct details");
 
     // SAFETY: sequencer_ffi created by FFI, it is valid.
     unsafe {
@@ -235,7 +251,7 @@ fn test_wallet_ffi_get_account_private() -> Result<()> {
         sequencer_home,
     } = sequencer_ffi_helpers::joining_setup(false)?;
 
-    log::info!("Joining sequencer home: {sequencer_home:?}");
+    tracing::info!(?sequencer_home, "Joining sequencer home");
 
     let account_id: AccountId = ctx.ctx().existing_private_accounts()[0];
     let home = tempfile::tempdir()?;
@@ -266,7 +282,7 @@ fn test_wallet_ffi_get_account_private() -> Result<()> {
         wallet_ffi_destroy(wallet_ffi_handle);
     }
 
-    log::info!("Successfully retrieved account with correct details");
+    tracing::info!("Successfully retrieved account with correct details");
 
     // SAFETY: sequencer_ffi created by FFI, it is valid.
     unsafe {
@@ -286,7 +302,7 @@ fn test_wallet_ffi_get_public_account_keys() -> Result<()> {
         sequencer_home,
     } = sequencer_ffi_helpers::joining_setup(false)?;
 
-    log::info!("Joining sequencer home: {sequencer_home:?}");
+    tracing::info!(?sequencer_home, "Joining sequencer home");
 
     let account_id: AccountId = ctx.ctx().existing_public_accounts()[0];
     let home = tempfile::tempdir()?;
@@ -294,31 +310,28 @@ fn test_wallet_ffi_get_public_account_keys() -> Result<()> {
         wallet: wallet_ffi_handle,
         mnemonic: _,
     } = new_wallet_ffi_with_test_context_config(&ctx, home.path(), sequencer_ffi_res.value)?;
-    let mut out_key = FfiPublicAccountKey::default();
+    let mut out_key = FfiSigningKeyState::default();
 
-    let key: PublicKey = unsafe {
+    let key: SigningKeyState = unsafe {
         let ffi_account_id = FfiBytes32::from(account_id);
-        wallet_ffi_get_public_account_key(
+        wallet_ffi_get_public_account_initial_key(
             wallet_ffi_handle,
             &raw const ffi_account_id,
             &raw mut out_key,
         )
         .unwrap();
-        (&out_key).try_into().unwrap()
+        out_key.into()
     };
 
-    let expected_key = {
-        let private_key = ctx
-            .ctx()
-            .wallet()
-            .get_account_public_signing_key(account_id)
-            .unwrap();
-        PublicKey::new_from_private_key(private_key)
-    };
+    let expected_key = ctx
+        .ctx()
+        .wallet()
+        .get_account_initial_key(account_id)
+        .unwrap();
 
     assert_eq!(key, expected_key);
 
-    log::info!("Successfully retrieved account key");
+    tracing::info!("Successfully retrieved account key");
 
     unsafe {
         wallet_ffi_destroy(wallet_ffi_handle);
@@ -342,7 +355,7 @@ fn test_wallet_ffi_get_private_account_keys() -> Result<()> {
         sequencer_home,
     } = sequencer_ffi_helpers::joining_setup(false)?;
 
-    log::info!("Joining sequencer home: {sequencer_home:?}");
+    tracing::info!(?sequencer_home, "Joining sequencer home");
 
     let account_id: AccountId = ctx.ctx().existing_private_accounts()[0];
     let home = tempfile::tempdir()?;
@@ -382,7 +395,7 @@ fn test_wallet_ffi_get_private_account_keys() -> Result<()> {
         wallet_ffi_destroy(wallet_ffi_handle);
     }
 
-    log::info!("Successfully retrieved account keys");
+    tracing::info!("Successfully retrieved account keys");
 
     // SAFETY: sequencer_ffi created by FFI, it is valid.
     unsafe {

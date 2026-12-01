@@ -6,16 +6,15 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AuthorizationSecretKey, Commitment, CommitmentSetDigest, InvalidMembershipProof,
     MembershipProof, Nullifier, NullifierPublicKey, NullifierSecretKey,
-    account::{Account, AccountId, Actor, Balance, Nonce},
+    account::{Account, AccountId, Actor, Balance, Fee, Nonce},
     compute_digest_for_path,
-    encryption::{EncryptedNote, ViewingPublicKey},
+    encryption::{Ciphertext, EncryptedNote, ViewingPublicKey},
     execution_state::{Boundary, PredictedCrossMessages, PublicExecutionContext, TransactionEntry},
     program::{
-        MessageBody, MessageData, PdaSeed, PrivateAccountKind, ProgramHeader, ProgramId, Response,
-        ValidityWindows, immutable_mirror_commitment,
+        MessageBody, MessageData, PdaSeed, PrivateAccountKind, ProgramHeader, ProgramId,
+        Publication, Response, ValidityWindows, immutable_mirror_commitment,
     },
     recovery::{RecipientEncryption, RecoveryBinding},
-    sealing::SealedMessage,
 };
 
 /// `circuit_io` is shared by host and guest, so this can't live in the host-only `error` module.
@@ -152,6 +151,8 @@ pub struct FeeTransfer {
     /// A public account the zone returns any unspent part of the transfer to; `None` returns it
     /// to `payer` as presented.
     pub refund_to: Option<AccountId>,
+    /// The part of `amount` the zone pays its producer as a tip.
+    pub tip: Fee,
 }
 
 /// What a proof commits about its fee transfer, see [`FeeTransfer`].
@@ -159,6 +160,7 @@ pub struct FeeTransfer {
 #[cfg_attr(any(feature = "host", test), derive(Debug, Clone, PartialEq, Eq))]
 pub struct ProvenFee {
     pub refund_to: Option<AccountId>,
+    pub tip: Fee,
     /// What settlement applies instead of the private actions when the public part fails, if the
     /// payer's pre-state covers the transfer on its own.
     pub fallback: Option<FeeFallback>,
@@ -167,13 +169,42 @@ pub struct ProvenFee {
 /// The payer's transition after the fee transfer alone: its post-state is its pre-state less the
 /// amount, and the boundary carries only the transfer's crossing.
 ///
-/// Its action spends the payer's nullifier, so it tells the payer's action from the others of
-/// the same transaction; it links nothing across transactions.
+/// It spends the payer's nullifier, so it tells the payer's action from the others of the same
+/// transaction; it links nothing across transactions.
 #[derive(BorshSerialize, BorshDeserialize)]
-#[cfg_attr(any(feature = "host", test), derive(Debug, Clone, PartialEq, Eq))]
+#[cfg_attr(
+    any(feature = "host", test),
+    derive(Debug, Clone, Default, PartialEq, Eq)
+)]
 pub struct FeeFallback {
-    pub action: PrivateAction,
+    /// The nullifier and root of the payer's private action.
+    pub nullifier: Nullifier,
+    pub root: CommitmentSetDigest,
+    pub commitment: Commitment,
+    /// The post-state's note, under the ephemeral key of the payer's private action.
+    pub ciphertext: Ciphertext,
     pub boundary: Boundary,
+}
+
+#[cfg(feature = "host")]
+impl FeeFallback {
+    /// The fallback as the private action settlement applies: its note carries the ephemeral key
+    /// of the action in `actions` that spends the same nullifier. `None` if none does.
+    #[must_use]
+    pub fn action(&self, actions: &[PrivateAction]) -> Option<PrivateAction> {
+        let main = actions
+            .iter()
+            .find(|action| action.nullifier == self.nullifier)?;
+        Some(PrivateAction {
+            nullifier: self.nullifier,
+            root: self.root,
+            commitment: self.commitment,
+            encrypted_post_state: EncryptedNote {
+                ciphertext: self.ciphertext.clone(),
+                epk: main.encrypted_post_state.epk.clone(),
+            },
+        })
+    }
 }
 
 /// Inputs for proving a transaction's private part.
@@ -262,7 +293,7 @@ pub struct PrivacyPreservingCircuitInput {
     /// Specifying whether a private sender is represented in plaintext or blinded.
     pub sender_presentations: Vec<SenderPresentation>,
     /// One per durable async message of private execution, in the order it publishes them.
-    pub message_seals: Vec<RecipientEncryption>,
+    pub publication_modes: Vec<PublicationMode>,
     /// Predicted messages sent between public and private actors.
     pub predicted_cross_messages: PredictedCrossMessages,
 }
@@ -276,6 +307,8 @@ pub struct PrivateWitness {
     pub nullifier: NullifierWitness,
     /// Blinding factors used for private execution.
     pub address_openings: BTreeSet<[u8; 32]>,
+    /// Programs whose actor on this account an authorized witness grants at the root.
+    pub signer_programs: BTreeSet<AccountId>,
 }
 
 /// Struct representing a presentation of a private sender address.
@@ -284,6 +317,12 @@ pub struct PrivateWitness {
 pub enum SenderPresentation {
     Canonical,
     Blinded([u8; 32]),
+}
+
+#[derive(BorshSerialize, BorshDeserialize)]
+pub enum PublicationMode {
+    Clear,
+    Sealed(RecipientEncryption),
 }
 
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
@@ -360,6 +399,12 @@ impl Default for DummyOutput {
 }
 
 impl PrivateWitness {
+    #[must_use]
+    pub fn with_signer_programs(mut self, programs: impl IntoIterator<Item = AccountId>) -> Self {
+        self.signer_programs.extend(programs);
+        self
+    }
+
     #[must_use]
     pub const fn is_pda(&self) -> bool {
         matches!(self.kind, WitnessKind::Pda { .. })
@@ -498,8 +543,8 @@ pub struct PrivacyPreservingCircuitOutput {
 pub struct ProvenExecution {
     /// A vector designating messages passing private-public boundary in either direction.
     pub boundary: Boundary,
-    /// The sealed asynchronous messages between private actors.
-    pub async_messages: Vec<SealedMessage>,
+    /// The asynchronous messages between private actors, each clear or sealed.
+    pub async_messages: Vec<Publication>,
     /// Bindings tying an address to the private account behind it.
     pub recovery_bindings: Vec<RecoveryBinding>,
     /// How the transaction starts, as far as the proof reveals it: a public call, or `None` for a
@@ -511,7 +556,7 @@ pub struct ProvenExecution {
     /// receipt actually commits to, so the sequencer can check it against real chain state.
     pub program_image_claims: Vec<ProgramImageClaim>,
     /// The fee transfer's refund target and fallback, when the proof runs one.
-    pub fee: Option<ProvenFee>,
+    pub proven_fee: Option<ProvenFee>,
 }
 
 #[cfg(any(feature = "host", test))]
@@ -545,15 +590,15 @@ impl PrivacyPreservingCircuitOutput {
 #[cfg(feature = "host")]
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
     use crate::{
         Commitment, EncryptedNote, Nullifier, SealedMessage,
         account::{Account, AccountId, Actor},
         encryption::{Ciphertext, EphemeralPublicKey},
-        execution_state::{BoundaryStep, Delivery},
-        program::{MessageBody, MessageEnvelope},
+        execution_state::{Authority, BoundaryStep, Delivery},
+        program::{MessageBody, MessageEnvelope, Publication},
     };
 
     const NSK: NullifierSecretKey = [0; 32];
@@ -569,6 +614,7 @@ mod tests {
                 commitment_root: [5; 32],
             },
             address_openings: BTreeSet::from([[6; 32]]),
+            signer_programs: BTreeSet::new(),
         }
     }
 
@@ -616,9 +662,13 @@ mod tests {
         let private = Actor::new(AccountId::new([2; 32]), AccountId::new([3; 32]));
         let output = PrivacyPreservingCircuitOutput {
             public_context: PublicExecutionContext {
-                actors: BTreeSet::from([public]),
+                actors: BTreeMap::from([(public, Authority::None)]),
                 authorized_accounts: BTreeSet::from([AccountId::new([4; 32])]),
                 promotions: BTreeSet::from([5]),
+                private_signers: BTreeSet::from([Actor::new(
+                    AccountId::new([11; 32]),
+                    AccountId::new([12; 32]),
+                )]),
             },
             execution: ProvenExecution {
                 boundary: vec![
@@ -628,8 +678,10 @@ mod tests {
                             to: public,
                             message: vec![6],
                         },
-                        inherited_authorizations: BTreeSet::from([AccountId::new([7; 32])]),
-                        inherits_entry_authorizations: false,
+                        grants: BTreeSet::from([Actor::new(
+                            AccountId::new([7; 32]),
+                            AccountId::new([10; 32]),
+                        )]),
                         pda_seeds: BTreeSet::from([PdaSeed::new([8; 32])]),
                     }),
                     BoundaryStep::PublicToPrivate(Delivery {
@@ -638,20 +690,26 @@ mod tests {
                             to: private,
                             message: vec![9],
                         },
-                        inherited_authorizations: BTreeSet::new(),
-                        inherits_entry_authorizations: true,
+                        grants: BTreeSet::new(),
                         pda_seeds: BTreeSet::new(),
                     }),
                     BoundaryStep::EndPrivateSubtree,
                     BoundaryStep::EndPublicSubtree,
                 ],
-                async_messages: vec![SealedMessage {
-                    commitment: Commitment::from_byte_array([10; 32]),
-                    note: EncryptedNote {
-                        ciphertext: Ciphertext(vec![11; 3]),
-                        epk: EphemeralPublicKey(vec![12; 2]),
-                    },
-                }],
+                async_messages: vec![
+                    Publication::Clear(MessageEnvelope {
+                        from: private,
+                        to: Actor::new(AccountId::new([27; 32]), AccountId::new([28; 32])),
+                        message: vec![29],
+                    }),
+                    Publication::Sealed(SealedMessage {
+                        commitment: Commitment::from_byte_array([10; 32]),
+                        note: EncryptedNote {
+                            ciphertext: Ciphertext(vec![11; 3]),
+                            epk: EphemeralPublicKey(vec![12; 2]),
+                        },
+                    }),
+                ],
                 recovery_bindings: vec![RecoveryBinding {
                     address: AccountId::new([13; 32]),
                     note: EncryptedNote {
@@ -683,19 +741,23 @@ mod tests {
                     },
                     ProgramImageClaim::Undisclosed { root: [26; 32] },
                 ],
-                fee: None,
+                proven_fee: None,
             },
         };
 
         let expected: Vec<u8> = [
-            &[109, 3, 0, 0][..], // frame length: the 877 bytes below
-            &[1, 0, 0, 0],       // public_context.actors: one actor
+            &[87, 4, 0, 0][..], // frame length: the 1111 bytes below
+            &[1, 0, 0, 0],      // public_context.actors: one actor
             &[0; 32],
             &[1; 32],
+            &[0],          // Authority::None
             &[1, 0, 0, 0], // public_context.authorized_accounts: one account
             &[4; 32],
             &[1, 0, 0, 0], // public_context.promotions: one selected async message
             &[5, 0, 0, 0, 0, 0, 0, 0],
+            &[1, 0, 0, 0], // public_context.private_signers: one actor
+            &[11; 32],
+            &[12; 32],
             &[4, 0, 0, 0], // boundary: four steps
             &[0],          // BoundaryStep::PrivateToPublic
             &[2; 32],      // from
@@ -704,9 +766,9 @@ mod tests {
             &[1; 32],
             &[1, 0, 0, 0], // message
             &[6],
-            &[1, 0, 0, 0], // inherited_authorizations: one account
+            &[1, 0, 0, 0], // grants: one
             &[7; 32],
-            &[0],          // inherits_entry_authorizations: false
+            &[10; 32],
             &[1, 0, 0, 0], // pda_seeds: one seed
             &[8; 32],
             &[1],     // BoundaryStep::PublicToPrivate
@@ -716,12 +778,19 @@ mod tests {
             &[3; 32],
             &[1, 0, 0, 0], // message
             &[9],
-            &[0, 0, 0, 0], // inherited_authorizations: none
-            &[1],          // inherits_entry_authorizations: true
+            &[0, 0, 0, 0], // grants: none
             &[0, 0, 0, 0], // pda_seeds: none
             &[2],          // BoundaryStep::EndPrivateSubtree
             &[3],          // BoundaryStep::EndPublicSubtree
-            &[1, 0, 0, 0], // async_messages: one sealed message
+            &[2, 0, 0, 0], // async_messages: two publications
+            &[0],          // Publication::Clear
+            &[2; 32],      // from
+            &[3; 32],
+            &[27; 32], // to
+            &[28; 32],
+            &[1, 0, 0, 0], // message
+            &[29],
+            &[1],          // Publication::Sealed
             &[10; 32],     // commitment
             &[3, 0, 0, 0], // note.ciphertext
             &[11; 3],
@@ -758,7 +827,7 @@ mod tests {
             &[25, 0, 0, 0].repeat(8), // image_id: eight little-endian words
             &[1],                     // ProgramImageClaim::Undisclosed
             &[26; 32],                // root
-            &[0],                     // fee: None
+            &[0],                     // proven_fee: None
         ]
         .concat();
 
@@ -786,6 +855,7 @@ mod tests {
                 commitment_root: [5; 32],
             },
             address_openings: BTreeSet::new(),
+            signer_programs: BTreeSet::new(),
         };
         let program = AccountId::new([6; 32]);
         let seed = PdaSeed::new([7; 32]);
@@ -817,6 +887,7 @@ mod tests {
                 account: account.clone(),
                 membership_proof: (4, vec![[11; 32]]),
             },
+            signer_programs: BTreeSet::from([AccountId::new([12; 32])]),
             ..receiver()
         };
         let pda = PrivateWitness {
@@ -842,6 +913,8 @@ mod tests {
             &[11; 32],
             &[1, 0, 0, 0], // address_openings: one
             &[6; 32],
+            &[1, 0, 0, 0], // signer_programs: one
+            &[12; 32],
         ]
         .concat();
         let expected_pda: Vec<u8> = [
@@ -855,6 +928,7 @@ mod tests {
             &[0], // nullifier: Init
             &[5; 32],
             &[0, 0, 0, 0], // address_openings: none
+            &[0, 0, 0, 0], // signer_programs: none
         ]
         .concat();
 
@@ -944,7 +1018,7 @@ mod tests {
             private.account_id.blinded(&[6; 32]),
             private.program_account_id,
         );
-        let public_context = PublicExecutionContext::new(vec![public], []);
+        let public_context = PublicExecutionContext::new(vec![(public, Authority::None)], []);
         let call = |to| {
             TransactionEntry::Sync(RootCall {
                 to,

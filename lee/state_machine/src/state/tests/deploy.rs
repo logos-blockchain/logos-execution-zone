@@ -2,8 +2,8 @@
 //! `ValidatedStateDiff::execute_authorized`, and `get_program_via`'s segment-chain resolution
 //! that a live deploy (or a hand-assembled one, here) must decode back out of.
 
-use lee_core::program::{MAX_PROGRAM_SEGMENTS, ProgramHeader, ReceiveInput};
-use program_loader_core::Message as LoaderMessage;
+use lee_core::program::{ProgramHeader, ReceiveInput};
+use program_loader_core::{MAX_PROGRAM_SEGMENTS, Message as LoaderMessage};
 
 use super::*;
 
@@ -11,7 +11,7 @@ fn loader_tx(
     target: AccountId,
     nonces: Vec<Nonce>,
     message: &LoaderMessage,
-    signers: &[&PrivateKey],
+    signers: &[&TestSigner],
 ) -> PublicTransaction {
     let to = Actor::new(target, PROGRAM_LOADER_ACCOUNT_ID);
     public_tx(to, vec![to], nonces, message, signers)
@@ -59,7 +59,7 @@ fn manually_segmented_program_reconstructs_and_executes_identically() {
                         bytecode: chunk.to_vec(),
                         next_segment: segment_account_ids.get(i + 1).copied(),
                     }
-                    .to_bytes(),
+                    .to_loader_actor_state(),
                 ),
             ),
         );
@@ -79,7 +79,7 @@ fn manually_segmented_program_reconstructs_and_executes_identically() {
                     program_first_segment: segment_account_ids[0],
                     immutable: true,
                 }
-                .to_bytes(),
+                .to_loader_actor_state(),
             ),
         ),
     );
@@ -108,7 +108,7 @@ fn manually_segmented_program_reconstructs_and_executes_identically() {
     let input = ReceiveInput {
         receiver,
         from: None,
-        is_authorized: true,
+        grants: std::collections::BTreeSet::from([receiver]),
         pre_state: ActorState::empty(),
         message: Program::serialize_message(Script::write(vec![7; 4])).unwrap(),
     };
@@ -168,7 +168,7 @@ fn program_with_more_than_max_segments_is_rejected() {
                         bytecode: vec![],
                         next_segment,
                     }
-                    .to_bytes(),
+                    .to_loader_actor_state(),
                 ),
             ),
         );
@@ -186,7 +186,7 @@ fn program_with_more_than_max_segments_is_rejected() {
                     program_first_segment: segment_account_ids[0],
                     immutable: true,
                 }
-                .to_bytes(),
+                .to_loader_actor_state(),
             ),
         ),
     );
@@ -219,14 +219,14 @@ fn program_with_more_than_max_segments_is_rejected_at_deploy_time() {
                         bytecode: vec![],
                         next_segment: segment_account_ids.get(i + 1).copied(),
                     }
-                    .to_bytes(),
+                    .to_loader_actor_state(),
                 ),
             ),
         );
     }
 
-    let header_key = PrivateKey::try_new([0xAB; 32]).unwrap();
-    let header_account_id = AccountId::from(&PublicKey::new_from_private_key(&header_key));
+    let header_key = TestSigner::new(0xAB);
+    let header_account_id = header_key.account_id();
 
     let tx = loader_tx(
         header_account_id,
@@ -266,18 +266,16 @@ fn write_segment_then_create_header_deploys_a_dispatchable_program() {
         .chunks(program_loader_core::MAX_SEGMENT_DATA_LEN)
         .collect();
     // Base 10 keeps these clear of the header key's [2; 32] below.
-    let segment_keys: Vec<PrivateKey> = (0..chunks.len())
-        .map(|i| PrivateKey::try_new([u8::try_from(i).unwrap().saturating_add(10); 32]).unwrap())
+    let segment_keys: Vec<TestSigner> = (0..chunks.len())
+        .map(|i| TestSigner::new(u8::try_from(i).unwrap().saturating_add(10)))
         .collect();
-    let segment_account_ids: Vec<AccountId> = segment_keys
-        .iter()
-        .map(|key| AccountId::from(&PublicKey::new_from_private_key(key)))
-        .collect();
+    let segment_account_ids: Vec<AccountId> =
+        segment_keys.iter().map(TestSigner::account_id).collect();
 
     write_segments(&mut state, &chunks, &segment_keys, &segment_account_ids);
 
-    let header_key = PrivateKey::try_new([2; 32]).unwrap();
-    let header_account_id = AccountId::from(&PublicKey::new_from_private_key(&header_key));
+    let header_key = TestSigner::new(2);
+    let header_account_id = header_key.account_id();
     let create_header_tx = loader_tx(
         header_account_id,
         vec![Nonce(0)],
@@ -294,7 +292,7 @@ fn write_segment_then_create_header_deploys_a_dispatchable_program() {
     // Deployed at an arbitrary key-derived address rather than its builtin address, so
     // resolution goes through `get_program_via` directly.
     let (image_id, user_elf) =
-        lee_core::program::get_program_via(header_account_id, |id| state.loader_actor_state(id))
+        program_loader_core::get_program_via(header_account_id, |id| state.loader_actor_state(id))
             .expect("the newly-deployed program must be resolvable by its header address");
     assert_eq!(image_id, program.id());
     assert_eq!(
@@ -328,7 +326,7 @@ fn create_header_rejects_a_shadow_derived_target_the_signer_does_not_control() {
     let shadow_addr = AccountId::for_shadow_program(&weakened_program.id());
     state.force_insert_account(shadow_addr, Account::default());
 
-    let unrelated_key = PrivateKey::try_new([0x77; 32]).unwrap();
+    let unrelated_key = TestSigner::new(0x77);
     let tx = loader_tx(
         shadow_addr,
         vec![Nonce(0)],
@@ -353,6 +351,53 @@ fn create_header_rejects_a_shadow_derived_target_the_signer_does_not_control() {
     );
 }
 
+#[test]
+fn a_header_sized_segment_is_stored_as_a_segment_not_a_header() {
+    let mut state = V03State::new();
+    let program = crate::test_methods::scripted();
+    let segments = force_insert_segment_chain(&mut state, program.elf(), 0x31);
+
+    let key = TestSigner::new(0x78);
+    let target = key.account_id();
+
+    let mut bytecode = vec![0_u8; 28];
+    bytecode.extend_from_slice(segments[0].value());
+    let untagged = borsh::to_vec(&ProgramSegment {
+        bytecode: bytecode.clone(),
+        next_segment: None,
+    })
+    .unwrap();
+    let spoofed: ProgramHeader =
+        borsh::from_slice(&untagged).expect("untagged, this segment parses as a header");
+    assert_eq!(spoofed.program_first_segment, segments[0]);
+
+    let tx = loader_tx(
+        target,
+        vec![Nonce(0)],
+        &LoaderMessage::WriteSegment {
+            bytecode: bytecode.clone(),
+            next_segment: None,
+        },
+        &[&key],
+    );
+
+    state
+        .transition_from_public_transaction(&tx, 1, 0)
+        .expect("an authorized segment write succeeds");
+
+    let stored = state
+        .loader_actor_state(target)
+        .expect("the segment was written");
+    assert_eq!(
+        ProgramSegment::from_loader_actor_state(stored).map(|segment| segment.bytecode),
+        Some(bytecode)
+    );
+    assert!(
+        program_loader_core::get_program_via(target, |id| state.loader_actor_state(id)).is_none(),
+        "no program may resolve at the target"
+    );
+}
+
 /// A `CreateHeader` transaction with `immutable: true` lands the private commitment mirroring the
 /// finalized header, so it can later be referenced in a privacy-preserving transaction without
 /// public disclosure.
@@ -362,8 +407,8 @@ fn create_header_immutable_from_birth_lands_immutable_mirror_commitment() {
     let program = crate::test_methods::scripted();
     let segment_account_ids = force_insert_segment_chain(&mut state, program.elf(), 0x01);
 
-    let header_key = PrivateKey::try_new([0xAB; 32]).unwrap();
-    let header_account_id = AccountId::from(&PublicKey::new_from_private_key(&header_key));
+    let header_key = TestSigner::new(0xAB);
+    let header_account_id = header_key.account_id();
 
     let tx = loader_tx(
         header_account_id,
@@ -401,8 +446,8 @@ fn create_header_mutable_leaves_commitment_tree_unchanged() {
     let root_before = state.commitment_root();
     let segment_account_ids = force_insert_segment_chain(&mut state, program.elf(), 0x02);
 
-    let header_key = PrivateKey::try_new([0xCD; 32]).unwrap();
-    let header_account_id = AccountId::from(&PublicKey::new_from_private_key(&header_key));
+    let header_key = TestSigner::new(0xCD);
+    let header_account_id = header_key.account_id();
 
     let tx = loader_tx(
         header_account_id,
@@ -433,8 +478,8 @@ fn update_header_flip_to_immutable_lands_immutable_mirror_commitment() {
     let program = crate::test_methods::scripted();
     let segment_account_ids = force_insert_segment_chain(&mut state, program.elf(), 0x03);
 
-    let header_key = PrivateKey::try_new([0xEF; 32]).unwrap();
-    let header_account_id = AccountId::from(&PublicKey::new_from_private_key(&header_key));
+    let header_key = TestSigner::new(0xEF);
+    let header_account_id = header_key.account_id();
 
     let create_tx = loader_tx(
         header_account_id,
@@ -487,7 +532,7 @@ fn update_header_flip_to_immutable_lands_immutable_mirror_commitment() {
 fn write_segments(
     state: &mut V03State,
     chunks: &[&[u8]],
-    segment_keys: &[PrivateKey],
+    segment_keys: &[TestSigner],
     segment_account_ids: &[AccountId],
 ) {
     // Linked tail-to-head: the last chunk's segment has no `next_segment`.
@@ -519,17 +564,15 @@ fn a_program_deployed_earlier_in_the_transaction_is_dispatchable_by_a_later_call
     let chunks: Vec<&[u8]> = user_elf
         .chunks(program_loader_core::MAX_SEGMENT_DATA_LEN)
         .collect();
-    let segment_keys: Vec<PrivateKey> = (0..chunks.len())
-        .map(|i| PrivateKey::try_new([u8::try_from(i).unwrap().saturating_add(20); 32]).unwrap())
+    let segment_keys: Vec<TestSigner> = (0..chunks.len())
+        .map(|i| TestSigner::new(u8::try_from(i).unwrap().saturating_add(20)))
         .collect();
-    let segment_account_ids: Vec<AccountId> = segment_keys
-        .iter()
-        .map(|key| AccountId::from(&PublicKey::new_from_private_key(key)))
-        .collect();
+    let segment_account_ids: Vec<AccountId> =
+        segment_keys.iter().map(TestSigner::account_id).collect();
     write_segments(&mut state, &chunks, &segment_keys, &segment_account_ids);
 
-    let header_key = PrivateKey::try_new([30; 32]).unwrap();
-    let header_account_id = AccountId::from(&PublicKey::new_from_private_key(&header_key));
+    let header_key = TestSigner::new(30);
+    let header_account_id = header_key.account_id();
     let deployer = Actor::new(header_account_id, scripted_id());
     let header = Actor::new(header_account_id, PROGRAM_LOADER_ACCOUNT_ID);
     let deployed = Actor::new(AccountId::new([9; 32]), header_account_id);
@@ -539,12 +582,15 @@ fn a_program_deployed_earlier_in_the_transaction_is_dispatchable_by_a_later_call
         vec![deployer, header, deployed],
         vec![Nonce(0)],
         Script::default()
-            .send_sync(
-                header,
-                &LoaderMessage::CreateHeader {
-                    first_segment: segment_account_ids[0],
-                    immutable: true,
-                },
+            .send(
+                SyncMessage::new(
+                    header,
+                    &LoaderMessage::CreateHeader {
+                        first_segment: segment_account_ids[0],
+                        immutable: true,
+                    },
+                )
+                .with_grants([header]),
             )
             .send_sync(deployed, &Script::write(vec![7; 4])),
         &[&header_key],
@@ -555,7 +601,7 @@ fn a_program_deployed_earlier_in_the_transaction_is_dispatchable_by_a_later_call
         .expect("the header written by the first send must dispatch the second");
 
     let (image_id, _) =
-        lee_core::program::get_program_via(header_account_id, |id| state.loader_actor_state(id))
+        program_loader_core::get_program_via(header_account_id, |id| state.loader_actor_state(id))
             .unwrap();
     assert_eq!(image_id, program.id());
     assert_eq!(

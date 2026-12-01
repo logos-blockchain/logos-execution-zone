@@ -35,6 +35,13 @@ impl From<WalletClientError> for ExecutionFailureKind {
 impl WalletSequencerClient for WalletClient {
     type Error = WalletClientError;
 
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        match self {
+            Self::Embedded(client) => Ok(client.get_zone_id().await?),
+            Self::Http(client) => Ok(client.get_zone_id().await?),
+        }
+    }
+
     async fn send_transaction(
         &self,
         tx: common::transaction::LeeTransaction,
@@ -89,6 +96,16 @@ impl WalletSequencerClient for WalletClient {
         match self {
             Self::Embedded(client) => Ok(client.get_transaction(tx_hash).await?),
             Self::Http(client) => Ok(client.get_transaction(tx_hash).await?),
+        }
+    }
+
+    async fn get_transaction_receipt(
+        &self,
+        tx_hash: common::HashType,
+    ) -> Result<Option<common::block::TransactionReceipt>, Self::Error> {
+        match self {
+            Self::Embedded(client) => Ok(client.get_transaction_receipt(tx_hash).await?),
+            Self::Http(client) => Ok(client.get_transaction_receipt(tx_hash).await?),
         }
     }
 
@@ -162,7 +179,7 @@ impl WalletSequencerClient for WalletClient {
         &self,
         from_position: CommitmentPosition,
         limit: common::PageLimit,
-    ) -> Result<Vec<(CommitmentPosition, lee::Publication)>, Self::Error> {
+    ) -> Result<lee::PublicationsPage, Self::Error> {
         match self {
             Self::Embedded(client) => Ok(client.get_publications(from_position, limit).await?),
             Self::Http(client) => Ok(client.get_publications(from_position, limit).await?),

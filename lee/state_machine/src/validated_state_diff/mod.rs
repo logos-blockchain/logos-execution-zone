@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     hash::Hash,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -9,25 +10,52 @@ use lee_core::{
     RecoveryBinding, RootCall, Timestamp,
     account::{Account, AccountId, Actor, ActorState, Cycles, Nonce},
     execution_state::{
-        BoundaryStep, PublicExecutionContext, PublicOutcome, PublicPart, TransactionEntry,
-        TransitionView, WholeExecution,
+        Authority, BoundaryStep, PublicExecutionContext, PublicOutcome, PublicPart,
+        TransactionEntry, TransitionView, WholeExecution,
     },
-    program::{MessageBody, PROGRAM_LOADER_ACCOUNT_ID, Publication, TransactionEvent},
+    program::{PROGRAM_LOADER_ACCOUNT_ID, Publication, ReceiveInput, TransactionEvent, Transition},
+    signing_key::{SigningKeyState, signature_program_id},
 };
 use public_backend::PublicBackend;
 
 use crate::{
-    PublicAccountEvidence, V03State, ensure,
+    PublicAccountEvidence, SignedTransaction, V03State, ensure,
     error::LeeError,
     privacy_preserving_transaction::{PrivacyPreservingTransaction, circuit::Proof},
-    public_transaction::PublicTransaction,
+    public_transaction::{PublicTransaction, WitnessEntry},
+    signature::{authenticate, current_key},
 };
 
 mod public_backend;
 
+/// Cycles charged per loader actor state byte read, as the native loader records none. ~3.7x
+/// below measured cost, kept so the default wallet gas limit covers any legal chain.
+pub const LOADER_CYCLES_PER_BYTE: Cycles = 1;
+
+/// A signer and its next key.
+type Signer = (AccountId, SigningKeyState);
+
+/// Why a transaction's signers were refused at admission.
+#[derive(Debug, thiserror::Error)]
+pub enum HeadAuthError {
+    /// The transaction is malformed, so it is invalid whatever the head.
+    #[error(transparent)]
+    Definitive(LeeError),
+    /// A signer's nonce is below its account's, or a signer at its account's nonce fails
+    /// authentication, against the admitting node's head. Another node's head may differ (it lags,
+    /// or follows another fork), so the refusal is not definitive.
+    #[error(transparent)]
+    AtHead(LeeError),
+    /// A signer ahead of its account's nonce has no pending transaction before it, or fails
+    /// against the key that transaction commits it to. The pending transactions are the admitting
+    /// node's own view, so the refusal is not definitive.
+    #[error(transparent)]
+    Pending(LeeError),
+}
+
 #[derive(Default)]
 pub struct StateDiff {
-    pub signer_account_ids: Vec<AccountId>,
+    pub signers: Vec<Signer>,
     pub public_diff: HashMap<AccountId, Account>,
     pub new_commitments: Vec<Commitment>,
     pub new_nullifiers: Vec<(Nullifier, CommitmentSetDigest)>,
@@ -124,9 +152,10 @@ impl ValidatedStateDiff {
     /// The settlement-shaped variant: authenticate, execute under `cycle_budget`,
     /// and return a diff that is always safe to apply.
     ///
-    /// - `Ok` on success: carries the transaction's full effects plus the signers' nonce advances.
+    /// - `Ok` on success: carries the transaction's full effects plus the signers' nonce advances
+    ///   and key rotations.
     /// - `Ok` on a *reverted* action: the failure is charged w.r.t `LeeError::is_chargeable`, nonce
-    ///   advances if charged.
+    ///   advances and key rotations if charged.
     /// - `Err` covers a transaction a correct proposer would never include
     pub fn from_public_transaction_metered(
         tx: &PublicTransaction,
@@ -138,7 +167,7 @@ impl ValidatedStateDiff {
         // Authentication failure is a malformed transaction, not a revert: bail
         // before executing so the caller can reject the block.
         let signers = match authenticate_public_transaction_signers(tx, state) {
-            Ok(signers) => signers,
+            Ok(authenticated) => authenticated,
             Err(err) => return (ExecutionCharge::FREE, Err(err)),
         };
         let message = tx.message();
@@ -159,11 +188,12 @@ impl ValidatedStateDiff {
         let (diff, revert) = match result {
             Ok(diff) => (diff, None),
             // A chargeable action failure keeps no effects but still advances the
-            // signers' nonces, so what `apply_state_diff` receives is the nonce
-            // bumps alone: the fee stays committed and the tx cannot be replayed.
+            // signers' nonces and rotates their keys, so what `apply_state_diff`
+            // receives is the signers alone: the fee stays committed and the tx
+            // cannot be replayed.
             Err(err) if err.is_chargeable() => (
                 Self(StateDiff {
-                    signer_account_ids: signers,
+                    signers,
                     ..StateDiff::default()
                 }),
                 Some(err.to_string()),
@@ -193,7 +223,7 @@ impl ValidatedStateDiff {
     pub fn from_fee_settlement_invocation(
         to: Actor,
         message: &[u8],
-        public_actors: &BTreeSet<Actor>,
+        public_actors: impl IntoIterator<Item = (Actor, Authority)>,
         authorized: &HashSet<AccountId>,
         state: &V03State,
         block_id: BlockId,
@@ -205,9 +235,9 @@ impl ValidatedStateDiff {
                 to,
                 message: message.to_vec(),
             },
-            PublicExecutionContext::new(public_actors.iter().copied(), authorized.iter().copied()),
+            PublicExecutionContext::new(public_actors, authorized.iter().copied()),
             authorized.iter().copied().collect(),
-            Vec::new(), // no nonces to advance!
+            Vec::new(), // no nonces to advance nor keys to rotate!
             state,
             block_id,
             timestamp,
@@ -224,14 +254,14 @@ impl ValidatedStateDiff {
         cycle_budget: u64,
         cycles_used: &mut u64,
     ) -> Result<Self, LeeError> {
-        let signer_account_ids = authenticate_public_transaction_signers(tx, state)?;
+        let signers = authenticate_public_transaction_signers(tx, state)?;
         let message = tx.message();
         // Signers both authorize the execution and advance their replay nonces.
         Self::execute_authorized(
             message.execution.root.clone(),
             message.public_context.clone(),
-            evidence(&signer_account_ids, &message.admission_evidence),
-            signer_account_ids,
+            evidence(&signers, &message.admission_evidence),
+            signers,
             state,
             block_id,
             timestamp,
@@ -241,8 +271,8 @@ impl ValidatedStateDiff {
     }
 
     /// Shared execution core: validates and executes one transaction root and
-    /// every transition it leads to, producing a diff. `nonce_bearers` become the
-    /// diff's `signer_account_ids` (their nonces advance on apply).
+    /// every transition it leads to, producing a diff. `signers` become the
+    /// diff's signers: their nonces advance and their keys rotate on apply.
     #[expect(
         clippy::too_many_arguments,
         reason = "the execution core threads the full invocation context"
@@ -251,7 +281,7 @@ impl ValidatedStateDiff {
         root: RootCall,
         public_context: PublicExecutionContext,
         evidence: BTreeSet<AccountId>,
-        nonce_bearers: Vec<AccountId>,
+        signers: Vec<Signer>,
         state: &V03State,
         block_id: BlockId,
         timestamp: Timestamp,
@@ -283,7 +313,7 @@ impl ValidatedStateDiff {
             block_id,
             timestamp,
             StateDiff {
-                signer_account_ids: nonce_bearers,
+                signers,
                 ..StateDiff::default()
             },
         )
@@ -313,8 +343,8 @@ impl ValidatedStateDiff {
     /// carries one: the diff then spends only the payer's nullifier, commits its post-state
     /// after the fee transfer and replays that transfer's crossing. Of the recovery bindings it
     /// keeps only the payer's, which a refund is published through; the notes the others bind
-    /// never exist. Without a fallback the
-    /// failure is an error, as every pre-execution check is.
+    /// never exist. A transaction whose fee a public signer declares reverts to the signers'
+    /// nonce advances alone. Otherwise the failure is an error, as every pre-execution check is.
     pub fn from_privacy_preserving_transaction_metered(
         tx: &PrivacyPreservingTransaction,
         state: &V03State,
@@ -348,8 +378,11 @@ impl ValidatedStateDiff {
         );
 
         // 3. Nonce checks and Valid signatures
-        let signer_account_ids = tx.check_stateless()?;
-        check_nonces(state, &message.nonces)?;
+        tx.check_stateless()?;
+        let signers =
+            authenticate_signers(state, &message.nonces, tx.witness_set.entries(), |next| {
+                message.message_with_keys(&state.zone(), next)
+            })?;
 
         // Verify validity window
         ensure!(
@@ -357,20 +390,20 @@ impl ValidatedStateDiff {
             LeeError::OutOfValidityWindow
         );
 
-        // 4. Proof verification
+        // 4. Commitment freshness
+        state.check_commitments_are_new(&commitments)?;
+
+        // 5. Nullifier uniqueness
+        state.check_nullifiers_are_valid(&nullifiers)?;
+        state.check_recovery_bindings_are_new(&execution.recovery_bindings)?;
+
+        // 6. Proof verification, after the state lookups a replayed transaction fails
         check_privacy_preserving_circuit_proof_is_valid(
             state,
             &tx.witness_set.proof,
             &message.public_context,
             execution,
         )?;
-
-        // 5. Commitment freshness
-        state.check_commitments_are_new(&commitments)?;
-
-        // 6. Nullifier uniqueness
-        state.check_nullifiers_are_valid(&nullifiers)?;
-        state.check_recovery_bindings_are_new(&execution.recovery_bindings)?;
 
         // 7. Entry: the public part runs a public root; a privately received message is spent by
         // its private action alone.
@@ -386,7 +419,7 @@ impl ValidatedStateDiff {
             cycle_budget,
             &mut cycles_used,
             message.public_context.promotions.clone(),
-            evidence(&signer_account_ids, &message.admission_evidence),
+            evidence(&signers, &message.admission_evidence),
         );
         let result = settle(
             backend,
@@ -394,30 +427,34 @@ impl ValidatedStateDiff {
             block_id,
             timestamp,
             StateDiff {
-                signer_account_ids: signer_account_ids.clone(),
+                signers: signers.clone(),
                 new_commitments: commitments,
                 new_nullifiers: nullifiers,
                 recovery_bindings: execution.recovery_bindings.clone(),
                 ..StateDiff::default()
             },
-        );
+        )
+        .and_then(|mut diff| {
+            // The proven private async messages follow the live public ones.
+            for publication in &execution.async_messages {
+                diff.published.push(publish(
+                    state,
+                    &diff.recovery_bindings,
+                    publication.clone(),
+                )?);
+            }
+            Ok(diff)
+        });
         // As for a public action.
         let cycles = charged_cycles(&result, cycles_used, cycle_budget);
-        let fallback = execution.fee.as_ref().and_then(|fee| fee.fallback.as_ref());
+        let fallback = execution
+            .proven_fee
+            .as_ref()
+            .and_then(|fee| fee.fallback.as_ref());
         let (diff, revert) = match (result, fallback) {
-            (Ok(mut diff), _) => {
-                // The proven private async messages follow the live public ones.
-                diff.published.extend(
-                    execution
-                        .async_messages
-                        .iter()
-                        .cloned()
-                        .map(Publication::Sealed),
-                );
-                (diff, None)
-            }
+            (Ok(diff), _) => (diff, None),
             (Err(err), Some(fallback)) if err.is_chargeable() => {
-                state.check_commitments_are_new(&[fallback.action.commitment])?;
+                state.check_commitments_are_new(&[fallback.commitment])?;
                 let fallback_request = PublicPart::new(
                     message.public_context.clone(),
                     None,
@@ -437,7 +474,7 @@ impl ValidatedStateDiff {
                     cycle_budget,
                     &mut fallback_cycles,
                     BTreeSet::new(),
-                    evidence(&signer_account_ids, &message.admission_evidence),
+                    evidence(&signers, &message.admission_evidence),
                 );
                 let diff = settle(
                     fallback_backend,
@@ -445,9 +482,9 @@ impl ValidatedStateDiff {
                     block_id,
                     timestamp,
                     StateDiff {
-                        signer_account_ids,
-                        new_commitments: vec![fallback.action.commitment],
-                        new_nullifiers: vec![(fallback.action.nullifier, fallback.action.root)],
+                        signers,
+                        new_commitments: vec![fallback.commitment],
+                        new_nullifiers: vec![(fallback.nullifier, fallback.root)],
                         recovery_bindings: execution
                             .recovery_bindings
                             .iter()
@@ -459,6 +496,15 @@ impl ValidatedStateDiff {
                 )?;
                 (diff, Some(err.to_string()))
             }
+            // A declared fee is paid outside the proof: the revert keeps only the signers' nonce
+            // advances and key rotations.
+            (Err(err), None) if err.is_chargeable() && message.fee.is_some() => (
+                StateDiff {
+                    signers,
+                    ..StateDiff::default()
+                },
+                Some(err.to_string()),
+            ),
             (Err(err), _) => return Err(err),
         };
         Ok((Self(diff), ExecutionCharge { cycles, revert }))
@@ -489,19 +535,49 @@ fn loader_actor_state<'state>(
         .or_else(|| state.loader_actor_state(account_id))
 }
 
-/// The cycles a public action is charged: what it metered, plus a failing call's own count on a
-/// non-zero exit, since execution bailed before adding them; a panic or session-limit bail loses
-/// the count and pays the full budget.
+/// The cycles a public action is charged: what it metered, also when it ran whole and then
+/// published to an unbound destination; plus a failing call's own count on a non-zero exit, since
+/// execution bailed before adding them; a panic or session-limit bail loses the count and pays
+/// the full budget.
 pub const fn charged_cycles<T>(
     result: &Result<T, LeeError>,
     cycles_used: Cycles,
     cycle_budget: Cycles,
 ) -> Cycles {
     match result {
-        Ok(_) => cycles_used,
+        Ok(_) | Err(LeeError::UnboundAsyncDestination { .. }) => cycles_used,
         Err(LeeError::ProgramExitedWithCode { cycles, .. }) => cycles_used.saturating_add(*cycles),
         Err(_) => cycle_budget,
     }
+}
+
+/// Runs a loader message as Rust, charging [`LOADER_CYCLES_PER_BYTE`] for its pre-state and
+/// every actor state it reads.
+pub fn run_program_loader<'state>(
+    input: &ReceiveInput,
+    actor_state: impl Fn(AccountId) -> &'state ActorState,
+    cycle_budget: Cycles,
+    cycles_used: &mut Cycles,
+) -> Result<(Transition, Option<Commitment>), LeeError> {
+    let bytes_read = Cell::new(byte_len(&input.pre_state));
+    let output = catch_program_loader_panic(|| {
+        program_loader_core::handle_message(input, |account_id| {
+            let read = actor_state(account_id);
+            bytes_read.set(bytes_read.get().saturating_add(byte_len(read)));
+            read
+        })
+    })?;
+    let call_cycles = bytes_read.get().saturating_mul(LOADER_CYCLES_PER_BYTE);
+    let budget = cycle_budget.saturating_sub(*cycles_used);
+    ensure!(call_cycles <= budget, LeeError::OutOfGas { budget });
+    *cycles_used = cycles_used
+        .checked_add(call_cycles)
+        .expect("cycle sums fit u64: the charge is within the budget");
+    Ok(output)
+}
+
+fn byte_len(actor_state: &ActorState) -> u64 {
+    u64::try_from(actor_state.len()).expect("an actor state's length fits u64")
 }
 
 /// `program_loader_core`'s functions panic on malformed input, mirroring the assert-based style
@@ -522,13 +598,15 @@ pub fn catch_program_loader_panic<T>(run: impl FnOnce() -> T) -> Result<T, LeeEr
 fn publish(
     state: &V03State,
     introduced: &[RecoveryBinding],
-    body: MessageBody,
+    publication: Publication,
 ) -> Result<Publication, LeeError> {
-    let recovery = state
-        .bound_note(introduced, body.to.account_id)
-        .ok_or(LeeError::UnboundAsyncDestination { actor: body.to })?
-        .clone();
-    Ok(Publication::Clear { body, recovery })
+    if let Publication::Clear(body) = &publication {
+        ensure!(
+            state.bound_note(introduced, body.to.account_id).is_some(),
+            LeeError::UnboundAsyncDestination { actor: body.to }
+        );
+    }
+    Ok(publication)
 }
 
 fn settle(
@@ -571,35 +649,163 @@ fn settle(
         .collect();
     diff.published = async_messages
         .into_iter()
-        .map(|body| publish(state, &diff.recovery_bindings, body))
+        .map(|body| publish(state, &diff.recovery_bindings, Publication::Clear(body)))
         .collect::<Result<_, _>>()?;
     Ok(diff)
 }
 
 fn evidence(
-    signers: &[AccountId],
+    signers: &[Signer],
     admission_evidence: &[PublicAccountEvidence],
 ) -> BTreeSet<AccountId> {
     signers
         .iter()
-        .copied()
+        .map(|&(signer, _)| signer)
         .chain(
             admission_evidence
                 .iter()
-                .map(PublicAccountEvidence::account_id),
+                .filter_map(PublicAccountEvidence::account_id),
         )
         .collect()
 }
 
 /// Validates the witness set and replay nonces of a public transaction against
-/// `state`, returning the signer account ids.
+/// `state`, returning each signer and its next key.
 fn authenticate_public_transaction_signers(
     tx: &PublicTransaction,
     state: &V03State,
-) -> Result<Vec<AccountId>, LeeError> {
-    let signer_account_ids = tx.check_stateless()?;
-    check_nonces(state, &tx.message().nonces)?;
-    Ok(signer_account_ids)
+) -> Result<Vec<Signer>, LeeError> {
+    tx.check_stateless()?;
+    let message = tx.message();
+    authenticate_signers(state, &message.nonces, tx.witness_set().entries(), |next| {
+        message.message_with_keys(&state.zone(), next)
+    })
+}
+
+/// Checks the replay nonces of the signers `nonces` names, then authenticates entry i against the
+/// i-th signer's current key over the message with every signer's next key, returning each
+/// signer's next key. `entries` pair with `nonces` one to one: the caller has run the
+/// transaction's stateless check.
+fn authenticate_signers(
+    state: &V03State,
+    nonces: &BTreeMap<AccountId, Nonce>,
+    entries: &[WitnessEntry],
+    message_with_keys: impl FnOnce(&[SigningKeyState]) -> [u8; 32],
+) -> Result<Vec<Signer>, LeeError> {
+    check_nonces(state, nonces)?;
+    let next_keys: Vec<SigningKeyState> = entries.iter().map(|entry| entry.next).collect();
+    let message_with_keys = message_with_keys(&next_keys);
+    nonces
+        .keys()
+        .zip(entries)
+        .map(|(&signer, entry)| {
+            authenticate_signer(state, signer, entry, &message_with_keys).map(|next| (signer, next))
+        })
+        .collect()
+}
+
+/// Authenticates `signer`'s witness entry against its current key: the stored one, or at nonce 0
+/// without one, the initial key prefixing the entry. Returns the signer's next key.
+fn authenticate_signer(
+    state: &V03State,
+    signer: AccountId,
+    entry: &WitnessEntry,
+    message_with_keys: &[u8; 32],
+) -> Result<SigningKeyState, LeeError> {
+    let refused = |reason: String| {
+        LeeError::InvalidInput(format!("Signer {signer} fails authentication: {reason}"))
+    };
+    let account = state.get_account_by_id_ref(signer);
+    let stored = account
+        .map(|account| account.data.actor_state(signature_program_id()))
+        .filter(|key| !key.is_empty())
+        .map(SigningKeyState::decode)
+        .transpose()?;
+    let nonce = account.map_or_else(Nonce::default, |account| account.nonce);
+    ensure!(
+        stored.is_some() || nonce == Nonce::default(),
+        refused(format!("no key is stored at nonce {}", nonce.0))
+    );
+    let (current, auth_data) = current_key(stored, signer, &entry.auth_data)
+        .map_err(|error| refused(error.to_string()))?;
+    authenticate(&current, message_with_keys, auth_data, &entry.next)
+        .map_err(|error| refused(error.to_string()))
+}
+
+/// The admission check of a transaction's signers against the head state: a signer whose nonce is
+/// below its account's is refused, one at its account's nonce is authenticated against its current
+/// key, and one above it is authenticated against `pending(account, nonce)`, the key a pending
+/// transaction commits it to at that nonce, or refused when there is none. Refusals at the head
+/// are checked first, so they take precedence.
+fn authenticate_signers_at_head(
+    state: &V03State,
+    nonces: &BTreeMap<AccountId, Nonce>,
+    entries: &[WitnessEntry],
+    message_with_keys: impl FnOnce(&[SigningKeyState]) -> [u8; 32],
+    pending: impl Fn(AccountId, Nonce) -> Option<SigningKeyState>,
+) -> Result<(), HeadAuthError> {
+    let next_keys: Vec<SigningKeyState> = entries.iter().map(|entry| entry.next).collect();
+    let message_with_keys = message_with_keys(&next_keys);
+    let signers: Vec<_> = nonces
+        .iter()
+        .zip(entries)
+        .map(|((&signer, &nonce), entry)| {
+            let head = state
+                .get_account_by_id_ref(signer)
+                .map_or_else(Nonce::default, |account| account.nonce);
+            (signer, nonce, head, entry)
+        })
+        .collect();
+    for &(signer, nonce, head, entry) in &signers {
+        if nonce.0 < head.0 {
+            return Err(HeadAuthError::AtHead(LeeError::InvalidInput(format!(
+                "Signer {signer}'s nonce {} is below its account's nonce {}",
+                nonce.0, head.0
+            ))));
+        }
+        if nonce == head {
+            authenticate_signer(state, signer, entry, &message_with_keys)
+                .map_err(HeadAuthError::AtHead)?;
+        }
+    }
+    for &(signer, nonce, head, entry) in &signers {
+        if nonce.0 > head.0 {
+            let key = pending(signer, nonce).ok_or_else(|| {
+                HeadAuthError::Pending(LeeError::InvalidInput(format!(
+                    "Signer {signer}'s nonce {} is ahead of its account's nonce {} with no pending \
+                     transaction before it",
+                    nonce.0, head.0
+                )))
+            })?;
+            let (current, auth_data) =
+                current_key(Some(key), signer, &entry.auth_data).expect("a known key is current");
+            authenticate(&current, &message_with_keys, auth_data, &entry.next).map_err(
+                |error| {
+                    HeadAuthError::Pending(LeeError::InvalidInput(format!(
+                        "Signer {signer} fails authentication against its pending key: {error}"
+                    )))
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// [`authenticate_signers_at_head`] for a transaction's public signers.
+pub fn authenticate_transaction_at_head(
+    tx: &impl SignedTransaction,
+    state: &V03State,
+    pending: impl Fn(AccountId, Nonce) -> Option<SigningKeyState>,
+) -> Result<(), HeadAuthError> {
+    tx.check_stateless()
+        .map_err(|err| HeadAuthError::Definitive(err.into()))?;
+    authenticate_signers_at_head(
+        state,
+        tx.nonces(),
+        tx.witness_entries(),
+        |next| tx.message_with_keys(&state.zone(), next),
+        pending,
+    )
 }
 
 fn check_nonces(state: &V03State, nonces: &BTreeMap<AccountId, Nonce>) -> Result<(), LeeError> {

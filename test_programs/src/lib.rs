@@ -23,6 +23,16 @@ pub const fn scripted() -> Program {
 
 #[must_use]
 #[inline]
+pub const fn grant_relay() -> Program {
+    use guests::{GRANT_RELAY_ELF, GRANT_RELAY_ID, GRANT_RELAY_PATH};
+
+    let _unused = GRANT_RELAY_PATH;
+
+    Program::new_unchecked(GRANT_RELAY_ID, Cow::Borrowed(GRANT_RELAY_ELF))
+}
+
+#[must_use]
+#[inline]
 pub const fn time_locked_transfer() -> Program {
     use guests::{TIME_LOCKED_TRANSFER_ELF, TIME_LOCKED_TRANSFER_ID, TIME_LOCKED_TRANSFER_PATH};
 
@@ -42,6 +52,16 @@ pub const fn cooldown() -> Program {
     let _unused = COOLDOWN_PATH;
 
     Program::new_unchecked(COOLDOWN_ID, Cow::Borrowed(COOLDOWN_ELF))
+}
+
+#[must_use]
+#[inline]
+pub const fn clock_reader() -> Program {
+    use guests::{CLOCK_READER_ELF, CLOCK_READER_ID, CLOCK_READER_PATH};
+
+    let _unused = CLOCK_READER_PATH;
+
+    Program::new_unchecked(CLOCK_READER_ID, Cow::Borrowed(CLOCK_READER_ELF))
 }
 
 #[must_use]

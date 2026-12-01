@@ -1,14 +1,15 @@
 use common::transaction::LeeTransaction;
 use lee::{
     BoundaryStep, FeeDeclaration, PrivacyPreservingTransaction, PublicAccountEvidence,
-    PublicExecutionContext, PublicKey, PublicTransaction, RootCall, Signature, error::LeeError,
-    privacy_preserving_transaction::circuit::Proof,
+    PublicExecutionContext, PublicTransaction, RootCall, error::LeeError,
+    privacy_preserving_transaction::circuit::Proof, public_transaction::WitnessEntry,
 };
 use lee_core::{
-    FeeFallback, PrivateAction, ProgramImageClaim, ProvenExecution, ProvenFee, RecoveryBinding,
-    SealedMessage,
+    Commitment, FeeFallback, Nullifier, PrivateAction, ProgramImageClaim, ProvenExecution,
+    ProvenFee, RecoveryBinding,
     account::AccountId,
-    program::{ValidityWindow, ValidityWindows},
+    encryption::Ciphertext,
+    program::{Publication, ValidityWindow, ValidityWindows},
 };
 use sequencer_executor_actor::protocol::Transaction;
 
@@ -17,13 +18,13 @@ use crate::primitives::{
     types::{
         FfiAccountId, FfiBytes32, FfiFeeDeclaration, FfiHashType, FfiOption, FfiVec,
         actor::{
-            FfiNonceEntry, FfiPrivateAction, FfiPublicAccountEvidence, FfiPublicExecutionContext,
-            FfiRootCall, FfiSignaturePubKeyEntry, empty_root_call, nonces_from_ffi,
+            FfiNonceEntry, FfiPublicAccountEvidence, FfiPublicExecutionContext, FfiRootCall,
+            empty_root_call, nonces_from_ffi,
         },
         vectors::{
             FfiBoundaryStepList, FfiNonceList, FfiPrivateActionList, FfiProof,
-            FfiPublicAccountEvidenceList, FfiRecoveryBindingList, FfiSealedMessageList,
-            FfiSignaturePubKeyList,
+            FfiPublicAccountEvidenceList, FfiPublicationList, FfiRecoveryBindingList, FfiVecU8,
+            FfiWitnessEntryList,
         },
     },
 };
@@ -32,7 +33,7 @@ use crate::primitives::{
 pub struct FfiPublicTransactionBody {
     pub hash: FfiHashType,
     pub message: FfiPublicMessage,
-    pub witness_set: FfiSignaturePubKeyList,
+    pub witness_set: FfiWitnessEntryList,
 }
 
 impl From<PublicTransaction> for FfiPublicTransactionBody {
@@ -48,8 +49,7 @@ impl From<PublicTransaction> for FfiPublicTransactionBody {
             hash: FfiBytes32::from_bytes(hash),
             message: message.into(),
             witness_set: witness_set
-                .signatures_and_public_keys()
-                .to_vec()
+                .into_raw_parts()
                 .into_iter()
                 .map(Into::into)
                 .collect::<Vec<_>>()
@@ -59,12 +59,12 @@ impl From<PublicTransaction> for FfiPublicTransactionBody {
 }
 
 struct OwnedPublicBody {
-    public_context: PublicExecutionContext,
+    public_context: Result<PublicExecutionContext, LeeError>,
     root: RootCall,
     fee: Option<FeeDeclaration>,
     nonces: Vec<FfiNonceEntry>,
     admission_evidence: Vec<FfiPublicAccountEvidence>,
-    witness_set: Vec<FfiSignaturePubKeyEntry>,
+    witness_set: Vec<WitnessEntry>,
 }
 
 impl From<Box<FfiPublicTransactionBody>> for OwnedPublicBody {
@@ -75,12 +75,12 @@ impl From<Box<FfiPublicTransactionBody>> for OwnedPublicBody {
             witness_set,
         } = *value;
         Self {
-            public_context: message.public_context.into(),
+            public_context: message.public_context.try_into(),
             root: message.root.into(),
             fee: message.has_fee.then(|| message.fee.into()),
             nonces: message.nonces.into(),
             admission_evidence: message.admission_evidence.into(),
-            witness_set: witness_set.into(),
+            witness_set: owned(witness_set),
         }
     }
 }
@@ -99,14 +99,13 @@ impl TryFrom<Box<FfiPublicTransactionBody>> for PublicTransaction {
         } = value.into();
         Ok(Self {
             message: lee::public_transaction::Message {
-                public_context,
-                execution: lee::public_transaction::PublicExecution { root, fee },
+                public_context: public_context.map_err(cast_error)?,
+                execution: lee::public_transaction::PublicExecution { root },
                 nonces: nonces_from_ffi(nonces).map_err(cast_error)?,
+                fee,
                 admission_evidence: public_account_evidence(admission_evidence)?,
             },
-            witness_set: lee::public_transaction::WitnessSet::from_raw_parts(signatures(
-                witness_set,
-            )?),
+            witness_set: lee::public_transaction::WitnessSet::from_raw_parts(witness_set),
         })
     }
 }
@@ -125,8 +124,9 @@ impl From<lee::public_transaction::Message> for FfiPublicMessage {
     fn from(value: lee::public_transaction::Message) -> Self {
         let lee::TransactionMessage {
             public_context,
-            execution: lee::public_transaction::PublicExecution { root, fee },
+            execution: lee::public_transaction::PublicExecution { root },
             nonces,
+            fee,
             admission_evidence,
         } = value;
 
@@ -185,23 +185,37 @@ impl From<ProgramImageClaim> for FfiProgramImageClaim {
     }
 }
 
-impl From<FfiProgramImageClaim> for ProgramImageClaim {
-    fn from(value: FfiProgramImageClaim) -> Self {
+impl TryFrom<FfiProgramImageClaim> for ProgramImageClaim {
+    type Error = PrimitiveOperationStatus;
+
+    /// Frees every non-null pointer (unused ones must be null); a missing required one is an error.
+    fn try_from(value: FfiProgramImageClaim) -> Result<Self, Self::Error> {
+        let account_id = (!value.account_id.is_null())
+            .then(|| unsafe { Box::from_raw(value.account_id.cast_mut()) });
+        let image_id = (!value.image_id.is_null())
+            .then(|| unsafe { Box::from_raw(value.image_id.cast_mut()) });
+        let root = (!value.root.is_null()).then(|| unsafe { Box::from_raw(value.root.cast_mut()) });
+
         match value.image_claim_kind {
             FfiProgramImageClaimKind::Disclosed => {
-                let account_id = unsafe { Box::from_raw(value.account_id.cast_mut()) };
-                let image_id = unsafe { Box::from_raw(value.image_id.cast_mut()) };
-
-                Self::Disclosed {
-                    account_id: (*account_id).into(),
-                    image_id: *image_id,
+                if let (Some(account_id), Some(image_id)) = (account_id, image_id) {
+                    Ok(Self::Disclosed {
+                        account_id: (*account_id).into(),
+                        image_id: *image_id,
+                    })
+                } else {
+                    tracing::error!(
+                        "Disclosed `FfiProgramImageClaim` is missing its account or image id"
+                    );
+                    Err(PrimitiveOperationStatus::NullPointer)
                 }
             }
-            FfiProgramImageClaimKind::Undisclosed => {
-                let root = unsafe { Box::from_raw(value.root.cast_mut()) };
-
-                Self::Undisclosed { root: *root }
-            }
+            FfiProgramImageClaimKind::Undisclosed => root
+                .map(|root| Self::Undisclosed { root: *root })
+                .ok_or_else(|| {
+                    tracing::error!("Undisclosed `FfiProgramImageClaim` is missing its root");
+                    PrimitiveOperationStatus::NullPointer
+                }),
         }
     }
 }
@@ -212,7 +226,7 @@ type FfiProgramImageClaims = FfiVec<FfiProgramImageClaim>;
 pub struct FfiPrivateTransactionBody {
     pub hash: FfiHashType,
     pub message: FfiPrivacyPreservingMessage,
-    pub witness_set: FfiSignaturePubKeyList,
+    pub witness_set: FfiWitnessEntryList,
     pub proof: FfiProof,
 }
 
@@ -225,12 +239,12 @@ impl From<PrivacyPreservingTransaction> for FfiPrivateTransactionBody {
             witness_set,
         } = value;
 
-        let (signatures_and_public_keys, proof) = witness_set.into_raw_parts();
+        let (entries, proof) = witness_set.into_raw_parts();
 
         Self {
             hash: FfiBytes32::from_bytes(hash),
             message: message.into(),
-            witness_set: signatures_and_public_keys
+            witness_set: entries
                 .into_iter()
                 .map(Into::into)
                 .collect::<Vec<_>>()
@@ -241,19 +255,20 @@ impl From<PrivacyPreservingTransaction> for FfiPrivateTransactionBody {
 }
 
 struct OwnedPrivateBody {
-    public_context: PublicExecutionContext,
+    public_context: Result<PublicExecutionContext, LeeError>,
     boundary: Vec<BoundaryStep>,
-    async_messages: Vec<SealedMessage>,
+    async_messages: Vec<Publication>,
     recovery_bindings: Vec<RecoveryBinding>,
     public_root: Option<RootCall>,
     private_actions: Vec<PrivateAction>,
     block_validity_window: [u64; 2],
     timestamp_validity_window: [u64; 2],
-    program_image_claims: Vec<ProgramImageClaim>,
-    fee: Option<ProvenFee>,
+    program_image_claims: Vec<Result<ProgramImageClaim, PrimitiveOperationStatus>>,
+    proven_fee: Option<ProvenFee>,
+    fee: Option<FeeDeclaration>,
     nonces: Vec<FfiNonceEntry>,
     admission_evidence: Vec<FfiPublicAccountEvidence>,
-    witness_set: Vec<FfiSignaturePubKeyEntry>,
+    witness_set: Vec<WitnessEntry>,
     proof: Vec<u8>,
 }
 
@@ -267,7 +282,7 @@ impl From<Box<FfiPrivateTransactionBody>> for OwnedPrivateBody {
         } = *value;
         let public_root = RootCall::from(message.public_root);
         Self {
-            public_context: message.public_context.into(),
+            public_context: message.public_context.try_into(),
             boundary: owned(message.boundary),
             async_messages: owned(message.async_messages),
             recovery_bindings: owned(message.recovery_bindings),
@@ -275,11 +290,15 @@ impl From<Box<FfiPrivateTransactionBody>> for OwnedPrivateBody {
             private_actions: owned(message.private_actions),
             block_validity_window: message.block_validity_window,
             timestamp_validity_window: message.timestamp_validity_window,
-            program_image_claims: owned(message.program_image_claims),
-            fee: proven_fee_from_ffi(message.has_fee, message.fee),
+            program_image_claims: Vec::from(message.program_image_claims)
+                .into_iter()
+                .map(ProgramImageClaim::try_from)
+                .collect(),
+            proven_fee: proven_fee_from_ffi(message.has_proven_fee, message.proven_fee),
+            fee: message.has_fee.then(|| message.fee.into()),
             nonces: message.nonces.into(),
             admission_evidence: message.admission_evidence.into(),
-            witness_set: witness_set.into(),
+            witness_set: owned(witness_set),
             proof: proof.into(),
         }
     }
@@ -288,6 +307,7 @@ impl From<Box<FfiPrivateTransactionBody>> for OwnedPrivateBody {
 impl TryFrom<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
     type Error = PrimitiveOperationStatus;
 
+    /// Reclaims every allocation before validating, so a failed conversion leaks nothing.
     fn try_from(value: Box<FfiPrivateTransactionBody>) -> Result<Self, Self::Error> {
         let OwnedPrivateBody {
             public_context,
@@ -299,6 +319,7 @@ impl TryFrom<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
             block_validity_window,
             timestamp_validity_window,
             program_image_claims,
+            proven_fee,
             fee,
             nonces,
             admission_evidence,
@@ -307,7 +328,7 @@ impl TryFrom<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
         } = value.into();
         Ok(Self {
             message: lee::privacy_preserving_transaction::Message {
-                public_context,
+                public_context: public_context.map_err(cast_error)?,
                 execution: ProvenExecution {
                     boundary,
                     async_messages,
@@ -318,14 +339,17 @@ impl TryFrom<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
                         blocks: cast_ffi_validity_window(block_validity_window)?,
                         timestamps: cast_ffi_validity_window(timestamp_validity_window)?,
                     },
-                    program_image_claims,
-                    fee,
+                    program_image_claims: program_image_claims
+                        .into_iter()
+                        .collect::<Result<_, _>>()?,
+                    proven_fee,
                 },
                 nonces: nonces_from_ffi(nonces).map_err(cast_error)?,
+                fee,
                 admission_evidence: public_account_evidence(admission_evidence)?,
             },
             witness_set: lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
-                signatures(witness_set)?,
+                witness_set,
                 Proof::from_inner(proof),
             ),
         })
@@ -336,7 +360,7 @@ impl TryFrom<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
 pub struct FfiPrivacyPreservingMessage {
     pub public_context: FfiPublicExecutionContext,
     pub boundary: FfiBoundaryStepList,
-    pub async_messages: FfiSealedMessageList,
+    pub async_messages: FfiPublicationList,
     pub recovery_bindings: FfiRecoveryBindingList,
     pub has_public_root: bool,
     pub public_root: FfiRootCall,
@@ -346,8 +370,11 @@ pub struct FfiPrivacyPreservingMessage {
     pub timestamp_validity_window: [u64; 2],
     pub program_image_claims: FfiProgramImageClaims,
     pub admission_evidence: FfiPublicAccountEvidenceList,
+    pub has_proven_fee: bool,
+    pub proven_fee: FfiProvenFee,
+    /// The fee declaration, paid by a public signer instead of inside the proof.
     pub has_fee: bool,
-    pub fee: FfiProvenFee,
+    pub fee: FfiFeeDeclaration,
 }
 
 /// What a proof commits about its in-proof fee. The `has_*` flags mark which parts are present;
@@ -356,24 +383,42 @@ pub struct FfiPrivacyPreservingMessage {
 pub struct FfiProvenFee {
     pub has_refund_to: bool,
     pub refund_to: FfiAccountId,
+    pub tip: u64,
     pub has_fallback: bool,
-    pub fallback_action: FfiPrivateAction,
+    pub fallback_nullifier: FfiBytes32,
+    pub fallback_root: FfiBytes32,
+    pub fallback_commitment: FfiBytes32,
+    /// Under the ephemeral key of the private action spending `fallback_nullifier`.
+    pub fallback_ciphertext: FfiVecU8,
     pub fallback_boundary: FfiBoundaryStepList,
 }
 
 impl From<Option<ProvenFee>> for FfiProvenFee {
     fn from(value: Option<ProvenFee>) -> Self {
-        let (refund_to, fallback) = value.map_or((None, None), |fee| (fee.refund_to, fee.fallback));
-        let has_fallback = fallback.is_some();
-        let FeeFallback { action, boundary } = fallback.unwrap_or_else(|| FeeFallback {
-            action: PrivateAction::default(),
-            boundary: Vec::new(),
+        let (refund_to, tip, fallback) = value.map_or((None, 0, None), |fee| {
+            (fee.refund_to, fee.tip, fee.fallback)
         });
+        let has_fallback = fallback.is_some();
+        let FeeFallback {
+            nullifier,
+            root,
+            commitment,
+            ciphertext,
+            boundary,
+        } = fallback.unwrap_or_default();
         Self {
             has_refund_to: refund_to.is_some(),
             refund_to: refund_to.unwrap_or_default().into(),
+            tip,
             has_fallback,
-            fallback_action: action.into(),
+            fallback_nullifier: FfiBytes32 {
+                data: nullifier.to_byte_array(),
+            },
+            fallback_root: FfiBytes32 { data: root },
+            fallback_commitment: FfiBytes32 {
+                data: commitment.to_byte_array(),
+            },
+            fallback_ciphertext: ciphertext.into_inner().into(),
             fallback_boundary: boundary
                 .into_iter()
                 .map(Into::into)
@@ -396,15 +441,18 @@ impl From<lee::privacy_preserving_transaction::Message> for FfiPrivacyPreserving
                     private_actions,
                     validity,
                     program_image_claims,
-                    fee,
+                    proven_fee,
                 },
             nonces,
+            fee,
             admission_evidence,
         } = value;
 
         Self {
+            has_proven_fee: proven_fee.is_some(),
+            proven_fee: proven_fee.into(),
             has_fee: fee.is_some(),
-            fee: fee.into(),
+            fee: fee.map(Into::into).unwrap_or_default(),
             public_context: public_context.into(),
             boundary: boundary
                 .into_iter()
@@ -568,7 +616,7 @@ pub unsafe extern "C" fn primitives_ffi_free_ffi_transaction_opt(
     val: *mut FfiOption<FfiTransaction>,
 ) {
     if val.is_null() {
-        log::error!("Trying to free a null pointer. Exiting");
+        tracing::error!("Trying to free a null pointer. Exiting");
         return;
     }
     // Reclaim the outer box, then the inner transaction box (if any).
@@ -618,7 +666,7 @@ pub(crate) fn primitives_ffi_free_transaction_vec_value(val: FfiVec<FfiTransacti
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn primitives_ffi_free_ffi_transaction_vec(val: *mut FfiVec<FfiTransaction>) {
     if val.is_null() {
-        log::error!("Trying to free a null pointer. Exiting");
+        tracing::error!("Trying to free a null pointer. Exiting");
         return;
     }
     // Reclaim the outer box, then the backing buffer and each transaction.
@@ -631,7 +679,7 @@ pub unsafe extern "C" fn primitives_ffi_free_ffi_transaction_vec(val: *mut FfiVe
     reason = "`map_err` passes the error by value"
 )]
 fn cast_error(error: LeeError) -> PrimitiveOperationStatus {
-    log::error!("Failed to cast `[u8; 32]` into PublicKey, err: {error}");
+    tracing::error!(%error, "Failed to cast `[u8; 32]` into PublicKey");
     PrimitiveOperationStatus::CastError
 }
 
@@ -658,7 +706,7 @@ fn cast_ffi_validity_window(
     };
 
     ValidityWindow::try_from((left, right)).map_err(|e| {
-        log::error!("Failed to cast ffi validity window: {e}");
+        tracing::error!(error = %e, "Failed to cast ffi validity window");
         PrimitiveOperationStatus::CastError
     })
 }
@@ -668,16 +716,24 @@ fn proven_fee_from_ffi(has_fee: bool, fee: FfiProvenFee) -> Option<ProvenFee> {
     let FfiProvenFee {
         has_refund_to,
         refund_to,
+        tip,
         has_fallback,
-        fallback_action,
+        fallback_nullifier,
+        fallback_root,
+        fallback_commitment,
+        fallback_ciphertext,
         fallback_boundary,
     } = fee;
     let fallback = FeeFallback {
-        action: fallback_action.into(),
+        nullifier: Nullifier::from_byte_array(fallback_nullifier.data),
+        root: fallback_root.data,
+        commitment: Commitment::from_byte_array(fallback_commitment.data),
+        ciphertext: Ciphertext::from_inner(fallback_ciphertext.into()),
         boundary: owned(fallback_boundary),
     };
     has_fee.then(|| ProvenFee {
         refund_to: has_refund_to.then(|| AccountId::from(refund_to)),
+        tip,
         fallback: has_fallback.then_some(fallback),
     })
 }
@@ -695,22 +751,6 @@ fn public_account_evidence(
         .collect()
 }
 
-fn signatures(
-    entries: Vec<FfiSignaturePubKeyEntry>,
-) -> Result<Vec<(Signature, PublicKey)>, PrimitiveOperationStatus> {
-    entries
-        .into_iter()
-        .map(|entry| {
-            Ok((
-                Signature {
-                    value: entry.signature.data,
-                },
-                PublicKey::try_new(entry.public_key.data).map_err(cast_error)?,
-            ))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -724,8 +764,11 @@ mod tests {
         MessageEnvelope, PublicExecutionContext, RootCall,
     };
     use lee_core::{
-        Commitment, EncryptedNote, SealedMessage, account::Nonce, encryption::Ciphertext,
+        Commitment, EncryptedNote, SealedMessage,
+        account::Nonce,
+        encryption::Ciphertext,
         program::PdaSeed,
+        signing_key::{KeyType, SigningKeyState},
     };
 
     use super::*;
@@ -781,8 +824,18 @@ mod tests {
         }
     }
 
-    fn signer() -> PublicKey {
-        PublicKey::new_from_private_key(&lee::PrivateKey::try_new([1; 32]).expect("valid key"))
+    fn signer() -> lee_core::signing_key::SigningKeyState {
+        lee::signature::initial_key(&lee::signature::PublicAccountSecret::new([1; 32]))
+    }
+
+    fn witness_entry() -> WitnessEntry {
+        WitnessEntry {
+            auth_data: vec![5; 96],
+            next: SigningKeyState {
+                key_type: KeyType::Schnorr,
+                key_commitment: [6; 32],
+            },
+        }
     }
 
     fn admission_evidence() -> Vec<PublicAccountEvidence> {
@@ -802,8 +855,7 @@ mod tests {
                 to,
                 message: vec![message],
             },
-            inherited_authorizations: BTreeSet::new(),
-            inherits_entry_authorizations: true,
+            grants: BTreeSet::new(),
             pda_seeds: BTreeSet::new(),
         }
     }
@@ -815,7 +867,7 @@ mod tests {
                 ..lee::public_transaction::Message::new_preserialized(
                     actor(4, 7),
                     vec![8],
-                    [actor(5, 6)],
+                    lee::test_utils::signed_by([actor(5, 6)], [account_id(9)]),
                     BTreeMap::from([(account_id(9), Nonce(10))]),
                     fee,
                 )
@@ -828,6 +880,11 @@ mod tests {
         // A repeated send to one actor, and not a palindrome: a set would collapse the
         // sequence and a reversal would show, and execution replays them in emission order.
         let repeated = delivery(actor(3, 53), actor(4, 5), 6);
+        let clear = Publication::Clear(MessageEnvelope {
+            from: actor(44, 94),
+            to: actor(45, 46),
+            message: vec![47],
+        });
         PrivacyPreservingTransaction {
             message: lee::privacy_preserving_transaction::Message {
                 public_context: PublicExecutionContext {
@@ -838,28 +895,29 @@ mod tests {
                     boundary: vec![
                         BoundaryStep::PrivateToPublic(repeated.clone()),
                         BoundaryStep::PrivateToPublic(Delivery {
-                            inherited_authorizations: BTreeSet::from([account_id(14)]),
+                            grants: BTreeSet::from([actor(14, 61)]),
                             pda_seeds: BTreeSet::from([PdaSeed::new([15; 32])]),
                             ..delivery(actor(11, 61), actor(8, 9), 10)
                         }),
                         BoundaryStep::PrivateToPublic(delivery(actor(40, 90), actor(41, 42), 43)),
                         BoundaryStep::PrivateToPublic(repeated),
                         BoundaryStep::PublicToPrivate(Delivery {
-                            inherits_entry_authorizations: false,
+                            grants: BTreeSet::from([actor(1, 71)]),
                             ..delivery(actor(16, 17), actor(18, 19), 20)
                         }),
                         BoundaryStep::EndPrivateSubtree,
                         BoundaryStep::EndPublicSubtree,
                     ],
                     async_messages: vec![
-                        SealedMessage {
+                        Publication::Sealed(SealedMessage {
                             commitment: Commitment::from_byte_array([22; 32]),
                             note: EncryptedNote {
                                 epk: EphemeralPublicKey(vec![23; 2]),
                                 ciphertext: Ciphertext::from_inner(vec![24; 3]),
                             },
-                        };
-                        2
+                        }),
+                        clear.clone(),
+                        clear,
                     ],
                     recovery_bindings: Vec::new(),
                     public_root: Some(RootCall {
@@ -868,10 +926,17 @@ mod tests {
                     }),
                     private_actions: vec![],
                     validity: ValidityWindows::new_unbounded(),
-                    program_image_claims: vec![],
-                    fee: None,
+                    program_image_claims: vec![
+                        ProgramImageClaim::Disclosed {
+                            account_id: account_id(30),
+                            image_id: [31; 8],
+                        },
+                        ProgramImageClaim::Undisclosed { root: [32; 32] },
+                    ],
+                    proven_fee: None,
                 },
                 nonces: BTreeMap::from([(account_id(28), Nonce(29))]),
+                fee: Some(FeeDeclaration::new(account_id(30), 500_000, 3, 9_000_000)),
                 admission_evidence: admission_evidence(),
             },
             witness_set: lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
@@ -883,10 +948,7 @@ mod tests {
 
     fn signed_public_body(corrupt: fn(&mut FfiPublicTransactionBody)) -> FfiPublicTransactionBody {
         let mut body = FfiPublicTransactionBody::from(PublicTransaction {
-            witness_set: lee::public_transaction::WitnessSet::from_raw_parts(vec![(
-                Signature { value: [5; 64] },
-                signer(),
-            )]),
+            witness_set: lee::public_transaction::WitnessSet::from_raw_parts(vec![witness_entry()]),
             ..public_transaction(None)
         });
         corrupt(&mut body);
@@ -898,7 +960,7 @@ mod tests {
     ) -> FfiPrivateTransactionBody {
         let mut body = FfiPrivateTransactionBody::from(PrivacyPreservingTransaction {
             witness_set: lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
-                vec![(Signature { value: [5; 64] }, signer())],
+                vec![witness_entry()],
                 Proof::from_inner(vec![6; 8]),
             ),
             ..private_transaction()
@@ -913,20 +975,19 @@ mod tests {
         *list = entries.into();
     }
 
+    /// The first claim is the disclosed one.
+    fn drop_a_disclosed_image_id(claims: &mut [FfiProgramImageClaim]) {
+        let claim = &mut claims[0];
+        drop(unsafe { Box::from_raw(claim.image_id.cast_mut()) });
+        claim.image_id = std::ptr::null();
+    }
+
     fn duplicate_first_nonce(nonces: &mut Vec<FfiNonceEntry>) {
         let duplicate = FfiNonceEntry {
             account_id: nonces[0].account_id,
             nonce: nonces[0].nonce,
         };
         nonces.push(duplicate);
-    }
-
-    fn invalidate_first_key(evidence: &mut [FfiPublicAccountEvidence]) {
-        evidence[0].key.data = [0xFF; 32];
-    }
-
-    fn invalidate_first_signer(witness_set: &mut [FfiSignaturePubKeyEntry]) {
-        witness_set[0].public_key.data = [0xFF; 32];
     }
 
     fn end_of_subtree_deliveries(
@@ -964,8 +1025,7 @@ mod tests {
                 program_account_id: FfiBytes32::default(),
             },
             message: FfiVec::default(),
-            inherited_authorizations: FfiVec::default(),
-            inherits_entry_authorizations: false,
+            grants: FfiVec::default(),
             pda_seeds: FfiVec::default(),
         }
     }
@@ -991,7 +1051,7 @@ mod tests {
         edit(&mut body.message.boundary, |steps| {
             for slot in end_of_subtree_deliveries(steps) {
                 let filled = Delivery {
-                    inherited_authorizations: BTreeSet::from([account_id(30)]),
+                    grants: BTreeSet::from([actor(30, 33), actor(0, 71)]),
                     pda_seeds: BTreeSet::from([PdaSeed::new([31; 32])]),
                     ..delivery(actor(32, 33), actor(34, 35), 36)
                 };
@@ -1037,8 +1097,33 @@ mod tests {
             ProgramImageClaim::Undisclosed { root: [3; 32] },
         ] {
             let ffi: FfiProgramImageClaim = claim.into();
-            assert_eq!(ProgramImageClaim::from(ffi), claim);
+            assert_eq!(ProgramImageClaim::try_from(ffi), Ok(claim));
         }
+    }
+
+    #[test]
+    fn a_claim_missing_a_pointer_its_tag_needs_is_a_null_pointer_error() {
+        let disclosed_without_ids = FfiProgramImageClaim {
+            image_claim_kind: FfiProgramImageClaimKind::Disclosed,
+            account_id: std::ptr::null(),
+            image_id: std::ptr::null(),
+            root: Box::into_raw(Box::new([9; 32])),
+        };
+        assert_eq!(
+            ProgramImageClaim::try_from(disclosed_without_ids),
+            Err(PrimitiveOperationStatus::NullPointer)
+        );
+
+        let undisclosed_without_root = FfiProgramImageClaim {
+            image_claim_kind: FfiProgramImageClaimKind::Undisclosed,
+            account_id: std::ptr::null(),
+            image_id: std::ptr::null(),
+            root: std::ptr::null(),
+        };
+        assert_eq!(
+            ProgramImageClaim::try_from(undisclosed_without_root),
+            Err(PrimitiveOperationStatus::NullPointer)
+        );
     }
 
     #[test]
@@ -1074,23 +1159,29 @@ mod tests {
     #[test]
     fn a_private_transactions_fee_roundtrips_over_the_ffi() {
         // The proof commits to its fee, so a transaction rebuilt without it fails verification.
+        // Fields apart from each other, so one landing in another's place is caught.
         let fallback = FeeFallback {
-            action: PrivateAction::default(),
+            nullifier: Nullifier::from_byte_array([71; 32]),
+            root: [72; 32],
+            commitment: Commitment::from_byte_array([73; 32]),
+            ciphertext: Ciphertext::from_inner(vec![74; 3]),
             boundary: vec![BoundaryStep::EndPublicSubtree],
         };
         for fee in [
             None,
             Some(ProvenFee {
                 refund_to: None,
+                tip: 0,
                 fallback: None,
             }),
             Some(ProvenFee {
                 refund_to: Some(account_id(70)),
+                tip: 9,
                 fallback: Some(fallback),
             }),
         ] {
             let mut original = private_transaction();
-            original.message.execution.fee = fee;
+            original.message.execution.proven_fee = fee;
 
             let ffi: FfiPrivateTransactionBody = original.clone().into();
             let back: PrivacyPreservingTransaction = Box::new(ffi).try_into().unwrap();
@@ -1102,15 +1193,8 @@ mod tests {
     #[test]
     fn a_rejected_public_body_releases_every_buffer_whether_converted_or_freed() {
         assert!(PublicTransaction::try_from(Box::new(signed_public_body(|_| {}))).is_ok());
-        let corruptions: [fn(&mut FfiPublicTransactionBody); 3] = [
-            |body| edit(&mut body.message.nonces, duplicate_first_nonce),
-            |body| {
-                edit(&mut body.message.admission_evidence, |e| {
-                    invalidate_first_key(e);
-                });
-            },
-            |body| edit(&mut body.witness_set, |w| invalidate_first_signer(w)),
-        ];
+        let corruptions: [fn(&mut FfiPublicTransactionBody); 1] =
+            [|body| edit(&mut body.message.nonces, duplicate_first_nonce)];
         for corrupt in corruptions {
             let converted = || {
                 assert!(
@@ -1128,15 +1212,14 @@ mod tests {
         assert!(
             PrivacyPreservingTransaction::try_from(Box::new(signed_private_body(|_| {}))).is_ok()
         );
-        let corruptions: [fn(&mut FfiPrivateTransactionBody); 4] = [
+        let corruptions: [fn(&mut FfiPrivateTransactionBody); 3] = [
             |body| body.message.block_validity_window = [5, 3],
-            |body| edit(&mut body.message.nonces, duplicate_first_nonce),
             |body| {
-                edit(&mut body.message.admission_evidence, |e| {
-                    invalidate_first_key(e);
+                edit(&mut body.message.program_image_claims, |claims| {
+                    drop_a_disclosed_image_id(claims);
                 });
             },
-            |body| edit(&mut body.witness_set, |w| invalidate_first_signer(w)),
+            |body| edit(&mut body.message.nonces, duplicate_first_nonce),
         ];
         for corrupt in corruptions {
             let converted = || {

@@ -8,8 +8,10 @@ use bip39::Mnemonic;
 use clap::{Parser, Subcommand};
 use common::HashType;
 use derive_more::Display;
-use lee::PublicKey;
-use lee_core::{BlockId, NullifierPublicKey, PrivateAccountKind, encryption::ViewingPublicKey};
+use lee_core::{
+    BlockId, NullifierPublicKey, PrivateAccountKind, encryption::ViewingPublicKey,
+    signing_key::SigningKeyState,
+};
 
 pub use crate::utils::{read_mnemonic, read_pin};
 use crate::{
@@ -20,12 +22,11 @@ use crate::{
         chain::ChainSubcommand,
         config::ConfigSubcommand,
         group::GroupSubcommand,
-        keycard::KeycardSubcommand,
         network::NetworkAlias,
         pending::PendingSubcommand,
         programs::{
             bridge::BridgeSubcommand, native_token_transfer::AuthTransferSubcommand,
-            program_loader::ProgramLoaderSubcommand,
+            program::ProgramSubcommand, program_loader::ProgramLoaderSubcommand,
         },
     },
     config::SequencerConnectionData,
@@ -36,6 +37,7 @@ pub mod account;
 pub mod chain;
 pub mod config;
 pub mod group;
+#[cfg(keycard)]
 pub mod keycard;
 pub mod network;
 pub mod pending;
@@ -67,6 +69,9 @@ pub enum Command {
     /// `program_loader` program interaction subcommand (deploy/update a program).
     #[command(subcommand)]
     ProgramLoader(ProgramLoaderSubcommand),
+    /// Call any program with a message you encoded yourself.
+    #[command(subcommand)]
+    Program(ProgramSubcommand),
     /// Group key management (create, invite, join, derive keys).
     #[command(subcommand)]
     Group(GroupSubcommand),
@@ -99,8 +104,9 @@ pub enum Command {
         yes: bool,
     },
     /// Keycard hardware wallet management.
+    #[cfg(keycard)]
     #[command(subcommand)]
-    Keycard(KeycardSubcommand),
+    Keycard(keycard::KeycardSubcommand),
 }
 
 /// To execute commands, env var `LEE_WALLET_HOME_DIR` must be set into directory with config.
@@ -118,14 +124,32 @@ pub struct Args {
     /// Simulate the transaction a command would send and report its cost instead of sending it.
     #[arg(long, global = true)]
     pub dry_run: bool,
-    /// Reserve a privacy-preserving transaction's fee at the base fees this many blocks of the
-    /// steepest climb past the quote for this command, instead of the configured headroom.
+    /// Send a public transaction even though its simulation reverts; it still pays its fee.
+    #[arg(long, global = true)]
+    pub allow_revert: bool,
+    /// Declare this execution gas limit on a public transaction for this command, instead of the
+    /// cycles a simulation measures plus the configured margin. A proof paid by a public signer
+    /// adds its verification gas on top.
+    #[arg(long, global = true, value_name = "GAS")]
+    pub gas_limit: Option<u64>,
+    /// Cap a public transaction's fee at this amount for this command, instead of its reserve at
+    /// the headroom's base fees. The sequencer rejects a cap below the reserve a dry run reports.
+    #[arg(long, global = true, value_name = "AMOUNT")]
+    pub max_fee: Option<u128>,
+    /// Tip a transaction this amount on top of its base fees for this command, declared or paid
+    /// inside the proof.
+    #[arg(long, global = true, value_name = "AMOUNT", default_value_t = 0)]
+    pub tip: u64,
+    /// Price a transaction's fee (a public `max_fee`, a privacy-preserving reserve) at the base
+    /// fees this many blocks of the steepest climb past the quote for this command, instead of
+    /// the configured headroom.
     #[arg(long, global = true, value_name = "BLOCKS")]
     pub fee_headroom: Option<u64>,
-    /// Pay a privacy-preserving transaction's fee from this owned private account for this
-    /// command, whether or not the transaction mentions it.
-    #[arg(long, global = true, value_name = "ACCOUNT_ID")]
-    pub fee_payer: Option<lee::AccountId>,
+    /// Pay a privacy-preserving transaction's fee from this account for this command:
+    /// `Private/<id>`, an owned private account, whether or not the transaction mentions it, or
+    /// `Public/<id>`, a public account the transaction already signs with.
+    #[arg(long, global = true, value_name = "ACCOUNT_ID_WITH_PRIVACY")]
+    pub fee_payer: Option<AccountIdWithPrivacy>,
     /// Refund a privacy-preserving transaction's fee surplus to this public account for this
     /// command, instead of the payer's blinded alias. Meant for a transaction that already
     /// credits that account publicly, such as a deshield; any other target links the transaction
@@ -163,16 +187,7 @@ impl CliAccountMention {
             Self::Label(label) => storage
                 .resolve_label(label)
                 .ok_or_else(|| anyhow::anyhow!("No account found for label `{label}`")),
-            Self::KeyPath(path) => {
-                let pin = read_pin()?;
-                let id_str =
-                    keycard_wallet::KeycardWallet::get_public_account_id_for_path_with_connect(
-                        &pin, path,
-                    )
-                    .map_err(anyhow::Error::from)?;
-                AccountIdWithPrivacy::from_str(&id_str)
-                    .map_err(|e| anyhow::anyhow!("Invalid account id from keycard: {e}"))
-            }
+            Self::KeyPath(_) => Err(crate::keycard_support::unsupported()),
         }
     }
 
@@ -206,20 +221,15 @@ impl CliAccountMention {
     // An account that signs where public, with its keycard when named by a key path.
     pub(crate) fn signer(self, storage: &Storage) -> Result<AccountIdentity> {
         match self {
-            Self::KeyPath(key_path) => Ok(AccountIdentity::PublicKeycard {
-                account_id: lee::AccountId::from(&keycard_public_key(&key_path)?),
-                key_path,
-            }),
+            Self::KeyPath(_) => Err(crate::keycard_support::unsupported()),
             Self::Id(_) | Self::Label(_) => self.stored(storage, AccountIdentity::Public),
         }
     }
 
-    // An account that does not sign; a keycard's public key admits its account on first use.
+    // An account that does not sign.
     pub(crate) fn unsigned(self, storage: &Storage) -> Result<AccountIdentity> {
         match self {
-            Self::KeyPath(key_path) => Ok(AccountIdentity::PublicForeign(keycard_public_key(
-                &key_path,
-            )?)),
+            Self::KeyPath(_) => Err(crate::keycard_support::unsupported()),
             Self::Id(_) | Self::Label(_) => self.stored(storage, AccountIdentity::PublicNoSign),
         }
     }
@@ -301,10 +311,14 @@ pub async fn execute_subcommand<C: WalletSequencerClient>(
                 .handle_subcommand(wallet_core)
                 .await?
         }
+        Command::Program(program_subcommand) => {
+            program_subcommand.handle_subcommand(wallet_core).await?
+        }
         Command::Group(group_subcommand) => group_subcommand.handle_subcommand(wallet_core).await?,
         Command::Pending(pending_subcommand) => {
             pending_subcommand.handle_subcommand(wallet_core).await?
         }
+        #[cfg(keycard)]
         Command::Keycard(keycard_subcommand) => {
             keycard_subcommand.handle_subcommand(wallet_core).await?
         }
@@ -408,17 +422,18 @@ pub fn read_keys_file(path: &str) -> Result<(NullifierPublicKey, ViewingPublicKe
 }
 
 // The destination a command names: an account, a private account's public keys or a keys file
-// holding them, or the public key of a public account not used yet.
+// holding them, or the initial key of a public account not used yet.
 pub(crate) fn destination(
     storage: &Storage,
     account: Option<CliAccountMention>,
     npk: Option<String>,
     vpk: Option<String>,
     keys_file: Option<String>,
-    public_key: Option<PublicKey>,
+    initial_key: Option<SigningKeyState>,
 ) -> Result<AccountIdentity> {
-    if let Some(public_key) = public_key {
-        return Ok(AccountIdentity::PublicForeign(public_key));
+    if let Some(initial_key) = initial_key {
+        return AccountIdentity::public_foreign(initial_key)
+            .context("The recipient's key is not an initial key: it names no account");
     }
     let (npk, vpk) = match (account, npk, vpk, keys_file) {
         (Some(account), None, None, None) => return account.unsigned(storage),
@@ -439,15 +454,6 @@ pub(crate) fn destination(
         vpk,
         kind: PrivateAccountKind::Regular,
     })
-}
-
-fn keycard_public_key(key_path: &str) -> Result<PublicKey> {
-    Ok(
-        keycard_wallet::KeycardWallet::get_public_key_for_path_with_connect(
-            &read_pin()?,
-            key_path,
-        )?,
-    )
 }
 
 pub(crate) fn decode_npk_vpk(
@@ -562,8 +568,8 @@ mod tests {
         std::fs::write(&keys_path, format!("{npk_hex}\n{vpk_hex}\n")).unwrap();
         let keys_file = keys_path.to_str().unwrap().to_owned();
         let account_id = lee::AccountId::new([4; 32]);
-        let public_key =
-            PublicKey::new_from_private_key(&lee::PrivateKey::try_new([5; 32]).unwrap());
+        let initial_key =
+            lee::signature::initial_key(&lee::signature::PublicAccountSecret::new([5; 32]));
         let mention = |prefix: &str| {
             Some(CliAccountMention::from_str(&format!("{prefix}/{account_id}")).unwrap())
         };
@@ -588,8 +594,8 @@ mod tests {
                 None,
                 None,
                 None,
-                Some(public_key.clone()),
-                AccountIdentity::PublicForeign(public_key),
+                Some(initial_key),
+                AccountIdentity::public_foreign(initial_key).unwrap(),
             ),
             (
                 mention("Public"),

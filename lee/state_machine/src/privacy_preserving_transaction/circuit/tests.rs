@@ -12,6 +12,7 @@ use lee_core::{
     },
     native_token::encode_balance,
     program::{PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, PrivateAccountKind, SyncMessage},
+    signing_key::signature_program_id,
 };
 use test_guest_core::Script;
 
@@ -30,6 +31,7 @@ use crate::{
             update_witness,
         },
     },
+    test_utils::signed_by,
     validated_state_diff::ValidatedStateDiff,
 };
 
@@ -56,20 +58,29 @@ fn prove_scripted(
     )
 }
 
+// The output shuffles commitments apart from their notes, so try each.
+fn decrypt_note(
+    output: &PrivacyPreservingCircuitOutput,
+    ssk: &SharedSecretKey,
+    idx: usize,
+) -> (PrivateAccountKind, Account) {
+    let ciphertext = &output.execution.private_actions[idx]
+        .encrypted_post_state
+        .ciphertext;
+    output
+        .execution
+        .commitments()
+        .iter()
+        .find_map(|commitment| EncryptionScheme::decrypt(ciphertext, ssk, commitment))
+        .unwrap()
+}
+
 fn decrypt_kind(
     output: &PrivacyPreservingCircuitOutput,
     ssk: &SharedSecretKey,
     idx: usize,
 ) -> PrivateAccountKind {
-    let (kind, _) = EncryptionScheme::decrypt(
-        &output.execution.private_actions[idx]
-            .encrypted_post_state
-            .ciphertext,
-        ssk,
-        &output.execution.private_actions[idx].nullifier,
-    )
-    .unwrap();
-    kind
+    decrypt_note(output, ssk, idx).0
 }
 
 #[test]
@@ -106,7 +117,10 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
     let root_transfer = transfer(recipient_account_id, balance_to_move);
     let (output, proof) = execute_and_prove(
         ProvingInput {
-            public_context: PublicExecutionContext::new(vec![sender], [sender_id]),
+            public_context: PublicExecutionContext::new(
+                signed_by(vec![sender], [sender_id]),
+                [sender_id],
+            ),
             private_witnesses: vec![init_witness(&recipient_keys)],
             ..proving_input(root(sender, &root_transfer))
         },
@@ -122,6 +136,34 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
     .unwrap();
 
     assert!(proof.is_valid_for(&output.public_context, &output.execution));
+    // The same receipt with its claim unpruned verifies, but is not the one encoding accepted.
+    let journal = lee_core::to_borsh_frame(&(&output.public_context, &output.execution));
+    let claim = MaybePruned::Value(risc0_zkvm::ReceiptClaim::ok(
+        PRIVACY_PRESERVING_CIRCUIT_ID,
+        journal.clone(),
+    ));
+    let unpruned = match borsh::from_slice::<InnerReceipt>(&proof.0).unwrap() {
+        InnerReceipt::Succinct(mut receipt) => {
+            receipt.claim = claim;
+            InnerReceipt::Succinct(receipt)
+        }
+        InnerReceipt::Fake(mut receipt) => {
+            receipt.claim = claim;
+            InnerReceipt::Fake(receipt)
+        }
+        InnerReceipt::Composite(_) | InnerReceipt::Groth16(_) | _ => {
+            unreachable!("the prover emits a succinct or fake receipt")
+        }
+    };
+    assert!(
+        Receipt::new(unpruned.clone(), journal)
+            .verify(PRIVACY_PRESERVING_CIRCUIT_ID)
+            .is_ok()
+    );
+    assert!(
+        !Proof::from_inner(borsh::to_vec(&unpruned).unwrap())
+            .is_valid_for(&output.public_context, &output.execution)
+    );
     // A native transfer runs no guest, so it claims no program image.
     assert!(output.execution.program_image_claims.is_empty());
 
@@ -151,14 +193,7 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
     );
     assert_eq!(output.execution.private_actions.len(), 1);
 
-    let (_kind, recipient_post) = EncryptionScheme::decrypt(
-        &output.execution.private_actions[0]
-            .encrypted_post_state
-            .ciphertext,
-        &shared_secret,
-        &output.execution.private_actions[0].nullifier,
-    )
-    .unwrap();
+    let (_kind, recipient_post) = decrypt_note(&output, &shared_secret, 0);
     assert_eq!(recipient_post, expected_recipient_post);
 }
 
@@ -264,14 +299,7 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
         .iter()
         .position(|action| action.nullifier == sender_nullifier)
         .unwrap();
-    let (_kind, sender_post) = EncryptionScheme::decrypt(
-        &output.execution.private_actions[sender_slot]
-            .encrypted_post_state
-            .ciphertext,
-        &shared_secret_1,
-        &output.execution.private_actions[sender_slot].nullifier,
-    )
-    .unwrap();
+    let (_kind, sender_post) = decrypt_note(&output, &shared_secret_1, sender_slot);
     assert_eq!(sender_post, expected_private_account_1);
 
     let recipient_slot = output
@@ -280,14 +308,7 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
         .iter()
         .position(|action| action.nullifier == recipient_nullifier)
         .unwrap();
-    let (_kind, recipient_post) = EncryptionScheme::decrypt(
-        &output.execution.private_actions[recipient_slot]
-            .encrypted_post_state
-            .ciphertext,
-        &shared_secret_2,
-        &output.execution.private_actions[recipient_slot].nullifier,
-    )
-    .unwrap();
+    let (_kind, recipient_post) = decrypt_note(&output, &shared_secret_2, recipient_slot);
     assert_eq!(recipient_post, expected_private_account_2);
 }
 
@@ -314,6 +335,7 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
                 membership_proof: commitment_set.get_proof_for(&commitment).unwrap(),
             },
             address_openings: BTreeSet::new(),
+            signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
         },
         &Script::default(),
         Some(PAD),
@@ -339,7 +361,7 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
     let (kind, post) = EncryptionScheme::decrypt(
         ciphertext,
         &shared_secret,
-        &padded.execution.private_actions[0].nullifier,
+        &padded.execution.private_actions[0].commitment,
     )
     .unwrap();
     assert_eq!(kind, PrivateAccountKind::Regular);
@@ -403,7 +425,10 @@ fn prove_pda_spend(
     let recipient = Actor::native_balance(AccountId::new([0; 32]));
     execute_and_prove(
         ProvingInput {
-            public_context: PublicExecutionContext::new(vec![recipient], [recipient.account_id]),
+            public_context: PublicExecutionContext::new(
+                signed_by(vec![recipient], [recipient.account_id]),
+                [recipient.account_id],
+            ),
             private_witnesses: vec![witness],
             ..proving_input(root(
                 Actor::new(handle_account, scripted_id()),
@@ -489,6 +514,7 @@ fn unauthorized_update(
             membership_proof,
         },
         address_openings: BTreeSet::new(),
+        signer_programs: BTreeSet::new(),
     }
 }
 
@@ -569,7 +595,10 @@ fn the_prover_never_reads_a_public_actor_state() {
     // proof.
     let (output, proof) = execute_and_prove(
         ProvingInput {
-            public_context: PublicExecutionContext::new(vec![root_actor, callee], []),
+            public_context: PublicExecutionContext::new(
+                signed_by(vec![root_actor, callee], []),
+                [],
+            ),
             ..proving_input(root(root_actor, &script))
         },
         &Simulation::default(),
@@ -657,7 +686,7 @@ fn direct_input(
             claims: Vec::new(),
             root: root(Actor::new(keys.account_id(), program_account_id), script),
             public_context: PublicExecutionContext::default(),
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![init_witness(&keys).with_signer_programs([program_account_id])],
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
             recoveries: Vec::new(),
@@ -668,7 +697,7 @@ fn direct_input(
         shadow_program_witnesses: Vec::new(),
         responses,
         sender_presentations: Vec::new(),
-        message_seals: Vec::new(),
+        publication_modes: Vec::new(),
         predicted_cross_messages: Vec::new(),
     }
 }
@@ -683,10 +712,15 @@ fn assert_circuit_rejects<T: std::fmt::Debug>(result: &Result<T, LeeError>, expe
 // The root transition `direct_input` schedules for `script` on a `scripted` actor.
 fn scripted_root_input(script: &Script, is_authorized: bool) -> ReceiveInput {
     let keys = test_private_account_keys_1();
+    let receiver = Actor::new(keys.account_id(), scripted_id());
     ReceiveInput {
-        receiver: Actor::new(keys.account_id(), scripted_id()),
+        receiver,
         from: None,
-        is_authorized,
+        grants: if is_authorized {
+            BTreeSet::from([receiver, Actor::native_balance(keys.account_id())])
+        } else {
+            BTreeSet::new()
+        },
         pre_state: ActorState::empty(),
         message: borsh::to_vec(script).unwrap(),
     }
@@ -739,6 +773,36 @@ fn a_guest_image_claim_for_the_reserved_id_is_refused() {
 }
 
 #[test]
+fn a_signature_program_image_claim_is_accepted() {
+    let scripted = crate::test_methods::scripted();
+    let (receipt, response) =
+        receive_receipt(&scripted, &scripted_root_input(&Script::default(), true));
+    let mut input = direct_input(
+        scripted_id(),
+        &Script::default(),
+        &[&scripted],
+        vec![response],
+    );
+    let claim = ProgramImageWitness::Disclosed {
+        account_id: signature_program_id(),
+        image_id: scripted.id(),
+    };
+    input.program_image_witnesses.push(claim);
+
+    let output = prove_circuit_directly(&input, vec![receipt]).unwrap();
+
+    assert!(
+        output
+            .execution
+            .program_image_claims
+            .contains(&ProgramImageClaim::Disclosed {
+                account_id: signature_program_id(),
+                image_id: scripted.id(),
+            })
+    );
+}
+
+#[test]
 fn a_private_call_into_the_program_loader_is_refused() {
     let input = direct_input(
         PROGRAM_LOADER_ACCOUNT_ID,
@@ -750,6 +814,26 @@ fn a_private_call_into_the_program_loader_is_refused() {
     let result = prove_circuit_directly(&input, Vec::new());
 
     assert_circuit_rejects(&result, "runs only in a wholly public execution");
+}
+
+#[test]
+fn two_program_image_witnesses_for_one_account_are_refused() {
+    let mut input = direct_input(scripted_id(), &Script::default(), &[], Vec::new());
+    let account_id = AccountId::new([5; 32]);
+    input.program_image_witnesses = vec![
+        ProgramImageWitness::Disclosed {
+            account_id,
+            image_id: [1; 8],
+        },
+        ProgramImageWitness::Disclosed {
+            account_id,
+            image_id: [2; 8],
+        },
+    ];
+
+    let result = prove_circuit_directly(&input, Vec::new());
+
+    assert_circuit_rejects(&result, "claimed by more than one program-image witness");
 }
 
 #[test]
@@ -876,7 +960,7 @@ fn preparation_meters_a_public_self_call_chain_as_settlement_does() {
             public_actor_states: &HashMap::new(),
             admitted_accounts: None,
             recorder: SenderPresentationRecorder {
-                choose: &mut |_| None,
+                choose: &mut |_, _| None,
                 recorded: Vec::new(),
             },
             selector: PromotionSelector {
@@ -908,7 +992,7 @@ fn preparation_meters_a_public_self_call_chain_as_settlement_does() {
                 &ReceiveInput {
                     receiver: revisited,
                     from: None,
-                    is_authorized: false,
+                    grants: BTreeSet::new(),
                     pre_state: ActorState::empty(),
                     message: tx.message.execution.root.message.clone(),
                 },

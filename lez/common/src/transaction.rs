@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 
 use borsh::{BorshDeserialize, BorshSerialize};
-use lee::{AccountId, Actor, V03State, ValidatedStateDiff};
+use lee::{AccountId, Actor, Authority, SignedTransaction as _, V03State, ValidatedStateDiff};
 use lee_core::{
-    BlockId, Timestamp, account::Balance, native_token::NATIVE_TOKEN_PROGRAM_ID,
-    program::TransactionEvent,
+    BlockId, Timestamp,
+    account::Balance,
+    execution_state::BoundaryStep,
+    native_token::NATIVE_TOKEN_PROGRAM_ID,
+    program::{Publication, TransactionEvent},
 };
-use log::warn;
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 use crate::HashType;
 
@@ -35,6 +38,62 @@ impl<'de> Deserialize<'de> for LeeTransaction {
 }
 
 impl LeeTransaction {
+    /// The bytes the transaction's storage is charged for: its serialized size, with a
+    /// privacy-preserving transaction's proof counted at the fixed [`PROOF_BYTES`] it may not
+    /// exceed.
+    ///
+    /// [`PROOF_BYTES`]: fee_core::market::PROOF_BYTES
+    pub fn charged_bytes(&self) -> borsh::io::Result<u64> {
+        let size =
+            u64::try_from(borsh::object_length(self)?).expect("a transaction's size fits u64");
+        Ok(match self {
+            Self::Public(_) => size,
+            // Classification refuses a longer proof, so a shorter one (a dev-mode receipt, or none
+            // when the wallet measures before proving) is charged as a real one.
+            Self::PrivacyPreserving(tx) => {
+                let proof = u64::try_from(tx.witness_set().proof().size())
+                    .expect("a proof's size fits u64");
+                size.saturating_sub(proof)
+                    .saturating_add(fee_core::market::PROOF_BYTES)
+            }
+        })
+    }
+
+    /// Whether a declared fee's payer is a signer; a transaction declaring none always is.
+    #[must_use]
+    pub fn is_fee_authorized(&self) -> bool {
+        match self {
+            Self::Public(tx) => lee::is_fee_authorized(tx.message()),
+            Self::PrivacyPreserving(tx) => lee::is_fee_authorized(tx.message()),
+        }
+    }
+
+    /// Whether the public part can fail once the transaction is admitted.
+    ///
+    /// It is only `false` for a pptx that does nothing publicly except delivering its in-proof fee.
+    #[must_use]
+    pub fn public_part_can_fail(&self) -> bool {
+        let Self::PrivacyPreserving(tx) = self else {
+            return true;
+        };
+        let message = tx.message();
+        let execution = &message.execution;
+        let inbox = Actor::native_balance(system_accounts::fee_inbox_account_id());
+        let delivers_fee_alone = matches!(
+            execution.boundary.as_slice(),
+            [BoundaryStep::PrivateToPublic(delivery), BoundaryStep::EndPublicSubtree]
+                if delivery.envelope.to == inbox
+        );
+        // A sealed publication is checked by the proof; a clear one against the state.
+        let publishes_clear = execution
+            .async_messages
+            .iter()
+            .any(|publication| matches!(publication, Publication::Clear(_)));
+        // The proof enforces private promotions only; an unreached public one fails settlement.
+        let promotes = !message.public_context.promotions.is_empty();
+        execution.public_root.is_some() || !delivers_fee_alone || publishes_clear || promotes
+    }
+
     #[must_use]
     pub const fn public_call(&self) -> Option<(Actor, &[u8])> {
         let Self::Public(tx) = self else {
@@ -68,13 +127,31 @@ impl LeeTransaction {
         }
     }
 
-    // TODO: Introduce type-safe wrapper around checked transaction, e.g. AuthenticatedTransaction
+    // TODO: Introduce type-safe wrapper around checked transaction, e.g. CheckedTransaction
     pub fn transaction_stateless_check(self) -> Result<Self, TransactionMalformationError> {
         match &self {
             Self::Public(tx) => tx.check_stateless()?,
             Self::PrivacyPreserving(tx) => tx.check_stateless()?,
         };
         Ok(self)
+    }
+
+    /// Authenticates the signers against `state` and, ahead of it, against `pending` keys (see
+    /// [`lee::authenticate_transaction_at_head`]).
+    pub fn authenticate_at_head(
+        &self,
+        state: &V03State,
+        pending: impl Fn(
+            lee::AccountId,
+            lee_core::account::Nonce,
+        ) -> Option<lee_core::signing_key::SigningKeyState>,
+    ) -> Result<(), lee::HeadAuthError> {
+        match self {
+            Self::Public(tx) => lee::authenticate_transaction_at_head(tx, state, pending),
+            Self::PrivacyPreserving(tx) => {
+                lee::authenticate_transaction_at_head(tx, state, pending)
+            }
+        }
     }
 
     /// Validates the transaction against the current state and returns the resulting diff
@@ -113,8 +190,8 @@ impl LeeTransaction {
         }
     }
 
-    /// Validates the transaction against the current state, rejects modifications to clock
-    /// system accounts, and applies the resulting diff to the state.
+    /// Validates the transaction against the current state, rejects modifications to the clock
+    /// system account, and applies the resulting diff to the state.
     pub fn execute_check_on_state(
         self,
         state: &mut V03State,
@@ -123,7 +200,7 @@ impl LeeTransaction {
     ) -> Result<Self, lee::error::LeeError> {
         let diff = self
             .validate_on_state(state, block_id, timestamp)
-            .inspect_err(|err| warn!("Error at transition {err:#?}"))?;
+            .inspect_err(|err| warn!(error = ?err, "Error at transition"))?;
         state.apply_state_diff(diff)?;
         Ok(self)
     }
@@ -143,7 +220,7 @@ impl LeeTransaction {
     ) -> Result<Vec<TransactionEvent>, lee::error::LeeError> {
         let diff = self
             .compute_state_diff(state, block_id, timestamp)
-            .inspect_err(|err| warn!("Error at transition {err:#?}"))?;
+            .inspect_err(|err| warn!(error = ?err, "Error at transition"))?;
         state.apply_state_diff(diff)
     }
 }
@@ -227,12 +304,10 @@ impl FeePayee {
 /// The clock checks that the proposed block ID advances its stored ID by one.
 #[must_use]
 pub fn clock_invocation(block_id: BlockId, timestamp: Timestamp) -> lee::PublicTransaction {
-    let clock_program_id = programs::clock_account_id();
+    let clock = system_accounts::clock_actor();
     let message = lee::public_transaction::Message::try_new(
-        Actor::new(clock_core::CLOCK_01_PROGRAM_ACCOUNT_ID, clock_program_id),
-        clock_core::CLOCK_PROGRAM_ACCOUNT_IDS
-            .map(|id| Actor::new(id, clock_program_id))
-            .to_vec(),
+        clock,
+        vec![(clock, Authority::None)],
         BTreeMap::new(),
         clock_core::Message::Tick {
             timestamp,
@@ -246,26 +321,18 @@ pub fn clock_invocation(block_id: BlockId, timestamp: Timestamp) -> lee::PublicT
     )
 }
 
-/// Whether `tx` is a sequencer-injected or account-less system transaction.
+/// Whether `tx` is a sequencer-injected system transaction.
 ///
-/// Identified by shape: an empty witness set invoking the bridge deposit, the
-/// cross-zone inbox dispatch, or the `ping_sender` cross-zone send. Fee- and
-/// cap-exempt. Shared by the sequencer (build) and the transition (replay) so
-/// the two can never disagree.
-///
-/// Cross-zone traffic is exempt by design, not as a stopgap: an outbound send
-/// is account-less (there is no payer to charge) and an inbound dispatch is
-/// sequencer-injected, so neither can carry a fee.
+/// Identified by shape: an empty witness set invoking the bridge deposit or
+/// `system_upgrader`, the transactions only the sequencer builds. Fee- and
+/// cap-exempt: none has a payer to charge. Shared by the sequencer (build) and
+/// the transition (replay) so the two can never disagree.
 #[must_use]
 pub fn is_system_injection(tx: &LeeTransaction) -> bool {
     let LeeTransaction::Public(public_tx) = tx else {
         return false;
     };
-    if !public_tx
-        .witness_set()
-        .signatures_and_public_keys()
-        .is_empty()
-    {
+    if !public_tx.witness_set().entries().is_empty() {
         return false;
     }
     let lee::RootCall { to, message } = &public_tx.message().execution.root;
@@ -276,40 +343,7 @@ pub fn is_system_injection(tx: &LeeTransaction) -> bool {
             Ok(bridge_core::Message::Deposit { .. })
         );
     }
-    if program_account_id == programs::cross_zone_inbox_account_id() {
-        return matches!(
-            borsh::from_slice::<cross_zone_inbox_core::Message>(message),
-            Ok(cross_zone_inbox_core::Message::Dispatch(_))
-        );
-    }
-    if program_account_id == programs::ping_sender_account_id() {
-        return matches!(
-            borsh::from_slice::<ping_core::SenderMessage>(message),
-            Ok(ping_core::SenderMessage::Send { .. })
-        );
-    }
-    false
-}
-
-/// Whether `tx` is a cross-zone outbound lock (`bridge_lock::Lock`).
-///
-/// Fee-exempt like the rest of the cross-zone traffic: the lock debits the
-/// holder's holding PDA and escrows it against a mint on the target zone, so
-/// there is no spendable account to charge without stranding the bridged
-/// balance. Signed (the holder authorizes the debit), so it is not caught by
-/// [`is_system_injection`]'s empty-witness shape.
-#[must_use]
-pub fn is_cross_zone_lock(tx: &LeeTransaction) -> bool {
-    let Some((to, message)) = tx.public_call() else {
-        return false;
-    };
-    if to.program_account_id != programs::bridge_lock_account_id() {
-        return false;
-    }
-    matches!(
-        borsh::from_slice::<bridge_lock_core::Message>(message),
-        Ok(bridge_lock_core::Message::Lock { .. })
-    )
+    crate::system_upgrades::is_system_upgrader_tx(tx)
 }
 
 /// Whether `tx` invokes the sequencer-stake program.
@@ -352,7 +386,8 @@ pub fn fee_invocation(
     .chain(match payee {
         FeePayee::Present(producer) => Some(Actor::native_balance(producer)),
         FeePayee::Bound(_) => None,
-    });
+    })
+    .map(|actor| (actor, Authority::None));
     let message = lee::public_transaction::Message::try_new(
         fee_state,
         public_actors,
@@ -382,8 +417,7 @@ pub fn fee_invocation_payee(fee_tx: &lee::PublicTransaction) -> Option<FeePayee>
         if fee_tx
             .message()
             .public_context
-            .actors
-            .contains(&Actor::native_balance(producer))
+            .runs_publicly(Actor::native_balance(producer))
         {
             FeePayee::Present(producer)
         } else {
@@ -403,8 +437,7 @@ fn fee_state_actor() -> Actor {
 ///
 /// This is needed because the producer chooses its own payout account.
 pub fn validate_reward_target(target: AccountId) -> Result<(), String> {
-    let is_restricted = system_accounts::clock_account_ids()
-        .into_iter()
+    let is_restricted = std::iter::once(system_accounts::clock_account_id())
         .chain(system_accounts::fee_account_ids())
         .chain(std::iter::once(system_accounts::bridge_account_id()))
         .any(|id| id == target);
@@ -427,7 +460,10 @@ pub fn fee_reserve_invocation(payer: AccountId, amount: u128) -> lee::public_tra
     let inbox = Actor::native_balance(system_accounts::fee_inbox_account_id());
     lee::public_transaction::Message::try_new(
         Actor::native_balance(payer),
-        vec![Actor::native_balance(payer), inbox],
+        vec![
+            (Actor::native_balance(payer), Authority::Signer),
+            (inbox, Authority::None),
+        ],
         BTreeMap::new(),
         lee_core::native_token::Message::Transfer {
             to: inbox.account_id,
@@ -466,7 +502,8 @@ fn refund_invocation(
             Actor::native_balance(system_accounts::fee_inbox_account_id()),
         ]
         .into_iter()
-        .chain(payee),
+        .chain(payee)
+        .map(|actor| (actor, Authority::None)),
         BTreeMap::new(),
         fee_core::Message::Refund { amount, payer },
     )
@@ -474,7 +511,7 @@ fn refund_invocation(
 }
 
 /// Rejects a diff that modifies any always-restricted system account (the clock
-/// accounts or the fee subsystem's accounts).
+/// account or the fee subsystem's accounts).
 ///
 /// These are written only by their sequencer-forced invocations, never by a user
 /// transaction. Enforcing this on the apply/settlement path as well as the
@@ -494,12 +531,11 @@ fn validate_no_restricted_account_modification(
     diff: &ValidatedStateDiff,
 ) -> Result<(), lee::error::LeeError> {
     let fee_inbox = system_accounts::fee_inbox_account_id();
-    let restricted_modification_accounts = system_accounts::clock_account_ids()
-        .into_iter()
+    let restricted_modification_accounts = std::iter::once(system_accounts::clock_account_id())
         .chain(system_accounts::fee_account_ids());
     for account_id in restricted_modification_accounts {
         let in_proof_fee = account_id == fee_inbox
-            && matches!(tx, LeeTransaction::PrivacyPreserving(_))
+            && matches!(tx, LeeTransaction::PrivacyPreserving(private_tx) if private_tx.message().fee.is_none())
             && diff.public_diff().get(&account_id).is_some_and(|post| {
                 native_balance_only_increased(&state.get_account_by_id(account_id), post)
             });
@@ -562,6 +598,20 @@ fn validate_bridge_account_modification(
     diff: &ValidatedStateDiff,
     is_public_tx: bool,
 ) -> Result<(), lee::error::LeeError> {
+    // Bridge state, deposit receipts included, is written only by an injected deposit.
+    let bridge_program = programs::bridge_account_id();
+    if let Some(account_id) = diff.public_diff().iter().find_map(|(account_id, post)| {
+        (state
+            .get_account_by_id_ref(*account_id)
+            .and_then(|pre| pre.data.actor_states.get(&bridge_program))
+            != post.data.actor_states.get(&bridge_program))
+        .then_some(account_id)
+    }) {
+        return Err(lee::error::LeeError::InvalidInput(format!(
+            "Transaction writes bridge state on {account_id}"
+        )));
+    }
+
     let bridge_account_id = system_accounts::bridge_account_id();
     let pre = state.get_account_by_id(bridge_account_id);
     let Some(post) = diff.public_diff().get(&bridge_account_id) else {
@@ -584,8 +634,7 @@ fn validate_bridge_account_modification(
 }
 
 /// Rejects a diff that writes system state a user transaction may not: the
-/// clock and fee accounts never, the bridge only by a deposit's debit, and any
-/// account's inbox actor state only by a dispatch.
+/// clock and fee accounts never, the bridge only by a deposit's debit.
 pub fn validate_user_state_modification(
     tx: &LeeTransaction,
     state: &V03State,
@@ -599,29 +648,33 @@ pub fn validate_user_state_modification(
     if injected_program != Some(programs::bridge_account_id()) {
         validate_bridge_account_modification(state, diff, matches!(tx, LeeTransaction::Public(_)))?;
     }
-    if injected_program != Some(programs::cross_zone_inbox_account_id()) {
-        validate_no_inbox_state_modification(state, diff)?;
+    if injected_program != Some(system_upgrader_core::SYSTEM_UPGRADER_ACCOUNT_ID) {
+        validate_no_system_registry_modification(state, diff)?;
     }
     Ok(())
 }
 
-/// Rejects a diff that changes any account's cross-zone inbox actor state.
-fn validate_no_inbox_state_modification(
+/// Rejects a diff that changes `system_upgrader`'s registry. Every `system_upgrader` message
+/// changes it, so only a `system_upgrader` transaction in the producer's shape may reach
+/// `system_upgrader`: not a private transaction's public root, which no entry point or placement
+/// rule sees.
+fn validate_no_system_registry_modification(
     state: &V03State,
     diff: &ValidatedStateDiff,
 ) -> Result<(), lee::error::LeeError> {
-    let inbox = programs::cross_zone_inbox_account_id();
-    let modified = diff.public_diff().iter().any(|(account_id, post)| {
+    let registry = system_upgrader_core::registry_account_id();
+    let program = system_upgrader_core::SYSTEM_UPGRADER_ACCOUNT_ID;
+    let modified = diff.public_diff().get(&registry).is_some_and(|post| {
         state
-            .get_account_by_id(*account_id)
+            .get_account_by_id(registry)
             .data
             .actor_states
-            .get(&inbox)
-            != post.data.actor_states.get(&inbox)
+            .get(&program)
+            != post.data.actor_states.get(&program)
     });
     if modified {
         Err(lee::error::LeeError::InvalidInput(
-            "Transaction modifies cross-zone inbox state".to_owned(),
+            "Transaction modifies system_upgrader's registry".to_owned(),
         ))
     } else {
         Ok(())
@@ -656,7 +709,10 @@ fn native_balance_only_increased(pre: &lee::Account, post: &lee::Account) -> boo
 mod tests {
     use std::collections::BTreeMap;
 
-    use lee::{Account, AccountId, PrivateKey, PublicKey, V03State};
+    use lee::{
+        Account, AccountId, Authority, V03State,
+        test_utils::{TestSigner, witness_for},
+    };
     use lee_core::{
         account::Nonce,
         native_token::{NATIVE_TOKEN_PROGRAM_ID, encode_balance},
@@ -682,10 +738,8 @@ mod tests {
             validate_reward_target(fee_account)
                 .expect_err("a fee account is not a valid reward target");
         }
-        for clock_account in system_accounts::clock_account_ids() {
-            validate_reward_target(clock_account)
-                .expect_err("a clock account is not a valid reward target");
-        }
+        validate_reward_target(system_accounts::clock_account_id())
+            .expect_err("the clock account is not a valid reward target");
     }
 
     #[test]
@@ -780,6 +834,31 @@ mod tests {
     }
 
     #[test]
+    fn bridge_guard_rejects_writing_a_deposit_receipt() {
+        let receipt_id =
+            bridge_core::deposit_receipt_account_id(programs::bridge_account_id(), [3; 32]);
+        let pre = Account::default();
+        let post = Account {
+            nonce: pre.nonce,
+            data: pre
+                .data
+                .clone()
+                .with_actor_state(programs::bridge_account_id(), vec![1].into()),
+        };
+        let (state, diff) = state_and_diff(receipt_id, pre, post);
+
+        for is_public_tx in [true, false] {
+            assert!(
+                validate_bridge_account_modification(&state, &diff, is_public_tx).is_err(),
+                "only an injected deposit may write a receipt",
+            );
+        }
+        validate_user_state_modification(&injected_deposit(), &state, &diff)
+            .expect("an injected deposit writes its receipt");
+        assert!(validate_user_state_modification(&signed_transfer(), &state, &diff).is_err());
+    }
+
+    #[test]
     fn bridge_guard_rejects_balance_decrease() {
         // The drain: a diff that debits the bridge account. This is the attack a
         // malicious block author would attempt, and the guard must reject it on
@@ -808,7 +887,7 @@ mod tests {
         // clock account, then with one that leaves it untouched. The inverted comparison would
         // treat a changed account as unchanged and wave it through (and would flag an *unchanged*
         // account instead).
-        let clock_id = system_accounts::clock_account_ids()[0];
+        let clock_id = system_accounts::clock_account_id();
         let pre = Account::funded(1_000);
 
         let changed = Account::funded(2_000);
@@ -828,26 +907,21 @@ mod tests {
     #[test]
     fn system_account_ids_are_distinct_and_non_default() {
         let bridge = system_accounts::bridge_account_id();
-        let clock = system_accounts::clock_account_ids();
+        let clock = system_accounts::clock_account_id();
         assert_ne!(bridge, AccountId::default());
-        assert!(
-            clock
-                .iter()
-                .all(|id| *id != bridge && *id != AccountId::default())
-        );
+        assert!(clock != bridge && clock != AccountId::default());
     }
 
     #[test]
     fn validate_on_state_rejects_modifying_a_fee_account() {
-        // Fee accounts are restricted the same way clock accounts are: a native
+        // Fee accounts are restricted the same way the clock account is: a native
         // transfer crediting any of them must be rejected.
-        let sender_key = PrivateKey::try_new([5_u8; 32]).expect("valid key");
-        let sender_id = AccountId::from(&PublicKey::new_from_private_key(&sender_key));
+        let sender = TestSigner::new(5);
+        let sender_id = sender.account_id();
         let state = V03State::new().with_public_account_balances([(sender_id, 10_000)]);
 
         for fee_id in system_accounts::fee_account_ids() {
-            let tx =
-                create_transaction_native_token_transfer(sender_id, 0, fee_id, 100, &sender_key);
+            let tx = create_transaction_native_token_transfer(sender_id, 0, fee_id, 100, &sender);
             assert!(
                 tx.validate_on_state(&state, 1, 0).is_err(),
                 "validate_on_state must reject a transfer that credits fee account {fee_id}",
@@ -857,26 +931,26 @@ mod tests {
 
     #[test]
     fn validate_on_state_rejects_modifying_a_system_account() {
-        // A native transfer that credits a clock system account *changes* that
+        // A native transfer that credits the clock system account *changes* that
         // account, so `validate_doesnt_modify_account` must reject it.  Catches
         // the `!=` → `==` inversion at `validate_doesnt_modify_account` (a changed
         // account would no longer be flagged) and `public_diff → HashMap::new()`
         // (an empty diff hides the modification).
-        let sender_key = PrivateKey::try_new([5_u8; 32]).expect("valid key");
-        let sender_id = AccountId::from(&PublicKey::new_from_private_key(&sender_key));
+        let sender = TestSigner::new(5);
+        let sender_id = sender.account_id();
         let state = V03State::new().with_public_account_balances([(sender_id, 10_000)]);
 
         let tx = create_transaction_native_token_transfer(
             sender_id,
             0,
-            system_accounts::clock_account_ids()[0],
+            system_accounts::clock_account_id(),
             100,
-            &sender_key,
+            &sender,
         );
 
         assert!(
             tx.validate_on_state(&state, 1, 0).is_err(),
-            "validate_on_state must reject a transfer that credits a clock system account",
+            "validate_on_state must reject a transfer that credits the clock system account",
         );
     }
 
@@ -898,14 +972,19 @@ mod tests {
             },
         )
         .expect("deposit message");
-        let witness_set = lee::public_transaction::WitnessSet::for_message(&message, &[]);
+        let witness_set = witness_for(&message, &[]);
         super::LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
     }
 
     fn signed_transfer() -> super::LeeTransaction {
-        let key = PrivateKey::try_new([3; 32]).unwrap();
-        let from = AccountId::from(&PublicKey::new_from_private_key(&key));
-        create_transaction_native_token_transfer(from, 0, AccountId::new([4; 32]), 1, &key)
+        let signer = TestSigner::new(3);
+        create_transaction_native_token_transfer(
+            signer.account_id(),
+            0,
+            AccountId::new([4; 32]),
+            1,
+            &signer,
+        )
     }
 
     /// The bridge losing 100 of its balance.
@@ -915,17 +994,6 @@ mod tests {
         post.data
             .set_actor_state(NATIVE_TOKEN_PROGRAM_ID, encode_balance(400));
         state_and_diff(system_accounts::bridge_account_id(), pre, post)
-    }
-
-    /// An account gaining a cross-zone inbox actor state.
-    fn inbox_state_write() -> (V03State, lee::ValidatedStateDiff) {
-        let pre = Account::funded(0);
-        let mut post = pre.clone();
-        post.data.set_actor_state(
-            programs::cross_zone_inbox_account_id(),
-            lee::ActorState::from(vec![1]),
-        );
-        state_and_diff(AccountId::new([5; 32]), pre, post)
     }
 
     #[test]
@@ -953,10 +1021,83 @@ mod tests {
         assert!(validate_user_state_modification(&signed_transfer(), &state, &diff).is_err());
     }
 
+    /// The registry gaining a scheduled upgrade.
+    fn registry_write() -> (V03State, lee::ValidatedStateDiff) {
+        let pre = Account::default();
+        let mut post = pre.clone();
+        post.data.set_actor_state(
+            system_upgrader_core::SYSTEM_UPGRADER_ACCOUNT_ID,
+            lee::ActorState::from(vec![1]),
+        );
+        state_and_diff(system_upgrader_core::registry_account_id(), pre, post)
+    }
+
+    fn registry_message() -> Vec<u8> {
+        borsh::to_vec(&system_upgrader_core::Message::Apply {
+            name: system_upgrader_core::SystemProgramName::new(b"clock"),
+            activation_height: 1,
+        })
+        .unwrap()
+    }
+
+    /// A `system_upgrader` transaction as the producer builds it: public, unsigned.
+    fn produced_system_upgrader_tx() -> super::LeeTransaction {
+        let registry = system_upgrader_core::registry_actor();
+        let message = lee::public_transaction::Message::new_preserialized(
+            registry,
+            registry_message(),
+            [(registry, Authority::None)],
+            BTreeMap::new(),
+            None,
+        );
+        let witness_set = lee::public_transaction::WitnessSet::from_raw_parts(vec![]);
+        super::LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
+    }
+
+    /// A private transaction whose public root sends to `system_upgrader`'s registry.
+    fn private_tx_rooted_at_the_registry() -> super::LeeTransaction {
+        let registry = system_upgrader_core::registry_actor();
+        super::LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction {
+            message: lee::privacy_preserving_transaction::Message {
+                public_context: lee_core::execution_state::PublicExecutionContext::new(
+                    vec![(registry, Authority::None)],
+                    [],
+                ),
+                execution: lee_core::ProvenExecution {
+                    boundary: Vec::new(),
+                    async_messages: Vec::new(),
+                    recovery_bindings: Vec::new(),
+                    public_root: Some(lee::RootCall {
+                        to: registry,
+                        message: registry_message(),
+                    }),
+                    private_actions: Vec::new(),
+                    validity: lee_core::program::ValidityWindows::new_unbounded(),
+                    program_image_claims: Vec::new(),
+                    proven_fee: None,
+                },
+                nonces: BTreeMap::new(),
+                fee: None,
+                admission_evidence: Vec::new(),
+            },
+            witness_set: lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+                Vec::new(),
+                lee::privacy_preserving_transaction::circuit::Proof::from_inner(Vec::new()),
+            ),
+        })
+    }
+
+    /// Only the producer reaches `system_upgrader`: a private transaction's public root is seen by
+    /// no entry point or placement rule, so it is refused at settlement.
     #[test]
-    fn no_user_transaction_may_write_inbox_state() {
-        let (state, diff) = inbox_state_write();
-        assert!(validate_user_state_modification(&injected_deposit(), &state, &diff).is_err());
+    fn only_a_produced_system_upgrader_transaction_may_change_the_registry() {
+        let (state, diff) = registry_write();
+        validate_user_state_modification(&produced_system_upgrader_tx(), &state, &diff)
+            .expect("the producer's system_upgrader transaction changes the registry");
+        assert!(
+            validate_user_state_modification(&private_tx_rooted_at_the_registry(), &state, &diff)
+                .is_err()
+        );
         assert!(validate_user_state_modification(&signed_transfer(), &state, &diff).is_err());
     }
 }
