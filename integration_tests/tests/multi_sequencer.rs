@@ -10,7 +10,6 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
-use indexer_service_rpc::RpcClient as _;
 use integration_tests::{
     committee,
     config::{self, SequencerPartialConfig},

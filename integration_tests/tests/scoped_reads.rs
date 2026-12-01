@@ -11,7 +11,7 @@ use integration_tests::{
     TestContext, private_mention, public_mention,
     utils::{
         account_balance, get_account, get_account_view, new_account, send,
-        wait_for_indexer_to_catch_up, wait_until,
+        wait_until,
     },
 };
 use lee::{AccountId, Actor, program::Program, test_utils::TestSigner};
