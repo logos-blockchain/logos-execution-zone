@@ -60,7 +60,7 @@ The six transfer shapes exist because the public and private combinations have d
 
 **Check the error before you dereference.** Fallible calls return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`).
 
-**Free what you are given.** There are eleven `*_free_*` functions, one per owned type: strings, account data, account identity, account lists, label lists, pending message lists, private account keys, programs, transaction results, transfer results. Nothing is reference counted and nothing is freed for you. A result type that owns a string owns it until you call its free function.
+**Free what you are given.** Nineteen `*_free_*` functions are declared, across three prefixes: seven `wallet_ffi_free_*` for account data, account identity, account lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and eleven `primitives_ffi_free_*` for the shared types, strings and keys among them. Note the prefix: a string is freed with `primitives_ffi_free_cstring`, not with a `wallet_ffi_` call, and some doc comments in the header still name `wallet_ffi_free_string`, which is not declared. Nothing is reference counted and nothing is freed for you.
 
 ## Getting the header
 

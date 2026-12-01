@@ -6,7 +6,7 @@ Source: `lez/indexer/service/rpc/src/lib.rs` for the interface, `lez/indexer/ser
 
 ## The surface
 
-Fifteen methods and two subscriptions.
+Sixteen methods and two subscriptions.
 
 | Method | Returns |
 |---|---|
@@ -46,10 +46,10 @@ The indexer is for history. The sequencer answers about now, and a client writin
 | `getFeeState()` | the fee market's current base fees, which is what prices a transaction |
 | `getZoneId()` | the zone a signature must be for |
 | `getChannelId()` | the L1 channel this zone is written to |
-| `getProofsAndRoot(positions)` | membership proofs for message positions, and the root they are against |
+| `getProofsAndRoot(commitments, message_positions)` | two lists of membership paths, one per commitment and one per message leaf, plus the root they are all under |
 | `getMessagePath(position)` | the path for one published message |
 | `getRecoveryBinding(address)` | the binding that lets an owner recognise a stored message |
-| `getProgramIds()` | the builtin programs this node runs, which is what `wallet check-health` compares against |
+| `getProgramIds()` | today, one hardcoded entry for the privacy circuit, which is the single id `wallet check-health` compares. Its implementation carries a TODO to read programs from state, so do not treat it as a program inventory |
 | `getSystemProposals()`, `submitSystemApproval(..)` | the system upgrade queue and a committee approval |
 
 It also mirrors several reads the indexer offers, for accounts, blocks and transactions, so a client that only needs current state can talk to one service.
