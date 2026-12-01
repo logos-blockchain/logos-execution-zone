@@ -74,6 +74,7 @@ pub(in crate::actor) fn with_view(mut store: CannedStore) -> CannedStore {
                 block: Some(block.clone()),
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
+                final_index: None,
             };
             parent = entry.msg;
             entry

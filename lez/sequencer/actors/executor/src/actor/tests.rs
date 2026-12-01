@@ -629,6 +629,7 @@ pub(super) fn finalized_updates(
                         block: finalized.block,
                         finally_absent_keys: BTreeSet::new(),
                         final_slot: Some(finalized.slot),
+                        final_index: Some(0),
                     }],
                     deposits: Vec::new(),
                     pending_deposits: Vec::new(),

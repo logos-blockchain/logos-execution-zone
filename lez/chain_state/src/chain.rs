@@ -38,6 +38,26 @@ pub struct ChannelEntry {
     pub finally_absent_keys: BTreeSet<SequencerKey>,
     /// The slot of the final L1 block holding the entry, `None` until it is reported final.
     pub final_slot: Option<u64>,
+    /// Its op's order within `final_slot`, `None` until it is reported final.
+    pub final_index: Option<u32>,
+}
+
+impl ChannelEntry {
+    /// Where the entry sits on final L1, once reported final.
+    #[must_use]
+    pub fn final_order(&self) -> Option<L1Order> {
+        Some(L1Order {
+            slot: self.final_slot?,
+            index: self.final_index?,
+        })
+    }
+}
+
+/// An op's place on final L1: its slot, then its order in the slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, BorshSerialize, BorshDeserialize)]
+pub struct L1Order {
+    pub slot: u64,
+    pub index: u32,
 }
 
 /// What recording one of our own publishes did.
@@ -53,11 +73,12 @@ pub enum PublishRecord {
     Stale,
 }
 
-/// A deposit this node saw on L1, by op id: the hash of the mint it backs, and whether it is final.
+/// A deposit this node saw on L1: the mint it backs, whether it is final, and where when known.
 #[derive(Clone, Copy, BorshSerialize, BorshDeserialize)]
 struct L1Deposit {
     mint: HashType,
     is_final: bool,
+    final_at: Option<L1Order>,
 }
 
 /// The persisted form of the view.
@@ -65,6 +86,7 @@ struct L1Deposit {
 struct StoredView {
     final_msg: [u8; 32],
     entries: Vec<StoredEntry>,
+    l1_deposits: BTreeMap<[u8; 32], L1Deposit>,
 }
 
 #[derive(BorshSerialize, BorshDeserialize)]
@@ -100,6 +122,8 @@ pub struct ChainState {
     /// Deposits seen on L1 and not yet minted final. The view mints any of them, the final tier
     /// only final ones.
     l1_deposits: BTreeMap<[u8; 32], L1Deposit>,
+    /// Where the entry being finalized sits on L1, set only during [`Self::apply_finalized_at`].
+    finalizing_at: Option<L1Order>,
 }
 
 /// The head after folding one view entry.
@@ -128,6 +152,7 @@ impl ChainState {
             view: Vec::new(),
             folds: Vec::new(),
             l1_deposits: BTreeMap::new(),
+            finalizing_at: None,
         }
     }
 
@@ -272,22 +297,23 @@ impl ChainState {
         }
     }
 
-    /// Records deposits seen on L1, each with the hash of the mint it backs and whether it is
-    /// final, refolding the view from the first entry that mints a new one.
+    /// Records deposits seen on L1, refolding the view from the first entry that mints a new one.
     pub fn record_l1_deposits(
         &mut self,
-        deposits: impl IntoIterator<Item = ([u8; 32], HashType, bool)>,
+        deposits: impl IntoIterator<Item = ([u8; 32], HashType, bool, Option<L1Order>)>,
     ) {
         let mut new = HashSet::new();
-        for (op_id, mint, is_final) in deposits {
+        for (op_id, mint, is_final, final_at) in deposits {
             let deposit = self.l1_deposits.entry(op_id).or_insert_with(|| {
                 new.insert(op_id);
                 L1Deposit {
                     mint,
                     is_final: false,
+                    final_at: None,
                 }
             });
             deposit.is_final |= is_final;
+            deposit.final_at = deposit.final_at.or(final_at);
         }
         let first_minting = self.view.iter().position(|entry| {
             entry.block.as_ref().is_some_and(|block| {
@@ -302,6 +328,31 @@ impl ChainState {
         if let Some(idx) = first_minting {
             self.fold_from(idx);
         }
+    }
+
+    /// Whether a deposit with this op id is recorded, final or not.
+    #[must_use]
+    pub fn knows_l1_deposit(&self, op_id: &[u8; 32]) -> bool {
+        self.l1_deposits.contains_key(op_id)
+    }
+
+    /// Forgets non-final deposits neither kept nor minted in the view: ones a reorg dropped.
+    pub fn retain_unfinal_l1_deposits(&mut self, keep: impl Fn(&[u8; 32]) -> bool) {
+        let minted_in_view: HashSet<[u8; 32]> = self
+            .view
+            .iter()
+            .filter_map(|entry| entry.block.as_ref())
+            .flat_map(|block| {
+                block
+                    .body
+                    .transactions
+                    .iter()
+                    .filter_map(injected_deposit_op_id)
+            })
+            .collect();
+        self.l1_deposits.retain(|op_id, deposit| {
+            deposit.is_final || keep(op_id) || minted_in_view.contains(op_id)
+        });
     }
 
     #[must_use]
@@ -326,19 +377,15 @@ impl ChainState {
                     finally_absent_keys: entry.finally_absent_keys.clone(),
                 })
                 .collect(),
+            l1_deposits: self.l1_deposits.clone(),
         };
-        let mut bytes = borsh::to_vec(&stored).expect("view serializes");
-        bytes.extend(borsh::to_vec(&self.l1_deposits).expect("deposits serialize"));
-        bytes
+        borsh::to_vec(&stored).expect("view serializes")
     }
 
     /// Installs a persisted view on the restored final tier and folds it.
-    pub fn restore_view(&mut self, mut bytes: &[u8]) -> Result<(), std::io::Error> {
-        let stored = StoredView::deserialize(&mut bytes)?;
-        // A view stored before deposits were recorded carries none.
-        if !bytes.is_empty() {
-            self.l1_deposits = BTreeMap::try_from_slice(bytes)?;
-        }
+    pub fn restore_view(&mut self, bytes: &[u8]) -> Result<(), std::io::Error> {
+        let stored = StoredView::try_from_slice(bytes)?;
+        self.l1_deposits = stored.l1_deposits;
         self.final_msg = MsgId::from(stored.final_msg);
         self.view = stored
             .entries
@@ -349,6 +396,7 @@ impl ChainState {
                 block: entry.block,
                 finally_absent_keys: entry.finally_absent_keys,
                 final_slot: None,
+                final_index: None,
             })
             .collect();
         self.fold_from(0);
@@ -431,6 +479,22 @@ impl ChainState {
         } else {
             PublishRecord::Skipped
         }
+    }
+
+    /// [`Self::apply_finalized`] for an entry at `at` on L1: only deposits before it back its
+    /// mints. A held ancestor it finalizes is judged at `at` too.
+    pub fn apply_finalized_at(
+        &mut self,
+        msg: MsgId,
+        parent: MsgId,
+        block: Option<&Block>,
+        finally_absent_keys: &BTreeSet<SequencerKey>,
+        at: Option<L1Order>,
+    ) -> Option<AcceptOutcome> {
+        let outer = std::mem::replace(&mut self.finalizing_at, at);
+        let outcome = self.apply_finalized(msg, parent, block, finally_absent_keys);
+        self.finalizing_at = outer;
+        outcome
     }
 
     /// A finalized entry chained on `parent`. Returns the final tier's outcome
@@ -621,7 +685,13 @@ impl ChainState {
         if let Err(err) = check_injected_deposits(block, |op_id| {
             self.l1_deposits
                 .get(op_id)
-                .filter(|deposit| deposit.is_final)
+                .filter(|deposit| {
+                    deposit.is_final
+                        && match (deposit.final_at, self.finalizing_at) {
+                            (Some(deposit_at), Some(block_at)) => deposit_at < block_at,
+                            _ => true,
+                        }
+                })
                 .map(|deposit| deposit.mint)
         }) {
             return AcceptOutcome::Parked(err);
@@ -761,6 +831,7 @@ mod tests {
             block: block.cloned(),
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
+            final_index: None,
         }
     }
 
@@ -1081,7 +1152,7 @@ mod tests {
         let mut chain = ChainState::new(claimed_initial_state());
         let genesis = produce_dummy_block(1, None, vec![]);
         let (block, mint) = block_minting([7; 32], &genesis);
-        chain.record_l1_deposits([([7; 32], mint, false)]);
+        chain.record_l1_deposits([([7; 32], mint, false, None)]);
         chain.apply_extension(entries_for(&[genesis, block.clone()]));
 
         let outcome = chain.apply_finalized(msg(2), msg(1), Some(&block), NO_RELEASES);
@@ -1098,7 +1169,7 @@ mod tests {
         let genesis = produce_dummy_block(1, None, vec![]);
         let (block, mint) = block_minting([7; 32], &genesis);
         let mut chain = ChainState::new(claimed_initial_state());
-        chain.record_l1_deposits([([7; 32], mint, true)]);
+        chain.record_l1_deposits([([7; 32], mint, true, None)]);
         let mut restored = ChainState::new(claimed_initial_state());
         restored.restore_view(&chain.encode_view()).unwrap();
         restored.apply_extension(entries_for(&[genesis]));
@@ -1111,6 +1182,50 @@ mod tests {
                 BlockIngestError::StateTransition { .. }
             ))
         ));
+    }
+
+    #[test]
+    fn a_restored_deposit_keeps_its_order_and_backs_no_block_before_it() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        let deposit_at = L1Order { slot: 10, index: 2 };
+        chain.record_l1_deposits([([7; 32], mint, true, Some(deposit_at))]);
+        // A crash before the checkpoint: the update is read again on the restored view.
+        let mut restored = ChainState::new(claimed_initial_state());
+        restored.restore_view(&chain.encode_view()).unwrap();
+        restored.apply_extension(entries_for(&[genesis]));
+
+        let before = L1Order { slot: 10, index: 1 };
+        let outcome =
+            restored.apply_finalized_at(msg(2), msg(1), Some(&block), NO_RELEASES, Some(before));
+        assert!(matches!(
+            outcome,
+            Some(AcceptOutcome::Parked(
+                BlockIngestError::UnbackedDeposit { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn only_unkept_unfinal_deposits_no_view_block_mints_are_forgotten() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.record_l1_deposits([
+            ([1; 32], mint, true, None),
+            ([2; 32], mint, false, None),
+            ([3; 32], mint, false, None),
+            ([7; 32], mint, false, None),
+        ]);
+        chain.apply_extension(entries_for(&[genesis, block]));
+
+        chain.retain_unfinal_l1_deposits(|op_id| *op_id == [2; 32]);
+
+        assert!(chain.knows_l1_deposit(&[1; 32]), "final");
+        assert!(chain.knows_l1_deposit(&[2; 32]), "kept");
+        assert!(!chain.knows_l1_deposit(&[3; 32]), "dropped from L1");
+        assert!(chain.knows_l1_deposit(&[7; 32]), "minted in the view");
     }
 
     #[test]

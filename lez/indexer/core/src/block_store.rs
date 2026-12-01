@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use anyhow::{Context as _, Result, ensure};
 use chain_state::{
-    AcceptOutcome, BlockIngestError, StallReason, Tip, apply_block_to_state,
+    AcceptOutcome, BlockIngestError, L1Order, StallReason, Tip, apply_block_to_state,
     check_injected_deposits, validate_against_tip,
 };
 use common::{
@@ -25,8 +25,15 @@ pub struct IndexerStore {
     dbio: Arc<RocksDBIO>,
     current_state: Arc<RwLock<V03State>>,
     filter_segments: Vec<(EventFilter, BlockId)>,
-    /// Final L1 deposits not yet minted, by op id, each with the hash of the mint it backs.
-    l1_deposits: Arc<RwLock<BTreeMap<[u8; 32], HashType>>>,
+    /// Final L1 deposits not yet minted, by op id.
+    l1_deposits: Arc<RwLock<BTreeMap<[u8; 32], IndexedDeposit>>>,
+}
+
+/// A final deposit's mint, and where it sits on L1 when known.
+#[derive(Clone, Copy, borsh::BorshSerialize, borsh::BorshDeserialize)]
+struct IndexedDeposit {
+    mint: HashType,
+    at: Option<L1Order>,
 }
 
 impl IndexerStore {
@@ -312,10 +319,15 @@ impl IndexerStore {
         self.set_stall_reason(&Some(stall))
     }
 
-    /// Records a final L1 deposit and the mint it backs, durably, before the cursor passes it.
-    pub async fn record_l1_deposit(&self, op_id: [u8; 32], mint: HashType) -> Result<()> {
+    /// Records a final L1 deposit at `at`, durably, before the cursor passes it.
+    pub async fn record_l1_deposit(
+        &self,
+        op_id: [u8; 32],
+        mint: HashType,
+        at: Option<L1Order>,
+    ) -> Result<()> {
         let mut deposits = self.l1_deposits.write().await;
-        deposits.insert(op_id, mint);
+        deposits.insert(op_id, IndexedDeposit { mint, at });
         self.dbio
             .put_l1_deposits_bytes(&borsh::to_vec(&*deposits)?)
             .context("Failed to persist L1 deposits")
@@ -326,6 +338,16 @@ impl IndexerStore {
     /// Retryable apply failures return `RetryableFailure` without recording a stall
     /// or touching state; other failures record the stall and return `Parked`.
     pub async fn accept_block(&self, block: &Block, l1_slot: Slot) -> Result<AcceptOutcome> {
+        self.accept_block_at(block, l1_slot, None).await
+    }
+
+    /// [`Self::accept_block`] for a block at `at` on L1: only a deposit before it backs its mints.
+    pub async fn accept_block_at(
+        &self,
+        block: &Block,
+        l1_slot: Slot,
+        at: Option<L1Order>,
+    ) -> Result<AcceptOutcome> {
         let tip = self.validated_tip()?;
 
         // Re-delivery of an already-applied block is idempotent, not a divergence
@@ -341,8 +363,17 @@ impl IndexerStore {
         // are never retryable, so parking immediately is exact.
         let validated = {
             let deposits = self.l1_deposits.read().await;
-            validate_against_tip(tip.as_ref(), block)
-                .and_then(|()| check_injected_deposits(block, |op_id| deposits.get(op_id).copied()))
+            validate_against_tip(tip.as_ref(), block).and_then(|()| {
+                check_injected_deposits(block, |op_id| {
+                    deposits
+                        .get(op_id)
+                        .filter(|deposit| match (deposit.at, at) {
+                            (Some(deposit_at), Some(block_at)) => deposit_at < block_at,
+                            _ => true,
+                        })
+                        .map(|deposit| deposit.mint)
+                })
+            })
         };
         if let Err(err) = validated {
             self.record_stall(Some(&block.header), l1_slot, err.clone())?;
@@ -1852,7 +1883,7 @@ mod accept_tests {
                 AcceptOutcome::Parked(BlockIngestError::UnbackedDeposit { tx_index: 0, .. })
             ));
             store
-                .record_l1_deposit([7_u8; 32], mint.hash())
+                .record_l1_deposit([7_u8; 32], mint.hash(), None)
                 .await
                 .unwrap();
         }
@@ -1864,6 +1895,56 @@ mod accept_tests {
             outcome,
             AcceptOutcome::RetryableFailure(BlockIngestError::StateTransition { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_deposit_backs_a_mint_only_from_before_its_block_in_the_slot() {
+        let receipt = Actor::new(
+            lee::AccountId::new([1_u8; 32]),
+            programs::bridge_account_id(),
+        );
+        let mint = common::transaction::LeeTransaction::Public(lee::PublicTransaction::new(
+            lee::public_transaction::Message::try_new(
+                receipt,
+                vec![(receipt, lee::Authority::None)],
+                std::collections::BTreeMap::new(),
+                bridge_core::Message::Deposit {
+                    l1_deposit_op_id: [7_u8; 32],
+                    recipient_id: lee::AccountId::new([3_u8; 32]),
+                    amount: 5,
+                },
+            )
+            .expect("valid message"),
+            lee::public_transaction::WitnessSet::from_raw_parts(vec![]),
+        ));
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let block = produce_dummy_block(2, Some(genesis.header.hash), vec![mint.clone()]);
+        let block_at = L1Order { slot: 5, index: 1 };
+        for (deposit_index, backed) in [(0, true), (2, false)] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = open_default(dir.path());
+            store.accept_block(&genesis, Slot::from(0)).await.unwrap();
+            let deposit_at = L1Order {
+                slot: 5,
+                index: deposit_index,
+            };
+            store
+                .record_l1_deposit([7_u8; 32], mint.hash(), Some(deposit_at))
+                .await
+                .unwrap();
+            // The same slot read again judges the same way.
+            for _ in 0..2 {
+                let outcome = store
+                    .accept_block_at(&block, Slot::from(5), Some(block_at))
+                    .await
+                    .unwrap();
+                let unbacked = matches!(
+                    outcome,
+                    AcceptOutcome::Parked(BlockIngestError::UnbackedDeposit { .. })
+                );
+                assert_eq!(unbacked, !backed, "deposit at {deposit_at:?}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -1904,7 +1985,7 @@ mod accept_tests {
         };
         // Backed on L1, so it reaches execution.
         store
-            .record_l1_deposit([7_u8; 32], bogus_deposit.hash())
+            .record_l1_deposit([7_u8; 32], bogus_deposit.hash(), None)
             .await
             .unwrap();
         let block = produce_dummy_block(2, Some(genesis.header.hash), vec![bogus_deposit]);

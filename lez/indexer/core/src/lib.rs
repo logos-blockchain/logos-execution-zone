@@ -303,6 +303,8 @@ impl IndexerCore {
                 // slot would put a later message in it beyond the cursor
                 // for ever if this pass ends early.
                 let mut in_progress = SlotProgress::default();
+                // Orders a slot's messages the same on every read.
+                let mut last: Option<chain_state::L1Order> = None;
 
                 while let Some(item) = stream.next().await {
                     let (msg, slot) = match item {
@@ -316,6 +318,14 @@ impl IndexerCore {
                             break;
                         }
                     };
+
+                    let at = chain_state::L1Order {
+                        slot: slot.into_inner(),
+                        index: last
+                            .filter(|last| last.slot == slot.into_inner())
+                            .map_or(0, |last| last.index.saturating_add(1)),
+                    };
+                    last = Some(at);
 
                     // A message from a later slot means the previous one is complete.
                     if let Some(done) = in_progress.enter(slot) {
@@ -334,7 +344,7 @@ impl IndexerCore {
                                 continue;
                             };
                             let mint = common::transaction::LeeTransaction::Public(mint).hash();
-                            if let Err(err) = self.store.record_l1_deposit(deposit.op_id, mint).await {
+                            if let Err(err) = self.store.record_l1_deposit(deposit.op_id, mint, Some(at)).await {
                                 error!(error = format_args!("{err:#}"), "Failed to record L1 deposit, holding the cursor");
                                 had_cycle_error = true;
                                 break;
@@ -358,7 +368,7 @@ impl IndexerCore {
                         }
                     };
 
-                    match self.store.accept_block(&block, slot).await {
+                    match self.store.accept_block_at(&block, slot, Some(at)).await {
                         // Indexer writes logs directly into DB, they are redundant here.
                         Ok(AcceptOutcome::Applied(_)) => {
                             retry_gate.reset();
