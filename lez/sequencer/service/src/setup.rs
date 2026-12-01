@@ -82,17 +82,12 @@ pub fn setup(
     if create_channel {
         let genesis = config
             .genesis
-            .as_mut()
+            .as_ref()
             .context("--create-channel needs a config with a `genesis`")?;
         sequencer_core::config::check_channel_params(
             &genesis.channel_params,
             config.block_create_timeout,
         )?;
-        // Every home shares the template's salt, so a chain recreated from it would reuse the old
-        // zone.
-        let mut salt = [0; 32];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
-        genesis.salt = Some(salt);
     } else {
         // Without it, a node pointed at the wrong channel fails instead of creating that one.
         config.genesis = None;

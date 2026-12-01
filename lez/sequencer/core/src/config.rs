@@ -136,7 +136,7 @@ pub struct GenesisConfig {
     pub channel_params: ChannelParams,
     /// Gives this genesis its own zone; a chain created again on a channel needs a new salt, or
     /// the old chain's signatures replay on it. Without one, the salt in `<home>/genesis_salt`,
-    /// drawn on first use.
+    /// drawn on first use; recreating a chain from a kept home means deleting that file.
     #[serde_as(as = "Option<Hex>")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub salt: Option<[u8; 32]>,

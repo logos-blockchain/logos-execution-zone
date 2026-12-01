@@ -11254,7 +11254,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "programs",
- "rand 0.8.6",
  "sequencer_bedrock_actor",
  "sequencer_channel_signing_actor",
  "sequencer_core",
