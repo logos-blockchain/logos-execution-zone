@@ -4,6 +4,8 @@ The shortest path from an empty shell to a program you wrote running on chain an
 
 Everything here runs against a local sequencer. Nothing touches a public network.
 
+> **A program is a Rust program.** It compiles to a RISC Zero guest, its entry point is the `actor_entrypoint!` macro, and its types come from the `lee_core` crate, so writing one means writing Rust. That is only true of programs: a client, a wallet or a service in any language talks to LEZ over JSON-RPC or the [C ABI](../integrate/core-ffi.md), and never compiles a guest.
+
 ## What you need
 
 Rust (the workspace pins a toolchain in `rust-toolchain.toml`), the RISC Zero toolchain (`rzup install`), and Docker for reproducible guest builds.
@@ -69,6 +71,38 @@ Both environment variables matter, and `just build-artifact` sets both, which is
 `RISC0_DOCKER_CONTAINER_TAG` pins the builder image. Without it you get whatever your local `cargo-risczero` defaults to, which at the time of writing is an older image, and a different image produces a different image id for the same source. `CARGO_TARGET_DIR` is what puts the output under that methods directory rather than the workspace root, so it is also what makes the `EXAMPLES` path above correct.
 
 Each program then lands at `$EXAMPLES/<name>.bin`. The rest of this chapter runs from `examples/program_deployment`.
+
+## What you are about to deploy
+
+`hello_world.rs` is the whole program, fourteen lines including the comment:
+
+<!-- verbatim: examples/program_deployment/methods/guest/src/bin/hello_world.rs -->
+```rust
+use lee_core::program::{ReceiveInput, Response};
+
+// Hello-world example program.
+//
+// This program reads an arbitrary sequence of bytes as its message
+// and appends those bytes to this program's own actor state on the receiving account.
+
+lee_core::actor_entrypoint!(handle_message);
+
+fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
+    let mut bytes = input.pre_state.to_vec();
+    bytes.extend(greeting);
+    Response::set_state(bytes)
+}
+```
+
+Three things are worth seeing before you run it, because every program has the same shape.
+
+`actor_entrypoint!` is the whole of the plumbing. It writes a `main` that reads the input, decodes your message type, calls your function and writes the response back. You never write `main`.
+
+The handler takes a `&ReceiveInput` and your own message type, here `Vec<u8>`, decoded for you. `input.pre_state` is this program's state on the receiving account, and nothing else: not the balance, not another program's state.
+
+A `Response` is what you return rather than something you mutate. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. There is no way to write anywhere else, which is the model's one rule.
+
+Its manifest needs three dependencies, `lee_core`, `borsh` and `risc0-zkvm`, and nothing else.
 
 ## Two accounts
 
