@@ -118,7 +118,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             view,
             finalized,
             deposits,
-            pending_deposits: _,
+            pending_deposits,
             withdrawals,
             undecodable,
             finalized_signers,
@@ -130,6 +130,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             .map(|block| block.header.hash)
             .collect();
 
+        sequencer_core::record_l1_deposits(&mut self.chain, deposits, pending_deposits);
         // Finalized entries first, the view sits on top of them.
         let mut store_update = sequencer_core::chain_update(&self.chain);
         for entry in finalized {
