@@ -86,7 +86,7 @@ Three directories hold state, and leaving any of them behind gives a confusing h
 
 - the L1 node's state: a `state` directory in the `logos-blockchain` checkout, or a named Docker volume if you ran it from compose
 - `lez/sequencer/service/sequencer_home`
-- `rocksdb-<channel id>`, under whatever directory you started the indexer from. That is the repository root for the command above, because `--data-dir` defaults to the working directory; it is `lez/indexer/service/` only if you used `just run-indexer`
+- `rocksdb-<channel id>`, under whatever directory you started the indexer from, because `--data-dir` defaults to the working directory. The RPC port is the `--port` flag, 8779 by default; neither is a key in the config file, and the config rejects unknown fields outright, so a stray key makes the indexer refuse to start
 
 `just clean` removes the LEZ side and now also takes the Docker stack down with its volumes, so it resets the Dockerised L1 chain too.
 

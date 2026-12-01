@@ -55,7 +55,7 @@ pub struct EventSubscriptionFilter {
 
 Every field is optional with one exception: a `getEvents` call must carry either `tx_hash` or `from_block`, and is rejected otherwise. Filtering on `program_account_id` plus `selector` is the normal case: one program's one event type.
 
-A ranged query fails with `FromPastTip`, `ToPastTip` or `Inverted` if the range does not make sense against the current tip, and with `SpanExceeded` if it asks for more than 1000 blocks at once. The response is separately capped at 8 MiB. Both caps mean a client reading history pages through it rather than asking for all of it.
+A ranged query is checked against the tip first, so `FromPastTip`, `ToPastTip` or `Inverted` come before anything else: on a fresh indexer, asking for blocks 0 to 2000 gives `to_block 2000 exceeds the indexed tip 0` rather than a span error. `SpanExceeded` only follows, once the range is inside the tip, if it asks for more than 1000 blocks at once. The response is separately capped at 8 MiB. Both caps mean a client reading history pages through it rather than asking for all of it.
 
 Source: `lez/indexer/service/protocol/src/lib.rs`.
 
