@@ -11,7 +11,6 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{Context as _, Result, bail};
-use indexer_service_rpc::RpcClient as _;
 use lee::{AccountId, signature::PublicAccountSecret, test_utils::TestSigner};
 use sequencer_core::config::{DepositRecipient, GenesisAction};
 use sequencer_service_rpc::{RpcClient as _, SequencerClient};
@@ -19,7 +18,7 @@ use test_fixtures::{
     config::{SequencerPartialConfig, UrlProtocol, addr_to_url},
     indexer_client::IndexerClient,
     init_logger,
-    setup::{SequencerSetup, sequencer_client, setup_bedrock_node, setup_indexer},
+    setup::{SequencerSetup, sequencer_client, setup_bedrock_node},
 };
 use tokio::test;
 

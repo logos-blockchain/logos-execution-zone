@@ -207,15 +207,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab387a0c4143b4fd3804e193946e78c8ab16cf26c5fde2048e4ac3d618c3b64"
 
 [[package]]
-name = "arc-swap"
-version = "1.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a3a1fd6f75306b68087b831f025c712524bcb19aad54e557b1129cfa0a2b207"
-dependencies = [
- "rustversion",
-]
-
-[[package]]
 name = "archery"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3068,8 +3059,6 @@ dependencies = [
  "console_error_panic_hook",
  "console_log",
  "hex",
- "indexer_service_protocol",
- "indexer_service_rpc",
  "jsonrpsee",
  "leptos",
  "leptos_axum",
@@ -3187,17 +3176,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 1.0.109",
-]
-
-[[package]]
-name = "ffi_types"
-version = "0.1.0"
-dependencies = [
- "cbindgen",
- "common",
- "indexer_service_protocol",
- "lee",
- "lee_core",
 ]
 
 [[package]]
@@ -4498,103 +4476,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "964de6e86d545b246d84badc0fef527924ace5134f30641c203ef52ba83f58d5"
 
 [[package]]
-name = "indexer_core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arc-swap",
- "async-stream",
- "borsh",
- "bridge_core",
- "chain_state",
- "common",
- "futures",
- "hex",
- "humantime-serde",
- "lee",
- "lee_core",
- "logos-blockchain-zone-sdk",
- "program_loader_core",
- "programs",
- "serde",
- "serde_json",
- "serde_with",
- "storage",
- "tempfile",
- "test_guest_core",
- "test_programs",
- "testnet_initial_state",
- "tokio",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "indexer_ffi"
-version = "0.1.0"
-dependencies = [
- "cbindgen",
- "ffi_types",
- "futures",
- "indexer_core",
- "indexer_service_protocol",
- "lee",
- "lee_core",
- "logging",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "indexer_service"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arc-swap",
- "clap",
- "futures",
- "indexer_core",
- "indexer_service_protocol",
- "indexer_service_rpc",
- "jsonrpsee",
- "lee_core",
- "logging",
- "serde_json",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "indexer_service_protocol"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base58",
- "base64 0.22.1",
- "common",
- "hex",
- "indexer_core",
- "lee",
- "lee_core",
- "schemars 1.2.1",
- "serde",
- "serde_json",
- "serde_with",
-]
-
-[[package]]
-name = "indexer_service_rpc"
-version = "0.1.0"
-dependencies = [
- "indexer_service_protocol",
- "jsonrpsee",
- "schemars 1.2.1",
- "serde_json",
-]
-
-[[package]]
 name = "indexmap"
 version = "1.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4663,7 +4544,6 @@ dependencies = [
  "borsh",
  "clap",
  "common",
- "indexer_service_rpc",
  "jsonrpsee",
  "lee",
  "programs",
@@ -4689,10 +4569,6 @@ dependencies = [
  "fee_core",
  "futures",
  "hex",
- "indexer_ffi",
- "indexer_service",
- "indexer_service_protocol",
- "indexer_service_rpc",
  "jsonrpsee",
  "kameo",
  "key_protocol",
@@ -5765,7 +5641,6 @@ dependencies = [
 name = "lez"
 version = "0.1.0"
 dependencies = [
- "indexer_core",
  "sequencer_core",
 ]
 
@@ -10885,21 +10760,8 @@ checksum = "a2b42f36aa1cd011945615b92222f6bf73c599a102a300334cd7f8dbeec726cc"
 dependencies = [
  "dyn-clone",
  "ref-cast",
- "schemars_derive",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "schemars_derive"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d115b50f4aaeea07e79c1912f645c7513d81715d0420f8bc77a18c6260b307f"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde_derive_internals",
- "syn 2.0.117",
 ]
 
 [[package]]
@@ -11423,17 +11285,6 @@ name = "serde_derive"
 version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
-name = "serde_derive_internals"
-version = "0.29.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -12386,7 +12237,6 @@ dependencies = [
  "fee_core",
  "futures",
  "hex",
- "indexer_service",
  "jsonrpsee",
  "kameo",
  "key_protocol",

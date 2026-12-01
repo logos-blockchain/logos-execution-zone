@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 common.workspace = true
-indexer_service_rpc = { workspace = true, features = ["client"] }
 lee.workspace = true
 programs.workspace = true
 sequencer_service_rpc = { workspace = true, features = ["client"] }

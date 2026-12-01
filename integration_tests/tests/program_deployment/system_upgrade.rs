@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use common::{HashType, transaction::LeeTransaction};
 use integration_tests::{
-    TestContext, get_account, get_account_view, new_account, wait_for_indexer_to_catch_up,
+    TestContext, get_account, get_account_view, new_account,
     wait_until,
 };
 use lee::{AccountId, Actor};

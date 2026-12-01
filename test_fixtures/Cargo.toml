@@ -10,7 +10,6 @@ workspace = true
 
 [dependencies]
 common.workspace = true
-indexer_service.workspace = true
 key_protocol.workspace = true
 lee.workspace = true
 lee_core = { workspace = true, features = ["host"] }

@@ -9,4 +9,3 @@ workspace = true
 
 [dependencies]
 sequencer_core.workspace = true
-indexer_core.workspace = true

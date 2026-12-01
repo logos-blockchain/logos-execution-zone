@@ -1,7 +1,6 @@
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
 use anyhow::{Context as _, Result};
-use indexer_service::{ChannelId, ClientConfig, EventFilterConfig, IndexerConfig};
 use key_protocol::key_management::{KeyChain, secret_holders::SeedHolder};
 use lee::{
     AccountId, PublicAccountEvidence,
@@ -11,6 +10,7 @@ use logos_blockchain_zone_sdk::key_management_system_service::keys::{
     UnsecuredEd25519Key, ZkPublicKey,
 };
 use num_bigint::BigUint;
+use sequencer_bedrock_actor::protocol::ChannelId;
 use sequencer_core::config::{
     BedrockConfig, ChannelParams, DepositRecipient, GenesisAction, GenesisConfig, GossipConfig,
     SequencerConfig,
@@ -337,21 +337,6 @@ pub fn wallet_config(sequencer_addr: &SocketAddr) -> Result<WalletConfig> {
         // Test chains never leave the floor base fees, so an exact reserve needs no refund and
         // the balance assertions need no refund accounting.
         fee_headroom_blocks: 0,
-    })
-}
-
-pub fn indexer_config(bedrock_addr: SocketAddr, channel_id: ChannelId) -> Result<IndexerConfig> {
-    Ok(IndexerConfig {
-        consensus_info_polling_interval: Duration::from_secs(1),
-        bedrock_config: ClientConfig {
-            addr: addr_to_url(UrlProtocol::Http, bedrock_addr)
-                .context("Failed to convert bedrock addr to URL")?,
-            auth: None,
-        },
-        channel_id,
-        backfill_batch_slots: indexer_service::default_backfill_batch_slots(),
-        allow_chain_reset: false,
-        event_filter: EventFilterConfig::Archival,
     })
 }
 
