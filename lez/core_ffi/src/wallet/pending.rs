@@ -226,6 +226,7 @@ pub unsafe extern "C" fn wallet_ffi_receive_pending_message_with(
 }
 
 /// Like `wallet_ffi_receive_pending_message_with`, with optional predicted private PDA bindings.
+///
 /// To supply bindings, pass a JSON array in `pda_bindings_json` and provide `cross_messages_json`.
 /// Free the result with `wallet_ffi_free_transfer_result()`.
 ///
