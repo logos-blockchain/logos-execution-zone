@@ -320,6 +320,10 @@ pub enum SenderPresentation {
 }
 
 #[derive(BorshSerialize, BorshDeserialize)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Fine, `RecipientEncryption` lives on a stack, new allocations is probably worse"
+)]
 pub enum PublicationMode {
     Clear,
     Sealed(RecipientEncryption),
@@ -902,7 +906,7 @@ mod tests {
 
         let expected_authorized: Vec<u8> = [
             &[160, 4, 0, 0][..], // vpk: 1184 bytes
-            vpk.to_bytes(),
+            &vpk.to_bytes(),
             &[3; 32], // random_seed
             &[0, 0],  // kind: Regular(Authorized)
             &[2; 32],
@@ -919,7 +923,7 @@ mod tests {
         .concat();
         let expected_pda: Vec<u8> = [
             &[160, 4, 0, 0][..], // vpk: 1184 bytes
-            vpk.to_bytes(),
+            &vpk.to_bytes(),
             &[3; 32], // random_seed
             &[1],     // kind: Pda
             &NSK,

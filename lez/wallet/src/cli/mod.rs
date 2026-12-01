@@ -465,7 +465,7 @@ pub(crate) fn decode_npk_vpk(
         .try_into()
         .map_err(|v: Vec<u8>| anyhow::anyhow!("npk must be exactly 32 bytes, got {}", v.len()))?;
 
-    let vpk = ViewingPublicKey::from_bytes(hex::decode(vpk_hex).context("vpk must be valid hex")?)
+    let vpk = ViewingPublicKey::from_bytes(&hex::decode(vpk_hex).context("vpk must be valid hex")?)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     Ok((NullifierPublicKey(npk_bytes), vpk))

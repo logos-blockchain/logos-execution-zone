@@ -224,7 +224,7 @@ pub unsafe extern "C" fn wallet_ffi_create_private_shared_account(
     };
 
     let npk_bytes = res.npk.0;
-    let vpk_ffi_vec = res.vpk.to_bytes().to_vec().into();
+    let vpk_ffi_vec = res.vpk.to_bytes().into();
 
     match wallet.store_persistent_data() {
         Ok(()) => {}

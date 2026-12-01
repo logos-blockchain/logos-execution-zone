@@ -38,18 +38,15 @@ impl SealingPublicKey {
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut d);
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut r);
         let secret = ViewingSecretKey::new(d, r);
-        let ek_bytes = lee_core::encryption::ViewingPublicKey::from_seed(&d, &r)
-            .to_bytes()
-            .to_vec();
+        let ek_bytes = lee_core::encryption::ViewingPublicKey::from_seed(&d, &r).to_bytes();
         (secret, Self::from_bytes(ek_bytes))
     }
 }
 
 impl From<&ViewingSecretKey> for SealingPublicKey {
     fn from(value: &ViewingSecretKey) -> Self {
-        let ek_bytes = lee_core::encryption::ViewingPublicKey::from_seed(&value.d, &value.z)
-            .to_bytes()
-            .to_vec();
+        let ek_bytes =
+            lee_core::encryption::ViewingPublicKey::from_seed(&value.d, &value.z).to_bytes();
 
         Self::from_bytes(ek_bytes)
     }
@@ -193,8 +190,8 @@ impl GroupKeyHolder {
     /// Each call generates a fresh KEM encapsulation, so two seals of the same holder produce
     /// different ciphertexts.
     pub fn seal_for(&self, recipient_key: &SealingPublicKey) -> Result<Vec<u8>, SealError> {
-        let sealing_key = ViewingPublicKey::from_bytes(recipient_key.0.clone())
-            .map_err(|_e| SealError::InvalidKey)?;
+        let sealing_key =
+            ViewingPublicKey::from_bytes(&recipient_key.0).map_err(|_e| SealError::InvalidKey)?;
         let (shared, kem_ct) = SharedSecretKey::encapsulate(&sealing_key);
         let aes_key = Self::seal_kdf(&shared);
         let cipher = Aes256Gcm::new(&aes_key.into());
@@ -466,9 +463,7 @@ mod tests {
         let recipient_vsk = &recipient_keys.viewing_secret_key;
 
         let sealed = holder
-            .seal_for(&SealingPublicKey::from_bytes(
-                recipient_vpk.to_bytes().to_vec(),
-            ))
+            .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
             .expect("Valid keys must seal");
         let restored = GroupKeyHolder::unseal(&sealed, recipient_vsk).expect("unseal");
 
@@ -499,9 +494,7 @@ mod tests {
         let wrong_vsk = &wrong_keys.viewing_secret_key;
 
         let sealed = holder
-            .seal_for(&SealingPublicKey::from_bytes(
-                recipient_vpk.to_bytes().to_vec(),
-            ))
+            .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
             .expect("Valid keys must seal");
         let result = GroupKeyHolder::unseal(&sealed, wrong_vsk);
         assert!(matches!(result, Err(super::SealError::DecryptionFailed)));
@@ -518,9 +511,7 @@ mod tests {
         let recipient_vsk = &recipient_keys.viewing_secret_key;
 
         let mut sealed = holder
-            .seal_for(&SealingPublicKey::from_bytes(
-                recipient_vpk.to_bytes().to_vec(),
-            ))
+            .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
             .expect("Valid keys must seal");
         // Flip a byte in the AES-GCM ciphertext portion (after KEM ciphertext + nonce).
         let last = sealed.len() - 1;
@@ -540,7 +531,7 @@ mod tests {
             .produce_private_key_holder(None)
             .generate_viewing_public_key();
 
-        let sealing_key = SealingPublicKey::from_bytes(recipient_vpk.to_bytes().to_vec());
+        let sealing_key = SealingPublicKey::from_bytes(recipient_vpk.to_bytes());
         let sealed_a = holder.seal_for(&sealing_key).expect("Valid keys must seal");
         let sealed_b = holder.seal_for(&sealing_key).expect("Valid keys must seal");
         assert_ne!(sealed_a, sealed_b);
@@ -604,7 +595,7 @@ mod tests {
         let bob_vsk = &bob_keys.viewing_secret_key;
 
         let sealed = alice_holder
-            .seal_for(&SealingPublicKey::from_bytes(bob_vpk.to_bytes().to_vec()))
+            .seal_for(&SealingPublicKey::from_bytes(bob_vpk.to_bytes()))
             .expect("Valid keys must seal");
         let bob_holder =
             GroupKeyHolder::unseal(&sealed, bob_vsk).expect("Bob should unseal the GMS");
