@@ -57,11 +57,18 @@ You should see `✅All looks good!`.
 ## Build the example programs
 
 ```bash
-cargo risczero build --manifest-path examples/program_deployment/methods/guest/Cargo.toml
-export EXAMPLES=$(pwd)/target/riscv32im-risc0-zkvm-elf/docker
+RISC0_DOCKER_CONTAINER_TAG=r0.1.91.1 \
+CARGO_TARGET_DIR=target/examples/program_deployment/methods \
+  cargo risczero build --manifest-path examples/program_deployment/methods/guest/Cargo.toml
+
+export EXAMPLES=$(pwd)/target/examples/program_deployment/methods/riscv32im-risc0-zkvm-elf/docker
 ```
 
-The workspace writes guest artifacts to the shared `target/` at the repository root, so each program lands at `$EXAMPLES/<name>.bin`. The rest of this chapter runs from `examples/program_deployment`.
+Both environment variables matter, and `just build-artifact` sets both, which is why copying a bare `cargo risczero build` from elsewhere gives you something different.
+
+`RISC0_DOCKER_CONTAINER_TAG` pins the builder image. Without it you get whatever your local `cargo-risczero` defaults to, which at the time of writing is an older image, and a different image produces a different image id for the same source. `CARGO_TARGET_DIR` is what puts the output under that methods directory rather than the workspace root, so it is also what makes the `EXAMPLES` path above correct.
+
+Each program then lands at `$EXAMPLES/<name>.bin`. The rest of this chapter runs from `examples/program_deployment`.
 
 ## Two accounts
 
@@ -71,7 +78,13 @@ You need an account for the program to write to, and a funded account to pay the
 wallet account new public --label first
 ```
 
-The payer has to hold native tokens already: a fresh account cannot pay for its own claim. On a local devnet use a genesis-funded account, or transfer to your new account from one (see [Accounts and transfers](../use/accounts-and-transfers.md)).
+The payer has to hold native tokens already: a fresh account cannot pay for its own claim. On a local devnet, import one of the genesis-funded secrets the `wallet-import-test-accounts` recipe in the `Justfile` uses:
+
+```bash
+wallet account import public --secret <one of the two secrets in that recipe>
+```
+
+Take the secrets from the recipe rather than from here, because they change with the devnet's genesis.
 
 New accounts start uninitialized. Confirm it:
 
@@ -104,7 +117,7 @@ wallet account get --raw --scope all --account-id Public/<first account id>
 }
 ```
 
-`actor_states` maps a program account id to that program's state on this account. Decode it:
+`actor_states` maps a program account id to that program's state on this account. Note that the command prints a `Label:` line above the JSON when the account has one, so this is not pure JSON and will not pipe straight into `jq`. Decode the value:
 
 ```bash
 echo 486f6c61206d756e646f21 | xxd -r -p

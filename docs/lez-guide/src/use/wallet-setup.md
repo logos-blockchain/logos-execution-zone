@@ -45,11 +45,17 @@ Four flags are global, so they work on any subcommand:
 | Flag | What it does |
 |---|---|
 | `--dry-run` | simulate the transaction the command would send and report its cost instead of sending it |
-| `--fee-headroom BLOCKS` | reserve a private transaction's fee at the base fees this many blocks of the steepest climb past the quote, instead of the configured headroom |
-| `--fee-payer ACCOUNT_ID` | pay a private transaction's fee from this owned private account, whether or not the transaction mentions it |
+| `--gas-limit GAS` | declare this execution gas limit on a public transaction, instead of the cycles a simulation measures plus the configured margin |
+| `--max-fee AMOUNT` | cap a public transaction's fee, instead of its reserve at the headroom's base fees. The sequencer rejects a cap below what a dry run reports |
+| `--tip AMOUNT` | tip on top of the base fees, declared on a public transaction or paid inside a proof |
+| `--fee-headroom BLOCKS` | price the fee at the base fees this many blocks of the steepest climb past the quote, instead of the configured headroom |
+| `--fee-payer ACCOUNT_ID_WITH_PRIVACY` | pay a private transaction's fee from this account: `Private/<id>` for an owned private account, whether or not the transaction mentions it, or `Public/<id>` for a public account the transaction already signs with |
 | `--refund-to ACCOUNT_ID` | refund the surplus to this public account instead of the payer's blinded alias |
+| `--allow-revert` | send a public transaction even though its simulation reverts; it still pays its fee |
 
-The two that take an account want a bare base58 id, with no `Public/` or `Private/` prefix and no label, unlike `--to`. And `--refund-to` is meant for a transaction that already credits that account publicly, such as a deshield: any other target links the transaction to it, which the wallet warns about.
+`--fee-payer` needs the privacy prefix. `--refund-to` takes a bare public id, and is meant for a transaction that already credits that account publicly, such as a deshield: any other target links the transaction to it, which the wallet warns about.
+
+Pinning both `--gas-limit` and `--max-fee` skips the simulation, so the wallet stops checking the fee for you.
 
 `wallet help`, and `--help` on any subcommand, prints the authoritative arguments. Shell completions are in the repository's `completions/` directory.
 
