@@ -1657,7 +1657,8 @@ fn a_private_pda_is_attested_once_at_each_address_a_public_program_names() {
 }
 
 // With nothing crossing into the proof, the public part stands on the attested bindings alone: it
-// issues under one it was given, refuses an address it was not, and refuses one left unused.
+// issues under one it was given, refuses another seed's, address's or program's, and refuses one
+// left unused.
 #[test]
 fn settlement_issues_under_exactly_the_bindings_the_proof_attests() {
     let (pool, router, balance) = (actor(1, 8), actor(2, 9), actor(4, 7));
@@ -1699,6 +1700,10 @@ fn settlement_issues_under_exactly_the_bindings_the_proof_attests() {
         BTreeSet::new(),
         BTreeSet::from([binding(PdaSeed::new([6; 32]))]),
         BTreeSet::from([binding_at(seed, id(5))]),
+        BTreeSet::from([PdaBinding {
+            program_account_id: router.program_account_id,
+            ..binding(seed)
+        }]),
     ] {
         assert!(matches!(
             run(true, unattested),
