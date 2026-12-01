@@ -223,13 +223,13 @@ fn actors(
         .collect()
 }
 
-// The private account and opening of each ACCOUNT OPENING pair.
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_slice(&std::fs::read(path).with_context(
         || format!("failed to read {}", path.display()),
     )?)?)
 }
 
+// The private account and opening of each ACCOUNT OPENING pair.
 fn address_openings(pairs: &[String], storage: &Storage) -> Result<Vec<(AccountId, [u8; 32])>> {
     pairs
         .as_chunks::<2>()
