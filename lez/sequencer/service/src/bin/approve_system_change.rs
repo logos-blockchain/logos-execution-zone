@@ -11,9 +11,9 @@
 //! height. An approval of a `Schedule` or `Cancel` is useless from that height on, so
 //! `--valid-until` defaults to the block before it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use clap::{Parser, Subcommand};
 use lee::{AccountId, ProgramId};
 use lee_core::BlockId;
@@ -41,7 +41,8 @@ struct Args {
     #[clap(long, default_value_t = DEFAULT_MIN_LEAD)]
     min_lead: BlockId,
     /// The zone's genesis salt as 64 hex digits, as the `sequencer_stake` config records it.
-    /// Defaults to the config's `genesis.salt`, which only the node that created the channel has.
+    /// Defaults to the config's `genesis.salt`, else `<home>/genesis_salt`, which only the node
+    /// that created the channel has.
     #[clap(long, value_parser = parse_salt)]
     salt: Option<[u8; 32]>,
     #[clap(subcommand)]
@@ -156,6 +157,19 @@ fn parse_salt(hex: &str) -> Result<[u8; 32]> {
         .map_err(|_bytes| anyhow!("a salt is 32 bytes"))
 }
 
+fn read_genesis_salt(home: &Path) -> Result<[u8; 32]> {
+    let path = home.join(sequencer_core::GENESIS_SALT_FILE);
+    std::fs::read(&path)
+        .map_err(|err| {
+            anyhow!(
+                "no salt in the config and none at {}, so --salt is required: {err}",
+                path.display()
+            )
+        })?
+        .try_into()
+        .map_err(|_bytes| anyhow!("{} does not hold a 32-byte salt", path.display()))
+}
+
 /// The `valid_until` to sign, refusing one that is useless or a `Schedule` that can't land in
 /// time.
 fn valid_until(
@@ -223,9 +237,11 @@ fn main() -> Result<()> {
     let key =
         sequencer_core::load_signing_key(&home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE))?;
     let channel_id: [u8; 32] = config.bedrock_config.channel_id.into();
-    let salt = salt
-        .or_else(|| config.genesis.as_ref().map(|genesis| genesis.salt))
-        .ok_or_else(|| anyhow!("the config has no genesis, so --salt is required"))?;
+    let salt = match (salt, &config.genesis) {
+        (Some(salt), _) => salt,
+        (None, Some(genesis)) => genesis.salt.map_or_else(|| read_genesis_salt(&home), Ok)?,
+        (None, None) => bail!("the config has no genesis, so --salt is required"),
+    };
 
     let message = system_upgrader_core::approval_message(channel_id, salt, &proposal, valid_until);
     let signed = SignedApproval {

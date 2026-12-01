@@ -90,7 +90,9 @@ pub fn setup(
         )?;
         // Every home shares the template's salt, so a chain recreated from it would reuse the old
         // zone.
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut genesis.salt);
+        let mut salt = [0; 32];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+        genesis.salt = Some(salt);
     } else {
         // Without it, a node pointed at the wrong channel fails instead of creating that one.
         config.genesis = None;
