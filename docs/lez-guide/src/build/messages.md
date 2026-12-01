@@ -26,7 +26,7 @@ This is the whole hello-world program from `examples/program_deployment/methods/
 pub struct ReceiveInput {
     pub receiver: Actor,          // the actor this run is for
     pub from: Option<Actor>,      // the sending actor; None when the transaction's author sent it
-    pub is_authorized: bool,      // see the Authorization chapter
+    pub grants: BTreeSet<Actor>,  // see the Authorization chapter
     pub pre_state: ActorState,    // this actor's state before the message
     pub message: MessageData,     // the message bytes
 }

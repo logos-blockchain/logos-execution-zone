@@ -28,7 +28,7 @@ Bob needs a program to send it for him, because an AsyncMessage comes from an ac
 ```rust
 /// The whole requester program: send the given bytes to the given actor, async.
 fn handle_message(input: &ReceiveInput, (to, message): (Actor, Vec<u8>)) -> Response {
-    assert!(input.is_authorized && input.from.is_none(), "only the owner sends requests");
+    assert!(input.is_authorized() && input.from.is_none(), "only the owner sends requests");
     Response::keep_state().send(AsyncMessage { to, message })
 }
 ```

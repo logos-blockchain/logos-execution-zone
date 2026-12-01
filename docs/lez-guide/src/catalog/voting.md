@@ -56,7 +56,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
         // Voter side: use the ballot. Only the owner can, and only once.
         Message::CastVote { choice } => {
-            assert!(input.is_authorized && input.from.is_none());
+            assert!(input.is_authorized() && input.from.is_none());
             let (election, used): (Actor, bool) = decode(&input.pre_state);
             assert!(!used, "already voted");
             Response::set_state(encode(&(election, true)))

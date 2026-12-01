@@ -16,7 +16,7 @@ An update spends the old version (publishing its nullifier) and creates a new on
 |---|---|
 | Nullifier secret key (`nsk`) | spend a version, so update the account and collect messages |
 | Viewing key | decrypt notes, so read the account and find incoming messages |
-| Authorization secret key (`ask`) | make handlers see `is_authorized == true` |
+| Authorization secret key (`ask`) | supply an authorized witness, which can then mark the actors it authorizes |
 
 The witness a user supplies for a regular private account comes in two strengths (`lee/state_machine/core/src/circuit_io.rs`):
 
@@ -107,7 +107,7 @@ Things to know:
 - **Collection is voluntary.** A message that is never collected has no effect.
 - **One message per transaction.**
 - **The owner sees the message first.** The wallet decodes it before deciding. The reference wallet collects only native and token credits.
-- **Collecting without `ask` is the default.** See [Authorization](authorization.md) for why that matters.
+- **Collecting never authorizes.** A claim arrives with no grants at all, so a collected message cannot debit its recipient whatever keys the collection used. See [Authorization](authorization.md).
 
 > **Improvement over plan/apply.** A private balance used to be a set of single-use accounts, one per incoming payment, that the owner swept together a few at a time. A private account is now long-lived: it has addresses, receives any number of messages, and stays one account.
 

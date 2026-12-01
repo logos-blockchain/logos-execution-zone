@@ -41,7 +41,7 @@ enum Internal {
 
 ```rust
 // Every command: only the owner, and never a collected message.
-let owner = input.is_authorized && input.from.is_none();
+let owner = input.is_authorized() && input.from.is_none();
 
 Command::Place { game, fleet } => {
     assert!(owner && fleet.is_legal(), "ships overlap or leave the grid");

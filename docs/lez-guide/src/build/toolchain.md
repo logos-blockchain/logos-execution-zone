@@ -12,7 +12,7 @@ use lee_core::program::{ReceiveInput, Response};
 lee_core::actor_entrypoint!(handle_message);
 
 fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
-    assert!(input.is_authorized, "Missing required authorization");
+    assert!(input.is_authorized(), "Missing required authorization");
     let mut bytes = input.pre_state.to_vec();
     bytes.extend(greeting);
     Response::set_state(bytes)
@@ -83,7 +83,7 @@ fn run(account_id: AccountId, origin: Option<AccountId>, pre: ClockAccountData, 
     let input = ReceiveInput {
         receiver,
         from: origin.map(|sender| Actor::new(sender, sender)),
-        is_authorized: false,
+        grants: BTreeSet::new(),
         pre_state: ActorState::from(pre.to_bytes()),
         message: borsh::to_vec(&message).unwrap(),
     };

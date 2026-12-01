@@ -48,7 +48,7 @@ enum Internal {
 
 ```rust
 Command::Move { to, now } => {
-    assert!(input.is_authorized && input.from.is_none(), "only the captain commands");
+    assert!(input.is_authorized() && input.from.is_none(), "only the captain commands");
     let mut ship = Ship::from_bytes(&input.pre_state);
     let elapsed = now - ship.last_move;
     assert!(ship.position.distance(&to) <= elapsed * MAX_SPEED, "too far, too fast");
@@ -67,7 +67,7 @@ Every command checks that it comes from the captain and from nobody else. Withou
 
 ```rust
 Command::Radio { to, text, cargo } => {
-    assert!(input.is_authorized && input.from.is_none(), "only the captain commands");
+    assert!(input.is_authorized() && input.from.is_none(), "only the captain commands");
     let mut ship = Ship::from_bytes(&input.pre_state);
     ship.cargo = ship.cargo.checked_sub(cargo).expect("you do not carry that much");
     Response::set_state(ship.to_bytes())
@@ -99,7 +99,7 @@ Different ways to use the same two arms:
 
 ```rust
 Command::Dock { station } => {
-    assert!(input.is_authorized && input.from.is_none(), "only the captain commands");
+    assert!(input.is_authorized() && input.from.is_none(), "only the captain commands");
     let ship = Ship::from_bytes(&input.pre_state);
     Response::keep_state()
         .send_sync(Actor::new(station, me.program_account_id), &Internal::Docking { at: ship.position })
