@@ -92,7 +92,7 @@ Source: `examples/program_deployment/src/lib.rs`.
 
 ## The zone a signature is for
 
-Every signature covers a zone id, `sha256(channel id, genesis hash)`, so a transaction signed for one zone cannot be replayed on another. The genesis configuration requires a salt, which means a chain recreated on the same channel is a different zone and the old chain's signatures stop verifying.
+Every signature covers a zone id, `sha256(channel id, genesis hash)`, so a transaction signed for one zone cannot be replayed on another. A genesis gets its own zone from a salt. The configuration may set one, and none of the shipped network configs does, in which case a salt is drawn on first use and kept at `<home>/genesis_salt`. So a chain recreated on the same channel is normally a different zone and the old chain's signatures stop verifying, with one trap: recreating from a kept home reuses that file and so reuses the zone id, which lets the old chain's signatures replay. Delete it when you mean to start a new chain.
 
 A client either pins `zone_id` in its wallet configuration, and is then safe against being pointed at a different chain, or leaves it unset and trusts whatever its sequencer reports from `getZoneId`. Pin it for anything holding value.
 
