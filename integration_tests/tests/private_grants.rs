@@ -3,10 +3,8 @@
     reason = "We don't care about these in tests"
 )]
 
-//! A private actor's grant used by public programs end to end: handed to them mid execution, held
-//! by a public root through `private_signers`, and issued by the public program that owns the
-//! private PDA. The public programs (`grant_relay`) never name whose grant they hold, as a
-//! privacy-agnostic program wouldn't.
+//! The public relay takes the actor to debit from its grants. A private caller, a root
+//! `private_signers` entry, or a PDA's owning program can supply the grant.
 
 use std::collections::BTreeSet;
 
@@ -233,17 +231,13 @@ async fn a_private_signer_declared_for_a_public_root_is_used_by_public_programs(
     Ok(())
 }
 
-// The public root runs `scripted`, and the vault is that program's private PDA, mentioned under an
-// opening with no signer mark. The root issues the router the grant over the vault's balance at
-// that address; the router hands what it holds to the pool, which debits the vault. Without the
-// issuance the router holds nothing.
+// The vault mention supplies an opening. Its owning program supplies the balance grant.
 #[test]
 async fn a_public_program_issues_public_programs_a_grant_over_its_blinded_private_pda() -> Result<()>
 {
     let mut ctx = TestContext::new().await?;
     let setup = Setup::new(&mut ctx).await?;
     let seed = PdaSeed::new([42; 32]);
-    // The vault is keyed as alice is.
     let (nsk, vpk) = {
         let keys = restored_private_account(&ctx, setup.alice, "alice").key_chain;
         (
@@ -258,7 +252,7 @@ async fn a_public_program_issues_public_programs_a_grant_over_its_blinded_privat
         vpk,
     };
     let vault_id = vault.account_id();
-    // The wallet records the PDA it allocates, so sync follows it from its first nullifier.
+    // Register the PDA before funding so the wallet can track its first nullifier.
     ctx.wallet_mut()
         .storage_mut()
         .key_chain_mut()

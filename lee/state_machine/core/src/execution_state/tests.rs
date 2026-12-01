@@ -1326,10 +1326,6 @@ fn held(script: &Script) -> Vec<(Actor, BTreeSet<Actor>)> {
         .collect()
 }
 
-// `router` sits on `pool`'s PDA under `s2`, under another program. `pool` calls it with both seeds
-// and each list of grants, with and without the grant over `native` in hand. A message attaching
-// only what its sender holds is as it always was, and `s2` authorizes `router`. One that issues
-// delivers exactly the actors it lists, whichever seed derives them, and no seed survives it.
 #[test]
 fn a_seeded_message_authorizes_its_destination_unless_it_issues() {
     let pool = actor(1, 9);
@@ -1371,8 +1367,7 @@ fn a_seeded_message_authorizes_its_destination_unless_it_issues() {
         );
     }
     assert_eq!(delivered(true, &[native]), BTreeSet::from([native, router]));
-    // Neither grant held: `s2` goes unused and must not authorize `router`, and `s2` must derive
-    // `native` though `s1` comes first.
+    // A leftover `s2` would also authorize `router`.
     assert_eq!(delivered(false, &[other]), BTreeSet::from([other]));
     assert_eq!(delivered(false, &[native]), BTreeSet::from([native]));
 }
@@ -1415,8 +1410,6 @@ fn an_issued_grant_reaches_only_the_message_it_is_issued_on() {
     );
 }
 
-// Another program, another seed, and a transaction declaring no actor of the PDA or only another
-// one leave the grant unheld. A declared actor that is never called is not loaded.
 #[test]
 fn a_program_issues_a_grant_only_over_a_declared_actor_of_its_own_pda() {
     let (pool, stranger, router) = (actor(1, 9), actor(2, 8), actor(3, 8));
@@ -1451,9 +1444,6 @@ fn a_program_issues_a_grant_only_over_a_declared_actor_of_its_own_pda() {
     assert!(accounts[&vault].actor_states.is_empty());
 }
 
-// A private program issues a public holder the grant over its private PDA's balance. It crosses
-// out under the presentation the prover chooses and without the seed, and `router`'s debit with
-// it is authorized.
 #[test]
 fn a_private_program_issues_a_public_holder_a_grant_over_its_private_pda() {
     let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
@@ -1512,7 +1502,6 @@ fn a_private_program_issues_a_public_holder_a_grant_over_its_private_pda() {
     assert!(public_calls(&boundary)[0].pda_seeds.is_empty());
 }
 
-// Its own PDA under another seed, another program's private PDA, and a regular private account.
 #[test]
 fn a_private_program_issues_no_grant_over_a_private_account_it_does_not_derive() {
     let (keys, pda_keys, foreign_keys, regular_keys) =
@@ -1551,10 +1540,7 @@ fn a_private_program_issues_no_grant_over_a_private_account_it_does_not_derive()
     assert!(refused(regular, seed));
 }
 
-// A private PDA calls its public owning program from a fresh address, and the program issues a
-// public holder the grant over the actor that called it. The whole execution finds the address
-// witnessed once the PDA has presented it and records the binding, the private part attests it,
-// and the public part issues under it.
+// The pool learns the PDA's blinded address from the incoming call.
 #[test]
 fn a_public_program_issues_a_grant_over_a_private_pda_its_proof_attests() {
     let pda_keys = Keys::new(2);
@@ -1604,8 +1590,7 @@ fn a_public_program_issues_a_grant_over_a_private_pda_its_proof_attests() {
     );
 }
 
-// One attested address serves each actor the program names there, another address of the account
-// is attested apart, and each request still delivers only the actor it names.
+// One binding can back separate actor grants at the same presented address.
 #[test]
 fn a_private_pda_is_attested_once_at_each_address_a_public_program_names() {
     const OTHER_OPENING: [u8; 32] = [43; 32];
@@ -1664,9 +1649,7 @@ fn a_private_pda_is_attested_once_at_each_address_a_public_program_names() {
     );
 }
 
-// With nothing crossing into the proof, the public part stands on the attested bindings alone: it
-// issues under one it was given, refuses another seed's, address's or program's, and refuses one
-// left unused.
+// An empty boundary isolates the proof's bindings during public replay.
 #[test]
 fn settlement_issues_under_exactly_the_bindings_the_proof_attests() {
     let (pool, router, balance) = (actor(1, 8), actor(2, 9), actor(4, 7));
@@ -1724,8 +1707,6 @@ fn settlement_issues_under_exactly_the_bindings_the_proof_attests() {
     ));
 }
 
-// The private part attests a binding only under the seed its PDA witness holds and at an address
-// that witness opens.
 #[test]
 fn the_private_part_attests_only_a_binding_a_witness_backs() {
     let (pda_keys, regular_keys) = (Keys::new(2), Keys::new(3));

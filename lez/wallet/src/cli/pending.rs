@@ -71,8 +71,7 @@ pub struct ReceiptInputs {
     /// A JSON file of the deliveries public execution is predicted to send private execution.
     #[arg(long)]
     pub cross_messages: Option<PathBuf>,
-    /// A JSON file of the private PDA bindings public execution is predicted to issue grants
-    /// under.
+    /// JSON file of predicted bindings for public programs issuing grants over private PDAs.
     #[arg(long, requires = "cross_messages")]
     pub pda_bindings: Option<PathBuf>,
 }

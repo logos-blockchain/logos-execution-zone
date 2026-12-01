@@ -614,10 +614,7 @@ fn a_program_deployed_earlier_in_the_transaction_is_dispatchable_by_a_later_call
     );
 }
 
-// The PDAs of a program belong to its account: once its mutable header points at an image that
-// issues grants, the program issues them over a PDA derived and funded before the update, and a
-// router of another program debits it. Without the issuance the router attaches a grant it does
-// not hold, and the router's program cannot issue it under the same seed.
+// PDA derivation uses the program account ID, which survives the image update.
 #[test]
 fn a_program_updated_in_place_issues_grants_over_its_existing_pda() {
     let header_key = TestSigner::new(0xAB);

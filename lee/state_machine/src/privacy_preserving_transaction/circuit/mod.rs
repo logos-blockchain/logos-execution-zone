@@ -660,11 +660,8 @@ fn simulate_whole(
     })
 }
 
-/// Like [`execute_and_prove`], but under the given predictions and the promotions `input`
-/// selects, with any further private async messages `select_promotion` chooses.
-///
-/// Settlement matches them against live public execution; a prover that did not derive them may
-/// produce a proof settlement refuses.
+/// Like [`execute_and_prove`], with caller-supplied predictions. Settlement rejects a mismatch
+/// during public replay. `select_promotion` can add to the private async promotions in `input`.
 pub fn execute_and_prove_with_cross_messages(
     input: ProvingInput,
     predictions: impl Into<Predictions>,

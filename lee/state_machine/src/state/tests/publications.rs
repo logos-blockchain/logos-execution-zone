@@ -532,10 +532,7 @@ fn a_proofs_public_root_publishing_to_an_unbound_address_is_charged_the_cycles_i
     );
 }
 
-// A fee-paying proof attests a private PDA binding beside its public root, which writes its state.
-// Where the root issues under the binding the transaction settles; where it does not, the main
-// replay is refused and the transaction reverts to its fee-only fallback, which carries no binding
-// and keeps no write.
+// Both roots write the same state. Only one uses the attested binding.
 #[test]
 fn a_binding_nothing_issues_under_reverts_its_transaction_to_the_fee_fallback() {
     let keys = test_private_account_keys_1();

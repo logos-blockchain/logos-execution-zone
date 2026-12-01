@@ -227,9 +227,7 @@ fn private_pda_npk_mismatch_fails() {
     ));
 }
 
-// The private PDA calls its public owning program from a fresh address its witness does not open.
-// The program hands a public router the grant over an actor at that address, and the router's call
-// there finds itself authorized. The proof attests the address and settlement issues under it.
+// The PDA first presents its blinded address when it calls the issuer.
 #[test]
 fn a_public_program_issues_a_grant_over_its_private_pda_through_a_proof() {
     const OPENING: [u8; 32] = [42; 32];

@@ -1481,8 +1481,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
     // Public when every account is, no recovery binding is new and no candidate is selected,
     // privacy-preserving otherwise. A public transaction refuses a requested clear message, which
-    // only private execution sends. A proof derives its boundary from current public state unless
-    // `predictions` give a conditional promise that settlement checks against live execution.
+    // only private execution sends. The wallet derives predictions from public state unless the
+    // caller supplies them. Settlement checks the predictions during public replay.
     // A proof pays its fee from `fee_payer` if given, see
     // [`Self::send_privacy_preserving_tx_with_pre_check`].
     #[expect(

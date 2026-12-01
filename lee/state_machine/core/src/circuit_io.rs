@@ -559,8 +559,7 @@ pub struct ProvenExecution {
     pub program_image_claims: Vec<ProgramImageClaim>,
     /// The fee transfer's refund target and fallback, when the proof runs one.
     pub proven_fee: Option<ProvenFee>,
-    /// Addresses attested as private PDAs, each of which a public transition must issue a grant
-    /// under.
+    /// Public replay must use each binding to issue a grant over a private PDA.
     pub pda_bindings: BTreeSet<PdaBinding>,
 }
 

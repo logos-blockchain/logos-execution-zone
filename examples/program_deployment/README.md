@@ -563,12 +563,12 @@ Account authorization allows a program to debit the balance. Programs may also r
 
 Regular public accounts are authorized by a signature; regular private accounts by knowledge of `ask`.
 
-Public and private PDAs are bound to an authority account and a seed. On a chained call, the authority program authorizes its PDAs through the actors it attaches in `grants` and the seeds it supplies in `pda_seeds`. One of two rules applies to each call:
+Public and private PDAs are bound to a program account ID and a seed.
 
-- **The call issues a grant.** The program attaches an actor it does not hold, and one of the seeds derives that actor's account as its PDA. The call consumes all of its seeds and delivers exactly the attached grants.
-- **The call attaches only grants the program holds, or none.** The call carries its seeds, and a seed that derives the destination's account also authorizes the destination actor.
+- If `grants` includes any grant the sender does not hold, each new grant must name an actor at a PDA of the issuing program and have a matching seed in `pda_seeds`. The call consumes all seeds and delivers exactly the listed grants.
+- If the sender holds every listed grant or lists none, the call carries its seeds. A seed matching the destination PDA also authorizes the destination actor.
 
-The second rule matters when forwarding. Suppose a pool holds the grant over `vault.native`, the balance of its vault PDA, and calls another actor on that vault. If it attaches `vault.native` together with the vault's seed, the callee receives that grant and is also authorized itself. A program that means to pass only the grant it holds omits the seed.
+Suppose a pool holds `vault.native` and calls another actor on the same vault. Sending `grants = [vault.native]` without a seed passes only the balance grant. Adding the vault seed also authorizes the receiving actor.
 
 ## Running the example
 [tail_call_with_pda.rs](methods/guest/src/bin/tail_call_with_pda.rs) calls Hello World with Authorization on its PDA, passing the seed to authorize the account. The callee writes its own actor state; `tail_call_with_pda` remains the PDA's authority.

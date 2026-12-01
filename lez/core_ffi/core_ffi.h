@@ -2886,23 +2886,13 @@ enum FfiOperationError wallet_ffi_receive_pending_message_with(struct WalletHand
                                                                struct FfiTransferResult *out_result);
 
 /**
- * Receive a pending message as `wallet_ffi_receive_pending_message_with` does, beside the private
- * PDA bindings its predicted cross messages assume.
- *
- * # Parameters
- * - `pda_bindings_json`: The predicted private PDA bindings as JSON, or null for none; they need
- *   `cross_messages_json`
- * - the others are as `wallet_ffi_receive_pending_message_with` takes them
- *
- * # Returns
- * As `wallet_ffi_receive_pending_message_with` does.
- *
- * # Memory
- * The result must be freed with `wallet_ffi_free_transfer_result()`.
+ * Like `wallet_ffi_receive_pending_message_with`, with optional predicted private PDA bindings.
+ * To supply bindings, pass a JSON array in `pda_bindings_json` and provide `cross_messages_json`.
+ * Free the result with `wallet_ffi_free_transfer_result()`.
  *
  * # Safety
- * - as for `wallet_ffi_receive_pending_message_with`
- * - `pda_bindings_json` must be null or valid
+ * The pointer requirements of `wallet_ffi_receive_pending_message_with` apply.
+ * `pda_bindings_json` must be null or point to a valid NUL-terminated C string.
  */
 enum FfiOperationError wallet_ffi_receive_pending_message_with_predictions(struct WalletHandle *handle,
                                                                            uint64_t position,

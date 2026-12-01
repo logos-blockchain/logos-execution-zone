@@ -112,7 +112,7 @@ pub struct PublicOutcome {
 /// Outcome for proving a private or hybrid transaction.
 pub struct WholeExecutionOutcome {
     pub public: PublicOutcome,
-    /// What its public transitions sent to private actors and issued grants under.
+    /// Predictions recorded during simulation for the prover.
     pub predictions: Predictions,
 }
 
@@ -125,7 +125,7 @@ pub struct PrivatePartOutcome {
     pub boundary: Boundary,
     /// Emitted async messages in the course of execution.
     pub async_messages: Vec<MessageBody>,
-    /// The private PDA bindings attested to public execution.
+    /// Private PDA bindings verified against the witnesses.
     pub pda_bindings: BTreeSet<PdaBinding>,
 }
 
@@ -150,9 +150,9 @@ pub type Boundary = Vec<BoundaryStep>;
 
 pub type PredictedCrossMessages = Vec<Vec<Delivery<Actor>>>;
 
-/// An address a proof attests as a private PDA of a program under a seed.
+/// The proof binds a private PDA's presented address to its program and seed.
 ///
-/// A public transition of that program may issue grants over the address's actors.
+/// The program selects the actor when it issues a grant.
 #[derive(
     Debug,
     Clone,
@@ -172,12 +172,12 @@ pub struct PdaBinding {
     pub account_id: AccountId,
 }
 
-/// What a proof assumes of public execution, which settlement checks against it.
+/// Inputs to private execution that settlement checks during public replay.
 #[derive(Clone, Default, BorshSerialize, BorshDeserialize)]
 pub struct Predictions {
-    /// The messages its public transitions send to private actors.
+    /// Messages from public to private actors, grouped by public segment.
     pub cross_messages: PredictedCrossMessages,
-    /// The private PDA bindings its public transitions issue grants under.
+    /// Private PDA bindings that public programs use to issue grants.
     pub pda_bindings: BTreeSet<PdaBinding>,
 }
 
@@ -485,9 +485,9 @@ struct Executor<'witnesses, M: Mode> {
     candidates: PromotionCounters,
     /// Public accounts admitted so far in this transaction.
     admitted_public_accounts: HashSet<AccountId>,
-    /// The private PDA bindings the proof attests to public execution.
+    /// Supplied PDA bindings, checked against witnesses during private execution.
     pda_bindings: BTreeSet<PdaBinding>,
-    /// Those a public transition has issued a grant under.
+    /// Bindings used by public issuers.
     used_pda_bindings: BTreeSet<PdaBinding>,
 }
 
@@ -890,7 +890,7 @@ impl Mode for PrivateMode {
         if self.predicted_cross_messages.len() > self.next_public_segment {
             return Err(ExecutionError::UnusedPredictedCrossMessages);
         }
-        // A binding may name an address its account presents only as this part runs.
+        // A private account may first present the bound address during execution.
         if let Some(&binding) = executor
             .pda_bindings
             .iter()
@@ -1394,9 +1394,6 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         }
     }
 
-    // A sync message carries exactly the grants its sender attaches. It holds each, or issues it
-    // under a seed of the message, which then delivers no seed. A private sender may name a grant
-    // it holds under any address of its account.
     fn attach(
         &mut self,
         sender: Actor,
@@ -1408,6 +1405,7 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         let mut issues = false;
         let mut carried = BTreeSet::new();
         for actor in attached {
+            // A private sender may name a held grant through another address of the same account.
             let target = self.resolve(actor);
             let grant = held
                 .iter()
@@ -1419,15 +1417,14 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
             }
             carried.insert(grant.unwrap_or(actor));
         }
+
+        // Issuance consumes all seeds so none can also authorize the destination.
         if issues {
             pda_seeds.clear();
         }
         Ok(carried)
     }
 
-    // A program issues a grant only over an actor of its own PDA: a declared public actor, or a
-    // private one at an address a witness backs. A public transition takes the proof's word for
-    // such an address, which a whole execution records for the proof.
     fn issue(
         &mut self,
         issuer: Actor,
@@ -1443,6 +1440,9 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
                 .then_some(())
                 .ok_or(unheld);
         }
+
+        // Simulation checks the private witness and records the binding for a public issuer.
+        // Public replay uses the binding attested by the proof.
         let binding = pda_seeds
             .iter()
             .map(|&seed| PdaBinding {
