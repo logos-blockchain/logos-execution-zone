@@ -1326,23 +1326,28 @@ fn held(script: &Script) -> Vec<(Actor, BTreeSet<Actor>)> {
         .collect()
 }
 
-// `router` sits on `pool`'s PDA under another program. `pool` calls it with the seed and each list
-// of grants, with and without the grant over `native` in hand. A message attaching only what its
-// sender holds is as it always was, and the seed authorizes `router`. One that issues delivers
-// exactly the actors it lists.
+// `router` sits on `pool`'s PDA under `s2`, under another program. `pool` calls it with both seeds
+// and each list of grants, with and without the grant over `native` in hand. A message attaching
+// only what its sender holds is as it always was, and `s2` authorizes `router`. One that issues
+// delivers exactly the actors it lists, whichever seed derives them, and no seed survives it.
 #[test]
 fn a_seeded_message_authorizes_its_destination_unless_it_issues() {
     let pool = actor(1, 9);
-    let seed = PdaSeed::new([5; 32]);
-    let vault = AccountId::for_public_pda(&pool.program_account_id, &seed);
-    let (native, router) = (Actor::new(vault, id(6)), Actor::new(vault, id(7)));
+    let (s1, s2) = (PdaSeed::new([4; 32]), PdaSeed::new([5; 32]));
+    let pda = |seed: &PdaSeed| AccountId::for_public_pda(&pool.program_account_id, seed);
+    let (other, native, router) = (
+        Actor::new(pda(&s1), id(6)),
+        Actor::new(pda(&s2), id(6)),
+        Actor::new(pda(&s2), id(7)),
+    );
+    let seeded = move |to: Actor| send_to(to).with_pda_seeds([s1, s2]);
     let delivered = |holds: bool, listed: &[Actor]| {
-        let call = seeded_to(router, seed).with_grants(listed.iter().copied());
+        let call = seeded(router).with_grants(listed.iter().copied());
         let mut script = Script::default()
             .on(pool, move |input: &ReceiveInput| {
                 let fetches = holds && input.from.is_none();
                 sending(vec![if fetches {
-                    seeded_to(native, seed)
+                    seeded(native)
                 } else {
                     call.clone()
                 }])(input)
@@ -1350,7 +1355,7 @@ fn a_seeded_message_authorizes_its_destination_unless_it_issues() {
             .on(native, sending(vec![send_to(pool).with_grants([native])]))
             .on(router, sending(Vec::new()));
         public_transaction(
-            public_context(vec![pool, native, router]),
+            public_context(vec![pool, other, native, router]),
             pool,
             &mut script,
         )
@@ -1365,8 +1370,11 @@ fn a_seeded_message_authorizes_its_destination_unless_it_issues() {
             BTreeSet::from([native, router])
         );
     }
-    assert_eq!(delivered(false, &[native]), BTreeSet::from([native]));
     assert_eq!(delivered(true, &[native]), BTreeSet::from([native, router]));
+    // Neither grant held: `s2` goes unused and must not authorize `router`, and `s2` must derive
+    // `native` though `s1` comes first.
+    assert_eq!(delivered(false, &[other]), BTreeSet::from([other]));
+    assert_eq!(delivered(false, &[native]), BTreeSet::from([native]));
 }
 
 #[test]
