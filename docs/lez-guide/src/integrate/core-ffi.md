@@ -1,0 +1,69 @@
+# The C ABI
+
+Everything in [Building on the wallet library](wallet-sdk.md) assumes you are writing Rust. If you are not, `lez/core_ffi` is the way in. It exposes both the wallet and a sequencer over a C ABI, with a generated header at `lez/core_ffi/core_ffi.h`.
+
+The crate builds three ways, declared in `lez/core_ffi/Cargo.toml`:
+
+| `crate-type` | For |
+|---|---|
+| `cdylib` | a shared library to load at runtime |
+| `staticlib` | linking into a binary or an iOS or Android build |
+| `rlib` | depending on it from Rust, which you would not normally do, since the Rust API is better |
+
+There are two halves, and they are independent. `sequencer_ffi_*` runs a node in your process. `wallet_ffi_*` drives a wallet. You can use either alone.
+
+## Which sequencer the wallet talks to
+
+This is the first decision and the one most likely to surprise you. Every wallet constructor takes a sequencer pointer, and that pointer decides where transactions go (`client_for`, `lez/core_ffi/src/wallet/lifecycle.rs`):
+
+| You pass | The wallet uses |
+|---|---|
+| a pointer from `sequencer_ffi_start_sequencer` | that in-process sequencer directly, with no network in between |
+| null | an HTTP client built from the sequencer address in the wallet's config file |
+
+So a null pointer is not an error. It is how you point an FFI wallet at a remote node, which is what most callers want. Passing a real pointer is for embedding a node and a wallet in one process, and the pointer must outlive every handle built from it.
+
+## The sequencer side
+
+Sixteen functions. Lifecycle is `sequencer_ffi_setup`, then `sequencer_ffi_start_sequencer`, and `sequencer_ffi_stop_sequencer`, mirroring the `setup` and `start` subcommands of `sequencer_service`, with options taken as JSON. `sequencer_ffi_is_healthy` answers the same question as the node's `/health` route, and `sequencer_ffi_init_logger` turns on logging.
+
+The rest are ten reads, and they are the sequencer's own RPC rather than the indexer's: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account, events, executor status. Plus `sequencer_ffi_send_transaction`.
+
+If you want history rather than current state, use the indexer instead. [Reading state from a client](reading-state.md) explains the split.
+
+## The wallet side
+
+Sixty-five functions, in groups that match the CLI:
+
+| Group | What it covers |
+|---|---|
+| Lifecycle | `create_new`, `open`, `save`, `destroy`, `restore_data`, `set_password`, `storage_is_encrypted` |
+| Accounts | create public and private, import either, list, resolve, read, balance, account view, initial key |
+| Transfers | six shapes: `public`, `shielded`, `deshielded`, `private`, `shielded_owned`, `private_owned` |
+| Keys | export and rebuild private account keys, including from raw bytes |
+| PDAs | derive a public or private PDA account id |
+| Pending | list and receive |
+| Program loader | create and update a header, write a segment, deploy, update |
+| Generic transactions | send an arbitrary public or private transaction, message already encoded |
+| Fees | `get_fee_state`, `set_fee_params`, `set_dry_run`, `set_allow_revert` |
+| Sync | `sync_to_block`, `get_last_synced_block`, `get_current_block_height`, `poll_transaction_status` |
+| Labels | add, check availability, list for an account |
+| Bridge | withdraw to L1 |
+
+`wallet_ffi_create_new` starts a fresh wallet at the chain tip, the same as the CLI, and falls back to genesis when the node is unreachable. That matters for a first run: nothing before the tip is ever scanned.
+
+The six transfer shapes exist because the public and private combinations have different arguments: you pass an account id for a recipient you can name, and key material for one you cannot. The `_owned` pair is for a private recipient this wallet owns, where the credit is applied in the transaction instead of waiting in the mailbox.
+
+`set_dry_run` is worth knowing before you ship anything. With it on, a send simulates and reports its cost instead of going out, which is how a non-Rust client prices a transaction. See [Accounts and transfers](../use/accounts-and-transfers.md) for what the numbers mean.
+
+## Two conventions that will bite you
+
+**Check the error before you dereference.** Fallible calls return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`).
+
+**Free what you are given.** There are eleven `*_free_*` functions, one per owned type: strings, account data, account identity, account lists, label lists, pending message lists, private account keys, programs, transaction results, transfer results. Nothing is reference counted and nothing is freed for you. A result type that owns a string owns it until you call its free function.
+
+## Getting the header
+
+`core_ffi.h` is generated with cbindgen and committed, so you can read it without building anything. It is the authoritative signature list; this chapter is a map, not a reference, and the header is 94 declarations long.
+
+There is a second, separate header for the indexer at `lez/indexer/ffi/indexer_ffi.h`, which this chapter does not cover.

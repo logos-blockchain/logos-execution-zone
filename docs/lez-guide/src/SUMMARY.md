@@ -68,6 +68,7 @@
 - [Reading state from a client](integrate/reading-state.md)
 - [Finality](integrate/finality.md)
 - [Building on the wallet library](integrate/wallet-sdk.md)
+- [The C ABI](integrate/core-ffi.md)
 - [Events](integrate/events.md)
 - [Running a node](integrate/running-a-node.md)
 
