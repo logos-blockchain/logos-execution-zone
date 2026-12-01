@@ -322,7 +322,7 @@ pub enum SenderPresentation {
 #[derive(BorshSerialize, BorshDeserialize)]
 #[expect(
     clippy::large_enum_variant,
-    reason = "Fine, `RecipientEncryption` lives on a stack, new allocations is probably worse"
+    reason = "Fine, `RecipientEncryption` lives on a stack, new allocations probably are worse"
 )]
 pub enum PublicationMode {
     Clear,
