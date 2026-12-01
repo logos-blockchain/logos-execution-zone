@@ -54,7 +54,7 @@
 
 **Proof-carrying message.** A message from a private actor to a public actor of the same program. The public side trusts it because its own code produced it inside a proof.
 
-**Publication.** A stored message: clear when the sender was public, sealed when the sender was private.
+**Publication.** A stored message: clear when the sender chose to publish it that way, sealed when the sender was private.
 
 **Recovery binding.** An on-chain record that registers an address and lets its owner recognise it.
 

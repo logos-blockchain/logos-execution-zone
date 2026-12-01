@@ -6,7 +6,7 @@ All ids are 32 bytes. All hashes are SHA-256. Each derivation starts with a 32-b
 
 | Kind | Inputs after the prefix | Prefix begins | Source |
 |---|---|---|---|
-| Public, key-owned | the BIP-340 x-only public key, 32 bytes | `/LEE/v0.3/AccountId/Public/` | `lee/state_machine/src/signature/public_key.rs` |
+| Public, key-owned | the account's **nonce-0** key, double hashed with a per-key-type prefix | `/LEE/v0.3/AccountId/Public/` | `AccountId::for_initial_key`. The account rotates its key per nonce; the id commits only to the first. See [Keys, nonces and rotation](../build/keys-and-rotation.md) |
 | Public PDA | program account id, seed | `/LEE/v0.2/AccountId/PDA/` | `AccountId::for_public_pda` |
 | Private, regular | nullifier public key, viewing public key | `/LEE/v0.3/AccountId/Private/` | `lee/state_machine/core/src/nullifier.rs` |
 | Private PDA | program account id, seed, nullifier public key, viewing public key | `/LEE/v0.3/AccountId/PrivatePDA/` | `AccountId::for_private_pda` |
@@ -39,10 +39,9 @@ One mnemonic feeds two separate trees, which share only the BIP-39 seed. Both ar
 | Key | Derivation |
 |---|---|
 | seed | `mnemonic.to_seed(passphrase)`, 64 bytes |
-| public tree root `(sk, cc)` | `HMAC-SHA512(seed)` keyed `"/LEE-Keys/v1/Master/Public"`, split 32 and 32 |
-| public tree child `(sk, cc)` | `sk + first32(HMAC-SHA512(0x00 ‖ sk ‖ index_be)` keyed `cc) mod n` |
-| Schnorr `ssk` | `sk + SHA256(compressed secp256k1 public key of sk) mod n`, the BIP-340 tweak |
-| Schnorr public key | the x-only 32 bytes of `ssk · G`, which gives the `Public, key-owned` id above |
+| public tree root secret | from the seed, keyed by a master domain string |
+| public tree child secret | `first32(HMAC-SHA512("/LEE-Keys/v1/Child/Public" ‖ index_be)` keyed by the **parent secret**`)`. Hardened only, and there is no chain code: the parent secret is the HMAC key |
+| a public account's key | derived per nonce from that secret, so an account rotates its signing key as it is used. See [Keys and rotation](../build/keys-and-rotation.md) |
 | private `ssk` | `first32(HMAC-SHA512` keyed `"LEE_seed"`, iterated 2048 times over the seed`)` |
 | `ask` | `SHA256("/LEE-Keys/v1/Authorization/Secret" ‖ ssk ‖ index_be)` |
 | `nsk` | `SHA256("/LEE-Keys/v1/Nullifier/Secret" ‖ ask)` |

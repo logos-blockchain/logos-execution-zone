@@ -90,6 +90,12 @@ pub async fn deploy_program<C: WalletSequencerClient>(
 
 Source: `examples/program_deployment/src/lib.rs`.
 
+## The zone a signature is for
+
+Every signature covers a zone id, `sha256(channel id, genesis hash)`, so a transaction signed for one zone cannot be replayed on another. The genesis configuration requires a salt, which means a chain recreated on the same channel is a different zone and the old chain's signatures stop verifying.
+
+A client either pins `zone_id` in its wallet configuration, and is then safe against being pointed at a different chain, or leaves it unset and trusts whatever its sequencer reports from `getZoneId`. Pin it for anything holding value.
+
 ## Where to start reading
 
 `run_hello_world.rs` is the minimal public client. `run_hello_world_private.rs` is the same thing privately, and the diff between them is the clearest statement of what changes on the client side when an account is private, which is: the account identity, and nothing else.

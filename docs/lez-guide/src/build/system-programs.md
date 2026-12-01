@@ -108,6 +108,8 @@ The fee program holds the fee market's state and distributes each block's fees t
 
 The bridge mints deposits made on L1 (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per finalized deposit.
 
+Withdrawals are not available. `wallet bridge withdraw` still exists as a command, and the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone and does not yet move back off it.
+
 - The root goes to a **receipt** actor: a PDA derived from the deposit's id.
 - The handler requires the receipt to be empty, writes a marker, and pays the recipient from the bridge's custody PDA.
 - A second delivery of the same deposit finds the marker and fails.
@@ -118,7 +120,9 @@ Because of [admission](transactions.md), a deposit to an account that does not e
 
 ## Sequencer stake
 
-The stake program holds the committee's stakes and the channel configuration. Staking, unstaking with an exit delay, and slashing are messages to it. Program authors rarely interact with it.
+The stake program holds the committee's stakes and the channel configuration. Staking, unstaking and slashing all go through it, and so does changing the channel's parameters: two thirds of the accredited keys holding a standing vote for the same values replace them, and only `finality_depth` is fixed at genesis. A key's stake is released once the configuration removing it is `finality_depth` L1 blocks deep, which is L1 depth rather than a count of zone blocks, so [Finality](../integrate/finality.md) is where that number comes from.
+
+It is also where system upgrades are approved. `system_upgrader` is the fifth builtin, the only one seeded immutable, and the root every other system program's address derives from as a PDA. Its messages, `Schedule`, `Apply`, `Cancel` and `Install`, are each gated on a threshold of committee approvals, with the `approve_system_change` binary and the `submitSystemApproval` and `getSystemProposals` RPCs as the operator side (`lez/programs/system_upgrader`).
 
 ## Cross-zone messaging
 
