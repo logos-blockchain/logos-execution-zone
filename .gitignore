@@ -19,6 +19,7 @@ channel_signing_key
 # The devnet committee's keys are fixed and generated, and the compose file mounts them.
 !lez/configs/docker-all-in-one/devnet/*/channel_signing_key
 sequencer_stake_signing_key
+genesis_salt
 integration_tests/configs/debug/
 
 .DS_Store
