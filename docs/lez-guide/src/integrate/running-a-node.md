@@ -94,4 +94,15 @@ One upgrade trap: the genesis fingerprint now hashes commitments and nullifiers 
 
 ## What this chapter is not
 
-Joining a live channel, staking into the committee, unstaking and slashing are operator concerns rather than integrator ones. The `sequencer_stake` program is summarized for program authors in [System programs](../build/system-programs.md), which covers the stake lifecycle, the two-step unstake and the two-thirds slashing rule. Channel parameters are no longer fixed at genesis. Two thirds of the accredited keys holding a standing vote for the same values replace them in that transaction, with `sequencer_service vote-params` and `withdraw-params-vote` as the operator side, and every vote cleared once one carries. Only `finality_depth` is genesis-fixed. A vote for the values already in force is refused.
+Joining a live channel, staking into the committee, unstaking and slashing are operator concerns rather than integrator ones. The `sequencer_stake` program is summarized for program authors in [System programs](../build/system-programs.md), which covers the stake lifecycle, the two-step unstake and the two-thirds slashing rule. Channel parameters are no longer fixed at genesis. Two thirds of the accredited keys holding a standing vote for the same values replace them in that transaction, and every vote is cleared once one carries. Only `finality_depth` is genesis-fixed, and a vote for the values already in force is refused.
+
+```
+$ sequencer_service vote-params --sequencer-key 0a4cad59... --max-block-size 524288
+Voting for ChannelParams { minimum_sequencer_stake: 149, posting_timeframe: 300, posting_timeout: 25, max_block_size: 524288, finality_depth: 35 }: a1c31e0c...
+Included in block 273
+The channel params are now ChannelParams { ... max_block_size: 524288 ... }, by this vote or others that landed first
+```
+
+On a one-sequencer devnet that carries at once, because one key is two thirds of a committee of one.
+
+Two things to know before you try it. Parameters you leave out keep their current values, so a vote is a whole parameter set rather than a delta. And the vote is signed by the stake's **ownership account**, not by the signing key you pass to `--sequencer-key`: for a channel you created, that account comes from the home's `sequencer_stake_signing_key`, and the wallet must hold it or you get `The wallet holds no key for the stake's ownership account <id>; import it with wallet account import public`. `withdraw-params-vote` takes a standing vote back.
