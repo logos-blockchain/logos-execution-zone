@@ -353,7 +353,7 @@ fn setup_sequencer_config() -> SequencerConfig {
         retry_pending_blocks_timeout: Duration::from_mins(4),
         genesis: Some(config::GenesisConfig {
             channel_params: config::default_channel_params(),
-            salt: [7; 32],
+            salt: Some([7; 32]),
             actions: vec![],
         }),
         metrics_listen_address: None,
@@ -362,6 +362,55 @@ fn setup_sequencer_config() -> SequencerConfig {
         funding_public_key: None,
         wait_for_channel: false,
     }
+}
+
+/// `setup_sequencer_config` in `home`, its genesis left without a salt.
+fn unsalted_config_in(home: &tempfile::TempDir) -> SequencerConfig {
+    let mut config = setup_sequencer_config();
+    config.home = home.path().to_path_buf();
+    config.genesis.as_mut().unwrap().salt = None;
+    config
+}
+
+#[test]
+fn a_genesis_without_a_salt_draws_one_into_its_home_and_keeps_it() {
+    let (home, other_home) = (tempdir().unwrap(), tempdir().unwrap());
+    let salt_of = |config: &SequencerConfig| config.genesis_spec(None).unwrap().salt;
+
+    let config = unsalted_config_in(&home);
+    let drawn = salt_of(&config);
+    assert_eq!(salt_of(&config), drawn, "a restart keeps the drawn salt");
+    assert_eq!(
+        std::fs::read(home.path().join(crate::GENESIS_SALT_FILE)).unwrap(),
+        drawn
+    );
+    assert_ne!(salt_of(&unsalted_config_in(&other_home)), drawn);
+}
+
+#[tokio::test]
+async fn an_unsalted_genesis_records_the_salt_its_home_holds() {
+    let home = tempdir().unwrap();
+    let (sequencer, _mempool_handle) = start_sequencer(unsalted_config_in(&home)).await;
+
+    let salt = sequencer
+        .with_state(crate::committee_discovery::read_config)
+        .await
+        .expect("genesis records the committee")
+        .salt;
+    assert_eq!(
+        std::fs::read(home.path().join(crate::GENESIS_SALT_FILE)).unwrap(),
+        salt
+    );
+}
+
+#[test]
+fn a_salt_in_the_config_is_used_as_is() {
+    let home = tempdir().unwrap();
+    let mut config = setup_sequencer_config();
+    config.home = home.path().to_path_buf();
+
+    assert_eq!(config.genesis_spec(None).unwrap().salt, [7; 32]);
+    assert!(!home.path().join(crate::GENESIS_SALT_FILE).exists());
 }
 
 #[test]

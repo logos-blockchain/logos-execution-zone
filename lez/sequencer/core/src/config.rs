@@ -135,9 +135,11 @@ pub struct GenesisConfig {
     /// The chain's initial params; every other node reads them from the chain.
     pub channel_params: ChannelParams,
     /// Gives this genesis its own zone; a chain created again on a channel needs a new salt, or
-    /// the old chain's signatures replay on it.
-    #[serde_as(as = "Hex")]
-    pub salt: [u8; 32],
+    /// the old chain's signatures replay on it. Without one, the salt in `<home>/genesis_salt`,
+    /// drawn on first use; recreating a chain from a kept home means deleting that file.
+    #[serde_as(as = "Option<Hex>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<[u8; 32]>,
     #[serde(default)]
     pub actions: Vec<GenesisAction>,
 }
@@ -185,7 +187,11 @@ impl SequencerConfig {
         };
 
         spec.channel_params = genesis.channel_params;
-        spec.salt = genesis.salt;
+        spec.salt = match genesis.salt {
+            Some(salt) => salt,
+            None => crate::load_or_create_genesis_salt(&self.home.join(crate::GENESIS_SALT_FILE))
+                .context("Failed to load or create the genesis salt")?,
+        };
         spec.actions.clone_from(&genesis.actions);
         if let Some(sequencer_key) = bootstrap_sequencer_key
             && !sequencer_genesis::stakes_any_sequencer(&spec.actions)
