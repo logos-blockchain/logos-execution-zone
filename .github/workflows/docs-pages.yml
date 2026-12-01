@@ -1,0 +1,68 @@
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "docs/lez-guide/**"
+      - "docs/program-development-book/**"
+      - "docs/ci/render_diagrams.py"
+      - ".github/workflows/docs-pages.yml"
+
+  # Deploying by hand is the escape hatch when Pages was enabled after the last
+  # docs change, so there is nothing to push to trigger a first run.
+  workflow_dispatch:
+
+# Only a push to `dev` deploys. A pull request cannot: the token has no Pages
+# write on a fork, and docs under review should not be the published ones.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time, and never cancel one halfway: Pages serves whatever the
+# last completed deploy left.
+concurrency:
+  group: docs-pages
+  cancel-in-progress: false
+
+name: docs-pages
+
+env:
+  MDBOOK_VERSION: "0.5.4"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install mdbook
+        run: |
+          source .github/scripts/with_retry.sh
+          mkdir -p "$HOME/.local/bin"
+          with_retry 'curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Both books under one site, each at its own path, with an index that is
+      # the only hand-written page here.
+      - name: Build both books into one site
+        run: |
+          mkdir -p site
+          for book in lez-guide program-development-book; do
+            # `-d` resolves against the working directory, not the book root.
+            mdbook build "docs/$book" -d "site/$book"
+          done
+          cp docs/pages-index.html site/index.html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

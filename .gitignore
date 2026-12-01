@@ -33,3 +33,6 @@ __pycache__/
 
 # Local overrides of .env.local
 .env
+
+# the Pages site, built by the docs-pages workflow
+/site
