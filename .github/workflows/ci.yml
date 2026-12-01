@@ -711,6 +711,12 @@ jobs:
       - name: Check cited repository paths
         run: python3 docs/ci/check_book_paths.py
 
+      # A path check cannot see a behaviour that changed under a sentence. This
+      # catches the narrower case that still hurts: a snippet a chapter claims to
+      # quote verbatim, which the source no longer contains.
+      - name: Check verbatim snippets still match their source
+        run: python3 docs/ci/check_snippets.py
+
       # Diagrams are generated from each book's diagrams/specs.py. Committed SVGs
       # that no longer match their spec mean a chapter shows a stale picture.
       - name: Check diagrams reproduce from their generator

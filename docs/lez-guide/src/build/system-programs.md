@@ -10,18 +10,18 @@ User transactions cannot modify the clock accounts or the fee accounts. A transa
 
 The native token is the simplest complete actor program, and worth reading in full (`lee/state_machine/core/src/native_token.rs`).
 
+<!-- verbatim: lee/state_machine/core/src/native_token.rs -->
 ```rust
 pub enum Message {
     Transfer { to: AccountId, amount: Balance },
     Credit(Balance),
     ReadState,
-    StateReply(StateReply),
 }
 ```
 
 - `Transfer` needs a grant over the balance actor it debits, which the caller attaches. It debits the receiver's own balance and **sends** `Credit` to the destination as an async message.
 - `Credit` is accepted only from the native token program itself.
-- `ReadState` replies to the sender with the balance.
+- `ReadState` replies to the sender with a `StateReply`, a separate type rather than a variant of this one, and the reply hands back the grant the reader lent with `with_lent_grant` so the reader can act on what it read.
 
 There is one actor per account: `Actor::native_balance(account_id)`. A program that holds funds uses `custody_transfer` with a PDA seed (see [Authorization](authorization.md)).
 
@@ -40,7 +40,7 @@ Granularity replaces the three fixed clocks earlier versions shipped. With a gra
 
 Two constraints come with reading. Only an actor can read the clock, so a transaction whose root goes straight to it fails. And the reply arrives as a message, which means the reader needs `actor_entrypoint!(raw ..)`: the typed entrypoint would try to decode the reply as the reader's own message type.
 
-`test_programs/guest/src/bin/cooldown.rs` is the pattern in full. It sends itself to the clock, recognises the reply by its sender, and only then does its work:
+`test_programs/guest/src/bin/cooldown.rs` is the pattern, abbreviated here to its control flow. It sends itself to the clock, recognises the reply by its sender, and only then does its work:
 
 ```rust
 lee_core::actor_entrypoint!(raw handle_message);
@@ -68,6 +68,7 @@ Checking the sender matters: `Reply::from_message` decodes without verifying who
 
 Most deadlines do not need a read at all. A response can carry a validity window, and the block being built either satisfies it or the transaction does not land. `test_programs/guest/src/bin/time_locked_transfer.rs`, in full:
 
+<!-- verbatim: test_programs/guest/src/bin/time_locked_transfer.rs -->
 ```rust
 lee_core::actor_entrypoint!(handle_message);
 
