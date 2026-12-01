@@ -11270,6 +11270,7 @@ dependencies = [
  "sharding_pool_actor",
  "system_accounts",
  "system_upgrader_core",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tracing",

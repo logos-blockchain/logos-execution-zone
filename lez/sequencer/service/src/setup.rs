@@ -88,6 +88,14 @@ pub fn setup(
             &genesis.channel_params,
             config.block_create_timeout,
         )?;
+        // A kept salt would give a new chain the old one's zone. A salt in the config is used
+        // instead, and a kept store resumes its own chain, which never reads the salt again.
+        let salt = home.join(sequencer_core::GENESIS_SALT_FILE);
+        ensure!(
+            genesis.salt.is_some() || !salt.exists() || config.db_path().exists(),
+            "{} is left from an earlier chain; delete it only to create a new chain",
+            salt.display()
+        );
     } else {
         // Without it, a node pointed at the wrong channel fails instead of creating that one.
         config.genesis = None;
@@ -126,4 +134,49 @@ pub fn setup(
         channel_public_key: channel_key.public_key(),
         staked_at_genesis,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creating_a_channel_refuses_a_salt_left_from_an_earlier_chain() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(sequencer_core::GENESIS_SALT_FILE), [3; 32]).unwrap();
+        let funding_public_key = format!("01{}", "00".repeat(31));
+
+        let refused = setup(
+            home.path(),
+            include_str!("../networks/local.json"),
+            &funding_public_key,
+            true,
+        );
+        let err = refused.err().expect("a leftover salt is refused");
+        assert!(err.to_string().contains("earlier chain"), "{err:#}");
+    }
+
+    #[test]
+    fn creating_a_channel_draws_no_salt_into_a_clean_home_and_keeps_a_resumed_one() {
+        let funding_public_key = format!("01{}", "00".repeat(31));
+        let template = include_str!("../networks/local.json");
+
+        let clean = tempfile::tempdir().unwrap();
+        setup(clean.path(), template, &funding_public_key, true).unwrap();
+        assert!(
+            !clean
+                .path()
+                .join(sequencer_core::GENESIS_SALT_FILE)
+                .exists()
+        );
+
+        let resumed = tempfile::tempdir().unwrap();
+        let salt = resumed.path().join(sequencer_core::GENESIS_SALT_FILE);
+        std::fs::write(&salt, [3; 32]).unwrap();
+        let mut config: SequencerConfig = serde_json::from_str(template).unwrap();
+        config.home = resumed.path().canonicalize().unwrap();
+        std::fs::create_dir_all(config.db_path()).unwrap();
+        setup(resumed.path(), template, &funding_public_key, true).unwrap();
+        assert_eq!(std::fs::read(&salt).unwrap(), [3; 32]);
+    }
 }

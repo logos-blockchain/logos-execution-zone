@@ -387,6 +387,22 @@ fn a_genesis_without_a_salt_draws_one_into_its_home_and_keeps_it() {
     assert_ne!(salt_of(&unsalted_config_in(&other_home)), drawn);
 }
 
+#[tokio::test]
+async fn an_unsalted_genesis_records_the_salt_its_home_holds() {
+    let home = tempdir().unwrap();
+    let (sequencer, _mempool_handle) = start_sequencer(unsalted_config_in(&home)).await;
+
+    let salt = sequencer
+        .with_state(crate::committee_discovery::read_config)
+        .await
+        .expect("genesis records the committee")
+        .salt;
+    assert_eq!(
+        std::fs::read(home.path().join(crate::GENESIS_SALT_FILE)).unwrap(),
+        salt
+    );
+}
+
 #[test]
 fn a_salt_in_the_config_is_used_as_is() {
     let home = tempdir().unwrap();
