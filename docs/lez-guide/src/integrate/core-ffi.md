@@ -12,6 +12,20 @@ The crate builds three ways, declared in `lez/core_ffi/Cargo.toml`:
 
 There are two halves, and they are independent. `sequencer_ffi_*` runs a node in your process. `wallet_ffi_*` drives a wallet. You can use either alone.
 
+## Building and linking it
+
+It is a large build. `cargo build --release -p core_ffi` compiles the L1 stack, risc0 and the zone SDK, and the sequencer along with them, because this crate exposes a node as well as a wallet. Expect tens of minutes cold, and a 568 MB `libcore_ffi.a` or a 94 MB `libcore_ffi.dylib` at the end. A caller that only wants to send a transaction still builds all of it.
+
+Linking on macOS needs more frameworks than you would guess, because the prover pulls in Metal:
+
+```bash
+cc -o app app.c target/release/libcore_ffi.a \
+   -framework Security -framework CoreFoundation -framework SystemConfiguration \
+   -framework Metal -framework Foundation -lc++
+```
+
+Leave out `Metal` and `Foundation` and the link fails on undefined `_MTLCreateSystemDefaultDevice`, which is an unhelpful error for someone who thinks they are only calling a wallet.
+
 ## Which sequencer the wallet talks to
 
 This is the first decision and the one most likely to surprise you. Every wallet constructor takes a sequencer pointer, and that pointer decides where transactions go (`client_for`, `lez/core_ffi/src/wallet/lifecycle.rs`):
@@ -61,6 +75,10 @@ The six transfer shapes exist because the public and private combinations have d
 **Check the error before you dereference.** Fallible calls return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`).
 
 **Free what you are given.** Nineteen `*_free_*` functions are declared, across three prefixes: seven `wallet_ffi_free_*` for account data, account identity, account lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and eleven `primitives_ffi_free_*` for the shared types, strings and keys among them. Note the prefix: a string is freed with `primitives_ffi_free_cstring`, not with a `wallet_ffi_` call, and some doc comments in the header still name `wallet_ffi_free_string`, which is not declared. Nothing is reference counted and nothing is freed for you.
+
+## What is verified here
+
+The build and link recipe above, creating a wallet from C with a null sequencer pointer, and freeing its mnemonic with `primitives_ffi_free_cstring`, are all exercised. The rest of the surface is documented from the header and the Rust behind it, not from a C caller, so treat a signature in `core_ffi.h` as authoritative over any description here.
 
 ## Getting the header
 
