@@ -1459,7 +1459,11 @@ fn a_private_program_issues_a_public_holder_a_grant_over_its_private_pda() {
             ])
             .on(
                 owner,
-                sending(vec![seeded_to(router, seed).with_grants([balance])]),
+                sending(vec![
+                    send_to(router)
+                        .with_pda_seeds([seed, PdaSeed::new([6; 32])])
+                        .with_grants([balance]),
+                ]),
             )
             .on(router, debiting)
             .on(balance, sending(Vec::new()))
