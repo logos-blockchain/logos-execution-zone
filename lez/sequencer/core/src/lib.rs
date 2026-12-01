@@ -8,7 +8,9 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow};
-use chain_state::{AcceptOutcome, ChainState, ChannelEntry, PublishRecord, full_stake_releases};
+use chain_state::{
+    AcceptOutcome, ChainState, ChannelEntry, L1Order, PublishRecord, full_stake_releases,
+};
 use common::{
     HashType,
     block::{BedrockStatus, Block, BlockMeta, HashableBlockData, TransactionReceipt},
@@ -338,13 +340,15 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         // NOTE: Theoretically Zone SDK may re-deliver an already seen deposit or
         // finalization. Both are idempotent here: a deposit already on record is
         // not re-appended, and a finalization only ever moves the tier forward.
-        let deposit_records: Vec<PendingDepositEventRecord> =
-            deposits.iter().map(pending_deposit_event_record).collect();
+        let deposit_records: Vec<PendingDepositEventRecord> = deposits
+            .iter()
+            .map(|(_, deposit)| pending_deposit_event_record(deposit))
+            .collect();
         // A final deposit is minted from its store record from here on.
         self.observed_deposits.retain(|observed_deposit| {
             deposits
                 .iter()
-                .all(|deposit| deposit.op_id != observed_deposit.op_id)
+                .all(|(_, deposit)| deposit.op_id != observed_deposit.op_id)
         });
 
         // A set, because a released note identifies its withdrawal outright: the
@@ -376,11 +380,12 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             for entry in finalized {
                 // A root lineage over a held tier is a store restored without its view.
                 let judgeable = chain.final_tip().is_some() && chain.final_msg() != MsgId::root();
-                let outcome = chain.apply_finalized(
+                let outcome = chain.apply_finalized_at(
                     entry.msg,
                     entry.parent,
                     entry.block.as_ref(),
                     &entry.finally_absent_keys,
+                    entry.final_order(),
                 );
                 let (Some(block), Some(outcome)) = (&entry.block, outcome) else {
                     continue;
@@ -509,6 +514,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         self.resubmit_orphaned(resubmit_txs);
 
         self.finalized_config = *finalized_config;
+        self.forget_dropped_deposits().await;
 
         if moved_head {
             self.refresh_committee()
@@ -574,6 +580,45 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         record_l1_deposits(&mut *self.chain.lock().await, &[], deposits);
     }
 
+    /// Forgets the observed deposits a reorg dropped, and the chain's records of them.
+    async fn forget_dropped_deposits(&mut self) {
+        if self.observed_deposits.is_empty() {
+            self.chain
+                .lock()
+                .await
+                .retain_unfinal_l1_deposits(|_| false);
+            return;
+        }
+        let channel_notes = match self
+            .bedrock_pool_ref
+            .ask(GetChannelNotes {
+                channel_id: self.channel_id,
+            })
+            .await
+        {
+            Ok(notes) => notes,
+            Err(err) => {
+                warn!(
+                    error = format_args!("{:#}", anyhow!(err)),
+                    "Keeping observed deposits this update"
+                );
+                return;
+            }
+        };
+        let mut chain = self.chain.lock().await;
+        retain_on_branch(
+            &mut self.observed_deposits,
+            chain.head_state(),
+            &channel_notes,
+        );
+        let observed: HashSet<[u8; 32]> = self
+            .observed_deposits
+            .iter()
+            .map(|deposit| deposit.op_id)
+            .collect();
+        chain.retain_unfinal_l1_deposits(|op_id| observed.contains(op_id));
+    }
+
     /// Tells the channel-signing actor which deposits final blocks mint, so it
     /// stops holding their notes.
     async fn tell_final_mints(&self, op_ids: &HashSet<HashType>) {
@@ -617,13 +662,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
                 return Vec::new();
             }
         };
-        self.observed_deposits.retain(|deposit| {
-            deposit_already_minted(state, HashType(deposit.op_id))
-                || deposit
-                    .notes
-                    .iter()
-                    .all(|note| channel_notes.contains(&note.note_id))
-        });
+        retain_on_branch(&mut self.observed_deposits, state, &channel_notes);
 
         self.observed_deposits
             .iter()
@@ -2011,6 +2050,21 @@ type PublishError = kameo::error::SendError<(), sequencer_bedrock_actor::error::
 #[error("Channel moved by an update not applied yet while a block was being built")]
 pub struct ChannelMovedWhileBuilding;
 
+/// Keeps the observed deposits minted on `state` or with every note on the channel's L1 branch.
+fn retain_on_branch(
+    observed: &mut Vec<DepositInfo>,
+    state: &lee::V03State,
+    channel_notes: &HashSet<NoteId>,
+) {
+    observed.retain(|deposit| {
+        deposit_already_minted(state, HashType(deposit.op_id))
+            || deposit
+                .notes
+                .iter()
+                .all(|note| channel_notes.contains(&note.note_id))
+    });
+}
+
 /// Whether `deposit_op_id`'s mint is already reflected in `state` — the bridge
 /// owns its receipt PDA. The receipt is the exactly-once ledger the bridge
 /// program keeps.
@@ -2128,6 +2182,7 @@ pub async fn record_published_block<S: StorageActorTrait>(
         block: Some(block.clone()),
         finally_absent_keys: full_stake_releases::finalize_unstake_keys(&block),
         final_slot: None,
+        final_index: None,
     });
     match record {
         PublishRecord::Extended | PublishRecord::Skipped => {
@@ -2239,20 +2294,20 @@ pub fn released_note_keys(
 /// finalized entries that may mint them apply.
 pub fn record_l1_deposits(
     chain: &mut ChainState,
-    finalized: &[DepositInfo],
+    finalized: &[(L1Order, DepositInfo)],
     observed: &[DepositInfo],
 ) {
     chain.record_l1_deposits(
         finalized
             .iter()
-            .map(|deposit| (deposit, true))
-            .chain(observed.iter().map(|deposit| (deposit, false)))
-            .filter_map(|(deposit, is_final)| {
+            .map(|(at, deposit)| (deposit, Some(*at)))
+            .chain(observed.iter().map(|deposit| (deposit, None)))
+            .filter_map(|(deposit, final_at)| {
                 let mint =
                     build_bridge_deposit_tx_from_event(&pending_deposit_event_record(deposit))
                         .ok()?
                         .hash();
-                Some((deposit.op_id, mint, is_final))
+                Some((deposit.op_id, mint, final_at.is_some(), final_at))
             }),
     );
 }
@@ -2261,7 +2316,7 @@ pub fn record_l1_deposits(
 pub fn record_stored_l1_deposits(chain: &mut ChainState, records: &[PendingDepositEventRecord]) {
     chain.record_l1_deposits(records.iter().filter_map(|record| {
         let mint = build_bridge_deposit_tx_from_event(record).ok()?.hash();
-        Some((record.deposit_op_id.0, mint, true))
+        Some((record.deposit_op_id.0, mint, true, None))
     }));
 }
 

@@ -299,6 +299,7 @@ fn final_through(block2: &Block, final_msg: Option<MsgId>, held: &[Block]) -> Sh
             block: Some(block.clone()),
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
+            final_index: None,
         }]);
         parent = mock_msg_of(block);
     }

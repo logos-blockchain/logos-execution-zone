@@ -5,8 +5,8 @@ use common::{HashType, block::BlockMeta};
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{
-        ChannelEntry, ChannelEventKind, ChannelUpdate, Ed25519Key, Ed25519PublicKey, FollowStart,
-        L1Position, MsgId, Slot, ViewChange,
+        ChannelEntry, ChannelEventKind, ChannelUpdate, DepositInfo, Ed25519Key, Ed25519PublicKey,
+        FollowStart, L1Position, MsgId, Slot, ViewChange,
     },
 };
 use sequencer_core::{config::SequencerConfig, faults, release_finality};
@@ -39,6 +39,8 @@ pub struct BootstrappingState<S: StorageActorTrait, B: BedrockActorTrait> {
     pub(super) replayed_up_to: Option<Slot>,
     /// Whether the finalized history is read up to the node's LIB.
     pub(super) ready: bool,
+    /// Deposits seen before finality, handed to the online node.
+    pub(super) observed_deposits: Vec<DepositInfo>,
     pub(super) actors: ActorsBundle<S, B>,
 }
 
@@ -60,6 +62,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             bootstrap_to: follow_start.lib_slot,
             replayed_up_to: None,
             ready: false,
+            observed_deposits: Vec::new(),
             actors,
         }
     }
@@ -131,6 +134,20 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
             .collect();
 
         sequencer_core::record_l1_deposits(&mut self.chain, deposits, pending_deposits);
+        for deposit in pending_deposits {
+            if self
+                .observed_deposits
+                .iter()
+                .all(|observed| observed.op_id != deposit.op_id)
+            {
+                self.observed_deposits.push(deposit.clone());
+            }
+        }
+        self.observed_deposits.retain(|observed| {
+            deposits
+                .iter()
+                .all(|(_, deposit)| deposit.op_id != observed.op_id)
+        });
         // Finalized entries first, the view sits on top of them.
         let mut store_update = sequencer_core::chain_update(&self.chain);
         for entry in finalized {
@@ -184,7 +201,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
                 head_state,
                 new_deposit_events: deposits
                     .iter()
-                    .map(sequencer_core::pending_deposit_event_record)
+                    .map(|(_, deposit)| sequencer_core::pending_deposit_event_record(deposit))
                     .collect(),
                 consumed_withdrawals: withdrawals
                     .iter()
@@ -261,9 +278,13 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> BootstrappingState<S, B> {
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
         let judgeable = !was_empty && self.chain.final_msg() != MsgId::root();
-        let outcome =
-            self.chain
-                .apply_finalized(msg, entry.parent, entry_block, &finally_absent_keys);
+        let outcome = self.chain.apply_finalized_at(
+            msg,
+            entry.parent,
+            entry_block,
+            &finally_absent_keys,
+            entry.final_order(),
+        );
 
         // The channel's first finalized block is its genesis: one that is not
         // ours means a different chain, not an offence to step over.

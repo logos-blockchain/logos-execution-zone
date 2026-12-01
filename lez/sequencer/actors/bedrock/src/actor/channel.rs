@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow};
-use chain_state::timeout_node::TimeoutNode;
+use chain_state::{L1Order, timeout_node::TimeoutNode};
 use common::block::Block;
 use logos_blockchain_zone_sdk::{
     adapter::{Node as _, NodeHttpClient},
@@ -276,13 +276,22 @@ impl FollowedChannel {
         let mut withdrawals = Vec::new();
         let mut undecodable = Vec::new();
         let mut finalized_signers = Vec::new();
+        let mut last: Option<L1Order> = None;
         for (slot, op) in finalized
             .into_iter()
             .flat_map(|item| item.ops.into_iter().map(move |op| (item.l1_slot, op)))
         {
+            let slot = slot.into_inner();
+            let at = L1Order {
+                slot,
+                index: last
+                    .filter(|last| last.slot == slot)
+                    .map_or(0, |last| last.index.saturating_add(1)),
+            };
+            last = Some(at);
             match op {
                 FinalizedOp::Inscription(inscription) => {
-                    let entry = channel_entry(&inscription, Some(slot.into_inner()));
+                    let entry = channel_entry(&inscription, Some(at));
                     let signed = inscription
                         .signer
                         .and_then(|signer| Ed25519PublicKey::try_from(signer).ok())
@@ -299,7 +308,7 @@ impl FollowedChannel {
                     }
                     finalized_entries.push(entry);
                 }
-                FinalizedOp::Deposit(deposit) => deposits.push(deposit),
+                FinalizedOp::Deposit(deposit) => deposits.push((at, deposit)),
                 FinalizedOp::Withdraw(withdraw) => {
                     withdrawals.push(withdraw);
                 }
@@ -867,9 +876,9 @@ fn has_channel_activity(checkpoint: &SequencerCheckpoint) -> bool {
     checkpoint.last_msg_id != MsgId::root() || !checkpoint.pending_txs.is_empty()
 }
 
-/// A message-lineage entry, with its block when the payload decodes to one, in the final block at
-/// `final_slot` or in the view when `None`.
-fn channel_entry(inscription: &InscriptionInfo, final_slot: Option<u64>) -> ChannelEntry {
+/// A message-lineage entry, with its block when the payload decodes to one, final at `final_at` or
+/// in the view when `None`.
+fn channel_entry(inscription: &InscriptionInfo, final_at: Option<L1Order>) -> ChannelEntry {
     let block = if <Inscription as AsRef<[u8]>>::as_ref(&inscription.payload).is_empty() {
         None
     } else {
@@ -880,7 +889,8 @@ fn channel_entry(inscription: &InscriptionInfo, final_slot: Option<u64>) -> Chan
         parent: inscription.parent_msg,
         block,
         finally_absent_keys: BTreeSet::new(),
-        final_slot,
+        final_slot: final_at.map(|at| at.slot),
+        final_index: final_at.map(|at| at.index),
     }
 }
 
