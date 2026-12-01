@@ -19,6 +19,7 @@ Fifteen methods and two subscriptions.
 | `getBlockByHash(hash)` | a block |
 | `getBlocks(before, limit)` | blocks paging backwards from a cursor, newest first. Not a range |
 | `getTransaction(hash)` | a transaction |
+| `getTransactionReceipt(hash)` | how it went: `success`, plus a fee breakdown of execution gas, storage gas, base fee, tip and refund. `None` for an unknown hash, and for a block's trailing fee and clock transactions |
 | `getTransactionsByAccount(account_id, offset, limit)` | an account's transaction history, paged |
 | `getEvents(filter)` | program events; see [Events](events.md) |
 | `getLastFinalizedBlockId()` | the finality watermark; see [Finality](finality.md) |
@@ -31,7 +32,27 @@ Fifteen methods and two subscriptions.
 | `subscribeToFinalizedBlocks` | block ids as they become irreversible, not the blocks. Fetch the body with `getBlockById` if you need it |
 | `subscribeToEvents(filter)` | `EventRecord` as events are indexed |
 
+Read the receipt rather than inferring an outcome. `success` is false for a transaction that reverted, and a reverted transaction is still in its block and still paid, so "absent" and "failed" are different answers. Receipts are covered by the block hash, so they are part of the block rather than something the indexer annotates afterwards.
+
 `getSchema` is worth calling once during development rather than transcribing shapes from this page: it is generated from the same types the server uses, so it cannot drift.
+
+## The sequencer's own RPC
+
+The indexer is for history. The sequencer answers about now, and a client writing directly against it rather than through the wallet library needs these, none of which the indexer has:
+
+| Method | Returns |
+|---|---|
+| `sendTransaction(tx)` | submits it; this is the only way in |
+| `getFeeState()` | the fee market's current base fees, which is what prices a transaction |
+| `getZoneId()` | the zone a signature must be for |
+| `getChannelId()` | the L1 channel this zone is written to |
+| `getProofsAndRoot(positions)` | membership proofs for message positions, and the root they are against |
+| `getMessagePath(position)` | the path for one published message |
+| `getRecoveryBinding(address)` | the binding that lets an owner recognise a stored message |
+| `getProgramIds()` | the builtin programs this node runs, which is what `wallet check-health` compares against |
+| `getSystemProposals()`, `submitSystemApproval(..)` | the system upgrade queue and a committee approval |
+
+It also mirrors several reads the indexer offers, for accounts, blocks and transactions, so a client that only needs current state can talk to one service.
 
 ## The shape an account comes back in
 

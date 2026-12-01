@@ -11,7 +11,7 @@ A public transaction contains:
 | Root | the actor to deliver to, and the message bytes |
 | Declared actors | every public actor the execution may reach |
 | Authorized accounts | the accounts that sign |
-| Nonces | one per signer |
+| Nonces and witnesses | one witness entry per public signer, in `nonces` order, each carrying its authentication data and the account's **next** key. Every signer signs over the transaction, all the next keys, and the zone id, so a signature cannot be replayed on another chain. See [Keys, nonces and rotation](keys-and-rotation.md) |
 | Fee declaration | payer, gas limit, tip, maximum fee |
 | Admission evidence | proof that a not-yet-existing account id is a real public address |
 | Signatures | one per authorized account |

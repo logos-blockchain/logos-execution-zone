@@ -45,7 +45,7 @@ A stored message sent by a private actor is published as a commitment and an enc
 
 ## Clear publications
 
-A stored message sent by a **public** actor is published in full: sender, destination address and bytes. Only the link between the destination address and the account behind it is hidden.
+A durable async message is published either sealed or in the clear, and which one is the **sender's choice** rather than a consequence of the sender being public. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, and pays for it by publishing the body in full. The body carries `from`, so the private sender's own address goes out with it. Settlement only requires that the destination is bound on chain, or by the same proof.
 
 So when a public account pays a private one, everyone sees the amount and the destination address. If the recipient gave a fresh blinded address, that address says nothing about them.
 

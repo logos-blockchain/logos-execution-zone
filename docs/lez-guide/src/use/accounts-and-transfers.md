@@ -50,9 +50,9 @@ wallet auth-transfer send --from <account> --amount <n> <recipient flags>
 | Any public account, or a private one this wallet owns | `--to` | a base58 account id with its `Public/` or `Private/` prefix, or a label. A `Public/` id needs no ownership; a `Private/` one does, because the wallet has to witness it |
 | Someone else's private account | `--to-npk` and `--to-vpk` | the nullifier public key as 32-byte hex, and the ML-KEM-768 viewing key as hex, 1184 bytes |
 | Someone else's private account, from a file | `--to-keys` | a path to a keys file holding npk and vpk on separate lines. Replaces the two flags above |
-| A public account that has never been used | `--to-pk` | the recipient's public key |
+| A public account that has never been used | `--to-initial-key` | the recipient's initial key, which is what admits an account the first time it is used |
 
-`--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-pk` conflicts with all the others, both enforced by the argument parser. That `--to` and the key pair are different patterns is checked when the recipient is resolved instead: use `--to` for an account this wallet owns, and the keys for anyone else's.
+`--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-initial-key` conflicts with all the others, both enforced by the argument parser. That `--to` and the key pair are different patterns is checked when the recipient is resolved instead: use `--to` for an account this wallet owns, and the keys for anyone else's.
 
 `--to` also accepts a BIP-32 key path, but only written with a leading `m/`; anything else is read as a label, so copying a `/0` out of `account list` fails with `No account found for label '/0'`. A key path resolves through a connected Keycard, prompts for its PIN, and always names a public account.
 

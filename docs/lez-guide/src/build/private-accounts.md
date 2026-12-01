@@ -18,6 +18,8 @@ An update spends the old version (publishing its nullifier) and creates a new on
 | Viewing key | decrypt notes, so read the account and find incoming messages |
 | Authorization secret key (`ask`) | supply an authorized witness, which can then mark the actors it authorizes |
 
+The commands that make these: `wallet account new private` for a regular one, `wallet account new private-gms` for a shared one, either shared-regular with `--derivation-id` or a group PDA with `--pda --seed --program-id`, and `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id.
+
 The witness a user supplies for a regular private account comes in two strengths (`lee/state_machine/core/src/circuit_io.rs`):
 
 ```rust
@@ -86,7 +88,7 @@ pub enum Publication {
 }
 ```
 
-- **Clear.** The sender was a public actor. Sender, destination address and message bytes are readable by everyone.
+- **Clear.** The sender chose to publish in the clear. Sender, destination address and message bytes are readable by everyone.
 - **Sealed.** The sender was a private actor. The chain holds a commitment and an encrypted note. Only the recipient can read it.
 
 Every publication is added to the chain's commitment tree.

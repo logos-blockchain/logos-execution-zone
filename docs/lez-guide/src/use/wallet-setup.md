@@ -31,9 +31,10 @@ On first run it asks for a password twice. An empty password leaves the store un
 | `wallet chain-info` | `current-block-id`, `block`, `transaction` |
 | `wallet pending` | list and receive messages waiting in a mailbox |
 | `wallet program-loader` | deploy and update programs |
+| `wallet program` | send one public transaction to any program, naming the actors it touches and which of them the signature authorizes |
 | `wallet bridge` | withdraw to L1 |
 | `wallet group` | group keys: create, new sealing key, invite, join |
-| `wallet keycard` | use a Keycard for signing instead of stored keys |
+| `wallet keycard` | use a Keycard for signing instead of stored keys. Only present in a build with the `keycard` cfg flag set |
 | `wallet config` | `get` and `set` configuration |
 | `wallet change-network` | point the wallet at a different node |
 | `wallet set-password` | set, change or remove the storage password |

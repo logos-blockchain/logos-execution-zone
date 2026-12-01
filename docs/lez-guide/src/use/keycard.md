@@ -1,5 +1,7 @@
 # Using a Keycard
 
+> **This does not work today, in any build.** Public accounts now rotate their signing key per nonce, and a Keycard holds one fixed key, so it cannot produce the next key an account needs. Signing through a Keycard fails unconditionally with `Keycard accounts are not supported: a Keycard key cannot rotate`, which a test pins (`lez/wallet/src/keycard_support.rs`). The `wallet keycard` subcommand is also behind a `keycard` cfg flag that nothing in the repository sets. This chapter is kept for the hardware and firmware steps, which are still accurate, and because Keycard support is intended to return; do not expect to complete it end to end.
+
 This tutorial walks you through using Keycard with Wallet CLI. Keycard is optional hardware that can offer enhance security to a LEZ wallet. A LEZ wallet that utilizes Keycard does not store any secret keys for public accounts (eventually, this will extend to private accounts). Instead, Wallet CLI retrieves the appropriate public keys and signatures from Keycard.
 
 
