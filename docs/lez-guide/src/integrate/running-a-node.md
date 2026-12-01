@@ -10,7 +10,7 @@ The commands below are the full set. If they ever drift, the repository `README.
 just run-bedrock        # the L1 node, from Docker
 ```
 
-Then the indexer and sequencer in their own terminals. The `Justfile` also carries `resolve-bedrock-node`, `resolve-host-bedrock-node`, `run-monitoring`, `run-explorer`, `build-artifacts`, `test`, `clean` and the cross-zone demos.
+Then the indexer and sequencer in their own terminals, with `run-indexer`, `run-sequencer` and `run-sequencer-standalone`. The `Justfile` also carries `run-wallet` and `wallet-import-test-accounts`, which is how you get a funded account, plus `resolve-bedrock-node`, `run-monitoring`, `run-explorer`, `build-artifacts`, `test`, `clean`, and the decentralized-sequencing tools `committee-watch`, `channel-health` and `inscribe-garbage`. `just --list` is authoritative.
 
 ## Manually
 

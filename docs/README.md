@@ -2,8 +2,8 @@
 
 | Directory | What it holds |
 |---|---|
-| [`lez-guide/`](lez-guide/src/introduction.md) | The LEZ guide, ordered by depth: understand, use, build, integrate, reference and internals. Documents the actor interface, which ships in `v0.4.0`. Start here, and read [Which interface you are writing for](lez-guide/src/understand/which-interface.md) first if you are writing a program. |
-| [`program-development-book/`](program-development-book/src/introduction.md) | The program development book, documenting the plan/apply interface as released, with a catalog of worked designs. |
+| [`lez-guide/`](lez-guide/src/introduction.md) | The LEZ guide, ordered by depth: understand, use, build, integrate, reference and internals. Documents the actor interface, which shipped in `v0.4.0` and is what the live testnet runs. Start here, and read [Which interface you are writing for](lez-guide/src/understand/which-interface.md) first if you are writing a program. |
+| [`program-development-book/`](program-development-book/src/introduction.md) | The program development book, documenting the plan/apply interface of the `v0.3.x` releases, with a catalog of worked designs. |
 | [`LEZ testnet v0.1 tutorials/`](LEZ%20testnet%20v0.1%20tutorials/) | Wallet setup, token transfer and Keycard, against the public testnet. |
 | [`benchmarks/`](benchmarks/) | Proving and execution cycle counts, client-side crypto timings, and per-block message sizes. |
 | [`metrics/`](metrics/metrics.md) | How metrics are defined, named and turned into dashboards. |
