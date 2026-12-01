@@ -1,6 +1,6 @@
 # System programs and the block
 
-> **Two system programs changed shape in `v0.4.0`.** The cross-zone inbox and outbox this chapter describes were deleted outright. The clock's three fixed accounts, `CLOCK_01`, `CLOCK_10` and `CLOCK_50`, became one account that a reader queries at a granularity of its choosing, and the `AssertTimestamp` message it describes is gone in favour of reads with replies and of validity windows. Both are documented here as the `v0.3.x` releases shipped them, not because anything current does.
+> **Two system programs changed shape under actors.** The cross-zone inbox and outbox this chapter describes were deleted outright. The clock's three fixed accounts, `CLOCK_01`, `CLOCK_10` and `CLOCK_50`, became one account that a reader queries at a granularity of its choosing, and the `AssertTimestamp` message it describes is gone in favour of reads with replies and of validity windows. Both are documented here as the `v0.3.x` releases shipped them, not because anything current does.
 
 Some programs are part of the protocol's operation rather than user applications. Program authors mostly consume them (the clock) or must stay out of their way (fee and clock accounts). This chapter covers what each one offers a program and how a block is put together.
 

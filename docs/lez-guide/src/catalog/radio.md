@@ -17,7 +17,7 @@ The game is in the catalog because each game mechanic is a protocol feature unde
 | a radio message | an AsyncMessage |
 | an encrypted channel | a sealed AsyncMessage from a private sender |
 | a call sign | a blinded address |
-| accepting a trade | collecting a message with the spending key |
+| accepting a trade | answering with an authorized root call |
 | docking | a SyncMessage from private to public |
 
 ## Actors
@@ -128,7 +128,7 @@ Docking is the one moment a ship reveals where it is. That is the player's choic
 
 ## Going further
 
-- **Trading.** An offer is a `Signal` that asks for something back. The other captain accepts by collecting it with their spending key (pattern 10).
+- **Trading.** An offer is a `Signal` that asks for something back. It records the offer and nothing more; the other captain accepts by sending their own call that marks whatever the trade has to move (pattern 10).
 - **Broadcasts.** A public beacon actor that logs what ships send it.
 - **Combat.** Nobody can make a ship collect a torpedo. So contested space needs a public referee holding bonds (pattern 12): a challenged call sign answers "hit" or "miss" in time, by a message its handler computes from the real position, or it loses the bond.
 - **Fleets.** A fleet is a private account owned by a group (pattern 18). Any officer can move it.

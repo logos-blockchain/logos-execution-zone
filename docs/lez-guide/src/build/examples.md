@@ -34,7 +34,7 @@ One line more:
 
 ```rust
 fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
-    // `is_authorized` is set by the protocol: from the account's signature, or from a
+    // the grant is minted by the protocol: from a signer mark on this actor at the root, or from a
     // PDA seed the sending program granted.
     assert!(input.is_authorized(), "Missing required authorization");
 

@@ -63,9 +63,12 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
         // The seat: check the owner, pay the fee, tell the registry.
         Message::Register { registry, id_commitment, rate_limit, fee, treasury } => {
             assert!(input.is_authorized() && input.from.is_none(), "only the owner registers");
+            let payer = Actor::native_balance(input.receiver.account_id);
             Response::keep_state()
-                .send_sync(Actor::native_balance(input.receiver.account_id),
-                      &native_token::Message::Transfer { to: treasury, amount: fee })
+                .send(
+                    SyncMessage::new(payer, &native_token::Message::Transfer { to: treasury, amount: fee })
+                        .with_grants([payer]),
+                )
                 .send_sync(registry, &Message::Enroll { id_commitment, rate_limit, fee, treasury })
         }
 

@@ -5,18 +5,17 @@ LEZ has had three program interfaces, and the one you need depends on which vers
 | You are building against | Interface | This guide |
 |---|---|---|
 | `v0.4.1`, the latest release, and `testnet.lez.logos.co`, which runs it | actors | the whole guide applies |
-| `v0.4.0` | actors | same |
 | `v0.3.2` and `v0.3.1` | plan/apply | Parts I, II and IV apply. Part III and Part V describe actors, so use the plan/apply book instead |
 | `v0.2.5-rc3` and earlier | whole accounts | Parts I, II and IV apply in outline only. Neither Part III nor the plan/apply book matches |
 | the legacy testnet and classic devnet, off the `v0.2.4` line | whole accounts | same |
 
-The actor interface shipped in `v0.4.0` and is what the live testnet runs, so this guide now describes the released product rather than what is coming. plan/apply was `v0.3.0` through `v0.3.2`, and the book for it is kept because those releases are still out there, not because anything current runs them.
+The actor interface is what `v0.4.1` and the live testnet run, so this guide describes the released product rather than what is coming. plan/apply was the `v0.3.x` line, and the book for it is kept because those releases are still out there, not because anything current runs them.
 
 Everything released before that ran a third and older interface: one entrypoint, a `ProgramInput` carrying each account in full as `pre_states`, and an output carrying whole account post-states back. There were no shards, no effects and no separate `apply`. A program received the accounts it was given, balance and data included, and returned them changed.
 
 Two deployments still serve that oldest interface, alongside the current testnet. Which tag each network runs is pinned in the infrastructure repository, not here, so check there before trusting any of this.
 
-One thing the actor releases removed outright: cross-zone messaging. Earlier versions shipped inbox and outbox programs for messages between zones, and nothing from `v0.4.0` on does.
+One thing the actor line removed outright: cross-zone messaging. Earlier versions shipped inbox and outbox programs for messages between zones, and `v0.4.1` does not.
 
 The deployed programs follow the oldest line, not the releases. The token, AMM, stablecoin, TWAP-oracle and mint-authority programs in `logos-blockchain/lez-programs` pin `lee_core` at tag `v0.2.5-rc2` and use `ChainedCall`, `Claim` and `lee_core::account::Data`, none of which exist after `v0.2.5`. Its deployment record lists token, AMM, TWAP oracle and mint authority on the legacy testnet. They are neither actor programs nor plan/apply programs.
 

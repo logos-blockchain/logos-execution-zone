@@ -2,7 +2,7 @@
 
 ## The problem
 
-A zero-knowledge receipt proves that some program ran and produced some output. By itself it says nothing about what the program was given. A handler proven on a made-up balance, a made-up sender or a made-up `is_authorized` flag produces a perfectly valid receipt.
+A zero-knowledge receipt proves that some program ran and produced some output. By itself it says nothing about what the program was given. A handler proven on a made-up balance, a made-up sender or a made-up grant set produces a perfectly valid receipt.
 
 In the public case this does not matter: the sequencer runs the handler itself and supplies the real input. In the private case the handler runs on the user's machine, and the user chooses the input.
 
@@ -45,7 +45,7 @@ So the proof of a private transaction says: this exact program, given this exact
 
 - **The starting state is real.** The circuit separately proves that the private account's state is the one committed on chain. The echo ties the handler run to that state.
 - **The sender is real.** `from` is supplied by the engine from the message being delivered. A program cannot be shown a sender that did not send.
-- **Authorization is real.** `is_authorized` is computed by the engine, and the handler ran with that value.
+- **Authorization is real.** The grant set is computed by the engine, and the handler ran with that value.
 - **Private output can be trusted in public.** A message leaving a private actor was produced by the proven handler from proven input. This is the property behind the [proof-carrying message](../patterns/index.md) pattern, which most of the catalog uses.
 
 ## What the echo assumes
