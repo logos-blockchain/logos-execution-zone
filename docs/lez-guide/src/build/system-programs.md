@@ -19,7 +19,7 @@ pub enum Message {
 }
 ```
 
-- `Transfer` needs `is_authorized`. It debits the receiver's own balance and **sends** `Credit` to the destination as an async message.
+- `Transfer` needs a grant over the balance actor it debits, which the caller attaches. It debits the receiver's own balance and **sends** `Credit` to the destination as an async message.
 - `Credit` is accepted only from the native token program itself.
 - `ReadState` replies to the sender with the balance.
 

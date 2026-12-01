@@ -70,11 +70,13 @@ The name hides the account from observers and from public actors. It does not hi
 
 Send value and notifications to other people with an AsyncMessage, never a SyncMessage. The same code then serves public recipients (delivered at once) and private ones (stored).
 
-## 10. Accept by collecting
+## 10. Accept by answering
 
-A request is an AsyncMessage that asks for something: pay this, sign that, swap these. The recipient accepts by collecting it **with** their spending key. Collecting it without the key, or not at all, declines.
+A request is an AsyncMessage that asks for something: pay this, sign that, swap these. It carries no authority and cannot act, so it is only a record. The recipient accepts by sending a transaction of their own that marks the actors the answer needs, and declines by doing nothing.
 
-The handler must be written for this: on a collected message it treats `is_authorized` as the owner's consent to that message.
+The handler is written in two halves. The asking message is unauthenticated and does nothing but record it. The answering message arrives as a root call, so it checks `input.is_authorized() && input.from.is_none()` and then attaches the grant it was handed to whatever it has to send.
+
+This replaces an earlier version of the pattern in which collecting a message with the spending key was itself the consent. A claim now arrives with no grants, so that no longer works, and a design relying on it fails rather than misfiring.
 
 ## 11. Anyone may poke
 
@@ -122,8 +124,9 @@ A payment that should trigger something at the destination carries a small instr
 
 ## Anti-patterns
 
-- **Trusting `is_authorized` alone** for an operation only the owner should start.
-- **Collecting with the spending key by default.**
+- **Trusting `is_authorized()` alone** for an operation only the owner should start. Pair it with `from.is_none()`.
+- **Marking more actors `:sign` than the call needs.** The root program holds every grant you mark and can pass any of them on.
+- **Treating collection as consent.** It no longer is, so a design that expects it to be stops working rather than misbehaving.
 - **A SyncMessage to a stranger's private actor.** It fails. Use an AsyncMessage.
 - **A reply with fast-changing data to a private actor.** The proof goes stale in one block.
 - **One enum for everything a program sends and receives.** It forces handlers for messages that should never arrive.

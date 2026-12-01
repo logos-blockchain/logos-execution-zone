@@ -1,29 +1,35 @@
 # Payment requests
 
-**Shows:** accept by collecting (10)
+**Shows:** accept by answering (10)
 
 ## Goal
 
 Bob asks Alice for money. Alice sees the request, decides, and pays with one action.
 
-The design uses a property that looks like a hazard at first: a stored message runs with the owner's authority **only if the owner collects it with their spending key**. Collecting is consent.
+The design used to rest on a property that was also a hazard: a stored message ran with the owner's authority if the owner collected it with their spending key, so collecting was consent. That is gone. A claim now arrives with no grants at all, so a stored `Transfer` can never debit its recipient however it is collected. Consent is expressed the other way round: Alice answers the request with a transaction of her own, marking the one actor the payment needs.
 
 ## Actors
 
 | Actor | Placement | Authorized by |
 |---|---|---|
-| Alice's balance | private | Alice |
+| Alice's balance | private | a grant Alice marks on her own transaction |
+| Alice's `mandate` actor | private | holds the requests addressed to her, and pays them |
 | Bob's `requester` actor | public or private | Bob |
 
 ## Messages
 
-There is no new message for the request itself. The request **is** the native token's transfer message, addressed to Alice's balance:
+The request is no longer the payment. It is a record that someone asked:
 
 ```rust
-native_token::Message::Transfer { to: bob, amount: 10 }
+enum Message {
+    /// Bob -> Alice's mandate, async. Anyone may send one; it carries no authority.
+    Ask { to: AccountId, amount: u128 },
+    /// Alice -> her own mandate, as a transaction root. Pays a recorded ask.
+    Pay { index: u32 },
+}
 ```
 
-Bob needs a program to send it for him, because an AsyncMessage comes from an actor:
+Bob needs a program to send the `Ask` for him, because an async message comes from an actor:
 
 ```rust
 /// The whole requester program: send the given bytes to the given actor, async.
@@ -33,29 +39,63 @@ fn handle_message(input: &ReceiveInput, (to, message): (Actor, Vec<u8>)) -> Resp
 }
 ```
 
+Alice's mandate records asks, and pays one only when she is the one asking it to:
+
+```rust
+fn handle_message(input: &ReceiveInput, message: Message) -> Response {
+    match message {
+        // Anyone may ask. Recording is all this does.
+        Message::Ask { to, amount } => {
+            let mut asks = Asks::from_bytes(&input.pre_state);
+            asks.push(to, amount);
+            Response::set_state(asks.to_bytes())
+        }
+        // Only Alice, and only as a root call: `from` is None at a root, and the
+        // grant over her balance exists only because her transaction marked it.
+        Message::Pay { index } => {
+            assert!(input.is_authorized() && input.from.is_none(), "only the owner pays");
+            let mut asks = Asks::from_bytes(&input.pre_state);
+            let (to, amount) = asks.take(index);
+            let payer = Actor::native_balance(input.receiver.account_id);
+            Response::set_state(asks.to_bytes()).send(
+                SyncMessage::new(payer, &native_token::Message::Transfer { to, amount })
+                    .with_grants([payer]),
+            )
+        }
+    }
+}
+```
+
 ## How it runs
 
 {{#include ../diagrams/requests-accept.svg}}
 
-1. **Request.** Bob's requester sends the `Transfer` to Alice's address as an async message. It is stored. Nothing has happened to Alice's money.
-2. **Read.** Alice's wallet shows it: "pay 10 to this account, asked by this sender".
+1. **Request.** Bob's requester sends `Ask` to Alice's mandate as an async message. It is stored, then collected into her mandate's state. Nothing has happened to Alice's money, and nothing could have.
+2. **Read.** Alice's wallet shows the recorded asks: "pay 10 to this account, asked by this sender".
 3. **Decide.**
 
 | Alice | Effect |
 |---|---|
 | ignores it | nothing, forever |
-| collects it without her spending key | the handler refuses: `UnauthorizedSender` |
-| collects it **with** her spending key | her balance is debited and a credit is sent as an async message to Bob |
+| sends `Pay` without marking her balance actor | the handler refuses: `is_authorized()` is false |
+| sends `Pay` marking `alice@native_token:sign` | her balance is debited and a credit goes to Bob |
 
-The request is consumed when collected, so it cannot be paid twice.
+The ask is removed from the mandate's state when paid, so it cannot be paid twice.
 
 ## Why it works
 
-The native token's `Transfer` checks `is_authorized` and nothing else. When Alice collects with her spending key, that flag is true, and the transfer is hers.
+Three facts line up. A `Transfer` needs a grant over the balance actor it debits. Only Alice's own transaction can mint that grant, by marking the actor. And her mandate can pass the grant on, because the root call handed it one.
 
-The same fact is the model's main footgun. A wallet must never attach the spending key to a message the user has not seen. The reference wallet collects only credits, and always without the key.
+So the authority to pay never exists until Alice makes it exist, and it reaches exactly one actor: her native balance. The mandate cannot touch her token holdings, her other programs or her other accounts, because she did not mark them.
 
-> **Improvement over plan/apply.** This primitive did not exist. A request could travel as an encrypted note, but a note is only data, and the payer still had to build the payment. Here the request is the payment, waiting for consent.
+With the wallet CLI that is one command, and the `:sign` is the consent:
+
+```bash
+wallet program call --program <mandate> --to alice@<mandate> \
+  --actor alice@native_token:sign --message-hex <Pay{index}>
+```
+
+> **Improvement over plan/apply.** The request itself is unchanged: a stranger can still put a message in front of you without your involvement. What changed is that answering it is now an ordinary authorized call rather than a special property of collection, so the dangerous version of this design, where a wallet could pay a bill by attaching a key, no longer exists to get wrong.
 
 ## Public and private
 
@@ -68,10 +108,10 @@ The payment itself is a private transaction. If Bob is public, the credit to him
 
 {{#include ../diagrams/requests-public-requester.svg}}
 
-A **public** payer cannot be asked this way. An AsyncMessage to a public balance is delivered at once, in Bob's transaction, without the payer's signature, and fails.
+A **public** payer can be asked this way now, which the old design could not manage: the ask is just a record, and the payer answers with a signed public transaction marking their own balance actor.
 
 ## Going further
 
-- **Limits on chain.** Put a small "mandate" actor on Alice's account that accepts bills from one sender up to a maximum, and forwards the transfer. Her wallet can then accept that sender's bills automatically.
-- **Requests for anything.** The same move works for any message an owner might want to approve: a swap offer, a vote delegation, a multisig proposal.
-- **What does not work: forcing payment.** Nobody can make Alice collect.
+- **Limits on chain.** Let the mandate accept an allowance: a sender and a maximum, set by Alice in an authorized call. It can then pay matching asks on a later root call without her reviewing each one, while still only ever spending through the grant her transaction supplies.
+- **Requests for anything.** The same move works for any message an owner might want to approve: a swap offer, a vote delegation, a multisig proposal. Record the ask, authorize the answer.
+- **What does not work: forcing payment.** Nobody can make Alice answer.

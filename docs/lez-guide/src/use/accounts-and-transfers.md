@@ -148,7 +148,7 @@ f0f7874cdae03bada93ff76a4b3a36ab2e4d4a66afb7bf890b0ea3342f
 
 Two lines, npk then vpk, 64 and 2368 hex characters. Redirect it to a file and send that file to whoever is paying you; it is what `--to-keys` takes. `show-keys` works only for private accounts.
 
-A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one regular private account. There is no identifier to choose; material written before `v0.4.0` describes a 32-byte one that diversified them, and it was removed.
+A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one regular private account. There is no identifier to choose; material written for the `v0.3.x` releases describes a 32-byte one that diversified them, and it was removed.
 
 This is the case with the most preconditions, because it is a privacy-preserving transaction on the sender's side too. The sender needs a private account that can cover the reserve, and automatic selection refuses a payer whose balance is under the headroom figure even when it clears the fee at head, failing with `Privacy-preserving transaction has no private account to pay its fee`. Naming the payer, and letting the sweep top it up, is what gets past that:
 

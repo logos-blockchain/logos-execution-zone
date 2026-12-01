@@ -4,7 +4,7 @@ The Logos Execution Zone (LEZ) is a programmable chain with two kinds of account
 
 This book is the developer manual for that programming model. It is written against the state of the repository after the "incremental updates" change (pull request 912), which replaced the older read-then-write program interface with the two-entrypoint `plan` / `apply` model described in [Plan and apply](foundations/plan-apply.md). Everything here assumes that model.
 
-> **A newer model, now the shipped one.** Transactional actors replaced plan/apply in `v0.4.0`, and the live testnet runs `v0.4.1`. Their manual is `docs/lez-guide/`, which also covers using and integrating with the zone. This book remains the manual for plan/apply, which `v0.3.0` through `v0.3.2` run, so read it as the reference for those releases rather than for anything currently deployed. Releases before `v0.3.0` ran an older whole-account interface that neither book documents. A box marked **With actors** in this book says what changes for that design under the new model.
+> **A newer model, now the shipped one.** Transactional actors replaced plan/apply in the `v0.4.x` line, and `v0.4.1` is what the live testnet runs. Their manual is `docs/lez-guide/`, which also covers using and integrating with the zone. This book remains the manual for plan/apply, which `v0.3.0` through `v0.3.2` run, so read it as the reference for those releases rather than for anything currently deployed. Releases before `v0.3.0` ran an older whole-account interface that neither book documents. A box marked **With actors** in this book says what changes for that design under the new model.
 
 ## What this book is
 
