@@ -97,11 +97,15 @@ native_token::custody_transfer(from_pda, seed, to, amount)   // a SyncMessage wi
 ## Clock
 
 ```rust
-use clock_core::{CLOCK_01_PROGRAM_ACCOUNT_ID, CLOCK_10_PROGRAM_ACCOUNT_ID,
-                 CLOCK_50_PROGRAM_ACCOUNT_ID, Message};
+use clock_core::{Message, Reply};
 
-let clock = Actor::new(CLOCK_10_PROGRAM_ACCOUNT_ID, clock_core::clock_account_id());
-Response::keep_state().send_sync(clock, &Message::AssertTimestamp { at_least, at_most })
+// read it, rounded to a granularity you choose, and handle the reply
+let clock = clock_core::clock_actor();
+Response::keep_state().send_sync(clock, &Message::ReadTimestamp { granularity: 60_000 })
+// ... the reply arrives as Reply::Timestamp(ms); the reader needs actor_entrypoint!(raw ..)
+
+// or gate on time without reading at all
+Response::keep_state().timestamp_window(deadline..)
 ```
 
 ## Errors you can trigger

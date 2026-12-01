@@ -91,10 +91,9 @@ fn run(account_id: AccountId, origin: Option<AccountId>, pre: ClockAccountData, 
 }
 
 #[test]
-#[should_panic(expected = "Clock records are only sent by the every-block clock account")]
-fn a_record_from_another_program_is_refused() {
-    let _ = run(CLOCK_50_PROGRAM_ACCOUNT_ID, Some(AccountId::new([3; 32])), data(40),
-                Message::Record(data(50)));
+#[should_panic(expected = "The clock program runs only on the clock account")]
+fn another_account_is_refused() {
+    let _transition = run_on(AccountId::new([2; 32]), None, data(9), tick(10));
 }
 ```
 

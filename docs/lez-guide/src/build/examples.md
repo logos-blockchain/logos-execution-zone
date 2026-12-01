@@ -204,7 +204,7 @@ Smaller and sharper, under `test_programs/guest/src/bin/`. They are built with `
 | Program | Mechanism | Chapter |
 |---|---|---|
 | `cooldown.rs` | refuses to run until a cooldown has elapsed, by sending an assertion to the clock rather than reading time | [System programs](system-programs.md) |
-| `time_locked_transfer.rs` | the deadline travels in the message and an `AssertTimestamp` to the clock compares it; the transfer settles only once the clock passes it, otherwise the whole transaction rolls back | [System programs](system-programs.md) |
+| `time_locked_transfer.rs` | the deadline travels in the message and becomes a `timestamp_window` on the response, so the transfer can only land in a block at or past it, with no clock message at all | [System programs](system-programs.md) |
 | `live_payout.rs` | reads another actor's live native balance by asking for it and handling the reply, then pays a tenth of it | pattern 5, [The pattern language](../patterns/index.md) |
 | `listener.rs` | the `raw` form of `actor_entrypoint!`, where the handler takes only `ReceiveInput` and decodes nothing | [Toolchain](toolchain.md) |
 | `scripted.rs` | a handler driven by a `Script` value, used to drive arbitrary sequences in protocol tests | [Toolchain](toolchain.md) |

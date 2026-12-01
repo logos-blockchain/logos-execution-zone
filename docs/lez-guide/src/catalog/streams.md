@@ -35,8 +35,8 @@ Message::Release { now } => {
     stream.released += due;
 
     Response::set_state(stream.to_bytes())
-        // The claim about time is checked by the clock, or the transaction fails.
-        .send_sync(clock(), &clock_core::Message::AssertTimestamp { at_least: now, at_most: Timestamp::MAX })
+        // Only valid from `now` on, checked against the block being built.
+        .timestamp_window(now..)
         // Pay from the stream's own balance. The credit is an AsyncMessage.
         .send(native_token::custody_transfer(
             input.receiver.account_id, stream.seed, stream.recipient, due))

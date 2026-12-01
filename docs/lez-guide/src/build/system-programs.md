@@ -27,81 +27,77 @@ There is one actor per account: `Actor::native_balance(account_id)`. A program t
 
 ## Clock
 
-The clock program keeps three actors at fixed accounts (`lez/programs/clock`):
+The clock program is one actor at a fixed account (`lez/programs/clock`), `CLOCK_PROGRAM_ACCOUNT_ID`, holding `{ block_id, timestamp }`. The sequencer sends it `Tick` as the last transaction of every block, so every other transaction in block N sees block N-1's time.
 
-| Account | Updated |
-|---|---|
-| `CLOCK_01` | every block |
-| `CLOCK_10` | every 10th block |
-| `CLOCK_50` | every 50th block |
+A program reads it, and the read is rounded:
 
-Each stores `{ block_id, timestamp }`. The sequencer sends `Tick` to `CLOCK_01`. On the right blocks, `CLOCK_01` sends `Record` to the slower two. This is the actor rule at work: the every-block actor cannot write the others' state, so it tells them.
+| Message | Reply | Rounded to |
+|---|---|---|
+| `ReadBlockId { granularity }` | `Reply::BlockId(u64)` | a multiple of `granularity` blocks |
+| `ReadTimestamp { granularity }` | `Reply::Timestamp(ms)` | a multiple of `granularity` milliseconds |
 
-A program uses the clock by assertion:
+Granularity replaces the three fixed clocks earlier versions shipped. With a granularity of 50 at block 57 you are told 50, which is the same coarseness the old every-50-blocks clock gave, chosen per read instead of per account.
+
+Two constraints come with reading. Only an actor can read the clock, so a transaction whose root goes straight to it fails. And the reply arrives as a message, which means the reader needs `actor_entrypoint!(raw ..)`: the typed entrypoint would try to decode the reply as the reader's own message type.
+
+`test_programs/guest/src/bin/cooldown.rs` is the pattern in full. It sends itself to the clock, recognises the reply by its sender, and only then does its work:
 
 ```rust
-Response::keep_state().send_sync(
-    Actor::new(CLOCK_01_PROGRAM_ACCOUNT_ID, clock_core::clock_account_id()),
-    &clock_core::Message::AssertTimestamp { at_least: deadline, at_most: Timestamp::MAX },
-)
+lee_core::actor_entrypoint!(raw handle_message);
+
+fn handle_message(input: &ReceiveInput) -> Response {
+    let clock = clock_core::clock_actor();
+    if input.from != Some(clock) {
+        return Response::keep_state().send_sync(
+            clock,
+            &clock_core::Message::ReadTimestamp { granularity: 1 },
+        );
+    }
+    let Reply::Timestamp(now) = Reply::from_message(&input.message) else {
+        panic!("Cooldown reads only the clock's timestamp");
+    };
+    // ... compare `now` against the stored timestamp, then record it
+}
 ```
 
-If the clock's timestamp is outside the range, the clock's handler panics and the whole transaction fails. The program never learns the time. It states a condition, and the transaction exists only if the condition holds.
+Checking the sender matters: `Reply::from_message` decodes without verifying who sent it, so a program that skips the `input.from` check will accept a forged reply from anything that can reach it.
 
-The clock runs last in a block, so transactions in block N see the time of block N-1.
+**Reading costs validity.** A private transaction that read the clock stays valid only while the rounded value is still the one it read. A granularity of 1 expires almost immediately; a coarse one survives.
 
-### A complete worked program
+### Gating on time without reading
 
-`test_programs/guest/src/bin/time_locked_transfer.rs`, in full. It pays someone, but only once the clock has passed a deadline:
+Most deadlines do not need a read at all. A response can carry a validity window, and the block being built either satisfies it or the transaction does not land. `test_programs/guest/src/bin/time_locked_transfer.rs`, in full:
 
 ```rust
-use clock_core::CLOCK_01_PROGRAM_ACCOUNT_ID;
-use lee_core::{
-    Timestamp,
-    account::{AccountId, Actor},
-    native_token,
-    program::{ReceiveInput, Response},
-};
-
 lee_core::actor_entrypoint!(handle_message);
 
 fn handle_message(
     input: &ReceiveInput,
     (amount, deadline, receiver): (u128, Timestamp, AccountId),
 ) -> Response {
-    Response::keep_state()
-        .send_sync(
-            Actor::new(CLOCK_01_PROGRAM_ACCOUNT_ID, clock_core::clock_account_id()),
-            &clock_core::Message::AssertTimestamp {
-                at_least: deadline,
-                at_most: Timestamp::MAX,
-            },
-        )
-        .send_sync(
-            Actor::native_balance(input.receiver.account_id),
+    let payer = Actor::native_balance(input.receiver.account_id);
+    Response::keep_state().timestamp_window(deadline..).send(
+        SyncMessage::new(
+            payer,
             &native_token::Message::Transfer {
                 to: receiver,
                 amount,
             },
         )
+        .with_grants([payer]),
+    )
 }
 ```
 
-Four things are worth drawing out of those fifteen lines.
+Three things are worth drawing out of those twelve lines.
 
-It keeps no state of its own. `keep_state()` and two messages: this program is pure orchestration.
+It keeps no state and never learns the time. The deadline arrives in the message, and `timestamp_window(deadline..)` says the transaction is only valid from that moment on. No clock message, no assertion, no reply to wait for.
 
-The deadline arrives in the message rather than being read from anywhere. The program never learns what time it is.
+`Actor::native_balance(..)` addresses the native token program's state on an account, which is how a program moves balance: by sending to the balance actor rather than writing a number.
 
-The assertion and the payment are both sync messages in one response, so they are one atomic unit. If the clock's handler panics because the deadline has not passed, the transfer never happens and the whole transaction rolls back. There is no partial outcome to clean up, and the program contains no error handling because it does not need any.
+`.with_grants([payer])` is the program handing authority to the message it sends. Authority is scoped and passed explicitly rather than inherited from whoever signed the transaction. [Authorization](authorization.md) covers it.
 
-`Actor::native_balance(..)` addresses the native token program's state on an account, which is how a program moves balance: by sending to the balance actor rather than by writing a number.
-
-The companion program, `cooldown.rs`, inverts it: instead of waiting for a deadline it refuses to run until a cooldown has elapsed since its last run, which means it does store a timestamp, told to it in the message and pinned by the same kind of assertion.
-
-**Clock or validity window?** A [validity window](messages.md) on the response expresses "only valid between these blocks or times" without sending anything. It is checked against the block being built. Use a window for simple deadlines and the clock when you want a named granularity.
-
-**What is missing.** A program cannot read the clock's value, only assert about it. A program that wants to store "now" must be told the time in its message and assert that it is right. A `Stamp` message that replies with the time is sketched in the [idea catalog](../catalog/ideas.md).
+**So: window or read?** A window is cheaper, needs no reply, and covers "not before" and "not after". Read the clock only when the program has to store the time or branch on it.
 
 ## Fee
 
