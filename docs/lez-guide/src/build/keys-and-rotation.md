@@ -22,11 +22,43 @@ In an actor state, like everything else. The `signature` system program holds ea
 
 So "what key does this account use now" is a state read, not something you can compute from the id.
 
+## Watching it happen
+
+The key is in an actor state, so you can read it. `--scope all` prints the signature program's record alongside the balance, captured on a local devnet:
+
+```
+$ wallet account get --scope all --account-id Public/7VDm7YRP...
+Balance 9999944009032, nonce 9
+Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
+00e927d53f9453e95c048342959d29e116b739e9d263f686a9aecbb9f3bfe00d5d
+```
+
+Send one transaction from it:
+
+```
+$ wallet auth-transfer send --from Public/7VDm7YRP... --to alice --amount 1
+Transaction hash is 34bbded2aa32730d4f8b9f84a383c52b5537c5529829f1da1893f3dbb96eb8fd
+Transaction is included in block 590
+```
+
+Then read it again:
+
+```
+$ wallet account get --scope all --account-id Public/7VDm7YRP...
+Balance 9999944004599, nonce 10
+Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
+005cf79f6021860f8401a84798f0398260c28b4e71647b3dd38a64a24727427a0d
+```
+
+The nonce went from 9 to 10 and the key changed completely, from `00e927d5…` to `005cf79f…`. The account id did not move, because it commits to the nonce-0 key and nothing else. That record is what a verifier checks the next signature against, which is why rotation needs no announcement: it is a state transition like any other.
+
+`4bfm5whU…` is the signature program. It has no code, so there is nothing to call; it exists to own this record.
+
 ## What a transaction carries
 
 One witness entry per public signer, in the same order as `nonces`. Each entry holds that signer's authentication data **and its next key**, and every signer signs a message that covers the transaction plus all signers' next keys together (`lee/state_machine/src/transaction_message.rs`).
 
-Two consequences worth knowing. An entry out of order, or for an account not in `nonces`, is refused. And a signature commits to the next key, so you cannot sign a transaction now and decide later what the account rotates to.
+Entries pair with `nonces` positionally and carry no account id of their own, so a count that does not match the signers is refused outright, and an entry in the wrong position fails authentication rather than a name check. A signature also commits to the next key, so you cannot sign now and decide later what the account rotates to.
 
 Signatures also cover the zone id, so the same transaction cannot be replayed on another chain. See [Transactions](transactions.md).
 
