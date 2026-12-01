@@ -118,6 +118,18 @@ fn a_deeply_nested_composite_receipt_is_rejected() {
 }
 
 #[test]
+fn the_composite_receipt_tag_is_the_composite_variant() {
+    let mut bytes = vec![COMPOSITE_RECEIPT_TAG];
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 32]);
+    assert!(matches!(
+        borsh::from_slice::<InnerReceipt>(&bytes),
+        Ok(InnerReceipt::Composite(_))
+    ));
+}
+
+#[test]
 fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
     let recipient_keys = test_private_account_keys_1();
     let sender_id = AccountId::new([0; 32]);

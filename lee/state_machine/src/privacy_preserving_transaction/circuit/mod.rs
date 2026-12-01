@@ -29,7 +29,7 @@ use crate::{
     validated_state_diff::{charged_cycles, run_program_loader},
 };
 
-/// Borsh tag of `InnerReceipt::Composite`.
+/// Borsh tag of `InnerReceipt::Composite`, the only receipt variant that nests in risc0-zkvm 3.1.0.
 const COMPOSITE_RECEIPT_TAG: u8 = 0;
 
 /// Proof of the privacy preserving execution circuit.
