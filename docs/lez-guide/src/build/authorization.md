@@ -17,7 +17,7 @@ Only the engine mints one (`Execution::authorize`, `lee/state_machine/core/src/e
 
 A program cannot mint a grant. It can only pass on one it holds, by naming it on an outgoing sync message with `with_grants`, or by handing back the one it was lent with `with_lent_grant`. Attaching a grant the sender does not hold fails the transaction with `UnheldGrant`.
 
-Nothing propagates on its own. A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit but unbounded in length. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
+Nothing propagates on its own. A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit but unbounded in length. `test_programs/guest/src/bin/grant_relay.rs` is that rule as working code, and `integration_tests/tests/private_grants.rs` exercises it across a router and a pool. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
 
 The practical rule for a transaction builder: mark the fewest actors the call needs. In the wallet CLI an actor authorizes only when it is written `:sign`. Everything the root program is handed, it can pass on.
 

@@ -203,13 +203,17 @@ Smaller and sharper, under `test_programs/guest/src/bin/`. They are built with `
 
 | Program | Mechanism | Chapter |
 |---|---|---|
-| `cooldown.rs` | refuses to run until a cooldown has elapsed, by sending an assertion to the clock rather than reading time | [System programs](system-programs.md) |
+| `cooldown.rs` | refuses to run until a cooldown has elapsed, by reading the clock and recognising its reply by the sender | [System programs](system-programs.md) |
 | `time_locked_transfer.rs` | the deadline travels in the message and becomes a `timestamp_window` on the response, so the transfer can only land in a block at or past it, with no clock message at all | [System programs](system-programs.md) |
 | `live_payout.rs` | reads another actor's live native balance by asking for it and handling the reply, then pays a tenth of it | pattern 5, [The pattern language](../patterns/index.md) |
+| `clock_reader.rs` | the smallest clock reader: forwards whatever it is sent to the clock and stores the reply as its state | [System programs](system-programs.md) |
+| `grant_relay.rs` | forwards a grant along a chain of programs, re-attaching it at each hop, and spends it only at the end | [Authorization](authorization.md) |
 | `listener.rs` | the `raw` form of `actor_entrypoint!`, where the handler takes only `ReceiveInput` and decodes nothing | [Toolchain](toolchain.md) |
 | `scripted.rs` | a handler driven by a `Script` value, used to drive arbitrary sequences in protocol tests | [Toolchain](toolchain.md) |
 
-`cooldown.rs` and `time_locked_transfer.rs` are the two to read. Between them they show the whole approach to time: a program never reads the clock, it asserts against it, and the assertion is evaluated where the clock is authoritative.
+`cooldown.rs` and `time_locked_transfer.rs` are the two to read for time. Between them they show both halves of the approach: a validity window when the program only needs a deadline, and a read with a reply when it has to store or branch on the time.
+
+`grant_relay.rs` is the one to read for authority. It is the whole forwarding rule in twenty lines: it looks at `input.grants`, filters to the ones it cares about, re-attaches them on the way out, and spends at the far end. Nothing it does could be inferred from a chapter alone.
 
 ## What no example covers yet
 
