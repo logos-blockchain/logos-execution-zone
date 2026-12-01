@@ -26,6 +26,6 @@
 | Timestamp unit | milliseconds | `lee_core::Timestamp` | |
 | `slash_approval_threshold(n)` | `max(2, ceil(2n/3))` | `sequencer_stake_core` | |
 
-Sequencer stake: an `UnstakeRequest` names `requested_at` (a block at most `UNSTAKE_REQUEST_WINDOW` = 16 blocks ahead) and `FinalizeUnstake` may land only after `ChannelParams::exit_delay` blocks (`DEFAULT_SEQUENCER_EXIT_DELAY` = 100).
+Sequencer stake: an `UnstakeRequest` names `requested_at` (a block at most `UNSTAKE_REQUEST_WINDOW` = 16 blocks ahead) and `FinalizeUnstake` may land only after `ChannelParams::exit_delay` blocks (`DEFAULT_SEQUENCER_EXIT_DELAY` = 100). Under actors `exit_delay` was removed, and an exit waits on L1 finality instead.
 
 Interim policies to re-check when they change: private transactions are fee-exempt as released, and pay a proven reserve under actors (`lez/chain_state/src/classify.rs`); bridge withdrawals are disabled (`lez/programs/bridge/src/main.rs`); the AMM charges no swap fee.
