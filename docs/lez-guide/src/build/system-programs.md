@@ -125,7 +125,7 @@ The stake program holds the committee's stakes and the channel configuration. St
 
 ## Cross-zone messaging
 
-The zone ships inbox and outbox programs for messages between zones (`lez/programs/cross_zone_inbox`, `cross_zone_outbox`). They are not covered in this book.
+Cross-zone messaging was removed. Earlier versions shipped inbox and outbox programs for messages between zones; nothing in the current tree does, so a design that assumed them needs rethinking rather than porting.
 
 ## What is not there
 

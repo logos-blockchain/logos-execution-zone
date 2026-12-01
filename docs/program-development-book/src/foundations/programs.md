@@ -11,7 +11,7 @@ Builtin programs shipped in genesis live at a **stable name address**: `AccountI
 
 ## Deployment through the program loader
 
-Deployment is done by the **program loader**, a native pseudo-program at `PROGRAM_LOADER_ACCOUNT_ID` (`[0xFE; 32]`) that runs as Rust on the sequencer rather than as a guest. Its shards hold two record types (`lez/programs/program_loader/core/src/lib.rs`):
+Deployment is done by the **program loader**, a native pseudo-program at `PROGRAM_LOADER_ACCOUNT_ID` (`[0xFE; 32]`) that runs as Rust on the sequencer rather than as a guest. Its shards hold two record types (`lee/program_loader/src/lib.rs`, which was under `lez/programs/` when this book was written):
 
 ```rust
 pub struct ProgramSegment {

@@ -72,7 +72,7 @@ plan.effect(config, &Effect::Mint { caller_account_id: input.caller_account_id, 
 
 Note the third shape: the config holds the allowed caller, `plan` cannot read the config, so the caller id travels in the effect and the check happens in `apply`.
 
-A program that does **not** check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. The cross-zone inbox's documentation (`lez/programs/cross_zone_inbox/src/main.rs`) spells out the consequences: any deployed program is a possible target of a peer zone's message unless it authenticates its caller.
+A program that does **not** check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. The cross-zone inbox used to spell out the consequence: any deployed program was a possible target of a peer zone's message unless it authenticated its caller. Cross-zone messaging has since been removed, which narrows who can reach a program but does not change the rule, since any program in the same zone can still call it.
 
 ## Authorizing a public account inside a private transaction
 

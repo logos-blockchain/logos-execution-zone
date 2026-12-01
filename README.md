@@ -6,8 +6,8 @@ Logos Execution Zone (LEZ) is a programmable blockchain that cleanly separates p
 
 Two books live under `docs/`, both built with [mdbook](https://rust-lang.github.io/mdBook/):
 
-- [The LEZ guide](docs/lez-guide/src/introduction.md) is the place to start. It runs from what LEZ is, through using it with a wallet, writing programs for it, and integrating a client with it, to a reference and the engine internals. It documents the actor interface, which ships in `v0.4.0`. The latest release and the live testnet run plan/apply, and two legacy deployments run an older interface still, so read [Which interface you are writing for](docs/lez-guide/src/understand/which-interface.md) before writing a program.
-- [The program development book](docs/program-development-book/src/introduction.md) documents the plan/apply interface, which is what the latest release runs, with a catalog of worked designs.
+- [The LEZ guide](docs/lez-guide/src/introduction.md) is the place to start. It runs from what LEZ is, through using it with a wallet, writing programs for it, and integrating a client with it, to a reference and the engine internals. It documents the actor interface, which shipped in `v0.4.0` and is what the live testnet runs. Releases before that run plan/apply and two legacy deployments run an older interface still, so read [Which interface you are writing for](docs/lez-guide/src/understand/which-interface.md) if you are pinned to one of them.
+- [The program development book](docs/program-development-book/src/introduction.md) documents the plan/apply interface of the `v0.3.x` releases, with a catalog of worked designs.
 
 ```bash
 mdbook build docs/lez-guide

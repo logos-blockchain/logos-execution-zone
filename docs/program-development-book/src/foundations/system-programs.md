@@ -1,5 +1,7 @@
 # System programs and the block
 
+> **Cross-zones were removed.** The inbox and outbox programs this chapter describes existed in the `v0.3.x` releases and were deleted in `v0.4.0`. They are documented here because this book is the reference for those releases, not because anything current ships them.
+
 Some programs are part of the protocol's operation rather than user applications. Program authors mostly consume them (the clock) or must stay out of their way (fee and clock accounts). This chapter covers what each one offers a program and how a block is put together.
 
 ## The block
