@@ -37,7 +37,7 @@ Read it as "this program, on this account". Some examples:
 | `(alice, native token)` | Alice's native balance. `Actor::native_balance(alice)` builds it. |
 | `(alice, token)` | Alice's holding in the token program. |
 | `(vault_pda, multisig)` | A multisig's configuration, on an account the multisig program controls. |
-| `(CLOCK_01, clock)` | The every-block clock. |
+| `(clock account, clock)` | The clock. `clock_core::clock_actor()` builds it. |
 
 Every message in the system is addressed to an actor. The program id says which code runs. The account id says which state it runs on.
 

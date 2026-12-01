@@ -108,7 +108,7 @@ A handler that must not run after a deadline returns a validity window. No messa
 
 ## 17. Clock assertion
 
-A handler that depends on time passing sends `AssertTimestamp` to a clock actor. Use the coarsest clock that is precise enough: a transaction that depends on a slow clock stays valid longer.
+A handler that depends on time passing either carries a validity window, which costs nothing and covers most deadlines, or reads the clock with `ReadTimestamp` and handles the reply. Read with the coarsest granularity that is precise enough: a private transaction stays valid only while the rounded value it read still holds.
 
 ## 18. Group-owned private PDA
 

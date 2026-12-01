@@ -23,9 +23,7 @@ The functions without a file are in `lee/state_machine/core/src/program/mod.rs`.
 |---|---|---|
 | `NATIVE_TOKEN_PROGRAM_ID` | 32 zero bytes | the native token |
 | `PROGRAM_LOADER_ACCOUNT_ID` | 32 bytes of `0xFE` | the program loader |
-| `CLOCK_01_PROGRAM_ACCOUNT_ID` | `/LEZ/ClockProgramAccount/0000001` | the every-block clock account |
-| `CLOCK_10_PROGRAM_ACCOUNT_ID` | `/LEZ/ClockProgramAccount/0000010` | every 10th block |
-| `CLOCK_50_PROGRAM_ACCOUNT_ID` | `/LEZ/ClockProgramAccount/0000050` | every 50th block |
+| `CLOCK_PROGRAM_ACCOUNT_ID` | `/LEZ/ClockProgramAccount/0000000` | the clock. One account; earlier versions had three, at `0000001`, `0000010` and `0000050`, and a read now picks its own granularity instead |
 
 ## What follows from the derivations
 
