@@ -485,7 +485,7 @@ pub fn read_mnemonic_from_stdin() -> Result<Mnemonic> {
 mod tests {
     use lee_core::encryption::MlKem768EncapsulationKey;
 
-use super::*;
+    use super::*;
 
     #[test]
     fn read_keys_file_roundtrip() {

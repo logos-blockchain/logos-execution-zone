@@ -906,8 +906,8 @@ mod tests {
 
         let expected_authorized: Vec<u8> = [
             vpk.to_bytes().as_slice(), // vpk: 1184 bytes
-            &[3; 32], // random_seed
-            &[0, 0],  // kind: Regular(Authorized)
+            &[3; 32],                  // random_seed
+            &[0, 0],                   // kind: Regular(Authorized)
             &[2; 32],
             &[1], // nullifier: Update, with no view tag
             &*borsh::to_vec(&account).unwrap(),
@@ -922,8 +922,8 @@ mod tests {
         .concat();
         let expected_pda: Vec<u8> = [
             vpk.to_bytes().as_slice(), // vpk: 1184 bytes
-            &[3; 32], // random_seed
-            &[1],     // kind: Pda
+            &[3; 32],                  // random_seed
+            &[1],                      // kind: Pda
             &NSK,
             &[7; 32], // binding
             &[8; 32],
