@@ -47,6 +47,8 @@ A stored message sent by a private actor is published as a commitment and an enc
 
 A durable async message is published either sealed or in the clear, and which one is the **sender's choice** rather than a consequence of the sender being public. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, and pays for it by publishing the body in full. The body carries `from`, so the private sender's own address goes out with it. Settlement only requires that the destination is bound on chain, or by the same proof.
 
+There is no CLI flag for it. The wallet decides, inside `async_destinations`, and reaches for clear when it is paying a certified alias it holds no viewing key for. So a user does not choose this per command; a library or FFI caller building its own `AsyncDelivery` does.
+
 So when a public account pays a private one, everyone sees the amount and the destination address. If the recipient gave a fresh blinded address, that address says nothing about them.
 
 ## Recovery bindings

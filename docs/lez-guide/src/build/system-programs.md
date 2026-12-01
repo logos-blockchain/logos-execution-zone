@@ -124,6 +124,8 @@ The stake program holds the committee's stakes and the channel configuration. St
 
 It is also where system upgrades are approved. `system_upgrader` is the fifth builtin, the only one seeded immutable, and the root every other system program's address derives from as a PDA. Its messages are `Schedule`, `Apply`, `Cancel` and `Install`. Three of them carry committee approvals; `Apply` carries none and is instead valid only in the block it was scheduled for, which is what makes the activation height the commitment rather than the approval. The operator side is the `approve_system_change` binary and the `submitSystemApproval` and `getSystemProposals` RPCs (`lez/programs/system_upgrader`).
 
+`getSystemProposals` reports the threshold alongside the queue, and on a fresh devnet it answers `{"threshold":2,"proposals":[]}`. That 2 is a floor, not a count: the threshold is two thirds of the committee but never fewer than two, deliberately, so a single-key committee cannot upgrade itself unilaterally. Channel params voting has no such floor, which is why a lone sequencer can change parameters but cannot approve a system change. Expect to need a second staked key to exercise this at all.
+
 ## Cross-zone messaging
 
 Cross-zone messaging was removed. Earlier versions shipped inbox and outbox programs for messages between zones; nothing in the current tree does, so a design that assumed them needs rethinking rather than porting.
