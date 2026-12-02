@@ -164,8 +164,7 @@ pub enum AdmissionError {
     Pending(#[from] pending::PendingRefusal),
     #[error("Invalid privacy-preserving proof")]
     InvalidProof,
-    /// A commitment, nullifier or recovery binding the head already holds, or a binding address
-    /// the transaction repeats.
+    /// A commitment, nullifier or recovery binding the head already holds.
     #[error(transparent)]
     AlreadySeen(lee::error::LeeError),
 }
@@ -2594,8 +2593,7 @@ fn extract_bridge_deposit_recipient(tx: &LeeTransaction) -> Option<AccountId> {
 }
 
 fn is_restricted_recipient(account_id: AccountId) -> bool {
-    account_id == system_accounts::clock_account_id()
-        || system_accounts::fee_account_ids().contains(&account_id)
+    system_accounts::restricted_account_ids().contains(&account_id)
 }
 
 #[must_use]
