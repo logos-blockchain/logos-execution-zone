@@ -2,7 +2,7 @@
 
 The Logos Execution Zone is a programmable chain with two kinds of account, public and private, that programs treat identically: privacy is a property of the transaction, not of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
 
-> Which version this describes. This guide documents the actor program interface, which is what `v0.4.1` and the live testnet run, so it describes the released product rather than something coming. The `v0.3.x` releases ran the earlier plan/apply interface, and two legacy deployments run an older one still. Part III and Part V describe actors, and so does everything elsewhere about messages, the mailbox and `wallet pending`, none of which plan/apply has. Read [Which interface you are writing for](understand/which-interface.md) before anything else: it is two tables, and it tells you whether the rest of this guide is about the chain you are building on.
+> Which version this describes. This guide documents the actor program interface, which is what `v0.4.1` and the live testnet run, so it describes the released product rather than something coming. The `v0.3.x` releases ran the earlier plan/apply interface, and two legacy deployments run an older one still. Parts III to V and VII describe actors, and so does everything elsewhere about messages, the mailbox and `wallet pending`, none of which plan/apply has. Read [Which interface you are writing for](understand/which-interface.md) before anything else: it is two tables, and it tells you whether the rest of this guide is about the chain you are building on.
 
 This guide is organised by how much you need to know, not by subsystem. Each part is self-contained, and you can stop where your need ends.
 
@@ -14,17 +14,17 @@ This guide is organised by how much you need to know, not by subsystem. Each par
 | [IV. Integrate with LEZ](integrate/reading-state.md) | client and service developers | the RPC surface, the wallet library, events, finality, running a node |
 | [V. Reference and internals](reference/api.md) | anyone checking a fact | the guest API, every derivation and constant, and how the engine and circuit actually work |
 
-If you have never seen LEZ, read Part I in order. If you are here to write a program, [the quickstart](build/quickstart.md) gets something running in about half an hour and Part III explains it afterwards. If you are checking a fact, Part V has the tables.
+If you have never seen LEZ, read Part I in order. If you are here to write a program, [the quickstart](build/quickstart.md) gets something running in about half an hour and Part III explains it afterwards. If you are checking a fact, Part VII has the tables.
 
 ## Read this before designing anything
 
-Part III's [privacy chapters](privacy/what-leaks.md) say exactly what a private transaction publishes and what cannot be done privately at all. Several of those limits are structural and shape every design in the catalog. Designs that ignore them fail in ways testing does not reveal, because the failure is a leak rather than a crash.
+The [privacy chapters](privacy/what-leaks.md) say exactly what a private transaction publishes and what cannot be done privately at all. Several of those limits are structural and shape every design in the catalog. Designs that ignore them fail in ways testing does not reveal, because the failure is a leak rather than a crash.
 
 ## Conventions
 
 LEE and LEZ are defined in [What LEZ is](understand/what-lez-is.md#where-it-sits), and an actor (an account and a program) in [The model in one page](understand/the-model-in-one-page.md).
 
-Code in Parts I, II, III's model chapters and V is taken from the repository or matches it. Code in the catalog is illustrative: it follows the real API but has not been built or tested. Treat it as a design sketch.
+Code in Parts I to III and VII is taken from the repository or matches it. Code in the catalog is illustrative: it follows the real API but has not been built or tested. Treat it as a design sketch.
 
 Repository paths are relative to the root of `logos-blockchain/logos-execution-zone`. Code in another repository is written as `<org>/<repo>: <path>`.
 

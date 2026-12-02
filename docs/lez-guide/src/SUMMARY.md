@@ -8,7 +8,6 @@
 - [The model in one page](understand/the-model-in-one-page.md)
 - [Which interface you are writing for](understand/which-interface.md)
 - [Public and private, in plain terms](understand/public-and-private.md)
-- [What stays private, and what does not](understand/what-stays-private.md)
 
 # Part II: Use LEZ
 
@@ -35,17 +34,14 @@
 - [System programs and the block](build/system-programs.md)
 - [Toolchain: build, deploy, test](build/toolchain.md)
 
----
+# Part IV: Privacy and patterns
 
 - [What a private transaction reveals](privacy/what-leaks.md)
 - [What you cannot do privately](privacy/limits.md)
-
----
-
 - [The pattern language](patterns/index.md)
 - [Where state lives](patterns/state-placement.md)
 
----
+# Part V: The catalog
 
 - [How to read the catalog](catalog/index.md)
 - [Private donations](catalog/donations.md)
@@ -63,7 +59,7 @@
 - [Battleship: players who cannot lie](catalog/hidden-games.md)
 - [Idea catalog: more designs, and what does not work](catalog/ideas.md)
 
-# Part IV: Integrate with LEZ
+# Part VI: Integrate with LEZ
 
 - [Reading state from a client](integrate/reading-state.md)
 - [Finality](integrate/finality.md)
@@ -72,7 +68,7 @@
 - [Events](integrate/events.md)
 - [Running a node](integrate/running-a-node.md)
 
-# Part V: Reference and internals
+# Part VII: Reference and internals
 
 - [Guest API cheat sheet](reference/api.md)
 - [Account-id derivations](reference/derivations.md)
