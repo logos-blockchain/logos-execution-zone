@@ -9,7 +9,7 @@ It has two halves, and only one of them is a program.
 - On chain: a membership registry. A member pays a fee and registers a commitment to a secret. The registry keeps all commitments in a Merkle tree and publishes the root.
 - Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
 
-This chapter is a toy version of the registry, following the Logos program in the repository `logos-co/logos-lez-rln`, which is written for this same plan/apply model. That program keeps an incremental Poseidon tree in a second program, snapshots durations into each membership, and handles renewal. The toy keeps the shape and drops the rest.
+This chapter is a toy version of the registry, following the Logos program in the repository `logos-co/logos-lez-rln`, which was written for this same plan/apply model and now targets actors (`v0.4.0`). That program keeps an incremental Poseidon tree in a second program, snapshots durations into each membership, and handles renewal. The toy keeps the shape and drops the rest.
 
 ## Off chain, in brief
 

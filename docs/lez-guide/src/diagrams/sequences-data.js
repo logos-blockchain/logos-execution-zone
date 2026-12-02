@@ -171,7 +171,7 @@ window.LEZ_SEQUENCES = {
        "to": "seq",
        "kind": "private",
        "label": "private transaction",
-       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root. Only its fee reserve&#x27;s amount is readable.",
+       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root.",
        "sees": "A proof, a nullifier, a commitment and an encrypted note. Not which credit was collected."
       },
       {
@@ -229,7 +229,7 @@ window.LEZ_SEQUENCES = {
        "kind": "private",
        "label": "private transaction",
        "what": "One proof covers the debit and the sealed message.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. The fee reserve&#x27;s amount is the only readable value."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message."
       },
       {
        "from": "seq",
@@ -282,7 +282,7 @@ window.LEZ_SEQUENCES = {
        "to": "seq",
        "kind": "private",
        "label": "private transaction",
-       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root. Only its fee reserve&#x27;s amount is readable.",
+       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root.",
        "sees": "A proof, a nullifier, a commitment and an encrypted note. Not which credit was collected."
       },
       {
@@ -471,7 +471,7 @@ window.LEZ_SEQUENCES = {
        "label": "private transaction",
        "phase": "One transaction",
        "what": "The root is <code>Pay</code> to her mandate, a private actor, so the root is not published.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. The fee reserve&#x27;s amount is the only readable value."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message."
       },
       {
        "from": "mandate",
@@ -1473,7 +1473,7 @@ window.LEZ_SEQUENCES = {
        "kind": "private",
        "label": "private transaction",
        "what": "One proof covers the seat&#x27;s run and the sealed message.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. The fee reserve&#x27;s amount is the only readable value."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication."
       },
       {
        "from": "aliceS",
@@ -1501,7 +1501,7 @@ window.LEZ_SEQUENCES = {
        "kind": "private",
        "label": "private transaction",
        "what": "One proof covers the seat&#x27;s run and the sealed message.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. The fee reserve&#x27;s amount is the only readable value."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication."
       },
       {
        "from": "bobS",
@@ -1948,7 +1948,7 @@ window.LEZ_SEQUENCES = {
        "label": "private transaction",
        "phase": "One transaction",
        "what": "One proof covers the debit and the sealed message.",
-       "sees": "A proof, a nullifier, commitments and encrypted notes. The fee reserve&#x27;s amount is the only readable value."
+       "sees": "A proof, a nullifier, commitments and encrypted notes."
       },
       {
        "from": "seq",

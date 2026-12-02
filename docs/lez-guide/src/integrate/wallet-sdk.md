@@ -84,7 +84,7 @@ pub async fn deploy_program<C: WalletSequencerClient>(
 ) -> anyhow::Result<AccountId>
 ```
 
-`WalletCore` is generic over its sequencer client, so a function taking one needs that parameter, and a struct holding one has to name the client type. `WalletCore::from_env()` infers it. It computes `bytecode.len().div_ceil(MAX_SEGMENT_DATA_LEN)`, creates a header account and that many segment accounts, and calls `ProgramLoader(wallet_core).deploy(header, &segments, bytecode, true, Some(payer))`, hardcoding immutable. `wallet program-loader deploy` does none of the account creation, which is why the CLI needs the accounts to exist first.
+`WalletCore` is generic over its sequencer client, so a function taking one needs that parameter, and a struct holding one has to name the client type. `WalletCore::from_env()` infers it. It decodes the `ProgramBinary`, computes the user ELF's length divided by `MAX_SEGMENT_DATA_LEN`, rounded up, creates a header account and that many segment accounts, and calls `ProgramLoader(wallet_core).deploy(header, &segments, bytecode, true, Some(payer))`, hardcoding immutable. `wallet program-loader deploy` does none of the account creation, which is why the CLI needs the accounts to exist first.
 
 `payer` must already be funded: a freshly claimed account cannot pay for its own claim.
 

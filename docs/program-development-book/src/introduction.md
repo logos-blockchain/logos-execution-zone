@@ -2,7 +2,7 @@
 
 The Logos Execution Zone (LEZ) is a programmable chain with two kinds of accounts, public and private, that programs treat identically. A program is a RISC Zero guest binary. It never learns whether the accounts it is given are public or private. The same bytecode runs on the sequencer for a public transaction and inside the user's prover for a private one. Privacy is a property of the transaction, not of the program.
 
-This book is the developer manual for that programming model: the two-entrypoint `plan` / `apply` model ([Plan and apply](foundations/plan-apply.md)) as tag `v0.3.1` ships it. Every source citation refers to that tag ([Sources](reference/sources.md)).
+This book is the developer manual for that programming model: the two-entrypoint `plan` / `apply` model ([Plan and apply](foundations/plan-apply.md)) as tag `v0.3.1` ships it. Every source citation refers to that tag, except for the token, ATA and AMM programs ([Sources](reference/sources.md)).
 
 > Transactional actors replaced plan/apply in `v0.4.x`, and the live testnet runs `v0.4.1`; their manual is `docs/lez-guide/`. This book covers `v0.3.0` through `v0.3.2`. A box marked With actors says what changes for a design under the new model.
 

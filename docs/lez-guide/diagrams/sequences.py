@@ -170,7 +170,7 @@ TOKENS[0]["scenarios"] = [
         {"phase": "One transaction", "from": "alice", "to": "seq", "kind": "private",
          "label": "private transaction",
          "what": "One proof covers the debit and the sealed message.",
-         "sees": "A proof, a nullifier, commitments and encrypted notes. The fee reserve's amount is the only readable value."},
+         "sees": "A proof, a nullifier, commitments and encrypted notes."},
         {"from": "seq", "to": "seq", "kind": "exec", "label": "verify proof",
          "what": "The sequencer checks the proof against the token program.", "sees": None},
         {"from": "seq", "to": "aliceA", "kind": "private", "label": "nullifier + commitment",
@@ -220,7 +220,7 @@ def _cause_collects(sealed):
          "sees": None, "src": NATIVE},
         {"from": "cause", "to": "seq", "kind": "private", "label": "private transaction",
          "what": "The collection is the cause's own transaction, with the stored credit as its "
-                 "root. Only its fee reserve's amount is readable.",
+                 "root.",
          "sees": "A proof, a nullifier, a commitment and an encrypted note. Not which credit "
                  "was collected."},
         {"from": "seq", "to": "mail", "kind": "private", "label": "nullify the credit",
@@ -298,8 +298,7 @@ DONATIONS = [
                  "sees": None, "src": SEALING},
                 {"from": "donor", "to": "seq", "kind": "private", "label": "private transaction",
                  "what": "One proof covers the debit and the sealed message.",
-                 "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. "
-                         "The fee reserve's amount is the only readable value."},
+                 "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message."},
                 {"from": "seq", "to": "seq", "kind": "exec", "label": "verify proof",
                  "what": "The sequencer checks the proof against the native token program. It "
                          "never sees the donor's balance.",
@@ -453,8 +452,7 @@ REQUESTS = [
                              "until he collects it.",
                      "src": SEALING,
                      "sees": "A commitment and an encrypted note."},
-                ], "A proof, nullifiers, commitments, encrypted notes and a sealed message. "
-                   "The fee reserve's amount is the only readable value."),
+                ], "A proof, nullifiers, commitments, encrypted notes and a sealed message."),
             ]},
             {"name": "Alice declines or marks too little",
              "actors": ["mandate", "aliceA", "alice"],
@@ -936,8 +934,7 @@ def _stored_sealed(w, name, her):
          "sees": None, "src": SEALING},
         {"from": w, "to": "seq", "kind": "private", "label": "private transaction",
          "what": "One proof covers the seat's run and the sealed message.",
-         "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. "
-                 "The fee reserve's amount is the only readable value."},
+         "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication."},
         {"from": w + "S", "to": "mail", "kind": "sealed", "label": "sealed Approved",
          "fx": {"mail": 1},
          "what": "Stored as a sealed publication: a commitment and a note only holders of the "
