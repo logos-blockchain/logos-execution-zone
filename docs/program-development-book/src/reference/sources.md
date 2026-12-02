@@ -7,7 +7,7 @@
 - Public and private transactions, settlement: `lee/state_machine/src/{public_transaction,privacy_preserving_transaction,validated_state_diff}/`.
 - Privacy circuit: `lee/privacy_preserving_circuit/src/`.
 - Key protocol and group keys: `lee/key_protocol/src/key_management/`.
-- Builtin programs: `lez/programs/*`; program loader: the `program_loader_core` crate, under `lez/programs/` at `v0.3.1`, with its record types in `lee/state_machine/core/src/program/mod.rs`.
+- Builtin programs: `lez/programs/*`; program loader: `lez/programs/program_loader/core/src/lib.rs`, with its record types in `lee/state_machine/core/src/program/mod.rs`.
 - Fee market and block assembly: `lez/programs/fee/`, `lez/chain_state/src/{apply.rs,classify.rs}`.
 - Wallet transaction building: `lez/wallet/src/{lib.rs,account_manager.rs,program_facades/}`.
 - Examples and test programs: `examples/program_deployment/`, `test_programs/`, `lee/state_machine/test_methods/guest/src/bin/`.

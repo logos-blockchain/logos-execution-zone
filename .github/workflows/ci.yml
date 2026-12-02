@@ -703,7 +703,9 @@ jobs:
           done
 
       - name: Check cited repository paths
-        run: python3 docs/ci/check_book_paths.py
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/v0.3.1:refs/tags/v0.3.1
+          python3 docs/ci/check_book_paths.py
 
       - name: Check verbatim snippets still match their source
         run: python3 docs/ci/check_snippets.py

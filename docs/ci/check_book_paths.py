@@ -2,15 +2,18 @@
 """Fails on a repository path cited in either book that does not exist, and on a
 dead relative link or `{{#include}}` target inside a book.
 
-KNOWN lists the citations allowed to miss.
+The plan/apply book is pinned to v0.3.1, so its citations outside docs/ are checked
+against that tag, which must be fetched. KNOWN lists the citations allowed to miss.
 """
 
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BOOKS = ("docs/lez-guide", "docs/program-development-book")
+PINNED = {"docs/program-development-book": "v0.3.1"}
 
 # Prefixes that make a backticked span a repository path.
 TOP = (
@@ -23,8 +26,6 @@ TOP = (
 # code is cited as `<org>/<repo>: <path>` and skipped.
 KNOWN = {
     "lez/sequencer/service/sequencer_home": "runtime directory, created by setup",
-    # The plan/apply book is pinned to v0.3.1.
-    "lee/state_machine/core/src/account/data.rs": "exists at v0.3.1, replaced on dev",
     "lee/state_machine/core/src/validation.rs": "deleted by PR 912, cited as history",
 }
 
@@ -118,6 +119,17 @@ def broken_links(book):
                                 yield target, "%s:%d" % (os.path.relpath(full, src), number)
 
 
+def tree(tag):
+    """The paths and directories at `tag`."""
+    listed = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", tag], capture_output=True, text=True
+    )
+    if listed.returncode:
+        sys.exit("cannot read %s (fetch the tag): %s" % (tag, listed.stderr.strip()))
+    files = set(listed.stdout.splitlines())
+    return files | {"/".join(f.split("/")[:depth]) for f in files for depth in range(1, f.count("/") + 1)}
+
+
 def report(title, found, label):
     print("\n%d %s:" % (len(found), title))
     for key in sorted(found):
@@ -130,16 +142,19 @@ def main():
     os.chdir(ROOT)
     failures, dead, hits, checked = {}, {}, {}, 0
     for book in BOOKS:
+        pinned = tree(PINNED[book]) if book in PINNED else None
         for target, where in broken_links(book):
             dead.setdefault(target, []).append("%s %s" % (book, where))
         for path, where in cited_paths(os.path.join(book, "src")):
             checked += 1
+            if os.path.exists(path) if pinned is None or path.startswith("docs/") else path in pinned:
+                continue
             if path in KNOWN:
                 hits[path] = hits.get(path, 0) + 1
-            elif not os.path.exists(path):
+            else:
                 failures.setdefault(path, []).append("%s %s" % (book, where))
 
-    stale = [path for path in KNOWN if os.path.exists(path) or path not in hits]
+    stale = [path for path in KNOWN if path not in hits]
     print("checked %d citations, %d tolerated by KNOWN" % (checked, sum(hits.values())))
     if checked == 0:
         print("found no citations: the books are not where this script expects them")
@@ -150,7 +165,7 @@ def main():
         report("cited path(s) do not exist", failures, "cited at")
         print("\nFix the citation, or add the path to KNOWN with a reason.")
     for path in stale:
-        print("\nKNOWN entry %s now resolves or is no longer cited: remove it." % path)
+        print("\nKNOWN entry %s resolves or is no longer cited: remove it." % path)
     if dead or failures or stale:
         return 1
     print("no unexpected missing paths, no dead links")
