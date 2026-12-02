@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 
 use super::{
     GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY, SystemApprovalSubmit,
-    peer_id_from_ed25519,
+    peer_id_from_ed25519, transaction_message_id,
 };
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig};
 
@@ -688,4 +688,13 @@ fn a_refused_verdict_is_forwarded_and_may_be_retried() {
         IngestVerdict::Admitted.mesh_handling(),
         (libp2p::gossipsub::MessageAcceptance::Accept, true)
     ));
+}
+
+#[test]
+fn a_transaction_and_its_payload_without_the_variant_byte_get_different_ids() {
+    let payload = borsh::to_vec(&valid_transaction()).unwrap();
+    assert_ne!(
+        transaction_message_id(&payload),
+        transaction_message_id(&payload[1..])
+    );
 }

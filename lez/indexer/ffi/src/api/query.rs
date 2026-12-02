@@ -1,5 +1,6 @@
 use std::ffi::{CString, c_char};
 
+use indexer_core::block_store::MAX_PAGE_LIMIT;
 use indexer_service_protocol::{AccountId, EventRecord};
 
 use crate::{
@@ -391,7 +392,8 @@ pub unsafe extern "C" fn query_transaction_receipt(
 ///
 /// - `indexer`: A pointer to the [`IndexerServiceFFI`] instance to be queried.
 /// - `before`: `FfiOption<u64>` - end block of query
-/// - `limit`: `u64` - number of blocks to query before `before`
+/// - `limit`: `u64` - number of blocks to query before `before`, at most 100; more returns
+///   `InvalidArgument`
 ///
 /// # Returns
 ///
@@ -407,6 +409,10 @@ pub unsafe extern "C" fn query_block_vec(
     before: FfiOption<u64>,
     limit: u64,
 ) -> PointerResult<FfiVec<FfiBlock>, OperationStatus> {
+    if limit > MAX_PAGE_LIMIT {
+        tracing::error!(limit, "query_block_vec: limit exceeds {MAX_PAGE_LIMIT}");
+        return PointerResult::from_error(OperationStatus::InvalidArgument);
+    }
     if indexer.is_null() {
         tracing::error!("Attempted to query a null indexer pointer. This is a bug. Aborting.");
         return PointerResult::from_error(OperationStatus::NullPointer);
@@ -447,7 +453,8 @@ pub unsafe extern "C" fn query_block_vec(
 /// - `indexer`: A pointer to the [`IndexerServiceFFI`] instance to be queried.
 /// - `account_id`: `FfiAccountId` - id of queried account
 /// - `offset`: `u64` - first tx id of query
-/// - `limit`: `u64` - number of tx ids to query after `offset`
+/// - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
+///   `InvalidArgument`
 ///
 /// # Returns
 ///
@@ -464,6 +471,13 @@ pub unsafe extern "C" fn query_transactions_by_account(
     offset: u64,
     limit: u64,
 ) -> PointerResult<FfiVec<FfiTransaction>, OperationStatus> {
+    if limit > MAX_PAGE_LIMIT {
+        tracing::error!(
+            limit,
+            "query_transactions_by_account: limit exceeds {MAX_PAGE_LIMIT}"
+        );
+        return PointerResult::from_error(OperationStatus::InvalidArgument);
+    }
     if indexer.is_null() {
         tracing::error!("Attempted to query a null indexer pointer. This is a bug. Aborting.");
         return PointerResult::from_error(OperationStatus::NullPointer);

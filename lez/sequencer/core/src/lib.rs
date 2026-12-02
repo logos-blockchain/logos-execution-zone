@@ -71,6 +71,8 @@ pub mod system_approvals;
 /// File in a sequencer home holding the Ed25519 key the node signs its channel inscriptions with,
 /// which is the key its stake accredits.
 pub const CHANNEL_SIGNING_KEY_FILE: &str = "channel_signing_key";
+/// File in a sequencer home holding the salt of the genesis it creates, when its config sets none.
+pub const GENESIS_SALT_FILE: &str = "genesis_salt";
 /// File in a sequencer home holding the public key of the Bedrock wallet key that pays its
 /// inscriptions, in hex.
 pub const BEDROCK_FUNDING_PUBLIC_KEY_FILE: &str = "bedrock_funding_public_key";
@@ -2674,6 +2676,11 @@ pub fn load_signing_key(path: &Path) -> Result<Ed25519Key> {
 /// Load signing key from file or generate a new one if it doesn't exist.
 pub fn load_or_create_signing_key(path: &Path) -> Result<Ed25519Key> {
     Ok(Ed25519Key::from_bytes(&load_or_create_key_bytes(path)?))
+}
+
+/// Load the salt of the genesis this home creates, or draw one.
+pub fn load_or_create_genesis_salt(path: &Path) -> Result<[u8; 32]> {
+    load_or_create_key_bytes(path)
 }
 
 /// Load the secret owning this sequencer's genesis stake, or generate one.
