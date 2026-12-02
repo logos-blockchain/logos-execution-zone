@@ -1831,7 +1831,8 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
  * - `sequencer`: A pointer to the [`SequencerServiceFFI`] instance to be queried.
  * - `account_id`: `FfiAccountId` - id of queried account
  * - `offset`: `u64` - first tx id of query
- * - `limit`: `u64` - number of tx ids to query after `offset`
+ * - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
+ *   `InvalidArgument`
  *
  * # Returns
  *

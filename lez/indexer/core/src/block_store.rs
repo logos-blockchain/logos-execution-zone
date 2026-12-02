@@ -12,6 +12,7 @@ use lee::{Account, AccountId, Actor, V03State};
 use lee_core::BlockId;
 use logos_blockchain_zone_sdk::{Slot, core::header::HeaderId};
 use storage::indexer::RocksDBIO;
+pub use storage::indexer::read_multiple::MAX_PAGE_LIMIT;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
 

@@ -20,7 +20,10 @@ The three possible changes that a sequencer committee can apply:
    `install` leaves the program immutable, and activation height for a `schedule` or `cancel`).
    Each member checks the image ID against their own reproducible build.
 3. Each member signs the proposal offline (`approve_system_change`) and submits the approval to any
-   sequencer, which gossips it to the rest.
+   sequencer, which gossips it to the rest. Only the node that created the channel holds the
+   genesis salt (in its config or its home); the others pass it with `--salt`, reading it from the
+   chain with `tools/committee_watch.py --salt --sequencer <rpc>`. The salt the chain records is
+   the one approvals must use, even if a node's home holds another.
 4. Once a threshold of approvals is pooled, the next block producer includes the change in its
    block. An `install` or `cancel` takes effect in that block. A `cancel`'s activation height only
    identifies the pending upgrade it withdraws.

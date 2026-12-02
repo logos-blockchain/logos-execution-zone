@@ -7,8 +7,8 @@ pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as Sequenc
 use sequencer_service_protocol::{
     Account, AccountId, Actor, Block, BlockId, ChannelId, Commitment, CommitmentPosition,
     CommitmentSetDigest, EncryptedNote, HashType, LeeTransaction, MembershipProof, Nonce,
-    PageLimit, ProgramId, PublicationsPage, SequencerStatus, SystemProposalReport,
-    TransactionReceipt, ZoneId,
+    PageLimit, ProgramId, PublicationsPage, SequencerStatus, SubmittedTransaction,
+    SystemProposalReport, TransactionReceipt, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
 
@@ -40,7 +40,7 @@ pub const SEQUENCER_IS_NOT_ONLINE_ERROR_CODE: i32 = -31902;
 /// let client = SequencerClientBuilder::default().build(url)?;
 ///
 /// let tx: LeeTransaction = unimplemented!("Construct your transaction here");
-/// let tx_hash = client.send_transaction(tx).await?;
+/// let tx_hash = client.send_transaction(tx.into()).await?;
 /// ```
 #[cfg(feature = "client")]
 pub type SequencerClient = jsonrpsee::http_client::HttpClient;
@@ -50,7 +50,10 @@ pub type SequencerClient = jsonrpsee::http_client::HttpClient;
 #[cfg_attr(all(feature = "server", feature = "client"), rpc(server, client))]
 pub trait Rpc {
     #[method(name = "sendTransaction")]
-    async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, ErrorObjectOwned>;
+    async fn send_transaction(
+        &self,
+        tx: SubmittedTransaction,
+    ) -> Result<HashType, ErrorObjectOwned>;
 
     /// The head fee market: current base fees and the band the next block's
     /// can move within, for sizing `max_fee` at submission time.

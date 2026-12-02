@@ -6,8 +6,7 @@ use lee::{
     public_transaction::{Message, WitnessSet},
 };
 use program_deployment::{admission_evidence, deploy_or_reuse, deploy_program, fee_paid_by};
-use sequencer_service_rpc::RpcClient as _;
-use wallet::WalletCore;
+use wallet::{WalletCore, WalletSequencerClient as _};
 
 // Before running this example, compile the `simple_tail_call.rs` and `hello_world.rs` guest
 // programs with:
