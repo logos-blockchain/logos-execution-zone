@@ -34,7 +34,7 @@ impl AccountId {
         let mut bytes = [0_u8; 32 + 32 + ViewingPublicKey::LEN];
         bytes[0..32].copy_from_slice(PRIVATE_ACCOUNT_ID_PREFIX);
         bytes[32..64].copy_from_slice(&npk.0);
-        bytes[64..].copy_from_slice(vpk.to_bytes());
+        bytes[64..].copy_from_slice(&vpk.to_bytes());
 
         Self::new(
             Impl::hash_bytes(&bytes)

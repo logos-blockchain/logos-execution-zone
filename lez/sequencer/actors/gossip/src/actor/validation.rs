@@ -18,6 +18,9 @@ use system_upgrader_core::SignedApproval;
 pub enum TxEvaluation {
     /// Structurally valid; forward and admit, where its signatures are verified.
     Accept(Box<LeeTransaction>),
+    /// Refused by local admission policy that an honest peer may not share: do not forward, do
+    /// not penalize.
+    Ignore(String),
     /// Malformed / forbidden; do not forward. `GossipSub` peer scoring is not
     /// configured, so this does not currently penalize the propagating peer.
     Reject(String),
@@ -62,8 +65,11 @@ pub fn evaluate_transaction(data: &[u8], max_block_size: u64) -> TxEvaluation {
         return TxEvaluation::Reject(format!("transaction too large: {tx_size} > {max_tx_size}"));
     }
 
-    let tx: LeeTransaction = match borsh::from_slice(data) {
+    let tx = match LeeTransaction::from_ingress_bytes(data) {
         Ok(tx) => tx,
+        Err(err @ lee::error::LeeError::BoundaryTooLong { .. }) => {
+            return TxEvaluation::Ignore(err.to_string());
+        }
         Err(err) => return TxEvaluation::Reject(format!("undecodable transaction: {err}")),
     };
 
@@ -318,6 +324,38 @@ mod tests {
             evaluate_approval(&bytes, CHANNEL, Some(SALT), Some(&HashSet::new())),
             ApprovalEvaluation::Ignore(_)
         ));
+    }
+
+    #[test]
+    fn a_boundary_over_the_admission_cap_is_ignored_undecoded() {
+        let over_cap = vec![
+            lee::BoundaryStep::EndPublicSubtree;
+            lee::encoding::privacy_preserving_transaction::MAX_BOUNDARY_STEPS + 1
+        ];
+        let mut in_execution = lee::privacy_preserving_transaction::Message::default();
+        in_execution.execution.boundary.clone_from(&over_cap);
+        let mut in_fallback = lee::privacy_preserving_transaction::Message::default();
+        in_fallback.execution.proven_fee = Some(lee_core::ProvenFee {
+            refund_to: None,
+            tip: 0,
+            fallback: Some(lee_core::FeeFallback {
+                boundary: over_cap,
+                ..lee_core::FeeFallback::default()
+            }),
+        });
+        for message in [in_execution, in_fallback] {
+            let tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+                message,
+                lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+                    vec![],
+                    lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
+                ),
+            ));
+            assert!(matches!(
+                evaluate_transaction(&borsh::to_vec(&tx).unwrap(), 1 << 20),
+                TxEvaluation::Ignore(_)
+            ));
+        }
     }
 
     fn valid_transaction() -> LeeTransaction {

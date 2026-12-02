@@ -21,11 +21,11 @@ use lee_core::{
     native_token::Message as NativeMessage,
     program::{PdaSeed, SyncMessage},
 };
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
+use sequencer_service_rpc::SequencerClient;
 use test_guest_core::Script;
 use testnet_initial_state::initial_pub_accounts_private_keys;
 use tokio::test;
-use wallet::{AccountIdentity, AsyncDelivery, WalletCore};
+use wallet::{AccountIdentity, AsyncDelivery, WalletCore, WalletSequencerClient as _};
 
 /// Funds a private PDA with a native transfer from a public sender, initializing it under its
 /// owner's `nsk`; the fee comes from a funded private account of the wallet.

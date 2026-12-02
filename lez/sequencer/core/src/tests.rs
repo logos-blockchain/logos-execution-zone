@@ -50,7 +50,7 @@ use logos_blockchain_zone_sdk::{
 use mempool::{MemPool, MemPoolHandle};
 use sequencer_bedrock_actor::{
     mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
-    protocol::{ChannelUpdate, LiveChannelConfig, PublishOutcome, ViewChange},
+    protocol::{ChannelUpdate, L1Order, LiveChannelConfig, PublishOutcome, ViewChange},
 };
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_slasher_actor::SlasherActor;
@@ -86,6 +86,17 @@ const TIPS: u128 = 7;
 /// file if present, else generated and persisted there. Callers building
 /// genesis state by hand must use this rather than a fixed constant, so it
 /// always matches what's actually on disk.
+/// A final L1 position before any entry a test finalizes.
+const EARLY: L1Order = L1Order { slot: 0, index: 0 };
+
+/// How a test delivers the same L1 history.
+#[derive(Clone, Copy, Debug)]
+enum Delivery {
+    Split,
+    Batched,
+    ReadTwice,
+}
+
 fn test_bootstrap_sequencer_key(config: &SequencerConfig) -> sequencer_stake_core::SequencerKey {
     let bytes =
         crate::load_or_create_signing_key(&config.home.join(crate::CHANNEL_SIGNING_KEY_FILE))
@@ -274,6 +285,8 @@ fn entry_of(block: &Block, parent: MsgId) -> ChannelEntry {
         block: Some(block.clone()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
+        final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
@@ -300,6 +313,7 @@ fn publish_outcome(block: &Block, parent: MsgId) -> PublishOutcome {
         this_msg: mock_msg_of(block),
         parent,
         released_notes: Vec::new(),
+        pinned_notes: Vec::new(),
     }
 }
 
@@ -353,7 +367,7 @@ fn setup_sequencer_config() -> SequencerConfig {
         retry_pending_blocks_timeout: Duration::from_mins(4),
         genesis: Some(config::GenesisConfig {
             channel_params: config::default_channel_params(),
-            salt: [7; 32],
+            salt: Some([7; 32]),
             actions: vec![],
         }),
         metrics_listen_address: None,
@@ -362,6 +376,55 @@ fn setup_sequencer_config() -> SequencerConfig {
         funding_public_key: None,
         wait_for_channel: false,
     }
+}
+
+/// `setup_sequencer_config` in `home`, its genesis left without a salt.
+fn unsalted_config_in(home: &tempfile::TempDir) -> SequencerConfig {
+    let mut config = setup_sequencer_config();
+    config.home = home.path().to_path_buf();
+    config.genesis.as_mut().unwrap().salt = None;
+    config
+}
+
+#[test]
+fn a_genesis_without_a_salt_draws_one_into_its_home_and_keeps_it() {
+    let (home, other_home) = (tempdir().unwrap(), tempdir().unwrap());
+    let salt_of = |config: &SequencerConfig| config.genesis_spec(None).unwrap().salt;
+
+    let config = unsalted_config_in(&home);
+    let drawn = salt_of(&config);
+    assert_eq!(salt_of(&config), drawn, "a restart keeps the drawn salt");
+    assert_eq!(
+        std::fs::read(home.path().join(crate::GENESIS_SALT_FILE)).unwrap(),
+        drawn
+    );
+    assert_ne!(salt_of(&unsalted_config_in(&other_home)), drawn);
+}
+
+#[tokio::test]
+async fn an_unsalted_genesis_records_the_salt_its_home_holds() {
+    let home = tempdir().unwrap();
+    let (sequencer, _mempool_handle) = start_sequencer(unsalted_config_in(&home)).await;
+
+    let salt = sequencer
+        .with_state(crate::committee_discovery::read_config)
+        .await
+        .expect("genesis records the committee")
+        .salt;
+    assert_eq!(
+        std::fs::read(home.path().join(crate::GENESIS_SALT_FILE)).unwrap(),
+        salt
+    );
+}
+
+#[test]
+fn a_salt_in_the_config_is_used_as_is() {
+    let home = tempdir().unwrap();
+    let mut config = setup_sequencer_config();
+    config.home = home.path().to_path_buf();
+
+    assert_eq!(config.genesis_spec(None).unwrap().salt, [7; 32]);
+    assert!(!home.path().join(crate::GENESIS_SALT_FILE).exists());
 }
 
 #[test]
@@ -521,7 +584,7 @@ fn tx_is_bridge_deposit(
 /// (so it is not a system injection) plus a fee declaration.
 ///
 /// This is the forged deposit shape a user could submit through the mempool
-/// which the charged-path bridge guard in `settle_transaction` must reject.
+/// which the charged-path bridge guard in `settle_transaction` reverts.
 fn create_charged_bridge_deposit(
     zone: &[u8; 32],
     op_id: [u8; 32],
@@ -567,7 +630,7 @@ fn create_charged_bridge_deposit(
 
 #[tokio::test]
 async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
-    // A signed, fee-paying deposit debits the bridge: settlement rejects it, and
+    // A signed, fee-paying deposit debits the bridge: settlement reverts it, and
     // the builder drops any user-submitted deposit before settling.
     let config = setup_sequencer_config();
 
@@ -581,7 +644,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
 
     let mut state = sequencer.with_state(Clone::clone).await;
     let opening = chain_state::apply::opening_fee_state(&state);
-    let err = chain_state::apply::settle_transaction(
+    let (_, receipt) = chain_state::apply::settle_transaction(
         &forged,
         &mut state,
         &opening,
@@ -590,14 +653,9 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
         0,
         &mut fee_core::BlockFeeSummary::default(),
     )
-    .expect_err("a charged deposit debiting the bridge must be rejected");
-    assert!(
-        matches!(
-            err,
-            chain_state::BlockIngestError::RestrictedAccountModification { .. }
-        ),
-        "expected RestrictedAccountModification, got {err:?}"
-    );
+    .expect("a charged deposit debiting the bridge settles as a paid revert");
+    assert!(!receipt.success);
+    assert!(!deposit_already_minted(&state, HashType(op_id)));
 
     mempool_handle
         .push((TransactionOrigin::User, forged))
@@ -1414,7 +1472,7 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
 }
 
 #[tokio::test]
-async fn user_tx_that_chain_calls_clock_is_dropped() {
+async fn user_tx_that_chain_calls_clock_reverts() {
     let (mut sequencer, mempool_handle) = common_setup().await;
     let zone = head_zone(&sequencer).await;
 
@@ -1508,11 +1566,11 @@ async fn user_tx_that_chain_calls_clock_is_dropped() {
     // A funded payer calls `clock_reader`, which forwards `clock_message` to the clock.
     let clock = system_accounts::clock_actor();
     let caller = Actor::new(payer.account_id, clock_reader_id);
-    let user_tx = |clock_message: &clock_core::Message| {
+    let user_tx = |clock_message: &clock_core::Message, nonce: u128| {
         let message = lee::public_transaction::Message::try_new_with_fees(
             caller,
             lee::test_utils::signed_by(vec![caller, clock], [payer_signer.account_id()]),
-            signer_nonces(&[&payer_signer], vec![lee_core::account::Nonce(2)]),
+            signer_nonces(&[&payer_signer], vec![lee_core::account::Nonce(nonce)]),
             clock_message,
             common::test_utils::test_fee_declaration(payer.account_id),
         )
@@ -1522,24 +1580,34 @@ async fn user_tx_that_chain_calls_clock_is_dropped() {
     };
 
     // A tick for the block being produced passes the clock's own check, so only the
-    // restricted-account guard can drop it.
+    // restricted-account guard can stop it: it is included as a paid revert.
     let tick_block_id = sequencer.chain_height().await + 1;
-    let tick = user_tx(&clock_core::Message::Tick {
-        timestamp: 0,
-        block_id: tick_block_id,
-    });
+    let tick = user_tx(
+        &clock_core::Message::Tick {
+            timestamp: 0,
+            block_id: tick_block_id,
+        },
+        2,
+    );
     mempool_handle
-        .push((TransactionOrigin::User, tick))
+        .push((TransactionOrigin::User, tick.clone()))
         .await
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let block = block_at(&sequencer, tick_block_id)
         .await
         .expect("The turn should produce the tick's block");
-    assert_block_tail(&block, &[]);
+    let at = block
+        .body
+        .transactions
+        .iter()
+        .position(|tx| *tx == tick)
+        .expect("the tick is included");
+    assert!(!block.body.receipts[at].success);
 
-    // The same transaction with a read-only message is included, so the setup is sound.
-    let read = user_tx(&clock_core::Message::ReadBlockId { granularity: 1 });
+    // The same transaction with a read-only message is included, so the setup is sound. The
+    // revert spent nonce 2.
+    let read = user_tx(&clock_core::Message::ReadBlockId { granularity: 1 }, 3);
     mempool_handle
         .push((TransactionOrigin::User, read.clone()))
         .await
@@ -2083,6 +2151,8 @@ async fn production_chains_on_a_garbage_entry_at_the_tip() {
                 block: None,
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
+                final_index: None,
+                pinned_notes: std::collections::BTreeSet::new(),
             }]),
             ..empty_channel_update()
         })
@@ -2155,6 +2225,8 @@ async fn a_conflict_dropping_a_garbage_entry_rewinds_only_the_pin() {
                 block: None,
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
+                final_index: None,
+                pinned_notes: std::collections::BTreeSet::new(),
             }]),
             ..empty_channel_update()
         })
@@ -2230,7 +2302,7 @@ async fn follow_update_records_deposits_for_the_production_drain() {
 
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit],
+            deposits: vec![(EARLY, deposit)],
             ..empty_channel_update()
         })
         .await;
@@ -2437,7 +2509,7 @@ async fn a_peer_pin_of_a_deposit_final_on_l1_is_still_signed() {
         sequencer_minting_an_observed_deposit().await;
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit.clone()],
+            deposits: vec![(EARLY, deposit.clone())],
             ..empty_channel_update()
         })
         .await;
@@ -2449,14 +2521,165 @@ async fn a_peer_pin_of_a_deposit_final_on_l1_is_still_signed() {
 async fn a_peer_pin_of_a_deposit_minted_in_a_final_block_is_not_signed() {
     let (mut sequencer, _mempool_handle, deposit, block) =
         sequencer_minting_an_observed_deposit().await;
+    // The pin rides in the inscription's L1 tx, so the deposit is final with the block.
     sequencer
         .on_channel_update(&ChannelUpdate {
             finalized: vec![finalized_as_held(&sequencer.chain(), &block).await],
+            deposits: vec![(EARLY, deposit.clone())],
             ..empty_channel_update()
         })
         .await;
 
     assert!(!signs_peer_pin(&sequencer, &block, &deposit).await);
+}
+
+/// The final tip after a block minting a deposit finalizes at slot 10 with the deposit just before
+/// or just after it, delivered in one update, in two, or the same update twice.
+async fn final_tip_after(deposit_first: bool, delivery: Delivery) -> Option<u64> {
+    let (mut sequencer, _mempool_handle, deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+    let mut entry = finalized_as_held(&sequencer.chain(), &block).await;
+    entry.final_slot = Some(10);
+    entry.final_index = Some(1);
+    let deposit_at = L1Order {
+        slot: 10,
+        index: if deposit_first { 0 } else { 2 },
+    };
+    let both = ChannelUpdate {
+        finalized: vec![entry.clone()],
+        deposits: vec![(deposit_at, deposit.clone())],
+        ..empty_channel_update()
+    };
+    let updates = match delivery {
+        Delivery::Batched => vec![both],
+        Delivery::ReadTwice => vec![both.clone(), both],
+        Delivery::Split => {
+            let deposit_update = ChannelUpdate {
+                deposits: vec![(deposit_at, deposit)],
+                ..empty_channel_update()
+            };
+            let entry_update = ChannelUpdate {
+                finalized: vec![entry],
+                ..empty_channel_update()
+            };
+            if deposit_first {
+                vec![deposit_update, entry_update]
+            } else {
+                vec![entry_update, deposit_update]
+            }
+        }
+    };
+    for update in &updates {
+        sequencer.on_channel_update(update).await;
+    }
+    let final_tip = sequencer.chain().lock().await.final_tip();
+    final_tip.map(|tip| tip.block_id)
+}
+
+/// The head tip after the view is re-read as genesis and then `block`, which mints `deposit`,
+/// pinned on its notes or not.
+async fn head_tip_with_peer_mint(
+    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor>,
+    deposit: &DepositInfo,
+    block: &Block,
+    pinned: bool,
+) -> Option<u64> {
+    let genesis = block_at(sequencer, GENESIS_BLOCK_ID)
+        .await
+        .expect("the store is seeded with genesis");
+    let genesis_entry = entry_of(&genesis, MsgId::root());
+    let mut mint = entry_of(block, genesis_entry.msg);
+    if pinned {
+        mint.pinned_notes = deposit
+            .notes
+            .iter()
+            .map(|note| chain_state::note_key(&note.note_id))
+            .collect();
+    }
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            view: ViewChange::Conflict {
+                canonical: vec![genesis_entry, mint],
+                orphaned: Vec::new(),
+            },
+            ..empty_channel_update()
+        })
+        .await;
+    let head_tip = sequencer.chain().lock().await.head_tip();
+    head_tip.map(|tip| tip.block_id)
+}
+
+#[tokio::test]
+async fn our_pinned_block_minting_an_observed_deposit_enters_our_head() {
+    let (sequencer, _mempool_handle, _deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+
+    let head_tip = sequencer.chain().lock().await.head_tip();
+    assert_eq!(
+        head_tip.map(|tip| tip.block_id),
+        Some(block.header.block_id)
+    );
+}
+
+/// The deposit stays recorded, as after a reorg that dropped it with no update: it backs no
+/// unpinned mint, so this node's head matches one that never saw it.
+#[tokio::test]
+async fn an_unpinned_mint_of_an_unfinal_deposit_stays_out_of_the_head() {
+    let (mut sequencer, _mempool_handle, deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+
+    assert_eq!(
+        head_tip_with_peer_mint(&mut sequencer, &deposit, &block, false).await,
+        Some(GENESIS_BLOCK_ID)
+    );
+}
+
+#[tokio::test]
+async fn a_mint_pinned_on_its_deposit_notes_enters_the_head() {
+    let (mut sequencer, _mempool_handle, deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+
+    assert_eq!(
+        head_tip_with_peer_mint(&mut sequencer, &deposit, &block, true).await,
+        Some(block.header.block_id)
+    );
+}
+
+#[tokio::test]
+async fn an_unpinned_mint_enters_the_head_once_its_deposit_is_final() {
+    let (mut sequencer, _mempool_handle, deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+    head_tip_with_peer_mint(&mut sequencer, &deposit, &block, false).await;
+
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            deposits: vec![(EARLY, deposit)],
+            ..empty_channel_update()
+        })
+        .await;
+
+    let head_tip = sequencer.chain().lock().await.head_tip();
+    assert_eq!(
+        head_tip.map(|tip| tip.block_id),
+        Some(block.header.block_id)
+    );
+}
+
+#[tokio::test]
+async fn a_deposit_backs_a_mint_only_from_before_its_block_however_it_is_delivered() {
+    let minted = Some(2);
+    for delivery in [Delivery::Split, Delivery::Batched, Delivery::ReadTwice] {
+        assert_eq!(
+            final_tip_after(true, delivery).await,
+            minted,
+            "{delivery:?}"
+        );
+        assert_ne!(
+            final_tip_after(false, delivery).await,
+            minted,
+            "{delivery:?}"
+        );
+    }
 }
 
 /// A committee key that never signs leaves the pin short, so the block goes
@@ -2523,7 +2746,7 @@ async fn a_pin_short_of_signatures_leaves_its_deposit_to_finality() {
 
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit],
+            deposits: vec![(EARLY, deposit)],
             ..empty_channel_update()
         })
         .await;
@@ -2677,7 +2900,7 @@ async fn a_pinned_deposit_is_not_minted_again_once_final() {
     // The deposit finalizes before the block minting it does.
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit],
+            deposits: vec![(EARLY, deposit)],
             ..empty_channel_update()
         })
         .await;
@@ -2735,6 +2958,11 @@ async fn reorg_to_genesis(
 ) {
     let canonical = sequencer.chain().lock().await.view()[..1].to_vec();
     let genesis = canonical[0].msg;
+    // The channel's notes already follow the reorg when its update arrives.
+    shared.serve(CannedChannel {
+        tip: Some(genesis),
+        ..channel
+    });
     sequencer
         .on_channel_update(&ChannelUpdate {
             view: ViewChange::Conflict {
@@ -2744,10 +2972,6 @@ async fn reorg_to_genesis(
             ..empty_channel_update()
         })
         .await;
-    shared.serve(CannedChannel {
-        tip: Some(genesis),
-        ..channel
-    });
 }
 
 #[tokio::test]
@@ -2757,7 +2981,7 @@ async fn a_final_deposit_mints_in_the_next_block_and_not_again() {
     let op_id = [0x61; 32];
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit_info(op_id, 5, &[])],
+            deposits: vec![(EARLY, deposit_info(op_id, 5, &[]))],
             ..empty_channel_update()
         })
         .await;
@@ -2864,7 +3088,7 @@ async fn an_observed_deposit_without_notes_is_minted_only_once_final() {
     let observed = sequencer.run_production_turn().await.unwrap();
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit],
+            deposits: vec![(EARLY, deposit)],
             ..empty_channel_update()
         })
         .await;
@@ -2895,7 +3119,7 @@ async fn an_orphaned_final_deposit_mint_is_minted_again_once() {
     let op_id = [0x63; 32];
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit_info(op_id, 5, &[])],
+            deposits: vec![(EARLY, deposit_info(op_id, 5, &[]))],
             ..empty_channel_update()
         })
         .await;
@@ -3008,6 +3232,44 @@ async fn an_orphaned_pinned_deposit_whose_notes_left_the_branch_is_not_minted_ag
         sequencer.observed_deposits.is_empty(),
         "a deposit no longer on L1 is forgotten"
     );
+}
+
+#[tokio::test]
+async fn a_node_that_does_not_produce_forgets_a_deposit_a_reorg_dropped() {
+    let note = channel_note(1);
+    let (mut sequencer, _mempool_handle) =
+        start_sequencer_on(setup_sequencer_config(), CannedChannel::empty().share()).await;
+    let op_id = [0x6f; 32];
+    sequencer
+        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
+        .await;
+    assert!(sequencer.chain().lock().await.knows_l1_deposit(&op_id));
+
+    // Its note is not on the channel's L1 branch: the deposit was dropped.
+    sequencer.on_channel_update(&empty_channel_update()).await;
+
+    assert!(sequencer.observed_deposits.is_empty());
+    assert!(!sequencer.chain().lock().await.knows_l1_deposit(&op_id));
+}
+
+#[tokio::test]
+async fn a_deposit_still_on_l1_survives_the_prune_of_each_update() {
+    let note = channel_note(1);
+    let channel = CannedChannel {
+        channel_notes: HashSet::from([note]),
+        ..CannedChannel::empty()
+    };
+    let (mut sequencer, _mempool_handle) =
+        start_sequencer_on(setup_sequencer_config(), channel.share()).await;
+    let op_id = [0x70; 32];
+    sequencer
+        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
+        .await;
+
+    sequencer.on_channel_update(&empty_channel_update()).await;
+
+    assert_eq!(sequencer.observed_deposits.len(), 1);
+    assert!(sequencer.chain().lock().await.knows_l1_deposit(&op_id));
 }
 
 #[tokio::test]
@@ -3692,7 +3954,7 @@ async fn a_foreign_block_below_the_final_tip_settles_no_deposit_record() {
     };
     sequencer
         .on_channel_update(&ChannelUpdate {
-            deposits: vec![deposit],
+            deposits: vec![(EARLY, deposit)],
             ..empty_channel_update()
         })
         .await;

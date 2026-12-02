@@ -242,7 +242,10 @@ mod tests {
             expected_vsk,
             keys.value.0.private_key_holder.viewing_secret_key
         );
-        assert_eq!(expected_vpk, keys.value.0.viewing_public_key.to_bytes());
+        assert_eq!(
+            expected_vpk.to_vec(),
+            keys.value.0.viewing_public_key.to_bytes()
+        );
     }
 
     #[test]
@@ -373,7 +376,7 @@ mod tests {
             child_node.value.0.private_key_holder.viewing_secret_key
         );
         assert_eq!(
-            expected_vpk,
+            expected_vpk.to_vec(),
             child_node.value.0.viewing_public_key.to_bytes()
         );
     }

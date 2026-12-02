@@ -103,7 +103,7 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
         },
         genesis: Some(sequencer_core::config::GenesisConfig {
             channel_params: sequencer_core::config::default_channel_params(),
-            salt: [7; 32],
+            salt: Some([7; 32]),
             actions: Vec::new(),
         }),
         metrics_listen_address: None,
@@ -399,6 +399,10 @@ fn prepare_mock_storage_with_stake(
         .returning(|_, _| Ok(None));
 
     mock_storage
+        .expect_handle_get_pending_deposit_events()
+        .returning(|_, _| Ok(Vec::new()));
+
+    mock_storage
         .expect_handle_get_slash_record_bytes()
         .returning(|_, _| Ok(None));
 
@@ -625,6 +629,8 @@ pub(super) fn finalized_updates(
                         block: finalized.block,
                         finally_absent_keys: BTreeSet::new(),
                         final_slot: Some(finalized.slot),
+                        final_index: Some(0),
+                        pinned_notes: std::collections::BTreeSet::new(),
                     }],
                     deposits: Vec::new(),
                     pending_deposits: Vec::new(),
@@ -692,6 +698,7 @@ async fn a_publish_refused_as_stale_returns_its_transactions_to_the_mempool() ->
                         this_msg: msg_id,
                         parent,
                         released_notes: Vec::new(),
+                        pinned_notes: Vec::new(),
                     })
                 });
             mock_bedrock
