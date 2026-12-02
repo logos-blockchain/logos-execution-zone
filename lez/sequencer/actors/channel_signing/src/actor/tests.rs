@@ -18,6 +18,7 @@ use logos_blockchain_zone_sdk::{
                 },
                 transfer::TransferOp,
             },
+            traits::MantleTx as _,
         },
     },
     key_management_system_service::keys::{Ed25519Signature, ZkPublicKey},
@@ -90,6 +91,11 @@ fn view(target: Option<ConfigTarget>) -> ChannelView {
 
 /// A transaction carrying exactly the config `target` asks for.
 fn draft_tx(target: &ConfigTarget) -> Ops {
+    draft_tx_in_era(target, Some(ForkDigest::new([0; 32])))
+}
+
+/// [`draft_tx`] bound to `fork_digest`, or of a legacy era when it is `None`.
+fn draft_tx_in_era(target: &ConfigTarget, fork_digest: Option<ForkDigest>) -> Ops {
     let op = ChannelConfigOp::new(
         ChannelId::from(CHANNEL),
         target.parent,
@@ -100,7 +106,7 @@ fn draft_tx(target: &ConfigTarget) -> Ops {
         target.transfer_threshold,
     )
     .expect("the target's threshold is reachable with its keys");
-    Ops::new(ForkDigest::new([0; 32]), [Op::ChannelConfig(op)])
+    Ops::new(fork_digest, [Op::ChannelConfig(op)])
 }
 
 fn actor(secret: [u8; 32]) -> ActorRef<ChannelSigningActor> {
@@ -319,6 +325,24 @@ fn a_draft_survives_the_wire() {
     };
 
     assert_eq!(got.tx.hash().0, draft_tx(&target()).hash().0);
+}
+
+#[test]
+fn a_legacy_draft_survives_the_wire() {
+    // A legacy era's transaction carries no fork digest, so its bytes open
+    // with its ops: the wire says so, and the peer decodes them that way.
+    let tx = draft_tx_in_era(&target(), None);
+    let sent = Wire::Draft(Draft {
+        tx: Box::new(tx.clone()),
+    });
+    let bytes = sent.encode();
+    assert_eq!(bytes[0], 2, "a legacy draft is tagged as one");
+
+    let Some(Wire::Draft(got)) = Wire::decode(&bytes) else {
+        panic!("expected a draft back");
+    };
+    assert_eq!(got.tx.hash().0, tx.hash().0);
+    assert!(got.tx.fork_digest().is_none());
 }
 
 #[test]

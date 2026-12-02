@@ -7,6 +7,7 @@ use logos_blockchain_zone_sdk::{
         events::DepositNote,
         mantle::{
             ops::channel::{ChannelKeyIndex, MsgId},
+            traits::MantleTx as _,
             transactions::{Ops, TxDecodeContext},
         },
         proofs::channel_multi_sig_proof::{IndexedSignature, IndexedSignatures},
@@ -14,11 +15,13 @@ use logos_blockchain_zone_sdk::{
     key_management_system_service::keys::{Ed25519PublicKey, Ed25519Signature},
 };
 
-/// Tags the two message shapes on the wire. A draft is a whole
-/// transaction; a signature is worthless without the one it was signed over,
+/// Tags the message shapes on the wire. A draft is a whole transaction, in
+/// the layout of its era: with its fork digest, or without one in a legacy
+/// era. A signature is worthless without the transaction it was signed over,
 /// so it carries that transaction's hash.
 const DRAFT: u8 = 0;
 const SIGNATURE: u8 = 1;
+const LEGACY_DRAFT: u8 = 2;
 
 /// The channel config this node wants installed next.
 ///
@@ -153,7 +156,14 @@ impl Wire {
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let (tag, payload): (u8, Vec<u8>) = match self {
-            Self::Draft(draft) => (DRAFT, draft.tx.encode().into_vec()),
+            Self::Draft(draft) => {
+                let tag = if draft.tx.fork_digest().is_some() {
+                    DRAFT
+                } else {
+                    LEGACY_DRAFT
+                };
+                (tag, draft.tx.encode().into_vec())
+            }
             Self::Signature(signature) => {
                 let mut bytes = signature.tx_hash.to_vec();
                 bytes.extend_from_slice(&signature.signature.signature.encode());
@@ -174,17 +184,8 @@ impl Wire {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let (tag, payload) = bytes.split_first()?;
         match *tag {
-            DRAFT => Some(Self::Draft(Draft {
-                // A draft is only signed once it matches this node's own target, so
-                // no op data bound is enforced here beyond the codec's own.
-                tx: Box::new(
-                    <Ops as logos_blockchain_zone_sdk::binary_codec::canonical::BinaryDecode>::decode_all(
-                        payload,
-                        &TxDecodeContext::UNBOUNDED,
-                    )
-                    .ok()?,
-                ),
-            })),
+            DRAFT => Self::decode_draft(payload, TxDecodeContext::UNBOUNDED),
+            LEGACY_DRAFT => Self::decode_draft(payload, TxDecodeContext::UNBOUNDED_LEGACY),
             SIGNATURE => {
                 let (tx_hash, rest) = payload.split_at_checked(32)?;
                 let (rest, signature) = Ed25519Signature::decode(rest).ok()?;
@@ -199,5 +200,17 @@ impl Wire {
             }
             _ => None,
         }
+    }
+
+    /// A draft is only signed once it matches this node's own target, so no
+    /// op data bound is enforced here beyond the codec's own.
+    fn decode_draft(payload: &[u8], context: TxDecodeContext) -> Option<Self> {
+        let tx =
+            <Ops as logos_blockchain_zone_sdk::binary_codec::canonical::BinaryDecode>::decode_all(
+                payload, &context,
+            )
+            .ok()?;
+
+        Some(Self::Draft(Draft { tx: Box::new(tx) }))
     }
 }
