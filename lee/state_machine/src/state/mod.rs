@@ -563,6 +563,22 @@ impl V03State {
         self.private_state.0.root_history.contains(digest)
     }
 
+    pub(crate) fn check_recovery_bindings_are_unbound(
+        &self,
+        bindings: &[RecoveryBinding],
+    ) -> Result<(), LeeError> {
+        for binding in bindings {
+            ensure!(
+                !self.recovery_bindings.contains_key(&binding.address),
+                LeeError::InvalidInput(format!(
+                    "A recovery binding for {} already exists",
+                    binding.address
+                ))
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_recovery_bindings_are_new(
         &self,
         bindings: &[RecoveryBinding],

@@ -78,6 +78,13 @@ pub fn fee_state_account() -> Account {
     )
 }
 
+/// The clock and fee accounts: no user transaction changes them and nothing pays out to them.
+#[must_use]
+pub fn restricted_account_ids() -> [AccountId; 4] {
+    let [state, escrow, inbox] = fee_account_ids();
+    [clock_account_id(), state, escrow, inbox]
+}
+
 #[must_use]
 pub const fn clock_account_id() -> AccountId {
     clock_core::CLOCK_PROGRAM_ACCOUNT_ID

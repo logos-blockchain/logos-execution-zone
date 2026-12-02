@@ -338,6 +338,27 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_binding_address_is_rejected() {
+        let binding = lee::RecoveryBinding {
+            address: lee::AccountId::new([7; 32]),
+            note: lee::EncryptedNote::default(),
+        };
+        let mut message = lee::privacy_preserving_transaction::Message::default();
+        message.execution.recovery_bindings = vec![binding.clone(), binding];
+        let tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+            message,
+            lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+                vec![],
+                lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
+            ),
+        ));
+        assert!(matches!(
+            evaluate_transaction(&borsh::to_vec(&tx).unwrap(), 1 << 20),
+            TxEvaluation::Reject(reason) if reason.contains("DuplicateRecoveryBinding")
+        ));
+    }
+
+    #[test]
     fn a_system_upgrader_tx_from_a_peer_is_rejected() {
         let registry = system_upgrader_core::registry_actor();
         let message = lee::public_transaction::Message::try_new(

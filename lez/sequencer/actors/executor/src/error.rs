@@ -91,7 +91,7 @@ pub enum Error {
     RefusedAtHead(#[source] lee::error::LeeError),
 
     /// A private transaction's commitment, nullifier or recovery binding is already in this
-    /// node's head, or it repeats a binding address: checked first, before its fee and proof.
+    /// node's head: checked first, before its fee and proof.
     #[error("Already seen at the head state")]
     AlreadySeen(#[source] lee::error::LeeError),
 
