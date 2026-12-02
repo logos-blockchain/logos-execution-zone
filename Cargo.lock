@@ -11191,6 +11191,7 @@ dependencies = [
  "hex",
  "kameo",
  "lee",
+ "lee_core",
  "libp2p",
  "logos-blockchain-zone-sdk",
  "mempool",

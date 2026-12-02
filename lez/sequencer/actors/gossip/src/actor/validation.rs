@@ -328,23 +328,34 @@ mod tests {
 
     #[test]
     fn a_boundary_over_the_admission_cap_is_ignored_undecoded() {
-        let mut message = lee::privacy_preserving_transaction::Message::default();
-        message.execution.boundary = vec![
+        let over_cap = vec![
             lee::BoundaryStep::EndPublicSubtree;
-            lee::encoding::privacy_preserving_transaction::MAX_BOUNDARY_STEPS
-                + 1
+            lee::encoding::privacy_preserving_transaction::MAX_BOUNDARY_STEPS + 1
         ];
-        let tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
-            message,
-            lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
-                vec![],
-                lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
-            ),
-        ));
-        assert!(matches!(
-            evaluate_transaction(&borsh::to_vec(&tx).unwrap(), 1 << 20),
-            TxEvaluation::Ignore(_)
-        ));
+        let mut in_execution = lee::privacy_preserving_transaction::Message::default();
+        in_execution.execution.boundary.clone_from(&over_cap);
+        let mut in_fallback = lee::privacy_preserving_transaction::Message::default();
+        in_fallback.execution.proven_fee = Some(lee_core::ProvenFee {
+            refund_to: None,
+            tip: 0,
+            fallback: Some(lee_core::FeeFallback {
+                boundary: over_cap,
+                ..lee_core::FeeFallback::default()
+            }),
+        });
+        for message in [in_execution, in_fallback] {
+            let tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+                message,
+                lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+                    vec![],
+                    lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
+                ),
+            ));
+            assert!(matches!(
+                evaluate_transaction(&borsh::to_vec(&tx).unwrap(), 1 << 20),
+                TxEvaluation::Ignore(_)
+            ));
+        }
     }
 
     fn valid_transaction() -> LeeTransaction {

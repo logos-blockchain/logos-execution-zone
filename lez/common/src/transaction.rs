@@ -158,7 +158,7 @@ impl LeeTransaction {
         match &self {
             Self::Public(tx) => tx.check_stateless()?,
             Self::PrivacyPreserving(tx) => {
-                let steps = tx.message().execution.boundary.len();
+                let steps = tx.longest_boundary();
                 if steps > MAX_BOUNDARY_STEPS {
                     return Err(TransactionMalformationError::BoundaryTooLong {
                         steps,
@@ -1148,10 +1148,18 @@ mod tests {
         assert!(validate_user_state_modification(&signed_transfer(), &state, &diff).is_err());
     }
 
-    fn private_transaction(steps: usize) -> super::LeeTransaction {
+    fn private_transaction(steps: usize, fallback_steps: usize) -> super::LeeTransaction {
+        let step = lee_core::execution_state::BoundaryStep::EndPublicSubtree;
         let mut message = lee::privacy_preserving_transaction::Message::default();
-        message.execution.boundary =
-            vec![lee_core::execution_state::BoundaryStep::EndPublicSubtree; steps];
+        message.execution.boundary = vec![step.clone(); steps];
+        message.execution.proven_fee = Some(lee_core::ProvenFee {
+            refund_to: None,
+            tip: 0,
+            fallback: Some(lee_core::FeeFallback {
+                boundary: vec![step; fallback_steps],
+                ..lee_core::FeeFallback::default()
+            }),
+        });
         super::LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
             message,
             lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
@@ -1163,18 +1171,23 @@ mod tests {
 
     #[test]
     fn a_submitted_boundary_over_the_cap_is_refused_and_an_included_one_still_decodes() {
-        let over_cap = private_transaction(super::MAX_BOUNDARY_STEPS + 1);
         let json = |tx: &super::LeeTransaction| serde_json::to_value(tx).unwrap();
-
-        assert!(serde_json::from_value::<super::SubmittedTransaction>(json(&over_cap)).is_err());
-        assert_eq!(
-            serde_json::from_value::<super::LeeTransaction>(json(&over_cap)).unwrap(),
-            over_cap
-        );
-        assert_eq!(
-            serde_json::to_value(super::SubmittedTransaction(over_cap.clone())).unwrap(),
-            json(&over_cap)
-        );
+        for over_cap in [
+            private_transaction(super::MAX_BOUNDARY_STEPS + 1, 0),
+            private_transaction(0, super::MAX_BOUNDARY_STEPS + 1),
+        ] {
+            assert!(
+                serde_json::from_value::<super::SubmittedTransaction>(json(&over_cap)).is_err()
+            );
+            assert_eq!(
+                serde_json::from_value::<super::LeeTransaction>(json(&over_cap)).unwrap(),
+                over_cap
+            );
+            assert_eq!(
+                serde_json::to_value(super::SubmittedTransaction(over_cap.clone())).unwrap(),
+                json(&over_cap)
+            );
+        }
     }
 
     #[test]
@@ -1195,9 +1208,14 @@ mod tests {
 
     #[test]
     fn the_stateless_check_refuses_a_boundary_over_the_cap() {
-        assert!(matches!(
-            private_transaction(super::MAX_BOUNDARY_STEPS + 1).transaction_stateless_check(),
-            Err(super::TransactionMalformationError::BoundaryTooLong { .. })
-        ));
+        for (steps, fallback_steps) in [
+            (super::MAX_BOUNDARY_STEPS + 1, 0),
+            (0, super::MAX_BOUNDARY_STEPS + 1),
+        ] {
+            assert!(matches!(
+                private_transaction(steps, fallback_steps).transaction_stateless_check(),
+                Err(super::TransactionMalformationError::BoundaryTooLong { .. })
+            ));
+        }
     }
 }
