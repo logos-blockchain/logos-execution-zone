@@ -1271,3 +1271,107 @@ fn opening_fails_when_the_db_path_is_a_file() {
 
     assert!(StorageActor::new(&db_path).is_err());
 }
+
+/// Restaging a block must not index its transactions again.
+#[tokio::test]
+async fn an_account_lists_each_transaction_of_a_block_once() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let tx = produce_dummy_empty_transaction();
+    let common::transaction::LeeTransaction::Public(public) = &tx else {
+        unreachable!("the dummy transaction is public");
+    };
+    let account_id = *public.message.nonces.keys().next().expect("one signer");
+    let genesis = produce_dummy_block(1, None, vec![]);
+    let block2 = produce_dummy_block(2, Some(genesis.header.hash), vec![tx.clone(), tx.clone()]);
+    let storage_ref = spawn_with_blocks(dir.path(), vec![genesis, block2]).await;
+
+    let account_transactions = async || {
+        storage_ref
+            .ask(GetAccountTransactions {
+                account_id,
+                offset: 0,
+                limit: 10,
+            })
+            .await
+            .expect("Failed to read the account's transactions")
+    };
+
+    assert_eq!(
+        account_transactions().await,
+        Some(vec![tx.clone(), tx.clone()])
+    );
+
+    storage_ref
+        .ask(AtomicUpdate {
+            finalized_up_to: Some(2),
+            ..bookkeeping_update()
+        })
+        .await
+        .expect("Failed to finalize");
+
+    assert_eq!(account_transactions().await, Some(vec![tx.clone(), tx]));
+}
+
+#[tokio::test]
+async fn a_block_replaced_at_its_height_leaves_the_account_index() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let tx = produce_dummy_empty_transaction();
+    let common::transaction::LeeTransaction::Public(public) = &tx else {
+        unreachable!("the dummy transaction is public");
+    };
+    let account_id = *public.message.nonces.keys().next().expect("one signer");
+    let genesis = produce_dummy_block(1, None, vec![]);
+    let block2 = produce_dummy_block(2, Some(genesis.header.hash), vec![tx.clone(), tx.clone()]);
+    let storage_ref = spawn_with_blocks(dir.path(), vec![genesis.clone(), block2]).await;
+
+    let block2b = produce_dummy_block(2, Some(genesis.header.hash), vec![tx.clone()]);
+    storage_ref
+        .ask(reorg_update(vec![block2b.clone()], &block2b))
+        .await
+        .expect("Failed to reorg");
+
+    let account_transactions = storage_ref
+        .ask(GetAccountTransactions {
+            account_id,
+            offset: 0,
+            limit: 10,
+        })
+        .await
+        .expect("Failed to read the account's transactions");
+    assert_eq!(account_transactions, Some(vec![tx]));
+}
+
+#[tokio::test]
+async fn an_account_untouched_by_a_replacing_block_keeps_no_entry_for_it() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let tx = produce_dummy_empty_transaction();
+    let common::transaction::LeeTransaction::Public(public) = &tx else {
+        unreachable!("the dummy transaction is public");
+    };
+    let account_id = *public.message.nonces.keys().next().expect("one signer");
+    let genesis = produce_dummy_block(1, None, vec![]);
+    let block2 = produce_dummy_block(2, Some(genesis.header.hash), vec![tx.clone()]);
+    let block3 = produce_dummy_block(3, Some(block2.header.hash), vec![tx.clone()]);
+    let storage_ref = spawn_with_blocks(dir.path(), vec![genesis.clone(), block2, block3]).await;
+
+    let block2b = produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let block3b = produce_dummy_block(3, Some(block2b.header.hash), vec![tx]);
+    storage_ref
+        .ask(reorg_update(vec![block2b, block3b.clone()], &block3b))
+        .await
+        .expect("Failed to reorg");
+    storage_ref
+        .ask(reorg_update(vec![], &genesis))
+        .await
+        .expect("Failed to rewind");
+
+    let account_transactions = storage_ref
+        .ask(GetAccountTransactions {
+            account_id,
+            offset: 0,
+            limit: 10,
+        })
+        .await
+        .expect("Failed to read the account's transactions");
+    assert_eq!(account_transactions, Some(vec![]));
+}

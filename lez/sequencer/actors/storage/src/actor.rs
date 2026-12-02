@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
     sync::Arc,
 };
@@ -192,11 +192,12 @@ impl StorageActor {
         to_write: bool,
         accounts_affected_transactions: &mut BTreeMap<AccountId, AffectedAccountsMetaUpdate>,
     ) -> Result<()> {
-        let affected_accounts = block
+        let affected_accounts: BTreeSet<AccountId> = block
             .body
             .transactions
             .iter()
-            .flat_map(LeeTransaction::affected_public_account_ids);
+            .flat_map(LeeTransaction::affected_public_account_ids)
+            .collect();
 
         for acc in affected_accounts {
             let starting_meta_acc_opt = if accounts_affected_transactions.contains_key(&acc) {
@@ -284,6 +285,9 @@ impl StorageActor {
         // the same block: a competing one at that id is a different block, and
         // inherits nothing from the one it replaces.
         let mut differs_from_stored = false;
+        let mut already_indexed = BTreeSet::new();
+        let mut accounts_affected_transactions: BTreeMap<AccountId, AffectedAccountsMetaUpdate> =
+            BTreeMap::new();
         for (block_id, block) in &mut to_write {
             match self
                 .db()
@@ -293,13 +297,19 @@ impl StorageActor {
                     if matches!(stored.block.bedrock_status, BedrockStatus::Finalized) {
                         block.block.bedrock_status = BedrockStatus::Finalized;
                     }
+                    already_indexed.insert(*block_id);
                 }
-                _ => differs_from_stored = true,
+                Some(replaced) => {
+                    differs_from_stored = true;
+                    self.update_accounts_affected_txs_for_block(
+                        &replaced.block,
+                        false,
+                        &mut accounts_affected_transactions,
+                    )?;
+                }
+                None => differs_from_stored = true,
             }
         }
-
-        let mut accounts_affected_transactions: BTreeMap<AccountId, AffectedAccountsMetaUpdate> =
-            BTreeMap::new();
 
         for (block_id, block) in &to_write {
             self.db()
@@ -314,11 +324,13 @@ impl StorageActor {
                 },
             )?;
 
-            self.update_accounts_affected_txs_for_block(
-                &block.block,
-                true,
-                &mut accounts_affected_transactions,
-            )?;
+            if !already_indexed.contains(block_id) {
+                self.update_accounts_affected_txs_for_block(
+                    &block.block,
+                    true,
+                    &mut accounts_affected_transactions,
+                )?;
+            }
         }
 
         Ok((
@@ -424,9 +436,13 @@ impl StorageActor {
                     batch,
                     account_id,
                     meta_pre_state,
-                    *affecting_blocks_to_update.first().unwrap_or_else(|| {
-                        affecting_blocks_to_remove.first().expect("Must be present")
-                    }),
+                    affecting_blocks_to_update
+                        .first()
+                        .into_iter()
+                        .chain(affecting_blocks_to_remove.first())
+                        .copied()
+                        .min()
+                        .expect("Must be present"),
                 )?
             };
 
