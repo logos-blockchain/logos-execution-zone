@@ -6,7 +6,7 @@ Shows: accept by answering (10)
 
 Bob asks Alice for money. Alice sees the request, decides, and pays with one action.
 
-A stored message carries no authority: a claim arrives with no grants, so a stored `Transfer` can never debit its recipient however it is collected. Alice consents by answering the request with a transaction of her own, marking the one actor the payment needs.
+A stored message [carries no authority](../build/authorization.md#what-a-grant-does-not-mean), so collecting a request can never pay it. Alice consents by answering the request with a transaction of her own, marking the one actor the payment needs.
 
 ## Actors
 

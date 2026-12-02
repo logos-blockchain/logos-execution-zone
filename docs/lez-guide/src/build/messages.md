@@ -93,9 +93,9 @@ The third row is the new capability. The sender's transaction completes. The mes
 
 Two rules for stored messages:
 
-- A public sender needs a registered address. A stored message from a public actor is published in the clear with a recovery note that lets the owner recognise it. The note comes from a recovery binding, and a plain public transaction cannot carry one: `PublicExecution` is a root call and a fee, with nowhere to put it. A binding introduced alongside the message does count, but only a privacy-preserving transaction can introduce one. That is why a wallet sending to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. A private sender does not need one: it seals the message to the recipient's keys. See [Private accounts](private-accounts.md).
+- A public sender needs a registered address: its stored message is published in the clear with a recovery note, which only a binding on chain or one introduced by a privacy-preserving transaction provides. A private sender seals the message to the recipient's keys instead. See [Recovery bindings](private-accounts.md#recovery-bindings).
 - Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction.
-- The sender cannot be told about failure. If the receiver's handler later refuses the message, the sender's transaction is long finished. Design receiving handlers so that a legitimate message always succeeds.
+- The sender cannot be told about failure, and nothing returns to it ([A stored message cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce)). Design receiving handlers so that a legitimate message always succeeds.
 
 An AsyncMessage carries no PDA seeds and passes on no grants.
 
@@ -113,7 +113,7 @@ The native token is the model example. `Transfer` debits the sender and sends `C
 
 ## Order of execution
 
-Messages are processed depth first. When a handler returns several messages, the first is delivered and everything it triggers completes before the second is delivered. SyncMessages go before the AsyncMessages of the same response.
+Messages are processed depth first. When a handler returns several messages, the first is delivered and everything it triggers completes before the second is delivered. SyncMessages go before the AsyncMessages of the same response that the transaction can run.
 
 A handler can therefore be entered more than once in a transaction. The second time, `pre_state` is the state its first run wrote.
 

@@ -5,6 +5,7 @@ Values read from the code at commit `126ade1f4`. Check them against your checkou
 | Constant | Value | Where |
 |---|---|---|
 | Program segments per program | at most 20 | `MAX_PROGRAM_SEGMENTS`, `lee/program_loader/src/lib.rs` |
+| Bytecode per segment account | 96 KiB, the wallet's chunk size rather than a limit the loader enforces | `MAX_SEGMENT_DATA_LEN`, same file |
 | Execution budget of a public transaction | 32 M cycles | `DEFAULT_PUBLIC_CYCLE_BUDGET`, `lee/state_machine/src/program/mod.rs` |
 | Private actions per wallet-built private transaction | padded to 7 | `PADDED_PRIVATE_ACTIONS`, `lez/wallet/src/account_manager.rs` |
 | Note padding | 512 bytes | `CIPHERTEXT_PAD_SIZE`, same file |

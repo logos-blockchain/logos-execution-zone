@@ -28,7 +28,7 @@ wallet program-loader deploy --elf path/to/program.bin \
   --header <account> --segments <account>... --payer Public/<funded account>
 ```
 
-The accounts must exist first: one header, plus one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`). That figure is the client's chunk size and its own comment says so; it is not enforced by the program. What bounds a segment is the per-transaction cap of `max_block_size` less the block overhead. A wrong segment count fails before anything is sent, with `Program bytecode splits into N segment(s) but M were supplied`. Without `--payer`, the wallet picks a payer from the new, empty accounts being written, and the deploy fails on its fee reserve.
+The accounts must exist first: one header, plus one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`). That figure is the client's chunk size and its own comment says so; it is not enforced by the program. What bounds a segment is the per-transaction cap of `max_block_size` less the block overhead. [Deploying](toolchain.md#deploying) has the CLI's rules and errors.
 
 Loader messages are allowed only in transactions that carry no proof. A code change must never land in the middle of a transaction whose proof already committed to specific program images.
 

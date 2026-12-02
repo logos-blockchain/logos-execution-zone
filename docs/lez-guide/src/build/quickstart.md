@@ -26,34 +26,7 @@ The quickest node for writing programs is the sequencer alone, with no L1 and no
 just run-sequencer-standalone
 ```
 
-The first run sets up a home at `lez/sequencer/service/sequencer_home` and then starts it; later runs reuse it. It produces blocks every 15 seconds and answers the wallet, which is everything this chapter needs. [Running a node](../integrate/running-a-node.md) says what standalone leaves out.
-
-The full stack is three processes, each in its own terminal, and they must start in this order. Use it when you need the indexer's queries or blocks written to an L1.
-
-The Logos L1 node, from Docker:
-
-```bash
-just run-bedrock
-```
-
-The indexer, which answers questions about what happened:
-
-```bash
-RUST_LOG=info cargo run -p indexer_service lez/indexer/service/configs/debug/indexer_config.json
-```
-
-The sequencer, which produces blocks. Set it up once, then start it:
-
-```bash
-cargo run -p sequencer_service -- setup lez/sequencer/service/sequencer_home \
-  --config lez/sequencer/service/networks/local.json \
-  --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26 \
-  --create-channel
-
-RUST_LOG=info cargo run -p sequencer_service -- start lez/sequencer/service/sequencer_home
-```
-
-That public key is the local Bedrock node's funded key, fixed for the debug configuration. `--create-channel` is the step that brings the zone into existence: a zone is a channel on the L1, and every block the sequencer later produces is written into it. You only do it once.
+It produces blocks every 15 seconds and answers the wallet, which is everything this chapter needs. [Running a node](../integrate/running-a-node.md) has the full stack, with an L1 node and the indexer, and says what standalone leaves out.
 
 ## Point the wallet at it
 
@@ -62,9 +35,7 @@ wallet change-network local
 wallet check-health
 ```
 
-Make `change-network` the first wallet command you run. A wallet with no configuration writes one pointing at `https://testnet.lez.logos.co`, so without it every command below runs against the public testnet rather than your node. `local` means `http://127.0.0.1:3040`; `change-network` also takes `testnet` or any sequencer URL. Alternatively `just run-wallet <args>` uses the repository's debug configuration in `lez/wallet/configs/debug`, which already points at the local node.
-
-On first run the wallet asks for a password twice. An empty password leaves the wallet store unencrypted, which is fine for a local devnet. A non-empty one is then required by every later command, or read from `LEE_WALLET_PASSWORD`.
+Make `change-network` the first wallet command you run, or every command below goes to the public testnet rather than your node. On first run the wallet asks for a password twice; an empty one is fine for a local devnet. [Setting up the wallet](../use/wallet-setup.md) has the networks and the password rules.
 
 You should see `✅All looks good!`.
 
@@ -78,9 +49,7 @@ CARGO_TARGET_DIR=target/examples/program_deployment/methods \
 export EXAMPLES=$(pwd)/target/examples/program_deployment/methods/riscv32im-risc0-zkvm-elf/docker
 ```
 
-Both environment variables matter, and `just build-artifact` sets both, which is why copying a bare `cargo risczero build` from elsewhere gives you something different.
-
-`RISC0_DOCKER_CONTAINER_TAG` pins the builder image. Without it you get whatever your local `cargo-risczero` defaults to, which at the time of writing is an older image, and a different image produces a different image id for the same source. `CARGO_TARGET_DIR` is what puts the output under that methods directory rather than the workspace root, so it is also what makes the `EXAMPLES` path above correct.
+Both environment variables matter: the tag pins the builder image, which decides the image id, and the target directory is what makes the `EXAMPLES` path correct ([Building](toolchain.md#building)).
 
 Each program then lands at `$EXAMPLES/<name>.bin`. The rest of this chapter runs from `examples/program_deployment`.
 
@@ -210,9 +179,9 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-That is the whole programming model in one function. The handler receives one message addressed to one actor, sees that actor's current state in `input.pre_state`, and returns a new state. It cannot read or write anything else. [Accounts, actors and state](actors.md) explains what an actor is, and [Handlers and messages](messages.md) explains what else a handler may return.
+That is the whole programming model in one function, as [What you are about to deploy](#what-you-are-about-to-deploy) described. [Accounts, actors and state](actors.md) explains what an actor is, and [Handlers and messages](messages.md) explains what else a handler may return.
 
-`actor_entrypoint!` is the macro that decodes the message, calls the handler and commits the result. The same binary served both the public and the private run, because a program never learns whether its account is public or private. That property is the reason the privacy model works, and its limits are in [What a private transaction reveals](../privacy/what-leaks.md).
+The same binary served both the public and the private run, because a program never learns whether its account is public or private. That property is the reason the privacy model works, and its limits are in [What a private transaction reveals](../privacy/what-leaks.md).
 
 ## Deploying without a runner
 
@@ -229,9 +198,7 @@ wallet program-loader deploy \
   --payer Public/<payer account id>
 ```
 
-`--payer` names who pays for every segment and header transaction. Without it the wallet picks a payer from the accounts being written, which are new and hold nothing, so the deploy fails on its fee reserve.
-
-The CLI chunks the ELF but does not create accounts: you need one segment account per `MAX_SEGMENT_DATA_LEN` of 96 KiB, and a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot currently be resumed over the same accounts.
+Create one segment account per 96 KiB of the ELF, and name a funded `--payer`; [Deploying](toolchain.md#deploying) has the rules and the errors.
 
 ## Next
 

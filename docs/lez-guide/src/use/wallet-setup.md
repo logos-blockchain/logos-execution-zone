@@ -14,13 +14,13 @@ Point it at a node first, and make that the first wallet command you run. A wall
 wallet change-network local
 ```
 
-`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. A new wallet starts its private sync at the tip of the network it is set up against, so on a wallet that already exists, `change-network` keeps a cursor from the old network; [Reading the chain](reading-the-chain.md#scanning-from-genesis) says how to scan again. Then check it can reach the node:
+`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. Alternatively, `just run-wallet <args>` uses the repository's debug configuration in `lez/wallet/configs/debug`, which already points at the local node. A new wallet starts its private sync at the tip of the network it is set up against, so on a wallet that already exists, `change-network` keeps a cursor from the old network; [Reading the chain](reading-the-chain.md#scanning-from-genesis) says how to scan again. Then check it can reach the node:
 
 ```bash
 wallet check-health
 ```
 
-On first run it asks for a password twice. An empty password leaves the store unencrypted. A non-empty one is required by every later command, or read from `LEE_WALLET_PASSWORD`.
+On first run it asks for a password twice. An empty password leaves the store unencrypted, which is fine for a local devnet. A non-empty one is required by every later command, or read from `LEE_WALLET_PASSWORD`.
 
 ## The commands
 

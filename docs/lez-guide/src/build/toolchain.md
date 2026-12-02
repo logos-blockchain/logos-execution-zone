@@ -46,7 +46,7 @@ The output is one `.bin` file per binary in the guest crate, under `target/<meth
 
 Two caps apply to the program's own memory layout rather than to its size on chain, and both are checked when the image id is computed, so a deployment that exceeds either aborts: at most 8 loadable segments, and at most 4 MiB of loadable memory. Large static arrays and a big `.bss` are what hit them. The 20-segment limit is a different thing: that one bounds the bytecode chain the loader writes.
 
-Pin the image tag. The image decides the image id, so a different builder gives a different id for identical source, and `just build-artifact` pins exactly this tag. Setting `CARGO_TARGET_DIR` keeps one guest crate's output away from another's, and is what the path above assumes.
+Pin the image tag. The image decides the image id, so a different builder gives a different id for identical source, and `just build-artifact` pins exactly this tag. Without it you get whatever your local `cargo-risczero` defaults to, which at the time of writing is an older image. Setting `CARGO_TARGET_DIR` keeps one guest crate's output away from another's, and is what puts the output under the methods directory rather than the workspace root, which the path above assumes. `just build-artifact` sets both, which is why copying a bare `cargo risczero build` from elsewhere gives you something different.
 
 ## Deploying
 

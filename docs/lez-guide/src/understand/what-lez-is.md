@@ -14,11 +14,11 @@ The practical consequence: you write one program and it serves both. A token tha
 
 ## What it costs
 
-Private execution happens on your machine. Proving a transaction takes from tens of seconds to a few minutes, depending on the machine and how many handlers run. You pay that in latency, and a private transaction also pays a fee: from a reserve proven inside it, or through a declaration by one of its public signers.
+Private execution happens on your machine. Proving a transaction takes from about a minute to ten or more, depending on the machine and how many handlers run. You pay that in latency, and a private transaction also pays a fee: from a reserve proven inside it, or through a declaration by one of its public signers ([Fees, today](../build/transactions.md#fees-today)).
 
-Private state is also yours to find. The chain stores a commitment and an encrypted note rather than your data, so reading your own account back means scanning the chain for notes you can decrypt. The wallet does this with `wallet account sync-private`, and until it runs, a private account reads as uninitialized.
+Private state is also yours to find. The chain stores a commitment and an encrypted note rather than your data, so a private account reads as uninitialized until the wallet has scanned the chain for notes it can decrypt ([Reading the chain](../use/reading-the-chain.md#a-private-account)).
 
-Some things cannot be done privately at all, and the limits are structural rather than temporary. Nobody can make a private actor act, because only its owner can produce the proof. A program cannot read a private account it does not own. A public program cannot react to private state unless the private side chooses to tell it. [What you cannot do privately](../privacy/limits.md) is the full list, and it is worth reading before designing anything.
+Some things cannot be done privately at all, and the limits are structural rather than temporary. A program cannot read a private account it does not own. A public program cannot react to private state unless the private side chooses to tell it. [What you cannot do privately](../privacy/limits.md) is the full list.
 
 ## Where it sits
 
@@ -38,10 +38,4 @@ It does not cover running validators, staking or the economics of the L1.
 
 ## Where to go
 
-If you want to hold and move tokens, or try the chain without writing code, go to [Setting up the wallet](../use/wallet-setup.md).
-
-If you want to write a program, [the quickstart](../build/quickstart.md) has one running in about half an hour, and Part III explains it afterwards.
-
-If you are building a client, a service or a UI against an existing zone, go to [Reading state from a client](../integrate/reading-state.md).
-
-If you want the model before anything else, [The model in one page](the-model-in-one-page.md) is the next page and is exactly what its title says.
+[The model in one page](the-model-in-one-page.md) is next. [The introduction](../introduction.md) routes you by what you came for: the wallet, a program, or a client.

@@ -73,7 +73,7 @@ def _bob_collects(sealed):
          "sees": None},
         {"from": "bob", "to": "bob", "kind": "local", "label": "run Credit(5), prove",
          "what": "The Credit handler runs on Bob's machine with `from` set to Alice's actor, and "
-                 "the wallet proves it, which takes tens of seconds to a few minutes. Collection is "
+                 "the wallet proves it, which takes minutes. Collection is "
                  "voluntary: a message never collected has no effect, and it does not bounce back.",
          "sees": None},
         {"from": "bob", "to": "seq", "kind": "private", "label": "private transaction",
@@ -998,7 +998,7 @@ def _channel_collect(wallet, actor, mail_amount, whose, what_first):
     return [
         {"from": wallet, "to": wallet, "kind": "local", "label": "pending receive, prove",
          "what": what_first + " The wallet runs the Credit handler with `from` set to the "
-                 "sending actor and proves it, which takes tens of seconds to a few minutes.",
+                 "sending actor and proves it, which takes minutes.",
          "sees": None},
         {"from": wallet, "to": "seq", "kind": "private", "label": "private transaction",
          "what": f"The collection is {whose} own transaction. Its root is the stored message.",

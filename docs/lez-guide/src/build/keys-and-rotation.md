@@ -52,7 +52,7 @@ Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 
 The nonce went from 9 to 10 and the key changed completely, from `00e927d5…` to `005cf79f…`. The account id did not move, because it commits to the nonce-0 key and nothing else. That record is what a verifier checks the next signature against, which is why rotation needs no announcement: it is a state transition like any other.
 
-`4bfm5whU…` is the signature program. It has no code, so there is nothing to call; it exists to own this record.
+`4bfm5whU…` is the signature program, which has no code to call ([above](#where-the-current-key-lives)).
 
 ## What a transaction carries
 
@@ -60,7 +60,7 @@ One witness entry per public signer, in the same order as `nonces`. Each entry h
 
 Entries pair with `nonces` positionally and carry no account id of their own, so a count that does not match the signers is refused outright, and an entry in the wrong position fails authentication rather than a name check. A signature also commits to the next key, so you cannot sign now and decide later what the account rotates to.
 
-Signatures also cover the zone id, so the same transaction cannot be replayed on another chain. See [Transactions](transactions.md).
+Signatures also cover the zone id, so the same transaction cannot be replayed on another chain ([The zone a signature is for](../integrate/wallet-sdk.md#the-zone-a-signature-is-for)).
 
 ## What this breaks
 

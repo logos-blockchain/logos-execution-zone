@@ -53,4 +53,4 @@ In both cases the collection is a private transaction with no readable content.
 
 - One address per campaign. The cause publishes a different blinded address for each campaign. All pay into the same account, and observers cannot link the public totals. A donor who gives privately needs the cause's keys and the factor to seal the gift, so that donor can tell that two campaigns are the same cause.
 - One address per donor, for donors who want a private relationship.
-- What does not work: automatic refunds. A stored credit cannot bounce. If a campaign fails, the cause has to send the money back itself.
+- What does not work: automatic refunds, since a stored credit [cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce). If a campaign fails, the cause has to send the money back itself.

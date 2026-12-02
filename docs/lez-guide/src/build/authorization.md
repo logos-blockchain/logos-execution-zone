@@ -19,7 +19,7 @@ A program cannot mint a grant. It can only pass on one it holds, by naming it on
 
 Nothing propagates on its own. A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit but unbounded in length. `grant_relay` in `test_guest_core/src/guests.rs` is that rule as working code, and `integration_tests/tests/private_grants.rs` exercises it across a router and a pool. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
 
-The practical rule for a transaction builder: mark the fewest actors the call needs. In the wallet CLI an actor authorizes only when it is written `:sign`. Everything the root program is handed, it can pass on.
+In the wallet CLI an actor authorizes only when it is written `:sign`, and everything the root program is handed it can pass on, so mark the fewest actors the call needs ([rules](#what-a-grant-does-not-mean)).
 
 ## Program-derived accounts
 

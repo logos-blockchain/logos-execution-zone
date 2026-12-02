@@ -60,7 +60,7 @@ Message::Close => {
 }
 ```
 
-`Open` writes the settings once. It must also check that the seed is its own: `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`. If a wrong seed were stored, every later payout would fail and the funds would be stuck.
+`Open` writes the settings once and checks that the seed is its own ([pattern 13](../patterns/index.md#13-seed-authorized-custody)): `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`.
 
 Funding is a plain transfer of `capacity` to the channel's account. This handler does not read that balance (it could, with the native token's `ReadState`), so the recipient checks off chain that the account really holds `capacity` before accepting vouchers.
 

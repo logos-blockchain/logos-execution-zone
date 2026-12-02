@@ -135,9 +135,9 @@ Balance 20000000, nonce 54714446476954508813235880172123505360
 
 The full 20,000,000 arrives, because the public signer paid the fee out of its own balance rather than out of the credit. Had a private account paid, the balance would be the amount less its reserve.
 
-The sync is not optional before reading a private account, and `--yes` is there because it asks first when the scan is long. A script never blocks on that prompt: the confirmation returns true when it is not attached to a terminal.
+The sync is not optional before reading a private account ([Reading the chain](reading-the-chain.md#a-private-account)), and `--yes` is there because it asks first when the scan is long. A script never blocks on that prompt: the confirmation returns true when it is not attached to a terminal.
 
-That nonce is not a counter. A private account's nonce is derived by hashing, so it is a large number that changes unpredictably with each update and says nothing about how often the account has been used.
+That nonce is a hash, not a counter, as [Reading the chain](reading-the-chain.md#a-private-account) explains.
 
 ## Paying a private account you do not own
 

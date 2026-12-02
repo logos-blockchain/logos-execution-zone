@@ -91,7 +91,7 @@ The player does not choose `hit`. The handler computes it from the stored fleet.
 
 The seat is what makes the fleet the same fleet. A player may own several private accounts, each with a different legal fleet. Without the pinned address, a defender could answer each shot from whichever board says "miss". The match accepts answers only from the address that joined, and the board behind that address wrote its fleet once.
 
-The board must present the same address every time. A private actor chooses the address it presents with each message. The board has to reuse the one it joined with, so the player's wallet must keep that blinding factor for the whole game. The reference wallet does not: it presents a fresh blinded address for each message (`lez/wallet/src/account_manager.rs`), so this game needs a client that reuses one factor.
+The board must present the address it joined with every time, so the player's wallet must keep that blinding factor for the whole game. The reference wallet presents a fresh blinded address for each message ([Multisig](multisig.md#handler)), so this game needs a client that reuses one factor.
 
 The match never sees a fleet, and never needs a commitment to one.
 

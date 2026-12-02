@@ -96,7 +96,7 @@ So collecting a native credit is one proof. A token transfer between two of your
 
 ### Fees, today
 
-A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees, with the unused part refunded. A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
+A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded, and a smaller one is kept as tip (`lez/chain_state/src/apply.rs`). A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
 
 ## Choosing the form
 

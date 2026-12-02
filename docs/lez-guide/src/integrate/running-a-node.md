@@ -20,11 +20,11 @@ just run-sequencer-standalone
 
 The sequencer alone, built with the `standalone` feature, which swaps its L1 client for a mock. It is the simplest node for writing and testing programs: no Docker, no L1 node and no indexer. The first run sets up a home at `lez/sequencer/service/sequencer_home`, and later runs reuse it.
 
-It produces blocks and serves every wallet and RPC call, but publishes nothing. No block reaches an L1, so none is ever final in the sense [Finality](finality.md) describes, the indexer has nothing to read, and nothing that starts on the L1, such as a bridge deposit, ever arrives.
+It produces blocks every 15 seconds and serves every wallet and RPC call, but publishes nothing. No block reaches an L1, so none is ever final in the sense [Finality](finality.md) describes, the indexer has nothing to read, and nothing that starts on the L1, such as a bridge deposit, ever arrives.
 
 ## Manually
 
-The L1 node first:
+Use the full stack when you need the indexer's queries or blocks written to an L1. Each process runs in its own terminal, started in this order. The L1 node first:
 
 ```bash
 just run-bedrock
@@ -49,7 +49,7 @@ cargo run -p sequencer_service -- setup lez/sequencer/service/sequencer_home \
 RUST_LOG=info cargo run -p sequencer_service -- start lez/sequencer/service/sequencer_home
 ```
 
-`--create-channel` is the step that makes the zone exist: a zone is a channel on the L1, and everything the sequencer later writes is an inscription into it ([Finality](finality.md)).
+That public key is the local Bedrock node's funded key, fixed for the debug configuration. `--create-channel` is the step that makes the zone exist, and you only do it once: a zone is a channel on the L1, and everything the sequencer later writes is an inscription into it ([Finality](finality.md)).
 
 Optionally the explorer:
 
@@ -95,16 +95,16 @@ Only `local.json` carries funded genesis accounts and a small minimum stake, whi
 Three directories hold state, and leaving any of them behind gives a confusing half-restart:
 
 - the L1 node's state: a `state` directory in the `logos-blockchain` checkout, or a named Docker volume if you ran it from compose
-- `lez/sequencer/service/sequencer_home`, including `genesis_salt` inside it: that file is what gives the chain its zone id, so keeping it while recreating the chain reuses the zone and lets the previous chain's signatures replay
+- `lez/sequencer/service/sequencer_home`, including `genesis_salt` inside it: keeping that file while recreating the chain reuses the zone id and lets the previous chain's signatures replay ([The zone a signature is for](wallet-sdk.md#the-zone-a-signature-is-for))
 - `rocksdb-<channel id>`, under whatever directory you started the indexer from, because `--data-dir` defaults to the working directory. The RPC port is the `--port` flag, 8779 by default; neither is a key in the config file, and the config rejects unknown fields outright, so a stray key makes the indexer refuse to start
 
 `just clean` removes the LEZ side and also takes the Docker stack down with its volumes, so it resets the Dockerised L1 chain too.
 
 One upgrade trap: the genesis fingerprint hashes commitments and nullifiers as well as the account set, so a sequencer home or indexer store written by a build that hashed only the account set fingerprints differently. The indexer does not stop, it logs that the stored fingerprint does not match and keeps running on its own genesis, which is exactly the confusing half-restart this section is about. Wipe both stores when you upgrade across that.
 
-## What this chapter is not
+## Voting channel parameters
 
-Joining a live channel, staking into the committee, unstaking and slashing are operator concerns rather than integrator ones. The `sequencer_stake` program is summarized for program authors in [System programs](../build/system-programs.md), which covers the stake lifecycle, the two-step unstake and the two-thirds slashing rule. Channel parameters can change after genesis. Two thirds of the accredited keys holding a standing vote for the same values replace them in that transaction, and every vote is cleared once one carries. Only `finality_depth` is genesis-fixed, and a vote for the values already in force is refused.
+Joining a live channel, staking into the committee, unstaking and slashing are operator concerns this chapter leaves out. Channel parameters can change after genesis by a committee vote, under the rule in [Sequencer stake](../build/system-programs.md#sequencer-stake); `vote-params` casts one:
 
 ```
 $ sequencer_service vote-params --sequencer-key 0a4cad59... --max-block-size 524288
