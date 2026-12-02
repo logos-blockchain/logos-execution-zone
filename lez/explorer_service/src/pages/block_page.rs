@@ -50,7 +50,7 @@ pub fn BlockPage() -> impl IntoView {
 
     view! {
         <div class="block-page">
-            <Suspense fallback=move || view! { <div class="loading">"Loading…"</div> }>
+            <Suspense fallback=move || view! { <div class="loading">"Loading..."</div> }>
                 {move || {
                     block_resource
                         .get()

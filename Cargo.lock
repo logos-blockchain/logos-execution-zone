@@ -3067,7 +3067,6 @@ dependencies = [
 name = "explorer_service"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "axum 0.8.9",
  "base58",
  "chrono",
@@ -3084,8 +3083,8 @@ dependencies = [
  "leptos_router",
  "log",
  "logging",
- "sequencer_executor_actor",
- "sequencer_service",
+ "sequencer_service_protocol",
+ "sequencer_service_rpc",
  "serde",
  "serde_with",
  "tokio",

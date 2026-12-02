@@ -155,11 +155,11 @@ run-indexer mock="":
         RUST_LOG=info cargo run --release -p indexer_service configs/debug/indexer_config.json; \
     fi
 
-# Run Explorer, with the read-only sequencer it reads from following the local network's channel. Its home (default lez/explorer_service/sequencer_home, the one `just clean` wipes) is set up on first run.
+# Run Explorer.
 [working-directory: 'lez/explorer_service']
-run-explorer home="lez/explorer_service/sequencer_home":
+run-explorer:
     @echo "🌐 Running explorer"
-    SEQUENCER_HOME={{join(justfile_directory(), home)}} SEQUENCER_CONFIG={{justfile_directory()}}/lez/sequencer/service/networks/local.json SEQUENCER_WAIT_FOR_CHANNEL=true RUST_LOG="${RUST_LOG:-info,risc0_zkvm=warn,kameo=warn}" cargo leptos serve
+    RUST_LOG=info cargo leptos serve
 
 # Run Wallet.
 [working-directory: 'lez/wallet']
@@ -188,7 +188,6 @@ clean:
     # wiping the store is what the divergence error tells you to do.
     rm -rf lez/sequencer/service/rocksdb*
     rm -rf lez/indexer/service/rocksdb*
-    rm -rf lez/explorer_service/sequencer_home
     rm -rf lez/wallet/configs/debug/storage.json
     rm -rf rocksdb*
     docker compose --profile monitoring down -v

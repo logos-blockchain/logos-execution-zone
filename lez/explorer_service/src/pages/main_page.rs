@@ -106,7 +106,7 @@ pub fn MainPage() -> impl IntoView {
 
     view! {
         <div class="main-page">
-            <Suspense fallback=move || view! { <div class="loading">"Searching…"</div> }>
+            <Suspense fallback=move || view! { <div class="loading">"Searching..."</div> }>
                 {move || {
                     search_resource
                         .get()
@@ -118,7 +118,7 @@ pub fn MainPage() -> impl IntoView {
 
             <h1>"Recent Blocks"</h1>
             // A transition, so reloading for a new tip keeps the list on screen.
-            <Transition fallback=move || view! { <div class="loading">"Loading…"</div> }>
+            <Transition fallback=move || view! { <div class="loading">"Loading..."</div> }>
                 {move || {
                     recent_blocks_resource
                         .get()
@@ -152,7 +152,7 @@ pub fn MainPage() -> impl IntoView {
                                                         >
                                                             {move || {
                                                                 if is_loading_blocks.get() {
-                                                                    "Loading…"
+                                                                    "Loading..."
                                                                 } else {
                                                                     "Load more"
                                                                 }

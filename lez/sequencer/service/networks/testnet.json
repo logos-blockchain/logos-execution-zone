@@ -5,8 +5,8 @@
     "block_create_timeout": "10s",
     "retry_pending_blocks_timeout": "7s",
     "bedrock_config": {
-        "channel_id": "0101010101010101010101010101010101010101010101010101010101010101",
-        "node_url": "http://localhost:18080",
+        "channel_id": "0404040404040404040404040404040404040404040404040404040404040404",
+        "node_url": "http://localhost:8080",
         "priority_fee_percent": 12
     },
     "genesis": {

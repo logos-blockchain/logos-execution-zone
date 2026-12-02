@@ -49,7 +49,7 @@ pub fn BlockPreview(block: Block) -> impl IntoView {
             <div class="row-main">
                 <div class="row-title">"Block #" {block_id}</div>
                 <div class="row-hash hash">{hash.to_string()}</div>
-                <div class="row-meta">{txs_str} " · " {time_str}</div>
+                <div class="row-meta">{txs_str} " \u{b7} " {time_str}</div>
             </div>
             <StatusBadge status=bedrock_status />
         </A>

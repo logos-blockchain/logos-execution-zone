@@ -107,9 +107,7 @@ sequencer_slasher_actor = { path = "lez/sequencer/actors/slasher" }
 sequencer_storage_actor = { path = "lez/sequencer/actors/storage" }
 sequencer_bedrock_actor = { path = "lez/sequencer/actors/bedrock" }
 sharding_pool_actor = { path = "lez/sequencer/actors/sharding_pool" }
-# Without its default `rpc`, so the explorer can embed one serving no RPC: a member cannot drop
-# defaults it inherits. Members serving the RPC ask for `rpc`; the crate's own binary keeps it.
-sequencer_service = { path = "lez/sequencer/service", default-features = false }
+sequencer_service = { path = "lez/sequencer/service" }
 ffi_types = { path = "lez/ffi_types" }
 indexer_core = { path = "lez/indexer/core" }
 indexer_service = { path = "lez/indexer/service" }

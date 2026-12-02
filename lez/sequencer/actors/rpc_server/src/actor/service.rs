@@ -130,6 +130,21 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
+    async fn get_block_by_hash(
+        &self,
+        block_hash: HashType,
+    ) -> Result<Option<Block>, ErrorObjectOwned> {
+        let block_id = self
+            .executor_ref
+            .ask(sequencer_executor_actor::protocol::GetBlockByHash { block_hash })
+            .await
+            .map_err(map_executor_error)?;
+        match block_id {
+            Some(block_id) => self.get_block(block_id).await,
+            None => Ok(None),
+        }
+    }
+
     async fn get_block_range(
         &self,
         start_block_id: BlockId,
@@ -180,6 +195,23 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetTransactionReceipt { tx_hash })
             .await
+            .map_err(map_executor_error)
+    }
+
+    async fn get_transactions_by_account(
+        &self,
+        account_id: AccountId,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<LeeTransaction>, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountTransactions {
+                account_id,
+                offset,
+                limit,
+            })
+            .await
+            .map(Option::unwrap_or_default)
             .map_err(map_executor_error)
     }
 

@@ -12,7 +12,7 @@ A web-based UI for exploring the blockchain state, built with Rust and Leptos fr
 ## Architecture
 
 - **Framework**: Leptos 0.8 with SSR (Server-Side Rendering) and hydration
-- **Data Source**: a read-only sequencer the explorer runs in-process: it follows the channel and is never scheduled to produce blocks. Server functions ask its actors directly; there is no RPC.
+- **Data Source**: a sequencer's JSON-RPC API (`SEQUENCER_RPC_URL`)
 - **Components**: Reusable BlockPreview, TransactionPreview, and AccountPreview components
 - **Styling**: Custom CSS with responsive design
 
@@ -22,7 +22,7 @@ A web-based UI for exploring the blockchain state, built with Rust and Leptos fr
 
 - Rust (stable or nightly)
 - `cargo-leptos` tool: `cargo install cargo-leptos`
-- A Bedrock node carrying the channel to follow, e.g. `just run-bedrock` and `just run-sequencer`
+- A running sequencer serving its RPC, e.g. `just run-sequencer` (`http://localhost:3040`)
 
 ### Build and Run
 
@@ -41,18 +41,12 @@ The explorer will be available at `http://localhost:3000` by default.
 
 ### Configuration
 
-The explorer takes `sequencer_service start`'s options, through their `SEQUENCER_*` env vars as `cargo leptos` passes no arguments. A home that is not set up yet is set up from `SEQUENCER_CONFIG`:
+Set the `SEQUENCER_RPC_URL` environment variable (default `http://localhost:3040`) to the sequencer to read from:
 
 ```bash
-SEQUENCER_HOME=$PWD/sequencer_home \
-SEQUENCER_CONFIG=$PWD/../sequencer/service/networks/local.json \
-SEQUENCER_WAIT_FOR_CHANNEL=true \
+export SEQUENCER_RPC_URL=http://localhost:3040
 cargo leptos watch
 ```
-
-`--create-channel` is refused, and `--rpc-listen-address` and `--metrics-listen-address` do nothing: the explorer serves neither the RPC nor the ops endpoints.
-
-The paths are absolute because `cargo leptos` runs the server from the workspace root. `just run-explorer` does this for the local network.
 
 ## Features
 

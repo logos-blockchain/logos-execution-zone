@@ -26,11 +26,11 @@ use crate::{
     error::Error,
     protocol::{
         ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
-        GetAccountView, GetBlock, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
-        GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
-        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
-        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
-        SubmitSystemApproval, Transaction,
+        GetAccountTransactions, GetAccountView, GetBlock, GetBlockByHash, GetBlockRange,
+        GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath, GetProofsAndRoot,
+        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
+        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
+        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
     },
 };
 
@@ -53,6 +53,18 @@ mockall::mock! {
             msg: GetBlock,
             ctx: &mut Context<Self, Result<Option<Block>>>
         ) -> Result<Option<Block>>;
+
+        pub fn handle_get_block_by_hash(
+            &mut self,
+            msg: GetBlockByHash,
+            ctx: &mut Context<Self, Result<Option<BlockId>>>
+        ) -> Result<Option<BlockId>>;
+
+        pub fn handle_get_account_transactions(
+            &mut self,
+            msg: GetAccountTransactions,
+            ctx: &mut Context<Self, Result<Option<Vec<LeeTransaction>>>>
+        ) -> Result<Option<Vec<LeeTransaction>>>;
 
         pub fn handle_get_block_range(
             &mut self,
@@ -229,6 +241,30 @@ impl Message<GetBlock> for MockExecutorActor {
 
     async fn handle(&mut self, msg: GetBlock, ctx: &mut Context<Self, Self::Reply>) -> Self::Reply {
         self.handle_get_block(msg, ctx)
+    }
+}
+
+impl Message<GetBlockByHash> for MockExecutorActor {
+    type Reply = Result<Option<BlockId>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetBlockByHash,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_block_by_hash(msg, ctx)
+    }
+}
+
+impl Message<GetAccountTransactions> for MockExecutorActor {
+    type Reply = Result<Option<Vec<LeeTransaction>>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetAccountTransactions,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_account_transactions(msg, ctx)
     }
 }
 

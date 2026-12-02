@@ -35,7 +35,7 @@ pub fn TransactionPage() -> impl IntoView {
     view! {
         <div class="transaction-page">
             <h1>"Transaction Details"</h1>
-            <Suspense fallback=move || view! { <div class="loading">"Loading…"</div> }>
+            <Suspense fallback=move || view! { <div class="loading">"Loading..."</div> }>
                 {move || {
                     transaction_resource
                         .get()

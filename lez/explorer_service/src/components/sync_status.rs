@@ -22,7 +22,7 @@ pub fn SyncStatusBadge() -> impl IntoView {
     // Effects run in the browser only, so the server renders the first status and stops there.
     Effect::new(move || {
         set_interval(
-            move || set_tick.update(|tick| *tick = tick.wrapping_add(1)),
+            move || set_tick.update(|count| *count = count.wrapping_add(1)),
             POLL_INTERVAL,
         );
     });
@@ -55,7 +55,7 @@ pub fn SyncStatusBadge() -> impl IntoView {
                                         format!("Syncing · slot {replayed} of {target}")
                                     }
                                     (_, _, Some(height)) => format!("Syncing · block {height}"),
-                                    _ => "Starting…".to_owned(),
+                                    _ => "Starting...".to_owned(),
                                 };
                                 ("badge-warning", text)
                             }

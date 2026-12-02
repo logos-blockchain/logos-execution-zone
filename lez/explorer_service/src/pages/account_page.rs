@@ -83,7 +83,7 @@ pub fn AccountPage() -> impl IntoView {
 
     view! {
         <div class="account-page">
-            <Suspense fallback=move || view! { <div class="loading">"Loading…"</div> }>
+            <Suspense fallback=move || view! { <div class="loading">"Loading..."</div> }>
                 {move || {
                     account_resource
                         .get()
@@ -159,7 +159,7 @@ pub fn AccountPage() -> impl IntoView {
                                         <div class="account-transactions">
                                             <h2>"Transaction History"</h2>
                                             <Suspense fallback=move || {
-                                                view! { <div class="loading">"Loading…"</div> }
+                                                view! { <div class="loading">"Loading..."</div> }
                                             }>
                                                 {move || {
                                                     transactions_resource

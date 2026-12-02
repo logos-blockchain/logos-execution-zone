@@ -1,10 +1,17 @@
 use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+use sequencer_service_rpc::{RpcClient as _, SequencerClient};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
     AccountId, AccountSummary, Block, BlockId, HashType, SyncStatus, Transaction,
     TransactionReceipt,
 };
+
+/// Most blocks one page of the recent-blocks list may ask for; within what the sequencer serves
+/// in one range read.
+#[cfg(feature = "ssr")]
+const MAX_BLOCKS_PAGE: u64 = 100;
 
 /// Search results structure.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -14,10 +21,6 @@ pub struct SearchResults {
     pub accounts: Vec<(AccountId, AccountSummary)>,
 }
 
-/// The read-only sequencer the explorer runs alongside it.
-#[cfg(feature = "ssr")]
-pub type Sequencer = std::sync::Arc<sequencer_service::SequencerHandle>;
-
 /// Spelled out, as `ServerFnError::ServerError` leaves the error type to inference, which `?`
 /// cannot settle.
 #[cfg(feature = "ssr")]
@@ -25,29 +28,32 @@ fn server_error(msg: impl Into<String>) -> ServerFnError {
     ServerFnError::ServerError(msg.into())
 }
 
-/// Asks the sequencer's executor `msg`.
 #[cfg(feature = "ssr")]
-macro_rules! ask {
-    ($msg:expr) => {
-        expect_context::<Sequencer>()
-            .executor_ref()
-            .ask($msg)
-            .send()
-            .await
-            .map_err(|e| server_error(format!("Sequencer error: {e}")))
-    };
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Passed to `map_err`, which hands over the error by value"
+)]
+fn rpc_error(err: sequencer_service_rpc::ClientError) -> ServerFnError {
+    server_error(format!("RPC error: {err}"))
+}
+
+/// The up to `limit` block ids ending at `last`, capped at [`MAX_BLOCKS_PAGE`].
+#[cfg(feature = "ssr")]
+fn page_range(last: BlockId, limit: u64) -> Option<std::ops::RangeInclusive<BlockId>> {
+    if last == 0 || limit == 0 {
+        return None;
+    }
+    let limit = limit.min(MAX_BLOCKS_PAGE);
+    Some(last.saturating_sub(limit.saturating_sub(1)).max(1)..=last)
 }
 
 /// Get an account's balance, nonce, and per-actor-state sizes.
-///
-/// Deliberately not the whole account: actor state contents are unbounded and any third
-/// party can add to them. Everything this explorer renders is covered here.
 #[server]
 pub async fn get_account_summary(account_id: AccountId) -> Result<AccountSummary, ServerFnError> {
-    use sequencer_executor_actor::protocol::GetAccount;
-    let account = ask!(GetAccount {
-        account_id: account_id.into()
-    })?;
+    let account = expect_context::<SequencerClient>()
+        .get_account(account_id.into())
+        .await
+        .map_err(rpc_error)?;
     Ok(account.unwrap_or_default().into())
 }
 
@@ -91,8 +97,10 @@ pub async fn search(query: String) -> Result<SearchResults, ServerFnError> {
 /// Get block by ID
 #[server]
 pub async fn get_block_by_id(block_id: BlockId) -> Result<Block, ServerFnError> {
-    use sequencer_executor_actor::protocol::GetBlock;
-    ask!(GetBlock { block_id })?
+    expect_context::<SequencerClient>()
+        .get_block(block_id)
+        .await
+        .map_err(rpc_error)?
         .map(Into::into)
         .ok_or_else(|| server_error("Block not found"))
 }
@@ -100,23 +108,23 @@ pub async fn get_block_by_id(block_id: BlockId) -> Result<Block, ServerFnError> 
 /// Get block by hash
 #[server]
 pub async fn get_block_by_hash(block_hash: HashType) -> Result<Block, ServerFnError> {
-    use sequencer_executor_actor::protocol::GetBlockByHash;
-    let block_id = ask!(GetBlockByHash {
-        block_hash: block_hash.into()
-    })?
-    .ok_or_else(|| server_error("Block not found"))?;
-    get_block_by_id(block_id).await
+    expect_context::<SequencerClient>()
+        .get_block_by_hash(block_hash.into())
+        .await
+        .map_err(rpc_error)?
+        .map(Into::into)
+        .ok_or_else(|| server_error("Block not found"))
 }
 
 /// Get transaction by hash
 #[server]
 pub async fn get_transaction(tx_hash: HashType) -> Result<Transaction, ServerFnError> {
-    use sequencer_executor_actor::protocol::GetTransaction;
-    ask!(GetTransaction {
-        tx_hash: tx_hash.into()
-    })?
-    .map(|(tx, _block_id)| tx.into())
-    .ok_or_else(|| server_error("Transaction not found"))
+    expect_context::<SequencerClient>()
+        .get_transaction(tx_hash.into())
+        .await
+        .map_err(rpc_error)?
+        .map(|(tx, _block_id)| tx.into())
+        .ok_or_else(|| server_error("Transaction not found"))
 }
 
 /// Get a transaction's receipt by its hash; `None` for a block's fee and clock transactions.
@@ -124,50 +132,36 @@ pub async fn get_transaction(tx_hash: HashType) -> Result<Transaction, ServerFnE
 pub async fn get_transaction_receipt(
     tx_hash: HashType,
 ) -> Result<Option<TransactionReceipt>, ServerFnError> {
-    use sequencer_executor_actor::protocol::GetTransactionReceipt;
-    Ok(ask!(GetTransactionReceipt {
-        tx_hash: tx_hash.into()
-    })?
-    .map(Into::into))
-}
-
-/// The up to `limit` block ids ending at `last`, capped at what one range read serves.
-#[cfg(feature = "ssr")]
-fn page_range(last: BlockId, limit: u64) -> Option<std::ops::RangeInclusive<BlockId>> {
-    use sequencer_executor_actor::protocol::MAX_BLOCK_RANGE_LEN;
-
-    if last == 0 || limit == 0 {
-        return None;
-    }
-    let limit = limit.min(u64::try_from(MAX_BLOCK_RANGE_LEN).expect("range length fits in u64"));
-    Some(last.saturating_sub(limit.saturating_sub(1)).max(1)..=last)
+    Ok(expect_context::<SequencerClient>()
+        .get_transaction_receipt(tx_hash.into())
+        .await
+        .map_err(rpc_error)?
+        .map(Into::into))
 }
 
 /// Get up to `limit` blocks before `before` (or from the tip), newest first.
 #[server]
 pub async fn get_blocks(before: Option<BlockId>, limit: u64) -> Result<Vec<Block>, ServerFnError> {
-    use sequencer_executor_actor::protocol::{ExecutorStatus, GetBlockRange, GetStatus};
-
+    let client = expect_context::<SequencerClient>();
     let last = match before {
         Some(before) => before.saturating_sub(1),
-        // Not `GetLastBlockId`, which fails while the sequencer is still bootstrapping.
-        None => match ask!(GetStatus)? {
-            ExecutorStatus::Bootstrapping { height, .. } => height.unwrap_or(0),
-            ExecutorStatus::Online { height, .. } => height,
+        // Not `getLastBlockId`, which fails while the sequencer is still bootstrapping.
+        None => match get_sync_status().await? {
+            SyncStatus::Syncing { height, .. } => height.unwrap_or(0),
+            SyncStatus::Synced { height } => height,
         },
     };
     let Some(range) = page_range(last, limit) else {
         return Ok(Vec::new());
     };
 
-    let mut blocks: Vec<Block> = ask!(GetBlockRange {
-        range: range
-            .try_into()
-            .expect("a range of at most MAX_BLOCK_RANGE_LEN going forward")
-    })?
-    .into_iter()
-    .map(Into::into)
-    .collect();
+    let mut blocks: Vec<Block> = client
+        .get_block_range(*range.start(), *range.end())
+        .await
+        .map_err(rpc_error)?
+        .into_iter()
+        .map(Into::into)
+        .collect();
     blocks.reverse();
     Ok(blocks)
 }
@@ -179,44 +173,46 @@ pub async fn get_transactions_by_account(
     offset: u64,
     limit: u64,
 ) -> Result<Vec<Transaction>, ServerFnError> {
-    use sequencer_executor_actor::protocol::GetAccountTransactions;
-    Ok(ask!(GetAccountTransactions {
-        account_id: account_id.into(),
-        offset,
-        limit,
-    })?
-    .unwrap_or_default()
-    .into_iter()
-    .map(Into::into)
-    .collect())
+    Ok(expect_context::<SequencerClient>()
+        .get_transactions_by_account(account_id.into(), offset, limit)
+        .await
+        .map_err(rpc_error)?
+        .into_iter()
+        .map(Into::into)
+        .collect())
 }
 
 /// How far the sequencer has followed the channel.
 #[server]
 pub async fn get_sync_status() -> Result<SyncStatus, ServerFnError> {
-    use sequencer_executor_actor::protocol::{ExecutorStatus, GetStatus, Slot};
-    Ok(match ask!(GetStatus)? {
-        ExecutorStatus::Bootstrapping {
-            target,
-            replayed_up_to,
-            height,
-        } => SyncStatus::Syncing {
-            height,
-            replayed_up_to_slot: replayed_up_to.map(Slot::into_inner),
-            target_slot: target.map(Slot::into_inner),
+    use sequencer_service_protocol::SequencerStatus;
+    Ok(
+        match expect_context::<SequencerClient>()
+            .get_sequencer_status()
+            .await
+            .map_err(rpc_error)?
+        {
+            SequencerStatus::Bootstrapping {
+                target_slot,
+                replayed_up_to_slot,
+                height,
+            } => SyncStatus::Syncing {
+                height,
+                replayed_up_to_slot,
+                target_slot,
+            },
+            SequencerStatus::Online {
+                height,
+                is_our_turn: _,
+            } => SyncStatus::Synced { height },
         },
-        ExecutorStatus::Online {
-            height,
-            is_our_turn: _,
-        } => SyncStatus::Synced { height },
-    })
+    )
 }
 
-#[cfg(all(test, feature = "ssr"))]
+#[cfg(test)]
+#[cfg(feature = "ssr")]
 mod tests {
-    use sequencer_executor_actor::protocol::MAX_BLOCK_RANGE_LEN;
-
-    use super::page_range;
+    use super::{MAX_BLOCKS_PAGE, page_range};
 
     #[test]
     fn page_range_ends_at_last_and_stays_in_bounds() {
@@ -226,8 +222,8 @@ mod tests {
         assert_eq!(page_range(5, 10), Some(1..=5), "block ids start at 1");
         assert_eq!(
             page_range(u64::MAX, u64::MAX).map(Iterator::count),
-            Some(MAX_BLOCK_RANGE_LEN),
-            "capped at one range read"
+            usize::try_from(MAX_BLOCKS_PAGE).ok(),
+            "capped at one page"
         );
     }
 }

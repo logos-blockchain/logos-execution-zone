@@ -72,6 +72,12 @@ pub trait Rpc {
     #[method(name = "getBlock")]
     async fn get_block(&self, block_id: BlockId) -> Result<Option<Block>, ErrorObjectOwned>;
 
+    #[method(name = "getBlockByHash")]
+    async fn get_block_by_hash(
+        &self,
+        block_hash: HashType,
+    ) -> Result<Option<Block>, ErrorObjectOwned>;
+
     #[method(name = "getBlockRange")]
     async fn get_block_range(
         &self,
@@ -97,6 +103,16 @@ pub trait Rpc {
         &self,
         tx_hash: HashType,
     ) -> Result<Option<TransactionReceipt>, ErrorObjectOwned>;
+
+    /// A page of the transactions affecting `account_id`, oldest first; empty for an account
+    /// none affected.
+    #[method(name = "getTransactionsByAccount")]
+    async fn get_transactions_by_account(
+        &self,
+        account_id: AccountId,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<LeeTransaction>, ErrorObjectOwned>;
 
     #[method(name = "getAccountsNonces")]
     async fn get_accounts_nonces(

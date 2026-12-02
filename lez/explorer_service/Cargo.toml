@@ -37,14 +37,15 @@ chrono.workspace = true
 wasm-bindgen = "0.2"
 
 # Server-side dependencies (optional, enabled by features)
-# The read-only sequencer the explorer runs: no RPC server, the explorer asks its actors.
-sequencer_service = { workspace = true, optional = true }
-sequencer_executor_actor = { workspace = true, optional = true }
+sequencer_service_rpc = { workspace = true, features = [
+  "client",
+], optional = true }
+sequencer_service_protocol = { workspace = true, optional = true }
+# The chain's types, which the sequencer RPC replies with.
 common = { workspace = true, optional = true }
 lee = { workspace = true, optional = true }
 lee_core = { workspace = true, optional = true }
-anyhow = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["macros", "signal"], optional = true }
+tokio = { workspace = true, optional = true }
 axum = { version = "0.8.8", optional = true }
 leptos_axum = { version = "0.8.7", optional = true }
 clap = { workspace = true, features = ["derive"], optional = true }
@@ -56,20 +57,17 @@ logging = { workspace = true, optional = true }
 hydrate = ["leptos/hydrate", "tracing/log", "dep:log", "dep:console_log"]
 ssr = [
   "leptos/ssr",
-  "dep:sequencer_service",
-  "dep:sequencer_executor_actor",
+  "dep:sequencer_service_rpc",
+  "dep:sequencer_service_protocol",
   "dep:common",
   "dep:lee",
   "dep:lee_core",
-  "dep:anyhow",
   "dep:tokio",
   "dep:axum",
   "dep:leptos_axum",
   "dep:clap",
   "dep:logging",
 ]
-# In-process guest execution with a memoized memory image, instead of an r0vm subprocess.
-prove = ["ssr", "sequencer_service/prove"]
 
 [package.metadata.leptos]
 bin-features = ["ssr"]
