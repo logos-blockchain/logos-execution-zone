@@ -2,6 +2,9 @@ use common::transaction::{LeeTransaction, TxEvents};
 
 use super::{Block, DbError, DbResult, RocksDBIO};
 
+/// Each item can cost a whole block read, up to about 1.8 MB.
+pub const MAX_PAGE_LIMIT: u64 = 100;
+
 #[expect(clippy::multiple_inherent_impl, reason = "Readability")]
 impl RocksDBIO {
     pub fn get_block_batch(&self, before: Option<u64>, limit: u64) -> DbResult<Vec<Block>> {
@@ -18,7 +21,7 @@ impl RocksDBIO {
             last
         };
 
-        for i in 0..limit {
+        for i in 0..page_end(0, limit)? {
             let block_id = start_block_id.saturating_sub(i);
             if block_id == 0 {
                 break;
@@ -180,11 +183,7 @@ impl RocksDBIO {
 
         // Keys preparation
         let mut keys = vec![];
-        for tx_id in offset
-            ..offset
-                .checked_add(limit)
-                .expect("Transaction limit should be lesser than u64::MAX")
-        {
+        for tx_id in offset..page_end(offset, limit)? {
             let mut prefix = borsh::to_vec(&acc_id).map_err(|berr| {
                 DbError::borsh_cast_message(berr, Some("Failed to serialize account id".to_owned()))
             })?;
@@ -252,5 +251,23 @@ impl RocksDBIO {
         }
 
         Ok(tx_batch)
+    }
+}
+
+fn page_end(offset: u64, limit: u64) -> DbResult<u64> {
+    offset
+        .checked_add(limit.min(MAX_PAGE_LIMIT))
+        .ok_or_else(|| DbError::db_interaction_error(format!("page at offset {offset} overflows")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_clamped_and_never_overflows() {
+        assert_eq!(page_end(5, u64::MAX).unwrap(), 5 + MAX_PAGE_LIMIT);
+        assert_eq!(page_end(5, 3).unwrap(), 8);
+        assert!(page_end(u64::MAX, 1).is_err());
     }
 }
