@@ -139,6 +139,9 @@ pub enum IngestVerdict {
     Refused(String),
     /// Can never be valid, whatever the head: not forwarded, and its sender is penalized.
     Invalid(String),
+    /// Already applied at the head, a replay: not forwarded, and its sender is not penalized
+    /// since the head may be reorged.
+    AlreadySeen(String),
 }
 
 impl IngestVerdict {
@@ -149,6 +152,7 @@ impl IngestVerdict {
             Self::Admitted => (gossipsub::MessageAcceptance::Accept, true),
             Self::Refused(_) => (gossipsub::MessageAcceptance::Accept, false),
             Self::Invalid(_) => (gossipsub::MessageAcceptance::Reject, true),
+            Self::AlreadySeen(_) => (gossipsub::MessageAcceptance::Ignore, false),
         }
     }
 }
@@ -552,12 +556,13 @@ impl GossipActor {
                     // Through the admission door (fee screen, authentication,
                     // mempool push). A refusal is advisory: the tx is forwarded,
                     // and stays unseen so a rebroadcast can retry once e.g. its
-                    // payer is funded or the mempool has room. An invalid tx is
-                    // neither forwarded nor checked again.
+                    // payer is funded or the mempool has room. A replay is not
+                    // forwarded. An invalid tx is neither forwarded nor checked
+                    // again.
                     let verdict = (self.submit)(*tx).await;
                     match &verdict {
                         IngestVerdict::Admitted => {}
-                        IngestVerdict::Refused(reason) => {
+                        IngestVerdict::Refused(reason) | IngestVerdict::AlreadySeen(reason) => {
                             tracing::debug!(tx_hash = %hash, %reason, "Not admitting gossiped tx");
                         }
                         IngestVerdict::Invalid(reason) => {

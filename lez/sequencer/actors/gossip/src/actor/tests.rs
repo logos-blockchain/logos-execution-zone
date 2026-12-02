@@ -671,6 +671,14 @@ fn an_invalid_verdict_is_rejected_and_never_submitted_again() {
 }
 
 #[test]
+fn an_already_seen_verdict_is_neither_forwarded_nor_penalized() {
+    assert!(matches!(
+        IngestVerdict::AlreadySeen("nullifier already seen".to_owned()).mesh_handling(),
+        (libp2p::gossipsub::MessageAcceptance::Ignore, false)
+    ));
+}
+
+#[test]
 fn a_refused_verdict_is_forwarded_and_may_be_retried() {
     assert!(matches!(
         IngestVerdict::Refused("payer cannot fund".to_owned()).mesh_handling(),

@@ -478,6 +478,12 @@ pub async fn setup_gossip(
             };
             match executor_submit_ref.ask(message).await {
                 Ok(()) => sequencer_gossip_actor::IngestVerdict::Admitted,
+                Err(kameo::error::SendError::HandlerError(err)) if err.is_already_seen() => {
+                    sequencer_gossip_actor::IngestVerdict::AlreadySeen(format!(
+                        "{:#}",
+                        anyhow::Error::from(err)
+                    ))
+                }
                 Err(kameo::error::SendError::HandlerError(err)) if err.is_definitive() => {
                     sequencer_gossip_actor::IngestVerdict::Invalid(format!(
                         "{:#}",
