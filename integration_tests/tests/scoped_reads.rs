@@ -19,11 +19,11 @@ use lee_core::{
     account::Nonce, native_token::NATIVE_TOKEN_PROGRAM_ID, program::PROGRAM_LOADER_ACCOUNT_ID,
 };
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
-use sequencer_service_rpc::RpcClient as _;
 use test_guest_core::Script;
 use testnet_initial_state::{PublicAccountPrivateInitialData, initial_pub_accounts_private_keys};
 use tokio::test;
 use wallet::{
+    WalletSequencerClient as _,
     cli::{
         Command,
         account::{AccountSubcommand, ReadScope},

@@ -465,7 +465,7 @@ pub(crate) fn decode_npk_vpk(
         .try_into()
         .map_err(|v: Vec<u8>| anyhow::anyhow!("npk must be exactly 32 bytes, got {}", v.len()))?;
 
-    let vpk = ViewingPublicKey::from_bytes(hex::decode(vpk_hex).context("vpk must be valid hex")?)
+    let vpk = ViewingPublicKey::from_bytes(&hex::decode(vpk_hex).context("vpk must be valid hex")?)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     Ok((NullifierPublicKey(npk_bytes), vpk))
@@ -483,12 +483,14 @@ pub fn read_mnemonic_from_stdin() -> Result<Mnemonic> {
 
 #[cfg(test)]
 mod tests {
+    use lee_core::encryption::MlKem768EncapsulationKey;
+
     use super::*;
 
     #[test]
     fn read_keys_file_roundtrip() {
         let npk = [0xab_u8; 32];
-        let vpk = [0xcd_u8; 1184];
+        let vpk = MlKem768EncapsulationKey::from_seed(&[42; 32], &[43; 32]).to_bytes();
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.keys");
@@ -496,7 +498,7 @@ mod tests {
         // Simulate what `wallet account show-keys` writes.
         std::fs::write(
             &path,
-            format!("{}\n{}\n", hex::encode(npk), hex::encode(vpk)),
+            format!("{}\n{}\n", hex::encode(npk), hex::encode(vpk.clone())),
         )
         .unwrap();
 
