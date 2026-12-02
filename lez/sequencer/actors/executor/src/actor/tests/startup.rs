@@ -17,7 +17,7 @@ use sequencer_bedrock_actor::{
     mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
     protocol::{
         ChannelEntry, ChannelEvent, ChannelEventKind, ChannelId, ChannelUpdate, DepositInfo,
-        FollowStart, MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
+        FollowStart, L1Order, MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
     },
 };
 use sequencer_core::config::SequencerConfig;
@@ -103,6 +103,8 @@ fn entry(block: &Block, parent: &Block) -> ChannelEntry {
         block: Some(block.clone()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
+        final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
@@ -347,6 +349,8 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
         block: Some(block.clone()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
+        final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
@@ -551,6 +555,8 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
                 view: ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
                 finalized: vec![ChannelEntry {
                     final_slot: Some(4),
+                    final_index: Some(0),
+                    pinned_notes: std::collections::BTreeSet::new(),
                     ..view_entry(&genesis, MsgId::root())
                 }],
                 ..empty_channel_update()
@@ -780,6 +786,8 @@ async fn an_unfinalized_genesis_that_does_not_apply_is_fatal_once_final() -> Res
             lib_slot: Slot::from(6),
             finalized: vec![ChannelEntry {
                 final_slot: Some(6),
+                final_index: Some(0),
+                pinned_notes: std::collections::BTreeSet::new(),
                 ..view_entry(&orphan, MsgId::root())
             }],
             ..empty_channel_update()
@@ -892,7 +900,9 @@ async fn bootstrapping_records_replayed_deposits() -> Result<()> {
 
     for mut update in finalized_updates(channel_id, [finalized_at(&genesis, 10)]) {
         if let ChannelEventKind::Update(channel_update) = &mut update.event {
-            channel_update.deposits.push(deposit([1; 32]));
+            channel_update
+                .deposits
+                .push((L1Order { slot: 0, index: 0 }, deposit([1; 32])));
         }
         executor.ask(update).await?;
     }
@@ -1040,6 +1050,7 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
             this_msg: mock_msg_of(&block2),
             parent: mock_msg_of(&genesis),
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         },
     }];
 
@@ -1087,6 +1098,7 @@ async fn a_restart_keeps_a_pending_block_the_store_holds() -> Result<()> {
             this_msg: mock_msg_of(&block2),
             parent: mock_msg_of(&genesis),
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         },
     }];
 

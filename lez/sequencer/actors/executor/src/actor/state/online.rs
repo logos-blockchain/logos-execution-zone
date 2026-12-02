@@ -40,7 +40,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> OnlineState<S, B> {
     pub(super) async fn from_bootstrapping(
         bootstrapping_state: bootstrapping::BootstrappingState<S, B>,
     ) -> Result<Self> {
-        Self::start(
+        let mut online = Self::start(
             true,
             bootstrapping_state.finalized_config,
             bootstrapping_state.config,
@@ -48,7 +48,12 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> OnlineState<S, B> {
             bootstrapping_state.channel_signing_key,
             bootstrapping_state.actors,
         )
-        .await
+        .await?;
+        online
+            .sequencer
+            .on_observed_deposits(&bootstrapping_state.observed_deposits)
+            .await;
+        Ok(online)
     }
 
     pub(super) async fn from_stored_chain(
@@ -423,5 +428,11 @@ fn published_entry(outcome: &PublishOutcome, block: &Block) -> ChannelEntry {
         block: Some(block.clone()),
         finally_absent_keys: chain_state::full_stake_releases::finalize_unstake_keys(block),
         final_slot: None,
+        final_index: None,
+        pinned_notes: outcome
+            .pinned_notes
+            .iter()
+            .map(chain_state::note_key)
+            .collect(),
     }
 }

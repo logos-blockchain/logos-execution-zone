@@ -736,6 +736,7 @@ fn bedrock_actor_args(
             this_msg: msg_id,
             parent,
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         }
     };
     let create_outcome = outcome.clone();
