@@ -1,6 +1,7 @@
-use indexer_service_protocol::{AccountId, AccountSummary};
 use leptos::prelude::*;
 use leptos_router::components::A;
+
+use crate::types::{AccountId, AccountSummary};
 
 /// Account preview component
 #[component]

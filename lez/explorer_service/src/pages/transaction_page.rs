@@ -1,12 +1,12 @@
 use std::str::FromStr as _;
 
-use indexer_service_protocol::{HashType, Transaction};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
 use crate::{
     api,
     components::{PrivacyPreservingTxDetails, PublicTxDetails},
+    types::{HashType, Transaction},
 };
 
 /// Transaction page component

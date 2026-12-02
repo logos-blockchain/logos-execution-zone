@@ -1,6 +1,7 @@
-use indexer_service_protocol::{Actor, Authority, DeclaredActor};
 use leptos::prelude::*;
 use leptos_router::components::A;
+
+use crate::types::{Actor, Authority, DeclaredActor};
 
 #[component]
 pub fn ActorList(actors: Vec<Actor>) -> impl IntoView {

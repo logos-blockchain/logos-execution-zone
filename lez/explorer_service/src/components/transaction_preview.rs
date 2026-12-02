@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
-use indexer_service_protocol::{Transaction, TransactionReceipt};
 use leptos::prelude::*;
 use leptos_router::components::A;
+
+use crate::types::{Transaction, TransactionReceipt};
 
 /// Get transaction type name and CSS class.
 const fn transaction_type_info(tx: &Transaction) -> (&'static str, &'static str) {
@@ -29,7 +30,7 @@ pub fn TransactionPreview(
     // Get additional metadata based on transaction type
     let metadata = match &transaction {
         Transaction::Public(tx) => {
-            let indexer_service_protocol::PublicTransaction {
+            let crate::types::PublicTransaction {
                 hash: _,
                 message,
                 witness_set: _,
@@ -43,7 +44,7 @@ pub fn TransactionPreview(
             format!("{} accounts involved", accounts.len())
         }
         Transaction::PrivacyPreserving(tx) => {
-            let indexer_service_protocol::PrivacyPreservingTransaction {
+            let crate::types::PrivacyPreservingTransaction {
                 hash: _,
                 message,
                 witness_set: _,
@@ -51,7 +52,7 @@ pub fn TransactionPreview(
             format!(
                 "{} public actors, {} commitments",
                 message.public_context.actors.len(),
-                message.private_actions.len()
+                message.private_action_count
             )
         }
     };

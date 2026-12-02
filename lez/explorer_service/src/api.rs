@@ -1,8 +1,10 @@
-use indexer_service_protocol::{
-    AccountId, AccountSummary, Block, BlockId, HashType, Transaction, TransactionReceipt,
-};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
+
+use crate::types::{
+    AccountId, AccountSummary, Block, BlockId, HashType, SyncStatus, Transaction,
+    TransactionReceipt,
+};
 
 /// Search results structure.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -12,23 +14,41 @@ pub struct SearchResults {
     pub accounts: Vec<(AccountId, AccountSummary)>,
 }
 
-/// RPC client type.
+/// The read-only sequencer the explorer runs alongside it.
 #[cfg(feature = "ssr")]
-pub type IndexerRpcClient = jsonrpsee::http_client::HttpClient;
+pub type Sequencer = std::sync::Arc<sequencer_service::SequencerHandle>;
+
+/// Spelled out, as `ServerFnError::ServerError` leaves the error type to inference, which `?`
+/// cannot settle.
+#[cfg(feature = "ssr")]
+fn server_error(msg: impl Into<String>) -> ServerFnError {
+    ServerFnError::ServerError(msg.into())
+}
+
+/// Asks the sequencer's executor `msg`.
+#[cfg(feature = "ssr")]
+macro_rules! ask {
+    ($msg:expr) => {
+        expect_context::<Sequencer>()
+            .executor_ref()
+            .ask($msg)
+            .send()
+            .await
+            .map_err(|e| server_error(format!("Sequencer error: {e}")))
+    };
+}
 
 /// Get an account's balance, nonce, and per-actor-state sizes.
 ///
 /// Deliberately not the whole account: actor state contents are unbounded and any third
-/// party can add to them, so a full read can be made to exceed the response cap for
-/// a chosen account permanently. Everything this explorer renders is covered here.
+/// party can add to them. Everything this explorer renders is covered here.
 #[server]
 pub async fn get_account_summary(account_id: AccountId) -> Result<AccountSummary, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_account_summary(account_id)
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
+    use sequencer_executor_actor::protocol::GetAccount;
+    let account = ask!(GetAccount {
+        account_id: account_id.into()
+    })?;
+    Ok(account.unwrap_or_default().into())
 }
 
 /// Search for a block, transaction, or account by query string
@@ -36,37 +56,27 @@ pub async fn get_account_summary(account_id: AccountId) -> Result<AccountSummary
 pub async fn search(query: String) -> Result<SearchResults, ServerFnError> {
     use std::str::FromStr as _;
 
-    use indexer_service_rpc::RpcClient as _;
-
-    let client = expect_context::<IndexerRpcClient>();
-
     let mut blocks = Vec::new();
     let mut transactions = Vec::new();
     let mut accounts = Vec::new();
 
-    // Try as hash
     if let Ok(hash) = HashType::from_str(&query) {
-        // Try as block hash
-        if let Ok(Some(block)) = client.get_block_by_hash(hash).await {
+        if let Ok(block) = get_block_by_hash(hash).await {
             blocks.push(block);
         }
-
-        // Try as transaction hash
-        if let Ok(Some(tx)) = client.get_transaction(hash).await {
+        if let Ok(tx) = get_transaction(hash).await {
             transactions.push(tx);
         }
     }
 
-    // Try as account ID
     if let Ok(account_id) = AccountId::from_str(&query)
-        && let Ok(account) = client.get_account_summary(account_id).await
+        && let Ok(account) = get_account_summary(account_id).await
     {
         accounts.push((account_id, account));
     }
 
-    // Try as block ID
     if let Ok(block_id) = query.parse::<u64>()
-        && let Ok(Some(block)) = client.get_block_by_id(block_id).await
+        && let Ok(block) = get_block_by_id(block_id).await
     {
         blocks.push(block);
     }
@@ -81,50 +91,32 @@ pub async fn search(query: String) -> Result<SearchResults, ServerFnError> {
 /// Get block by ID
 #[server]
 pub async fn get_block_by_id(block_id: BlockId) -> Result<Block, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_block_by_id(block_id)
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
-        .and_then(|opt| opt.ok_or_else(|| ServerFnError::ServerError("Block not found".to_owned())))
-}
-
-/// Get latest block ID
-#[server]
-pub async fn get_latest_block_id() -> Result<Option<BlockId>, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_last_finalized_block_id()
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
+    use sequencer_executor_actor::protocol::GetBlock;
+    ask!(GetBlock { block_id })?
+        .map(Into::into)
+        .ok_or_else(|| server_error("Block not found"))
 }
 
 /// Get block by hash
 #[server]
 pub async fn get_block_by_hash(block_hash: HashType) -> Result<Block, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_block_by_hash(block_hash)
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
-        .and_then(|opt| opt.ok_or_else(|| ServerFnError::ServerError("Block not found".to_owned())))
+    use sequencer_executor_actor::protocol::GetBlockByHash;
+    let block_id = ask!(GetBlockByHash {
+        block_hash: block_hash.into()
+    })?
+    .ok_or_else(|| server_error("Block not found"))?;
+    get_block_by_id(block_id).await
 }
 
 /// Get transaction by hash
 #[server]
 pub async fn get_transaction(tx_hash: HashType) -> Result<Transaction, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_transaction(tx_hash)
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
-        .and_then(|opt| {
-            opt.ok_or_else(|| ServerFnError::ServerError("Transaction not found".to_owned()))
-        })
+    use sequencer_executor_actor::protocol::GetTransaction;
+    ask!(GetTransaction {
+        tx_hash: tx_hash.into()
+    })?
+    .map(|(tx, _block_id)| tx.into())
+    .ok_or_else(|| server_error("Transaction not found"))
 }
 
 /// Get a transaction's receipt by its hash; `None` for a block's fee and clock transactions.
@@ -132,23 +124,44 @@ pub async fn get_transaction(tx_hash: HashType) -> Result<Transaction, ServerFnE
 pub async fn get_transaction_receipt(
     tx_hash: HashType,
 ) -> Result<Option<TransactionReceipt>, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_transaction_receipt(tx_hash)
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
+    use sequencer_executor_actor::protocol::GetTransactionReceipt;
+    Ok(ask!(GetTransactionReceipt {
+        tx_hash: tx_hash.into()
+    })?
+    .map(Into::into))
 }
 
-/// Get blocks with pagination
+/// Get up to `limit` blocks before `before` (or from the tip), newest first.
 #[server]
 pub async fn get_blocks(before: Option<BlockId>, limit: u64) -> Result<Vec<Block>, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_blocks(before, limit)
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
+    use sequencer_executor_actor::protocol::{
+        ExecutorStatus, GetBlockRange, GetStatus, MAX_BLOCK_RANGE_LEN,
+    };
+
+    let last = match before {
+        Some(before) => before.saturating_sub(1),
+        // Not `GetLastBlockId`, which fails while the sequencer is still bootstrapping.
+        None => match ask!(GetStatus)? {
+            ExecutorStatus::Bootstrapping { height, .. } => height.unwrap_or(0),
+            ExecutorStatus::Online { height, .. } => height,
+        },
+    };
+    if last == 0 || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let limit = limit.min(u64::try_from(MAX_BLOCK_RANGE_LEN).expect("range length fits in u64"));
+    let first = last.saturating_sub(limit.saturating_sub(1)).max(1);
+
+    let mut blocks: Vec<Block> = ask!(GetBlockRange {
+        range: (first..=last)
+            .try_into()
+            .expect("a range of at most MAX_BLOCK_RANGE_LEN going forward")
+    })?
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    blocks.reverse();
+    Ok(blocks)
 }
 
 /// Get transactions by account
@@ -158,22 +171,35 @@ pub async fn get_transactions_by_account(
     offset: u64,
     limit: u64,
 ) -> Result<Vec<Transaction>, ServerFnError> {
-    use indexer_service_rpc::RpcClient as _;
-    let client = expect_context::<IndexerRpcClient>();
-    client
-        .get_transactions_by_account(account_id, offset, limit)
-        .await
-        .map_err(|e| ServerFnError::ServerError(format!("RPC error: {e}")))
+    use sequencer_executor_actor::protocol::GetAccountTransactions;
+    Ok(ask!(GetAccountTransactions {
+        account_id: account_id.into(),
+        offset,
+        limit,
+    })?
+    .unwrap_or_default()
+    .into_iter()
+    .map(Into::into)
+    .collect())
 }
 
-/// Create the RPC client for the indexer service (server-side only).
-#[cfg(feature = "ssr")]
-pub fn create_indexer_rpc_client(url: &url::Url) -> Result<IndexerRpcClient, String> {
-    use jsonrpsee::http_client::HttpClientBuilder;
-
-    tracing::info!(%url, "Connecting to Indexer RPC");
-
-    HttpClientBuilder::default()
-        .build(url.as_str())
-        .map_err(|e| format!("Failed to create RPC client: {e}"))
+/// How far the sequencer has followed the channel.
+#[server]
+pub async fn get_sync_status() -> Result<SyncStatus, ServerFnError> {
+    use sequencer_executor_actor::protocol::{ExecutorStatus, GetStatus, Slot};
+    Ok(match ask!(GetStatus)? {
+        ExecutorStatus::Bootstrapping {
+            target,
+            replayed_up_to,
+            height,
+        } => SyncStatus::Syncing {
+            height,
+            replayed_up_to_slot: replayed_up_to.map(Slot::into_inner),
+            target_slot: target.map(Slot::into_inner),
+        },
+        ExecutorStatus::Online {
+            height,
+            is_our_turn: _,
+        } => SyncStatus::Synced { height },
+    })
 }

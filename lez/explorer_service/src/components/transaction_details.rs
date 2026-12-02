@@ -1,11 +1,11 @@
-use indexer_service_protocol::{
+use leptos::prelude::*;
+
+use super::{ActorList, DeclaredActorList};
+use crate::types::{
     AccountId, BoundaryStep, FeeDeclaration, FeeReceipt, PrivacyPreservingMessage,
     PrivacyPreservingTransaction, ProvenFee, PublicExecutionContext, PublicMessage,
     PublicTransaction, RootCall, TransactionReceipt, WitnessEntry, WitnessSet,
 };
-use leptos::prelude::*;
-
-use super::{ActorList, DeclaredActorList};
 
 /// Public transaction details component
 #[component]
@@ -20,18 +20,16 @@ pub fn PublicTxDetails(
     } = tx;
     let PublicMessage {
         public_context,
-        root: RootCall { to, message: data },
+        root: RootCall { to, message_len },
         fee,
         nonces,
-        admission_evidence: _,
     } = message;
     let public_actors = public_context.actors;
-    let WitnessSet { entries, proof } = witness_set;
+    let WitnessSet { entries, proof_len } = witness_set;
 
     let program_id_str = to.program_account_id.to_string();
-    let message_str = format!("{} bytes", data.len());
+    let message_str = format!("{message_len} bytes");
     let root_actors = vec![to];
-    let proof_len = proof.map_or(0, |p| p.0.len());
     let witness_entries_str = witness_entries(&entries);
     let signer_nonces_str = signer_nonces(&nonces);
     let (fee_payer_str, fee_amounts_str) = fee_strs(fee, "None (exempt)");
@@ -95,14 +93,10 @@ pub fn PrivacyPreservingTxDetails(
     let PrivacyPreservingMessage {
         public_context,
         boundary,
-        async_messages: _,
-        recovery_bindings: _,
-        public_root: _,
         nonces,
-        private_actions,
+        private_action_count,
         block_validity_window,
         timestamp_validity_window,
-        admission_evidence: _,
         proven_fee,
         fee,
     } = message;
@@ -118,26 +112,19 @@ pub fn PrivacyPreservingTxDetails(
         |ProvenFee {
              refund_to,
              tip,
-             fallback,
+             has_fallback,
          }| {
             (
                 refund_to.map_or_else(|| "Payer's alias".to_owned(), |id| id.to_string()),
                 tip.to_string(),
-                if fallback.is_some() {
-                    "Committed"
-                } else {
-                    "None"
-                },
+                if has_fallback { "Committed" } else { "None" },
             )
         },
     );
     let PublicExecutionContext {
         actors: public_actors,
         authorized_accounts,
-        promotions: _,
-        private_signers: _,
     } = public_context;
-    let private_action_count = private_actions.len();
     let public_actor_count = public_actors.len();
     let authorized_count = authorized_accounts.len();
     let steps_str = boundary
@@ -155,18 +142,16 @@ pub fn PrivacyPreservingTxDetails(
     let mut cross_message_senders = Vec::new();
     for step in boundary {
         match step {
-            BoundaryStep::PrivateToPublic(delivery) => {
-                delivery_receivers.push(delivery.envelope.to);
-            }
-            BoundaryStep::PublicToPrivate(cross_message) => {
-                cross_message_senders.push(cross_message.envelope.from);
-            }
+            BoundaryStep::PrivateToPublic(receiver) => delivery_receivers.push(receiver),
+            BoundaryStep::PublicToPrivate(sender) => cross_message_senders.push(sender),
             BoundaryStep::EndPrivateSubtree | BoundaryStep::EndPublicSubtree => {}
         }
     }
     let signer_nonces_str = signer_nonces(&nonces);
-    let WitnessSet { entries: _, proof } = witness_set;
-    let proof_len = proof.map_or(0, |p| p.0.len());
+    let WitnessSet {
+        entries: _,
+        proof_len,
+    } = witness_set;
 
     view! {
         <div class="transaction-details">

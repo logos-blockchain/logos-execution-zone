@@ -12,7 +12,7 @@ A web-based UI for exploring the blockchain state, built with Rust and Leptos fr
 ## Architecture
 
 - **Framework**: Leptos 0.8 with SSR (Server-Side Rendering) and hydration
-- **Data Source**: Indexer Service JSON-RPC API
+- **Data Source**: a read-only sequencer the explorer runs in-process, following the channel without producing (its channel signing key is never staked). Server functions ask its actors directly; there is no RPC.
 - **Components**: Reusable BlockPreview, TransactionPreview, and AccountPreview components
 - **Styling**: Custom CSS with responsive design
 
@@ -22,7 +22,7 @@ A web-based UI for exploring the blockchain state, built with Rust and Leptos fr
 
 - Rust (stable or nightly)
 - `cargo-leptos` tool: `cargo install cargo-leptos`
-- Running indexer service at `http://localhost:8080/rpc` (or configure via `INDEXER_RPC_URL`)
+- A Bedrock node carrying the channel to follow, e.g. `just run-bedrock` and `just run-sequencer`
 
 ### Build and Run
 
@@ -41,12 +41,16 @@ The explorer will be available at `http://localhost:3000` by default.
 
 ### Configuration
 
-Set the `INDEXER_RPC_URL` environment variable to point to your indexer service:
+The explorer takes `sequencer_service start`'s options, through their `SEQUENCER_*` env vars as `cargo leptos` passes no arguments. A home that is not set up yet is set up from `SEQUENCER_CONFIG`:
 
 ```bash
-export INDEXER_RPC_URL=http://localhost:8080/rpc
+SEQUENCER_HOME=$PWD/sequencer_home \
+SEQUENCER_CONFIG=$PWD/../sequencer/service/networks/local.json \
+SEQUENCER_WAIT_FOR_CHANNEL=true \
 cargo leptos watch
 ```
+
+The paths are absolute because `cargo leptos` runs the server from the workspace root. `just run-explorer` does this for the local network.
 
 ## Features
 

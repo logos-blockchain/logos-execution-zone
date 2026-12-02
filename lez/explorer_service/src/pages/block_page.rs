@@ -1,10 +1,14 @@
 use std::str::FromStr as _;
 
-use indexer_service_protocol::{BedrockStatus, Block, BlockBody, BlockHeader, BlockId, HashType};
 use leptos::prelude::*;
 use leptos_router::{components::A, hooks::use_params_map};
 
-use crate::{api, components::TransactionPreview, format_utils};
+use crate::{
+    api,
+    components::TransactionPreview,
+    format_utils,
+    types::{BedrockStatus, Block, BlockBody, BlockHeader, BlockId, HashType},
+};
 
 #[derive(Clone, PartialEq, Eq)]
 enum BlockIdOrHash {

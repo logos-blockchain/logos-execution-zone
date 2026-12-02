@@ -9,3 +9,6 @@
 # Environment
 .env
 .env.local
+
+# The read-only sequencer's home, see `just run-explorer`
+/sequencer_home

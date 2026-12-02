@@ -12,7 +12,6 @@ use kameo_actors::{
     pubsub::PubSub,
     scheduler::{Scheduler, SetInterval},
 };
-#[cfg(feature = "rpc")]
 use sequencer_bedrock_actor::{BasicAuthCredentials, Url, protocol::ChannelId};
 use sequencer_channel_signing_actor::{
     ChannelSigningActor,
@@ -24,6 +23,7 @@ use sequencer_gossip_actor::{
     GossipActor,
     protocol::{Publish, PublishConfig},
 };
+#[cfg(feature = "rpc")]
 use sequencer_rpc_server_actor::RpcServerActor;
 use sequencer_slasher_actor::SlasherActor;
 use sequencer_storage_actor::StorageActor;

@@ -11,8 +11,8 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-indexer_service_protocol.workspace = true
 hex.workspace = true
+base58.workspace = true
 
 # Leptos framework
 leptos = "0.8.15"
@@ -21,6 +21,7 @@ leptos_router = "0.8.11"
 
 # Serialization
 serde.workspace = true
+serde_with.workspace = true
 
 # Logging
 tracing.workspace = true
@@ -45,15 +46,17 @@ web-sys = { version = "0.3", features = [
 ] }
 
 # Server-side dependencies (optional, enabled by features)
-indexer_service_rpc = { workspace = true, features = [
-  "client",
-], optional = true }
-jsonrpsee = { workspace = true, features = ["http-client"], optional = true }
+# The read-only sequencer the explorer runs: no RPC server, the explorer asks its actors.
+sequencer_service = { workspace = true, optional = true }
+sequencer_executor_actor = { workspace = true, optional = true }
+common = { workspace = true, optional = true }
+lee = { workspace = true, optional = true }
+lee_core = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 axum = { version = "0.8.8", optional = true }
 leptos_axum = { version = "0.8.7", optional = true }
 clap = { workspace = true, features = ["derive"], optional = true }
-url = { workspace = true, optional = true }
 logging = { workspace = true, optional = true }
 
 # Mandatory server side dependencies
@@ -62,15 +65,20 @@ logging = { workspace = true, optional = true }
 hydrate = ["leptos/hydrate", "tracing/log", "dep:log", "dep:console_log"]
 ssr = [
   "leptos/ssr",
-  "dep:indexer_service_rpc",
-  "dep:jsonrpsee",
+  "dep:sequencer_service",
+  "dep:sequencer_executor_actor",
+  "dep:common",
+  "dep:lee",
+  "dep:lee_core",
+  "dep:anyhow",
   "dep:tokio",
   "dep:axum",
   "dep:leptos_axum",
   "dep:clap",
-  "dep:url",
   "dep:logging",
 ]
+# In-process guest execution with a memoized memory image, instead of an r0vm subprocess.
+prove = ["ssr", "sequencer_service/prove"]
 
 [package.metadata.leptos]
 bin-features = ["ssr"]

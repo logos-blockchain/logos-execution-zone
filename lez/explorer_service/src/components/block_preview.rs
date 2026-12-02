@@ -1,8 +1,10 @@
-use indexer_service_protocol::{BedrockStatus, Block, BlockBody, BlockHeader};
 use leptos::prelude::*;
 use leptos_router::components::A;
 
-use crate::format_utils;
+use crate::{
+    format_utils,
+    types::{BedrockStatus, Block, BlockBody, BlockHeader},
+};
 
 /// Get CSS class for bedrock status.
 const fn status_class(status: &BedrockStatus) -> &'static str {

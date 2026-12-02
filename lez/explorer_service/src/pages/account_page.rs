@@ -1,10 +1,13 @@
 use std::str::FromStr as _;
 
-use indexer_service_protocol::{AccountId, AccountSummary};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
-use crate::{api, components::TransactionPreview};
+use crate::{
+    api,
+    components::TransactionPreview,
+    types::{AccountId, AccountSummary},
+};
 
 /// Account page component
 #[component]
