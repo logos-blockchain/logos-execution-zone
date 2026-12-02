@@ -1,6 +1,6 @@
+use common::Finality;
 use cucumber::{gherkin::Step, given};
 use sequencer_service_rpc::RpcClient as _;
-use common::Finality;
 use tracing::warn;
 use wallet::account::Label;
 

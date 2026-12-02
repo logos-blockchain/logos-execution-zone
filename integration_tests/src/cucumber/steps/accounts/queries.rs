@@ -1,6 +1,6 @@
+use common::Finality;
 use cucumber::{gherkin::Step, when};
 use sequencer_service_rpc::RpcClient as _;
-use common::Finality;
 
 use super::super::log_step;
 use crate::{

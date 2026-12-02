@@ -1,7 +1,6 @@
 use std::time::Duration;
 
-use common::Finality;
-use common::transaction::LeeTransaction;
+use common::{Finality, transaction::LeeTransaction};
 use cucumber::{gherkin::Step, then};
 use lee_core::account::Nonce;
 use sequencer_service_rpc::RpcClient as _;

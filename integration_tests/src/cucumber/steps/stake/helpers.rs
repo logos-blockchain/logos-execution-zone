@@ -3,8 +3,7 @@
 
 use std::time::Duration;
 
-use common::Finality;
-use common::HashType;
+use common::{Finality, HashType};
 use futures::future::try_join_all;
 use lee::{Account, AccountId, test_utils::TestSigner};
 use lee_core::{account::ActorState, program::MessageData};
