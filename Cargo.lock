@@ -12626,14 +12626,12 @@ source = "git+https://github.com/logos-blockchain/logos-blockchain-testing.git?r
 name = "testnet_initial_state"
 version = "0.1.0"
 dependencies = [
- "borsh",
  "fee_core",
  "key_protocol",
  "lee",
  "lee_core",
  "program_loader_core",
  "programs",
- "rand 0.8.6",
  "serde",
  "system_accounts",
  "system_upgrader_core",
