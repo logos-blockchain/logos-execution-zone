@@ -300,6 +300,7 @@ fn final_through(block2: &Block, final_msg: Option<MsgId>, held: &[Block]) -> Sh
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
             final_index: None,
+            pinned_notes: std::collections::BTreeSet::new(),
         }]);
         parent = mock_msg_of(block);
     }

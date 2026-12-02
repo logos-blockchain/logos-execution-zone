@@ -429,5 +429,10 @@ fn published_entry(outcome: &PublishOutcome, block: &Block) -> ChannelEntry {
         finally_absent_keys: chain_state::full_stake_releases::finalize_unstake_keys(block),
         final_slot: None,
         final_index: None,
+        pinned_notes: outcome
+            .pinned_notes
+            .iter()
+            .map(chain_state::note_key)
+            .collect(),
     }
 }

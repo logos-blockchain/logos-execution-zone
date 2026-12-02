@@ -39,6 +39,7 @@ test-utils = []
 bridge_core.workspace = true
 clock_core.workspace = true
 program_loader_core.workspace = true
+sequencer_bridge.workspace = true
 system_upgrader_core.workspace = true
 common = { workspace = true, features = ["test-utils"] }
 lee = { workspace = true, features = ["test-utils"] }

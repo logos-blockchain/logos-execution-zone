@@ -286,6 +286,7 @@ fn entry_of(block: &Block, parent: MsgId) -> ChannelEntry {
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
@@ -312,6 +313,7 @@ fn publish_outcome(block: &Block, parent: MsgId) -> PublishOutcome {
         this_msg: mock_msg_of(block),
         parent,
         released_notes: Vec::new(),
+        pinned_notes: Vec::new(),
     }
 }
 
@@ -2096,6 +2098,7 @@ async fn production_chains_on_a_garbage_entry_at_the_tip() {
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
                 final_index: None,
+                pinned_notes: std::collections::BTreeSet::new(),
             }]),
             ..empty_channel_update()
         })
@@ -2169,6 +2172,7 @@ async fn a_conflict_dropping_a_garbage_entry_rewinds_only_the_pin() {
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
                 final_index: None,
+                pinned_notes: std::collections::BTreeSet::new(),
             }]),
             ..empty_channel_update()
         })
@@ -2516,6 +2520,95 @@ async fn final_tip_after(deposit_first: bool, delivery: Delivery) -> Option<u64>
     }
     let final_tip = sequencer.chain().lock().await.final_tip();
     final_tip.map(|tip| tip.block_id)
+}
+
+/// The head tip after the view is re-read as genesis and then `block`, which mints `deposit`,
+/// pinned on its notes or not.
+async fn head_tip_with_peer_mint(
+    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor>,
+    deposit: &DepositInfo,
+    block: &Block,
+    pinned: bool,
+) -> Option<u64> {
+    let genesis = block_at(sequencer, GENESIS_BLOCK_ID)
+        .await
+        .expect("the store is seeded with genesis");
+    let genesis_entry = entry_of(&genesis, MsgId::root());
+    let mut mint = entry_of(block, genesis_entry.msg);
+    if pinned {
+        mint.pinned_notes = deposit
+            .notes
+            .iter()
+            .map(|note| chain_state::note_key(&note.note_id))
+            .collect();
+    }
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            view: ViewChange::Conflict {
+                canonical: vec![genesis_entry, mint],
+                orphaned: Vec::new(),
+            },
+            ..empty_channel_update()
+        })
+        .await;
+    let head_tip = sequencer.chain().lock().await.head_tip();
+    head_tip.map(|tip| tip.block_id)
+}
+
+#[tokio::test]
+async fn our_pinned_block_minting_an_observed_deposit_enters_our_head() {
+    let (sequencer, _mempool_handle, _deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+
+    let head_tip = sequencer.chain().lock().await.head_tip();
+    assert_eq!(
+        head_tip.map(|tip| tip.block_id),
+        Some(block.header.block_id)
+    );
+}
+
+/// The deposit stays recorded, as after a reorg that dropped it with no update: it backs no
+/// unpinned mint, so this node's head matches one that never saw it.
+#[tokio::test]
+async fn an_unpinned_mint_of_an_unfinal_deposit_stays_out_of_the_head() {
+    let (mut sequencer, _mempool_handle, deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+
+    assert_eq!(
+        head_tip_with_peer_mint(&mut sequencer, &deposit, &block, false).await,
+        Some(GENESIS_BLOCK_ID)
+    );
+}
+
+#[tokio::test]
+async fn a_mint_pinned_on_its_deposit_notes_enters_the_head() {
+    let (mut sequencer, _mempool_handle, deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+
+    assert_eq!(
+        head_tip_with_peer_mint(&mut sequencer, &deposit, &block, true).await,
+        Some(block.header.block_id)
+    );
+}
+
+#[tokio::test]
+async fn an_unpinned_mint_enters_the_head_once_its_deposit_is_final() {
+    let (mut sequencer, _mempool_handle, deposit, block) =
+        sequencer_minting_an_observed_deposit().await;
+    head_tip_with_peer_mint(&mut sequencer, &deposit, &block, false).await;
+
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            deposits: vec![(EARLY, deposit)],
+            ..empty_channel_update()
+        })
+        .await;
+
+    let head_tip = sequencer.chain().lock().await.head_tip();
+    assert_eq!(
+        head_tip.map(|tip| tip.block_id),
+        Some(block.header.block_id)
+    );
 }
 
 #[tokio::test]

@@ -630,6 +630,7 @@ pub(super) fn finalized_updates(
                         finally_absent_keys: BTreeSet::new(),
                         final_slot: Some(finalized.slot),
                         final_index: Some(0),
+                        pinned_notes: std::collections::BTreeSet::new(),
                     }],
                     deposits: Vec::new(),
                     pending_deposits: Vec::new(),
@@ -697,6 +698,7 @@ async fn a_publish_refused_as_stale_returns_its_transactions_to_the_mempool() ->
                         this_msg: msg_id,
                         parent,
                         released_notes: Vec::new(),
+                        pinned_notes: Vec::new(),
                     })
                 });
             mock_bedrock

@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow};
-use chain_state::{L1Order, timeout_node::TimeoutNode};
+use chain_state::{L1Order, note_key, timeout_node::TimeoutNode};
 use common::block::Block;
 use logos_blockchain_zone_sdk::{
     adapter::{Node as _, NodeHttpClient},
@@ -291,7 +291,7 @@ impl FollowedChannel {
             last = Some(at);
             match op {
                 FinalizedOp::Inscription(inscription) => {
-                    let entry = channel_entry(&inscription, Some(at));
+                    let entry = channel_entry(&inscription, Some(at), BTreeSet::new());
                     let signed = inscription
                         .signer
                         .and_then(|signer| Ed25519PublicKey::try_from(signer).ok())
@@ -482,6 +482,7 @@ impl PublishingChannel {
                     this_msg: result.tx.inscription().this_msg,
                     parent: result.tx.inscription().parent_msg,
                     released_notes: released_notes(&result.tx),
+                    pinned_notes: Vec::new(),
                 },
                 checkpoint,
             })
@@ -615,6 +616,7 @@ impl PublishingChannel {
             .iter()
             .flat_map(|(_, tx)| {
                 let released_notes = withdrawn_notes(tx);
+                let pinned_notes = pinned_notes(tx, self.followed.channel_id);
                 channel_inscriptions(tx, self.followed.channel_id)
                     .into_iter()
                     .filter_map(move |inscription| {
@@ -624,6 +626,7 @@ impl PublishingChannel {
                                 this_msg: inscription.this_msg,
                                 parent: inscription.parent_msg,
                                 released_notes: released_notes.clone(),
+                                pinned_notes: pinned_notes.clone(),
                             },
                         })
                     })
@@ -656,6 +659,7 @@ impl PublishingChannel {
                 this_msg: result.tx.inscription().this_msg,
                 parent: result.tx.inscription().parent_msg,
                 released_notes: released_notes(&result.tx),
+                pinned_notes: Vec::new(),
             },
             checkpoint,
         })
@@ -670,6 +674,7 @@ impl PublishingChannel {
         msg_id: MsgId,
         parent: MsgId,
     ) -> Result<Published> {
+        let pinned_notes = pinned_notes(&tx, self.followed.channel_id);
         let (result, checkpoint) = self
             .followed
             .sequencer
@@ -682,6 +687,7 @@ impl PublishingChannel {
                 this_msg: result.tx.inscription().this_msg,
                 parent,
                 released_notes: released_notes(&result.tx),
+                pinned_notes,
             },
             checkpoint,
         })
@@ -852,6 +858,35 @@ fn withdrawn_notes(tx: &SignedOps<Unverified, StandardMode>) -> Vec<NoteId> {
         .collect()
 }
 
+/// The channel notes `tx` spends to pin deposits, empty unless zone-sdk classifies it as a pin
+/// bundle: one inscribe and one channel transfer on our channel, at most one transfer, nothing
+/// else.
+pub(super) fn pinned_notes(
+    tx: &SignedOps<Unverified, StandardMode>,
+    channel_id: ChannelId,
+) -> Vec<NoteId> {
+    let (mut inscribes, mut transfers, mut channel_transfers) = (0_usize, 0_usize, Vec::new());
+    for op in tx.op_refs_iter() {
+        if let OpRef::ChannelInscribe(inscribe) = op
+            && inscribe.channel_id == channel_id
+        {
+            inscribes = inscribes.saturating_add(1);
+        } else if let OpRef::ChannelTransfer(transfer) = op
+            && transfer.channel_id == channel_id
+        {
+            channel_transfers.push(transfer);
+        } else if matches!(op, OpRef::Transfer(_)) {
+            transfers = transfers.saturating_add(1);
+        } else {
+            return Vec::new();
+        }
+    }
+    match channel_transfers.as_slice() {
+        [transfer] if inscribes == 1 && transfers <= 1 => transfer.inputs.iter().copied().collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// `block` as the bytes of an inscription.
 async fn block_inscription(
     node: &TimeoutNode<NodeHttpClient>,
@@ -878,7 +913,11 @@ fn has_channel_activity(checkpoint: &SequencerCheckpoint) -> bool {
 
 /// A message-lineage entry, with its block when the payload decodes to one, final at `final_at` or
 /// in the view when `None`.
-fn channel_entry(inscription: &InscriptionInfo, final_at: Option<L1Order>) -> ChannelEntry {
+fn channel_entry(
+    inscription: &InscriptionInfo,
+    final_at: Option<L1Order>,
+    pinned_notes: BTreeSet<[u8; 32]>,
+) -> ChannelEntry {
     let block = if <Inscription as AsRef<[u8]>>::as_ref(&inscription.payload).is_empty() {
         None
     } else {
@@ -891,7 +930,17 @@ fn channel_entry(inscription: &InscriptionInfo, final_at: Option<L1Order>) -> Ch
         finally_absent_keys: BTreeSet::new(),
         final_slot: final_at.map(|at| at.slot),
         final_index: final_at.map(|at| at.index),
+        pinned_notes,
     }
+}
+
+/// The entry of a pin bundle, which spends `consumed_notes` in the same L1 tx.
+pub(super) fn pin_entry(inscription: &InscriptionInfo, consumed_notes: &Inputs) -> ChannelEntry {
+    channel_entry(
+        inscription,
+        None,
+        consumed_notes.iter().map(note_key).collect(),
+    )
 }
 
 /// Every message-lineage entry a channel tx carries, in op order.
@@ -899,14 +948,18 @@ fn channel_entry(inscription: &InscriptionInfo, final_at: Option<L1Order>) -> Ch
 /// A config op is on the config lineage, not this one, so it is skipped.
 pub(super) fn channel_entries(tx: &ChannelUpdateTx, channel_id: ChannelId) -> Vec<ChannelEntry> {
     match tx {
-        ChannelUpdateTx::Inscription(info) => vec![channel_entry(info, None)],
-        ChannelUpdateTx::AtomicWithdraw(bundle) => vec![channel_entry(&bundle.inscription, None)],
-        ChannelUpdateTx::PinDeposit(bundle) => vec![channel_entry(&bundle.inscription, None)],
+        ChannelUpdateTx::Inscription(info) => vec![channel_entry(info, None, BTreeSet::new())],
+        ChannelUpdateTx::AtomicWithdraw(bundle) => {
+            vec![channel_entry(&bundle.inscription, None, BTreeSet::new())]
+        }
+        ChannelUpdateTx::PinDeposit(bundle) => {
+            vec![pin_entry(&bundle.inscription, &bundle.consumed_notes)]
+        }
         ChannelUpdateTx::Config(_) => Vec::new(),
         ChannelUpdateTx::Custom(signed_tx) => {
             logos_blockchain_zone_sdk::sequencer::channel_inscriptions(signed_tx, channel_id)
                 .iter()
-                .map(|info| channel_entry(info, None))
+                .map(|info| channel_entry(info, None, BTreeSet::new()))
                 .collect()
         }
     }

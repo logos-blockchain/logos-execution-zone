@@ -104,6 +104,7 @@ fn entry(block: &Block, parent: &Block) -> ChannelEntry {
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
@@ -347,6 +348,7 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
@@ -552,6 +554,7 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
                 finalized: vec![ChannelEntry {
                     final_slot: Some(4),
                     final_index: Some(0),
+                    pinned_notes: std::collections::BTreeSet::new(),
                     ..view_entry(&genesis, MsgId::root())
                 }],
                 ..empty_channel_update()
@@ -677,6 +680,7 @@ async fn an_unfinalized_genesis_that_does_not_apply_is_fatal_once_final() -> Res
             finalized: vec![ChannelEntry {
                 final_slot: Some(6),
                 final_index: Some(0),
+                pinned_notes: std::collections::BTreeSet::new(),
                 ..view_entry(&orphan, MsgId::root())
             }],
             ..empty_channel_update()
@@ -937,6 +941,7 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
             this_msg: mock_msg_of(&block2),
             parent: mock_msg_of(&genesis),
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         },
     }];
 
@@ -983,6 +988,7 @@ async fn a_restart_keeps_a_pending_block_the_store_holds() -> Result<()> {
             this_msg: mock_msg_of(&block2),
             parent: mock_msg_of(&genesis),
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         },
     }];
 
