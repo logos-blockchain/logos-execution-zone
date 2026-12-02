@@ -57,9 +57,8 @@ async fn main() -> Result<()> {
 
             println!("Persistent storage not found, need to execute setup");
 
-            // Setup starts the sync cursor at the chain tip, so a first `change-network` has to
-            // take effect before it: the default network's tip lies past the end of a younger
-            // chain, and the cursor would skip every block of it.
+            // Setup starts the sync cursor at the chain tip, so a first `change-network` must
+            // apply before it: another network's tip can lie past the end of this chain.
             if let Command::ChangeNetwork { network } = &command {
                 let sequencer_addr = network
                     .clone()

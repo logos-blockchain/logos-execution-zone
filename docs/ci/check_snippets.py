@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Checks that a chapter's verbatim code snippet still matches its source file.
+"""Fails when a fence marked `<!-- verbatim: <path> -->` no longer appears in that file.
 
-A snippet opts in with `<!-- verbatim: <path> -->` above its fence. Every
-non-blank line must then appear in that file, in order, ignoring indentation,
-which tolerates a dropped `use` block and still fails when the code a reader
-would copy is gone. Unmarked snippets are condensed on purpose and not checked.
-
-Not `{{#include}}`, which cannot drift at all: it needs anchors in the source,
-and these sources compile into guests, where a comment moves the image id.
+The fence's non-blank lines must appear as one contiguous run of the file's non-blank
+lines, ignoring indentation. Unmarked snippets are condensed on purpose and not checked.
+Not `{{#include}}`: that needs anchor comments in the source, and in a guest a comment
+moves the image id.
 """
 
 import os
@@ -25,17 +22,21 @@ def snippets(path):
         lines = handle.readlines()
     index = 0
     while index < len(lines):
-        found = MARKER.match(lines[index].strip())
+        found = MARKER.search(lines[index])
         if not found:
             index += 1
             continue
-        # The fence must open on the next non-blank line. Searching further would let a
-        # marker with no fence of its own swallow the next marker's, skipping that one.
+        if lines[index].strip() != found.group(0):
+            yield index + 1, found.group(1), "not on its own line"
+            index += 1
+            continue
+        # The fence must open on the next non-blank line, or a marker without one would
+        # take the next marker's fence.
         start = index + 1
         while start < len(lines) and not lines[start].strip():
             start += 1
         if start >= len(lines) or not lines[start].lstrip().startswith("```"):
-            yield index + 1, found.group(1), None
+            yield index + 1, found.group(1), "with no fence under it"
             index += 1
             continue
         end = start + 1
@@ -57,19 +58,19 @@ def main():
                 chapter = os.path.relpath(os.path.join(directory, name), src)
                 for number, cited, body in snippets(os.path.join(directory, name)):
                     checked += 1
-                    if body is None:
-                        failures.append(f"{book} {chapter}:{number} marks a snippet with no fence under it")
+                    if isinstance(body, str):
+                        failures.append(f"{book} {chapter}:{number} has a marker {body}")
                         continue
                     target = os.path.join(ROOT, cited)
                     if not os.path.isfile(target):
                         failures.append(f"{book} {chapter}:{number} cites {cited}, which does not exist")
                         continue
-                    with open(target, encoding="utf-8") as handle:
-                        source = [line.strip() for line in handle]
                     wanted = [line.strip() for line in body if line.strip()]
-                    # One contiguous run, so a snippet cannot be assembled from lines of
-                    # unrelated items that merely appear in the right order.
-                    stripped = [line for line in source if line]
+                    if not wanted:
+                        failures.append(f"{book} {chapter}:{number} marks an empty fence")
+                        continue
+                    with open(target, encoding="utf-8") as handle:
+                        stripped = [line.strip() for line in handle if line.strip()]
                     if not any(
                         stripped[at : at + len(wanted)] == wanted
                         for at in range(len(stripped) - len(wanted) + 1)
