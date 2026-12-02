@@ -7476,6 +7476,49 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
 }
 
 #[tokio::test]
+async fn a_privacy_transaction_failing_a_state_lookup_is_refused_before_its_proof() {
+    let (mut sequencer, _mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let signer = TestSigner::from(&accounts[0].secret);
+    let account_id = accounts[0].account_id;
+    let message = lee::privacy_preserving_transaction::Message {
+        public_context: lee::PublicExecutionContext::new(vec![], [account_id]),
+        execution: lee_core::ProvenExecution {
+            private_actions: vec![lee_core::PrivateAction::default()],
+            ..lee_core::ProvenExecution::default()
+        },
+        fee: Some(lee::FeeDeclaration::new(
+            account_id,
+            fee_core::market::PRIVATE_VERIFY_GAS,
+            0,
+            u128::MAX >> 1,
+        )),
+        nonces: BTreeMap::from([(account_id, lee_core::account::Nonce(0))]),
+        ..lee::privacy_preserving_transaction::Message::default()
+    };
+    let tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+        message.clone(),
+        lee::test_utils::privacy_witness_for_zone(
+            &message,
+            lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![1, 2, 3]),
+            &zone,
+            &[&signer],
+        ),
+    ));
+
+    let refused = sequencer.admit(&tx).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(crate::AdmissionError::AtHead(err))
+                if err.to_string().contains("Unrecognized commitment set digest")
+        ),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_privacy_transaction_with_an_invalid_proof_takes_no_slot() {
     let (mut sequencer, _mempool_handle) = common_setup().await;
     let zone = head_zone(&sequencer).await;
