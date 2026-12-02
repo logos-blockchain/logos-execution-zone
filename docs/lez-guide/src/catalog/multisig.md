@@ -16,7 +16,7 @@ This entry is the clearest tour of the model. One handler, three design choices,
 
 3. Seats speak by AsyncMessage. An AsyncMessage to a public vault that the transaction declares is delivered at once. An AsyncMessage to a hidden vault is stored for a member to collect. The seat's code is the same either way (pattern 9).
 
-> Improvement over plan/apply. A hidden member used to be the hash of a secret written into the vault's configuration, checked by its own code path, and the members of a fully hidden vault took turns writing its shared state. Here a hidden member is a seat like any other, at a blinded address, and approving is sending a message. Only the member who operates the vault writes its state.
+A hidden member is a seat like any other, at a blinded address, and approving is sending a message. Only the member who operates the vault writes its state.
 
 ## Actors
 

@@ -83,23 +83,21 @@ A credit must come from the native token program itself, or anyone could mint.
 
 An account id alone identifies nobody. Anyone can deliver a message to any program's actor on any public account, without that account's authorization. A program that forwards whatever it receives would then send messages "from" that account. So when a handler wants to know that a specific person is speaking, it compares the whole sending `Actor`: the account, and a program it trusts to have checked `is_authorized()`. The usual choice is the program itself: each participant speaks through their own actor of the program (a "seat"), and the receiving side checks `from_own_program()` plus the account id.
 
-> Improvement over plan/apply. A program used to learn which *program* had called it and, per account, whether it was authorized. Now the sender is an actor, an account and a program, and a private sender can present a blinded address. That one field replaces techniques each program built by hand: hashes of secrets registered in public state, Merkle membership paths carried in the instruction, and receipt accounts written to stop reuse.
-
 ## What a grant does not mean
 
 It does not mean "the owner asked for this message". It means this delivery carries a grant over me: either I am an actor the signature marked and this is the root call, or someone holding my grant attached it here.
 
-That gap is still the model's main footgun, though it is a much smaller one than it used to be.
+That gap is the model's main footgun.
 
 A program you handed a grant to. Alice signs a transaction marking her balance actor and sends the root to program P. P holds a grant over that actor for the root delivery, and it can attach it to anything it sends, so a hostile or buggy P can debit her through the native token program. What it cannot do is reach an actor Alice did not mark: her token holding, her other programs, her other accounts are all untouched. The blast radius is exactly the set you marked, which is why the advice is to mark the fewest actors the call needs.
 
 And the sharper version: a grant you lend is spendable before it comes back. If the root hands a counterparty a grant for a round trip, the counterparty can use it while it holds it. It returns on the callback only if the counterparty chooses to attach it.
 
-A stored message no longer carries authority at all. This used to be the second footgun: anyone could async a `Transfer { to: mallory, .. }` at Alice's private balance actor, and collecting it with the spending key would run it. That is closed. A claim, an async root and a promoted async message all arrive with an empty grant set, so a collected message cannot debit its recipient even if the recipient marks the account. Collecting consumes a message; it does not consent to it. Consent is now expressed by marking an actor and sending a root call yourself.
+A stored message carries no authority. A claim, an async root and a promoted async message all arrive with an empty grant set, so a collected message cannot debit its recipient even if the recipient marks the account: a `Transfer { to: mallory, .. }` stored at Alice's private balance actor cannot move her funds, however she collects it. Collecting consumes a message; it does not consent to it. Consent is marking an actor and sending a root call yourself.
 
 Rules that follow:
 
-- For program authors. If an operation must be started by the owner and nobody else, check both `input.is_authorized()` and `input.from.is_none()`. At a sync root `from` is `None`, and the grant exists only because the actor was marked, so the pair is a stronger statement than it used to be. If another program may start it, decide which one and check `input.from`.
+- For program authors. If an operation must be started by the owner and nobody else, check both `input.is_authorized()` and `input.from.is_none()`. At a sync root `from` is `None`, and the grant exists only because the actor was marked, so the pair says the owner started it. If another program may start it, decide which one and check `input.from`.
 - For program authors sending on. `send_sync` still compiles and attaches nothing. A program ported from the old model builds cleanly and then fails at runtime wherever the callee checks authorization (the native token refuses with `UnauthorizedSender`). Use `SyncMessage::new(..).with_grants([actor])` when the callee needs authority, and `with_lent_grant(input)` when replying to a reader so it can act on what it read.
 - For transaction builders. Mark the fewest actors the call needs. Everything you mark, the root program holds and can pass on.
 - For users. A transaction is only as trustworthy as the programs you hand grants to, and the damage is bounded by the actors you marked.

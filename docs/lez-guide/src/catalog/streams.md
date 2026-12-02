@@ -55,8 +55,6 @@ No key can touch the funds. They sit on a PDA, and only this handler grants the 
 
 The payout is an AsyncMessage, so the recipient's kind does not matter.
 
-> Improvement over plan/apply. In the earlier book's stream a private recipient withdrew for themselves: a privacy-preserving transaction with a proof, paying into a new account each time. Now anyone can release with a plain public transaction, and the recipient collects into one account.
-
 ## How it runs with a private recipient
 
 ![A stream: private recipient](../diagrams/streams-private-recipient.svg)

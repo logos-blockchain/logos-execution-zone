@@ -25,7 +25,7 @@ A collection carries more than its own message. Any privacy-preserving send, inc
 
 An uncollected message is not in your balance. This is the part that confuses people: `wallet account get` will not show money that has been sent to you but not collected, because it is not in your account yet. `wallet pending list` is where it is. If a balance looks wrong, check the mailbox before anything else.
 
-The reverse surprise is also possible now: a credit can leave your mailbox without you collecting it, because an unrelated private send swept it for you.
+The reverse surprise is also possible: a credit can leave your mailbox without you collecting it, because an unrelated private send swept it for you.
 
 A stored message cannot bounce. If you never collect it, the protocol does not return it to the sender. Whoever sent it has to live with that, which is a thing to know if you are the sender rather than the recipient.
 

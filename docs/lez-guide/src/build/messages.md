@@ -18,7 +18,7 @@ This is the whole hello-world program from `examples/program_deployment/methods/
 
 `actor_entrypoint!` only writes the guest's `main`. It reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
 
-> Improvement over plan/apply. A program used to have two entry points. `plan` decided what to do without seeing any state, and `apply` saw one piece of state without knowing why. Every decision that depended on state was made twice: proposed by the caller, then checked. A handler sees its state and decides once. Compare the payment channel in both books: the old `Redeem` takes the amount due as a parameter and verifies it, and the new one computes it.
+A program ported from plan/apply folds `plan` and `apply` into this one handler ([Which interface](../understand/which-interface.md#what-actually-differs)).
 
 ## What the handler receives
 
@@ -98,8 +98,6 @@ Two rules for stored messages:
 - The sender cannot be told about failure. If the receiver's handler later refuses the message, the sender's transaction is long finished. Design receiving handlers so that a legitimate message always succeeds.
 
 An AsyncMessage carries no PDA seeds and passes on no grants.
-
-> Improvement over plan/apply. There was no way to leave something for a private account. Paying one meant creating a new private account under the recipient's key, inside a privacy-preserving transaction with a proof, even when the payer was public. The recipient ended up with one account per payment. Now a public payer sends an ordinary signed transaction, and the credit is collected into the recipient's one account.
 
 ## Choosing between them
 

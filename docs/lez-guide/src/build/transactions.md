@@ -68,6 +68,8 @@ The two halves check each other:
 - A message from private to public is a demand. The proof says "my handler sent exactly this", and the sequencer carries it out.
 - A message from public to private is an assumption. The proof says "I assumed the public side would send exactly this", and the sequencer confirms it did.
 
+A demand is carried out against live state, so transactions prepared against the same public balance compose at settlement: `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` prepares two against a recipient balance of 400 and settles them against 437 and 448.
+
 ### An example
 
 Alice pays 10 from her private balance to Bob's public balance.
@@ -91,8 +93,6 @@ The user's machine produces one inner proof per message delivered to a private a
 - The native token needs no inner proof. The circuit computes it directly.
 
 So collecting a native credit is one proof. A token transfer between two of your own private accounts is three when the credit is delivered in the same transaction: two handler runs and the circuit.
-
-> Improvement over plan/apply. During review of the pull request, a reviewer counted receipts in both models: a private token transfer went from three to two, and a swap between a private trader and a public pool from five to two. The old model proved a plan for every call, including calls into public programs. This one proves only private handlers. These are counts, not timings, and the author noted that some cases grow, since there is one proof per message a private actor handles.
 
 ### Fees, today
 

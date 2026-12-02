@@ -32,7 +32,7 @@ Only the native token's own:
 2. Wait. The credit sits in the mailbox. The cause does not need to be online.
 3. Collect. The cause's wallet finds the credit, and collects it in a private transaction. Its balance grows inside a new commitment.
 
-> Improvement over plan/apply. A public donor used to need a privacy-preserving transaction, with a proof, to give to a private cause, and the cause received one new account per donation. Now a public donation is a plain signed transfer, and every donation lands in the same account.
+A public donor sends a plain signed transfer, with no proof.
 
 ## Placements
 

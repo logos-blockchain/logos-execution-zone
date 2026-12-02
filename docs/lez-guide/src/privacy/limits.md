@@ -2,12 +2,6 @@
 
 Every design in the catalog is shaped by the limits below. Each one is stated with its reason and with the usual way around it.
 
-> Trade-off. Three things were easier under plan/apply.
->
-> - Reading. A program could inspect another program's state directly. A handler must ask and wait for a reply.
-> - Staying valid. A private transaction never read public state. Its public effects were evaluated at settlement, so it stayed valid while that state changed. Here that still holds for a message from private to public, and it is lost for a reply coming back.
-> - Receiving. Received funds needed no second step. A stored message must be collected, in a private transaction of the recipient's own.
-
 ## Nobody can make a private actor act
 
 A private handler runs only inside a proof made by the account's owner. A stored message that the owner never collects never runs.

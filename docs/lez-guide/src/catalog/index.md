@@ -1,6 +1,6 @@
 # How to read the catalog
 
-Each entry follows the same shape.
+Each entry opens with a Shows line naming the patterns it demonstrates, by number as in "(pattern 7)", defined in [The pattern language](../patterns/index.md). Then come these sections, though not every entry has all of them:
 
 - Goal. What the program does for its users.
 - Actors. Which actors exist, where each lives (see [Where state lives](../patterns/state-placement.md)), and who authorizes it.
@@ -9,8 +9,6 @@ Each entry follows the same shape.
 - What to notice. The points the example exists to make.
 - Public and private. What changes, and what an observer sees, for each mix of participants.
 - Going further. What a real version would add, and what does not work.
-
-Patterns are cited by number, as in "(pattern 7)". They are defined in [The pattern language](../patterns/index.md).
 
 ## Reading the diagrams
 
@@ -23,13 +21,9 @@ Most entries include a diagram of an example execution:
 - The line says what kind of message it is: solid amber for a signed public transaction, dashed blue for a private one (a proof), solid black for a call inside a transaction, dashed black for an AsyncMessage delivered in the same transaction, dotted amber or blue for a message stored in the mailbox in the clear or sealed, and red for a step that is refused. A box on one column is something a single party does alone, on its own machine or to its own state.
 - In the built book, click a row or step through with the arrow keys to see what happens and what an observer of the chain learns at that step. Observer's view greys out every step that never reaches the chain.
 
-The diagrams are terse on purpose. The text around each one explains it.
+## The entries
 
-## Small on purpose
-
-Every entry is the smallest program that shows its idea. A real token has freezing, metadata and allowances; the one here has three messages. Each entry ends with "Going further" for what a real version would add.
-
-Each entry opens with a Shows line naming the patterns it demonstrates.
+Every entry is the smallest program that shows its idea. A real token has freezing, metadata and allowances; the one here has three messages.
 
 | Entry | The one idea |
 |---|---|
@@ -50,5 +44,3 @@ Each entry opens with a Shows line naming the patterns it demonstrates.
 ## A caution
 
 Privacy claims here are made against the protocol as it is, including interim choices: padding to seven private actions, and a reference wallet that presents a fresh blinded address per message and claims only native credits alongside a send. Re-check them against [What you cannot do privately](../privacy/limits.md) when those change.
-
-Nothing in this part has been run. The designs come from reading the engine and the shipped programs.

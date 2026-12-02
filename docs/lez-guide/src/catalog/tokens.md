@@ -67,7 +67,7 @@ The credit is an AsyncMessage. To a public recipient that the transaction declar
 
 Receiving needs no setup. An empty state reads as zero, so the first credit creates the balance.
 
-> Improvement over plan/apply. A transfer used to be one call that listed both holdings and emitted a matching effect on each, so the sender's transaction needed the recipient's account as an input. Now the sender's actor does not need the recipient to exist yet, to be public, or to be online.
+The sender's actor does not need the recipient to exist yet, to be public, or to be online.
 
 ## Public and private
 

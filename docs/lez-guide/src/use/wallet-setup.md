@@ -34,7 +34,7 @@ On first run it asks for a password twice. An empty password leaves the store un
 | `wallet program` | send one public transaction to any program, naming the actors it touches and which of them the signature authorizes |
 | `wallet bridge` | withdraw to L1. Withdrawals are disabled in this version: the bridge program panics with `Withdraws are disabled in the current version of LEZ` |
 | `wallet group` | group keys: create, new sealing key, invite, join |
-| `wallet keycard` | use a Keycard for signing instead of stored keys. Only present in a build with the `keycard` cfg flag set |
+| `wallet keycard` | use a Keycard for signing instead of stored keys. Only present in a build with the `keycard` cfg flag set, which nothing in the repository sets. Signing through a Keycard is refused with `Keycard accounts are not supported: a Keycard key cannot rotate` (`lez/wallet/src/keycard_support.rs`): a Keycard holds one fixed key, and public accounts rotate theirs per nonce. The hardware and firmware steps are in `docs/LEZ testnet v0.1 tutorials/keycard.md` |
 | `wallet config` | `get` and `set` configuration |
 | `wallet change-network` | point the wallet at a different node |
 | `wallet set-password` | set, change or remove the storage password |

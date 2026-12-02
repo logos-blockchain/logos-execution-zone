@@ -59,9 +59,7 @@ Who a blinded address hides you from. It depends on who writes to it.
 - Observers and public senders see only the address. A public sender needs nothing else.
 - A private sender seals the message to you, and for that it needs your public keys and the factor (`seal_message`, `lee/state_machine/core/src/sealing.rs`). Those keys give your account id. So a private counterparty you hand an address to knows which account it is, and can link every address of yours it was given.
 
-A blinded address is a pseudonym toward the public, not toward the private parties who write to it. The reference wallet currently sends private-to-private only to the plain account id.
-
-> Improvement over plan/apply. Pseudonyms used to be built inside each program, as hashes of secrets stored in public state. Blinded addresses come from the protocol and work for every program, both as a sender and as a destination.
+A blinded address is a pseudonym toward the public, not toward the private parties who write to it. The reference wallet sends private-to-private only to the plain account id.
 
 ## Recovery bindings
 
@@ -111,8 +109,6 @@ Things to know:
 - One message is the root. A transaction collects one message as its root and may claim others before it. The reference wallet sweeps up to four pending native credits into any private transaction it builds (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`).
 - The owner sees the message first. `wallet pending list` shows each message's destination, sender and size, and `wallet pending receive` runs the message through whatever program its destination declares.
 - Collecting never authorizes. A claim arrives with no grants at all, so a collected message cannot debit its recipient whatever keys the collection used. See [Authorization](authorization.md).
-
-> Improvement over plan/apply. A private balance used to be a set of single-use accounts, one per incoming payment, that the owner swept together a few at a time. A private account is now long-lived: it has addresses, receives any number of messages, and stays one account.
 
 ## Shared private accounts
 

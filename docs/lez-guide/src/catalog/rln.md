@@ -112,7 +112,7 @@ Slashing needs no evidence, only the secret. The registry does not see the two o
 
 The fee is the deterrent. The Logos program charges `price_per_unit × rate_limit` to a treasury and pays nothing back. A slashed member loses a paid membership. There is no stake and no reward for the slasher.
 
-> Improvement over plan/apply. The Logos program's `Register` carries the price, two durations and a program id as "claims": values the caller restates because `plan` cannot read them, each checked later against the stored one. Its header says so: "every stored value an instruction depends on travels in it as a claim". A handler reads its own state, so `Slash` here takes one argument where the original takes six. The two claims left in `Register` exist for a different reason: the seat pays before the registry speaks.
+`Enroll` carries the fee and the treasury, which the registry checks against its own, because the seat pays before the registry speaks. `Slash` carries only the secret: the registry reads the rest from its state.
 
 ## What private actors bring
 

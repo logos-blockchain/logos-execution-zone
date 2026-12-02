@@ -36,7 +36,7 @@ A program reads it, and the read is rounded:
 | `ReadBlockId { granularity }` | `Reply::BlockId(u64)` | a multiple of `granularity` blocks |
 | `ReadTimestamp { granularity }` | `Reply::Timestamp(ms)` | a multiple of `granularity` milliseconds |
 
-Granularity replaces the three fixed clocks earlier versions shipped. With a granularity of 50 at block 57 you are told 50, which is the same coarseness the old every-50-blocks clock gave, chosen per read instead of per account.
+With a granularity of 50 at block 57 you are told 50: the reader chooses the coarseness per read.
 
 Two constraints come with reading. Only an actor can read the clock, so a transaction whose root goes straight to it fails. And the reply arrives as a message, which means the reader needs `actor_entrypoint!(raw ..)`: the typed entrypoint would try to decode the reply as the reader's own message type.
 
@@ -128,7 +128,7 @@ It is also where system upgrades are approved. `system_upgrader` is the fifth bu
 
 ## Cross-zone messaging
 
-Cross-zone messaging was removed. Earlier versions shipped inbox and outbox programs for messages between zones; nothing in the current tree does, so a design that assumed them needs rethinking rather than porting.
+There is none: no program in the tree sends messages between zones, so a design that needs them has nothing to build on ([Which interface](../understand/which-interface.md)).
 
 ## What is not there
 

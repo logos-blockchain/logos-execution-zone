@@ -34,7 +34,7 @@ Re-entry works by staging. If a handler is invoked again inside the same transac
 
 ## No depth cap
 
-There is no bound on how deep the message tree may go, and no bound on fan-out. The plan/apply model had `MAX_NUMBER_CHAINED_CALLS` of 10; the actor model removed it.
+There is no bound on how deep the message tree may go, and no bound on fan-out.
 
 What bounds a transaction instead:
 
