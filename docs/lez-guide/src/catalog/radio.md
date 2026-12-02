@@ -1,6 +1,6 @@
 # Deep Space Radio: a game of private ships
 
-**Shows:** the owner check (4) · the proof-carrying message (7) · pseudonym (8) · async message for strangers (9) · clock assertion (17); and, under Going further, accept by answering (10) · the public referee (12) · group-owned private PDA (18)
+Shows: the owner check (4) · the proof-carrying message (7) · pseudonym (8) · async message for strangers (9) · clock assertion (17); and, under Going further, accept by answering (10) · the public referee (12) · group-owned private PDA (18)
 
 ## Goal
 
@@ -87,13 +87,13 @@ Internal::Signal { cargo, .. } => {
 
 Different ways to use the same two arms:
 
-- **Encrypted, ship to ship.** The sender is private, so the AsyncMessage is sealed. Only the recipient reads it, and nobody can tell who is talking to whom.
-- **Call signs.** The ship sends under a blinded address. Observers and stations see a call sign and cannot link two call signs of one ship. A ship that wants a *reply* must give the other captain its keys and the factor behind the call sign, and that captain then knows which ship it is. Call signs hide a ship from the galaxy, not from the ships it chooses to talk with.
-- **Distress call.** A `Signal` under a call sign that is never used again.
-- **Cargo pod.** A `Signal` with cargo. The sender's hold shrinks when it is sent, and the receiver's grows when it is collected. Uncollected cargo drifts in space.
-- **Listening is free, answering is a choice.** The captain's wallet reads every message. The ship only changes when the captain collects one.
+- Encrypted, ship to ship. The sender is private, so the AsyncMessage is sealed. Only the recipient reads it, and nobody can tell who is talking to whom.
+- Call signs. The ship sends under a blinded address. Observers and stations see a call sign and cannot link two call signs of one ship. A ship that wants a *reply* must give the other captain its keys and the factor behind the call sign, and that captain then knows which ship it is. Call signs hide a ship from the galaxy, not from the ships it chooses to talk with.
+- Distress call. A `Signal` under a call sign that is never used again.
+- Cargo pod. A `Signal` with cargo. The sender's hold shrinks when it is sent, and the receiver's grows when it is collected. Uncollected cargo drifts in space.
+- Listening is free, answering is a choice. The captain's wallet reads every message. The ship only changes when the captain collects one.
 
-> **Improvement over plan/apply.** A radio message used to be a separate "pod" account under the recipient's key, which the recipient moved into their ship with another instruction. Now the message is addressed to the ship, and the ship's own handler receives it. Call signs come from the protocol instead of hashes of secrets.
+> Improvement over plan/apply. A radio message used to be a separate "pod" account under the recipient's key, which the recipient moved into their ship with another instruction. Now the message is addressed to the ship, and the ship's own handler receives it. Call signs come from the protocol instead of hashes of secrets.
 
 ## Docking: proving where you are
 
@@ -115,7 +115,7 @@ Internal::Docking { at } => {
 }
 ```
 
-The station is public. It learns that **a real ship is at its dock**, under a call sign. It does not learn which ship, where it came from, or what it carries. The ship cannot lie about its position: `at` is read from its state by the game's own code, inside the proof.
+The station is public. It learns that a real ship is at its dock, under a call sign. It does not learn which ship, where it came from, or what it carries. The ship cannot lie about its position: `at` is read from its state by the game's own code, inside the proof.
 
 Docking is the one moment a ship reveals where it is. That is the player's choice to make.
 
@@ -129,12 +129,12 @@ Docking is the one moment a ship reveals where it is. That is the player's choic
 
 ## Going further
 
-- **Trading.** An offer is a `Signal` that asks for something back. It records the offer and nothing more; the other captain accepts by sending their own call that marks whatever the trade has to move (pattern 10).
-- **Broadcasts.** A public beacon actor that logs what ships send it.
-- **Combat.** Nobody can make a ship collect a torpedo. So contested space needs a public referee holding bonds (pattern 12): a challenged call sign answers "hit" or "miss" in time, by a message its handler computes from the real position, or it loses the bond.
-- **Fleets.** A fleet is a private account owned by a group (pattern 18). Any officer can move it.
+- Trading. An offer is a `Signal` that asks for something back. It records the offer and nothing more; the other captain accepts by sending their own call that marks whatever the trade has to move (pattern 10).
+- Broadcasts. A public beacon actor that logs what ships send it.
+- Combat. Nobody can make a ship collect a torpedo. So contested space needs a public referee holding bonds (pattern 12): a challenged call sign answers "hit" or "miss" in time, by a message its handler computes from the real position, or it loses the bond.
+- Fleets. A fleet is a private account owned by a group (pattern 18). Any officer can move it.
 
 ## What does not work
 
-- **Real time.** Every action is a proof. The game suits minutes per move.
-- **Automatic detection.** Two ships at the same place do not know it until one of them acts.
+- Real time. Every action is a proof. The game suits minutes per move.
+- Automatic detection. Two ships at the same place do not know it until one of them acts.

@@ -90,7 +90,7 @@ pub struct ProvingInput {
 
 and a `ProgramWithDependencies`: every program the execution may dispatch, keyed by its deployed account id, each marked disclosed, undisclosed or shadow ([Program identity](program-identity.md)).
 
-`execute_and_prove` runs the same `ExecutionState` the sequencer uses, with a backend that proves each guest invocation separately (one receipt for the plan, one per private-account apply) and defers every effect on a public account. It then proves the **privacy-preserving circuit**, a guest that replays the traversal, verifies every receipt against its image id, recomputes the native token calls from protocol code, and emits the message above. The wallet does all this in `send_privacy_preserving_tx`; the typical proof takes from tens of seconds to a few minutes.
+`execute_and_prove` runs the same `ExecutionState` the sequencer uses, with a backend that proves each guest invocation separately (one receipt for the plan, one per private-account apply) and defers every effect on a public account. It then proves the privacy-preserving circuit, a guest that replays the traversal, verifies every receipt against its image id, recomputes the native token calls from protocol code, and emits the message above. The wallet does all this in `send_privacy_preserving_tx`; the typical proof takes from tens of seconds to a few minutes.
 
 Inside the circuit a public account's shard is unreadable: `Backend::public_shard` returns `PublicShardUnavailable`. Any effect that targets a public shard, whether a write by its owner or a guard by anyone, is recorded and evaluated later.
 
@@ -101,14 +101,14 @@ The sequencer, for each private transaction:
 1. checks the message is well formed (non-empty private actions, unique public accounts, nullifiers, commitments), that the nonce count matches the signatures, that the signatures verify, that the nonces match the chain, and that the block and timestamp are inside the windows;
 2. rebuilds the circuit output it expects: the `is_authorized` bit of every public action from the actual signers, and every `Disclosed` image claim from the program actually deployed at that account id; then verifies the proof against those bytes. A prover that lied about either produces a proof that does not verify;
 3. checks the commitments are new and the nullifiers unspent against known roots;
-4. **applies the deferred public effects** in the clear: for each public account, in the order the traversal emitted them, it loads the owning program from chain state, runs its `apply` against the live shard, and validates the output as usual. A panic here refuses the transaction (it is simply not included) without touching anything;
+4. applies the deferred public effects in the clear: for each public account, in the order the traversal emitted them, it loads the owning program from chain state, runs its `apply` against the live shard, and validates the output as usual. A panic here refuses the transaction (it is simply not included) without touching anything;
 5. inserts the commitments and nullifiers, advances the public signers' nonces.
 
-Nothing in step 4 depends on what the prover saw. That is what makes a private transaction **prepared in advance** still settle later against whatever the public shards hold, as long as every guard still passes. It is also why every public guard must be strong enough on its own: the sequencer will not re-run `plan`, only the applies.
+Nothing in step 4 depends on what the prover saw. That is what makes a private transaction prepared in advance still settle later against whatever the public shards hold, as long as every guard still passes. It is also why every public guard must be strong enough on its own: the sequencer will not re-run `plan`, only the applies.
 
 ### Fees, today
 
-Private transactions are **fee-exempt** as released (`lez/chain_state/src/classify.rs`) and excluded from gas metering, so a refused one costs its sender nothing on chain and can be resubmitted; the proof is the only cost. The `FeeTxView::Private { payer }` shape and the private verification gas constant anticipated the private payer, which arrived with actors: there a reserve crosses to the fee inbox and the payer is the sender of that crossing.
+Private transactions are fee-exempt as released (`lez/chain_state/src/classify.rs`) and excluded from gas metering, so a refused one costs its sender nothing on chain and can be resubmitted; the proof is the only cost. The `FeeTxView::Private { payer }` shape and the private verification gas constant anticipated the private payer, which arrived with actors: there a reserve crosses to the fee inbox and the payer is the sender of that crossing.
 
 ## Choosing the form
 

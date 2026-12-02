@@ -13,8 +13,8 @@ pub struct Account {
 
 Source: `lee/state_machine/core/src/account.rs`.
 
-- **`nonce`** is a replay counter. For a public account it increments by one each time the account signs a transaction. For a private account it is a hash chain advanced by the owner's nullifier secret key; see [Private accounts in depth](private-accounts.md). Programs never touch the nonce.
-- **`data.shards`** maps a *program account id* to a byte string. The entry under program `P` is "`P`'s shard on this account". A missing entry reads as empty bytes, and writing empty bytes deletes the entry, so a program never has to distinguish "absent" from "empty".
+- `nonce` is a replay counter. For a public account it increments by one each time the account signs a transaction. For a private account it is a hash chain advanced by the owner's nullifier secret key; see [Private accounts in depth](private-accounts.md). Programs never touch the nonce.
+- `data.shards` maps a *program account id* to a byte string. The entry under program `P` is "`P`'s shard on this account". A missing entry reads as empty bytes, and writing empty bytes deletes the entry, so a program never has to distinguish "absent" from "empty".
 
 A shard is at most `DATA_MAX_LENGTH` = 100 KiB (`lee/state_machine/core/src/account/data.rs`). `ShardData` derefs to `[u8]`; programs decode it with borsh or any fixed layout they choose.
 
@@ -26,7 +26,7 @@ This matters for design: "credit an account" is not a special operation. It is a
 
 ## The ownership rule
 
-A program may **write** only the shards keyed by its own account id. It may **inspect** any shard it is handed, meaning run a check against its bytes without changing them. The state machine enforces this in `validate_apply_output`: an `ApplyOutput` with `post_data: Some(..)` whose selector names another program's shard is rejected as `ForeignShardWrite`.
+A program may write only the shards keyed by its own account id. It may inspect any shard it is handed, meaning run a check against its bytes without changing them. The state machine enforces this in `validate_apply_output`: an `ApplyOutput` with `post_data: Some(..)` whose selector names another program's shard is rejected as `ForeignShardWrite`.
 
 Consequences worth internalizing:
 
@@ -36,7 +36,7 @@ Consequences worth internalizing:
 
 ## Selecting a shard
 
-A transaction does not name accounts; it names **shard selectors**:
+A transaction does not name accounts; it names shard selectors:
 
 ```rust
 pub struct ProgramShardSelector {
@@ -77,7 +77,7 @@ Public and private ids live in the same 32-byte space and the same `BTreeMap` ke
 The chain state (`V03State`, `lee/state_machine/src/state/mod.rs`) holds:
 
 - a public map `AccountId → Account`, updated in place;
-- a **commitment set** (an append-only Merkle tree) and a **nullifier set** for private accounts.
+- a commitment set (an append-only Merkle tree) and a nullifier set for private accounts.
 
 A private account is never stored. What the chain holds is `Commitment::new(account_id, account)` = `H(account_id ‖ H(borsh(account)))`, plus an encrypted note the owner can decrypt. Each update appends a new commitment and inserts a nullifier that marks the previous commitment spent. The account's history is a chain of commitments that only the owner can link.
 

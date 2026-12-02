@@ -1,6 +1,6 @@
 # Escrow and sealed bids
 
-**Shows:** the public referee (12) · seed-authorized custody (13) · the proof-carrying message (7) · windows for expiry (16)
+Shows: the public referee (12) · seed-authorized custody (13) · the proof-carrying message (7) · windows for expiry (16)
 
 Two different people's private accounts cannot act in one transaction (see [limits](../privacy/limits.md)). So when two private parties exchange value, a public actor stands between them, holds the value from one transaction to the next, and has a deadline.
 
@@ -64,13 +64,13 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ### What to notice
 
-**The deal identifies a party by a seat of its own program, never by an account id alone.** Anyone can deliver a message to any program's actor on any public account. So "the sender's account is the buyer's" proves nothing unless the sending **program** is one that checked the owner's authorization. The seat does that check, and `from_own_program()` proves the sender was a seat.
+The deal identifies a party by a seat of its own program, never by an account id alone. Anyone can deliver a message to any program's actor on any public account. So "the sender's account is the buyer's" proves nothing unless the sending program is one that checked the owner's authorization. The seat does that check, and `from_own_program()` proves the sender was a seat.
 
-**A private party stays hidden.** Their seat presents a blinded address, and that address is what `Open` recorded. The seat must present that same address every time, which the reference wallet does not do: it picks a fresh blinded address per message (see [Multisig](multisig.md)).
+A private party stays hidden. Their seat presents a blinded address, and that address is what `Open` recorded. The seat must present that same address every time, which the reference wallet does not do: it picks a fresh blinded address per message (see [Multisig](multisig.md)).
 
-**Payouts are AsyncMessages** to those same addresses. The deal is public, so a payout to a private party is published in the clear and needs that address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, unless the paying transaction is a private one that introduces it.
+Payouts are AsyncMessages to those same addresses. The deal is public, so a payout to a private party is published in the clear and needs that address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, unless the paying transaction is a private one that introduces it.
 
-**The arbiter is just another address.** It can be a person, or a [multisig](multisig.md) with hidden members.
+The arbiter is just another address. It can be a person, or a [multisig](multisig.md) with hidden members.
 
 ### How it runs
 
@@ -99,9 +99,9 @@ Bidders submit bids nobody can see. After the deadline every bid is revealed and
 
 ![A sealed-bid auction](../diagrams/auction-sealed-bid.svg)
 
-1. **Bid.** The bidder tells their paddle an amount. The paddle stores it, once, and sends the auction `Joined` under a blinded address.
-2. **Reveal.** After the deadline, the bidder tells the paddle to reveal. The paddle sends `Reveal { amount }` with the amount it stored.
-3. **Settle.** Anyone pokes the auction. The highest revealed amount wins.
+1. Bid. The bidder tells their paddle an amount. The paddle stores it, once, and sends the auction `Joined` under a blinded address.
+2. Reveal. After the deadline, the bidder tells the paddle to reveal. The paddle sends `Reveal { amount }` with the amount it stored.
+3. Settle. Anyone pokes the auction. The highest revealed amount wins.
 
 ### The paddle's handler
 
@@ -122,9 +122,9 @@ The auction accepts `Joined` before the deadline and `Reveal` after it, both onl
 
 ### What to notice
 
-**There is no commitment to open.** In the classic design a bidder publishes a hash and later reveals the amount and a salt, and the contract re-hashes. Here the bid sits in the paddle's private state, written once. The reveal is the paddle's own code reading that state inside a proof. The auction trusts the amount because of **who sent it**.
+There is no commitment to open. In the classic design a bidder publishes a hash and later reveals the amount and a salt, and the contract re-hashes. Here the bid sits in the paddle's private state, written once. The reveal is the paddle's own code reading that state inside a proof. The auction trusts the amount because of who sent it.
 
-**A bidder who never reveals** is simply not counted. That leaves a loophole: one person can run several paddles from several private accounts, place a different bid with each, and reveal only the one that suits them. A paddle cannot change its bid, but a person can choose among paddles. Closing it takes a deposit at `Joined`, forfeited without a reveal, and large enough to outweigh the gain.
+A bidder who never reveals is simply not counted. That leaves a loophole: one person can run several paddles from several private accounts, place a different bid with each, and reveal only the one that suits them. A paddle cannot change its bid, but a person can choose among paddles. Closing it takes a deposit at `Joined`, forfeited without a reveal, and large enough to outweigh the gain.
 
 ### What leaks
 
@@ -132,6 +132,6 @@ How many bids there are and when each arrived. After the deadline, every reveale
 
 ## Going further
 
-- **Deadlines without a clock message.** `Release` after a timeout: return a validity window from the handler (pattern 16).
-- **Swaps.** An escrow that holds both sides' deposits and pays each to the other when the second arrives.
-- **What does not work: a private order book.** Matching needs someone to see both sides.
+- Deadlines without a clock message. `Release` after a timeout: return a validity window from the handler (pattern 16).
+- Swaps. An escrow that holds both sides' deposits and pays each to the other when the second arrives.
+- What does not work: a private order book. Matching needs someone to see both sides.

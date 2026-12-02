@@ -1,6 +1,6 @@
 # Payment streams
 
-**Shows:** anyone may poke (11) · seed-authorized custody (13) · clock assertion (17) · async message for strangers (9)
+Shows: anyone may poke (11) · seed-authorized custody (13) · clock assertion (17) · async message for strangers (9)
 
 ## Goal
 
@@ -13,7 +13,7 @@ A salary paid by the second. The recipient can be private and offline. Nobody ru
 | `(stream, streams)` | recipient, rate, start time, amount released so far | public PDA |
 | `(stream, native)` | the money not yet released | same account |
 
-The stream is public on purpose. It must be something **anyone** can move forward, and only a public actor has that property.
+The stream is public on purpose. It must be something anyone can move forward, and only a public actor has that property.
 
 ## Messages
 
@@ -47,15 +47,15 @@ Message::Release { now } => {
 
 ## What to notice
 
-**The handler does not read the time.** The caller states `now` and the validity window confirms it. Reading the clock with `ReadTimestamp` would also work, at the cost of a reply. Stating an earlier time releases less. Stating a later time fails.
+The handler does not read the time. The caller states `now` and the validity window confirms it. Reading the clock with `ReadTimestamp` would also work, at the cost of a reply. Stating an earlier time releases less. Stating a later time fails.
 
-**`Release` needs no authorization.** The recipient sends it when they want their money. So can anyone else. The handler only ever does what the schedule allows, so it does not matter who asks.
+`Release` needs no authorization. The recipient sends it when they want their money. So can anyone else. The handler only ever does what the schedule allows, so it does not matter who asks.
 
-**No key can touch the funds.** They sit on a PDA, and only this handler grants the seed.
+No key can touch the funds. They sit on a PDA, and only this handler grants the seed.
 
-**The payout is an AsyncMessage**, so the recipient's kind does not matter.
+The payout is an AsyncMessage, so the recipient's kind does not matter.
 
-> **Improvement over plan/apply.** In the earlier book's stream a private recipient withdrew for themselves: a privacy-preserving transaction with a proof, paying into a new account each time. Now anyone can release with a plain public transaction, and the recipient collects into one account.
+> Improvement over plan/apply. In the earlier book's stream a private recipient withdrew for themselves: a privacy-preserving transaction with a proof, paying into a new account each time. Now anyone can release with a plain public transaction, and the recipient collects into one account.
 
 ## How it runs with a private recipient
 
@@ -65,7 +65,7 @@ With a public recipient there is no third step:
 
 ![A stream: all public](../diagrams/streams-all-public.svg)
 
-1. The payer opens and funds the stream, naming the recipient's **address**. A private recipient's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, because `Release` pays it in the clear from a public actor.
+1. The payer opens and funds the stream, naming the recipient's address. A private recipient's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, because `Release` pays it in the clear from a public actor.
 2. Someone pokes `Release`. The credit is stored on chain.
 3. The recipient collects when convenient.
 
@@ -77,10 +77,10 @@ With a public recipient there is no third step:
 | Public | Private | payer, rate, amounts, destination address |
 | Private | Private | rate and amounts; neither party |
 
-A private payer funds the stream under a blinded address. The schedule is public in every case, because the stream is. Privacy here is about **who**, not **how much**.
+A private payer funds the stream under a blinded address. The schedule is public in every case, because the stream is. Privacy here is about who, not how much.
 
 ## Going further
 
-- **Vesting.** Add a cliff: release nothing before it.
-- **Inheritance.** A vault that pays an heir's address once its owner has sent no `Heartbeat` for a year. Same three patterns.
-- **What does not work: streaming out of a private account by poke.** Only its owner can run a private handler. For per-payment privacy, see [Payment channels](channels.md).
+- Vesting. Add a cliff: release nothing before it.
+- Inheritance. A vault that pays an heir's address once its owner has sent no `Heartbeat` for a year. Same three patterns.
+- What does not work: streaming out of a private account by poke. Only its owner can run a private handler. For per-payment privacy, see [Payment channels](channels.md).

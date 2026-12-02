@@ -20,8 +20,8 @@ The game is in the catalog because each game mechanic is a protocol feature unde
 
 | Account | Placement | Contents |
 |---|---|---|
-| Ship | **private**, the player's own | `Ship { position, cargo, last_move_ms }` |
-| Pod | a fresh **private** slot under the recipient's key | `Pod { text, cargo }`, written once by the sender |
+| Ship | private, the player's own | `Ship { position, cargo, last_move_ms }` |
+| Pod | a fresh private slot under the recipient's key | `Pod { text, cargo }`, written once by the sender |
 | Station | a public account | `Station { location, docked: u64 }` |
 
 A ship and a pod are both shards of the game program. A tag in the data tells them apart. Ships are created by a `Launch` at a station and cargo enters the game by mining or buying there; neither is shown.
@@ -114,21 +114,21 @@ fn apply(effect: Effect, pre_data: &[u8]) -> Option<Vec<u8>> {
 
 ## What to notice
 
-**Movement.** Nobody sees the move. A move that breaks the speed limit cannot be proven, so it cannot happen. The validity window stops a player from claiming a time that has not come.
+Movement. Nobody sees the move. A move that breaks the speed limit cannot be proven, so it cannot happen. The validity window stops a player from claiming a time that has not come.
 
-**Radio.** The sender cannot write to the recipient's ship: updating a private account needs its owner's key. So a message is a **new** private account under the recipient's key, which anyone may initialize. Only the recipient can read it. The chain sees a note and cannot tell who is talking to whom.
+Radio. The sender cannot write to the recipient's ship: updating a private account needs its owner's key. So a message is a new private account under the recipient's key, which anyone may initialize. Only the recipient can read it. The chain sees a note and cannot tell who is talking to whom.
 
-**Cargo.** `Unload` on the sender's ship and `Deliver` on the pod carry the same amount, so cargo is conserved. The cargo is aboard the recipient's ship only after they run `Take`. An untaken pod drifts in space.
+Cargo. `Unload` on the sender's ship and `Deliver` on the pod carry the same amount, so cargo is conserved. The cargo is aboard the recipient's ship only after they run `Take`. An untaken pod drifts in space.
 
-**Listening is free, answering is a choice.** The recipient's wallet decrypts every pod. The ship changes only when its captain takes one.
+Listening is free, answering is a choice. The recipient's wallet decrypts every pod. The ship changes only when its captain takes one.
 
-**Docking.** `IsAt` runs in the ship's proof, against its real position. `Docked` runs at settlement, on the public station, with the same position. The station learns that a real ship is at its dock. It does not learn which ship, where it came from, or what it carries.
+Docking. `IsAt` runs in the ship's proof, against its real position. `Docked` runs at settlement, on the public station, with the same position. The station learns that a real ship is at its dock. It does not learn which ship, where it came from, or what it carries.
 
 Docking is the one moment a ship reveals where it is. That is the player's choice.
 
 `Dock` requires the ship to be authorized for the same reason as in [Battleship](battleship.md): otherwise the `IsAt` guard could be pointed at a public account with made-up contents.
 
-> **With actors.** A message is delivered to the ship itself, so there is no pod account and no `Take`. A ship also gets call signs from the protocol: blinded addresses that others can reply to.
+> With actors. A message is delivered to the ship itself, so there is no pod account and no `Take`. A ship also gets call signs from the protocol: blinded addresses that others can reply to.
 
 ## What the chain sees
 
@@ -153,13 +153,13 @@ The game program is named in the claims of every one of these, unless it is depl
 
 ## Variations and ideas
 
-- **Call signs.** A ship that wants a stable name at stations carries a secret and docks with its hash (pattern 11). Different secrets give unlinkable names.
-- **Trading.** A pod can ask for something back. The simplest fair trade goes through a public escrow, as in [Escrow](escrow-auctions.md).
-- **Combat.** Nobody can make a ship answer a torpedo. Contested space needs a public referee holding bonds: a challenged ship answers "hit" or "miss" in time, with an `IsAt`-style guard as in [Battleship](battleship.md), or loses the bond.
-- **Fleets.** A ship held through a group key. Any officer can move it, one at a time.
+- Call signs. A ship that wants a stable name at stations carries a secret and docks with its hash (pattern 11). Different secrets give unlinkable names.
+- Trading. A pod can ask for something back. The simplest fair trade goes through a public escrow, as in [Escrow](escrow-auctions.md).
+- Combat. Nobody can make a ship answer a torpedo. Contested space needs a public referee holding bonds: a challenged ship answers "hit" or "miss" in time, with an `IsAt`-style guard as in [Battleship](battleship.md), or loses the bond.
+- Fleets. A ship held through a group key. Any officer can move it, one at a time.
 
 ## What does not work
 
-- **Real time.** Every action is a proof.
-- **Automatic detection.** Two ships at the same place do not know it until one of them acts.
-- **Radio to a ship, into its hold directly.** Receiving is always a fresh slot first.
+- Real time. Every action is a proof.
+- Automatic detection. Two ships at the same place do not know it until one of them acts.
+- Radio to a ship, into its hold directly. Receiving is always a fresh slot first.

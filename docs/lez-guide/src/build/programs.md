@@ -2,16 +2,16 @@
 
 ## What a program is
 
-A program is a RISC Zero guest binary with one entry point: the handler. Its **image id** is a hash of the binary. Its **account id** is where it is deployed, and that is the id that appears in every `Actor`.
+A program is a RISC Zero guest binary with one entry point: the handler. Its image id is a hash of the binary. Its account id is where it is deployed, and that is the id that appears in every `Actor`.
 
 The two are different on purpose. The same binary can be deployed at several addresses. Each deployment is a separate program: separate actors, separate PDAs.
 
 ## Deployment
 
-Programs are deployed through the **program loader**, a built-in pseudo-program at a fixed address (`PROGRAM_LOADER_ACCOUNT_ID`). The loader stores, as its own actor state:
+Programs are deployed through the program loader, a built-in pseudo-program at a fixed address (`PROGRAM_LOADER_ACCOUNT_ID`). The loader stores, as its own actor state:
 
-- a **header** at the program's address;
-- the bytecode, split over a chain of **segment** accounts.
+- a header at the program's address;
+- the bytecode, split over a chain of segment accounts.
 
 ```rust
 pub struct ProgramHeader {
@@ -36,8 +36,8 @@ Loader messages are allowed only in transactions that carry no proof. A code cha
 
 A header that is not immutable can be pointed at new bytecode. Two things follow for the author.
 
-- **State layout.** The new code reads actor states written by the old code. Version the layout from the first release.
-- **Old messages.** An AsyncMessage sent by the old version may sit in a mailbox for months and be collected after the upgrade. The new handler must still decode and accept every message the old version could have sent.
+- State layout. The new code reads actor states written by the old code. Version the layout from the first release.
+- Old messages. An AsyncMessage sent by the old version may sit in a mailbox for months and be collected after the upgrade. The new handler must still decode and accept every message the old version could have sent.
 
 Marking a program immutable removes both problems and enables undisclosed execution, below.
 
@@ -60,14 +60,14 @@ When a private handler runs, the proof must say which code it was. There are two
 | Disclosed | the program's account id and image id | that this image is deployed at this id |
 | Undisclosed | a root of the commitment tree | that the root is a known one |
 
-An undisclosed claim proves that the code is **some** immutable program, without saying which. It works because an immutable program's header is mirrored into the commitment tree, so membership can be proven in zero knowledge. Only immutable programs can run this way.
+An undisclosed claim proves that the code is some immutable program, without saying which. It works because an immutable program's header is mirrored into the commitment tree, so membership can be proven in zero knowledge. Only immutable programs can run this way.
 
-The code also has a third form, a **shadow program**, identified by its image id alone and never deployed. This book does not use it and has not examined its rules under the actor model.
+The code also has a third form, a shadow program, identified by its image id alone and never deployed. This book does not use it and has not examined its rules under the actor model.
 
 Choosing between the first two is a privacy decision:
 
 - Disclosed: observers learn that your private transaction used this program.
-- Undisclosed: they learn only that it used some immutable program, **and only if that program never crosses the boundary in the transaction.**
+- Undisclosed: they learn only that it used some immutable program, and only if that program never crosses the boundary in the transaction.
 
 That caveat is not a detail. Every boundary entry names an `Actor`, which is `{ account_id, program_account_id }`, and blinding replaces the account id while passing the program account id through in the clear (`lee/state_machine/core/src/execution_state.rs`). So a private-to-public message publishes the sending private actor's program account id, and a public-to-private delivery publishes the receiving one's. Once that id is public the image resolves from it, and the undisclosed claim hides nothing.
 
@@ -79,8 +79,8 @@ The bigger limit is that undisclosed is not a property of the program. It is a c
 
 Three places, and most programs use more than one.
 
-- **On users' accounts.** One actor per user: balances, holdings, seats, badges.
-- **On PDAs.** Shared state the program controls: vaults, pools, registries, configuration.
-- **On fixed accounts.** For built-ins: the clock accounts, the fee state.
+- On users' accounts. One actor per user: balances, holdings, seats, badges.
+- On PDAs. Shared state the program controls: vaults, pools, registries, configuration.
+- On fixed accounts. For built-ins: the clock accounts, the fee state.
 
 [Where state lives](../patterns/state-placement.md) compares them.

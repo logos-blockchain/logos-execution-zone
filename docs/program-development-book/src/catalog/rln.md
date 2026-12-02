@@ -6,8 +6,8 @@ A rate-limiting nullifier (RLN) lets a network accept anonymous messages and sti
 
 It has two halves, and only one of them is a program.
 
-- **On chain: a membership registry.** A member pays a fee and registers a commitment to a secret. The registry keeps all commitments in a Merkle tree and publishes the root.
-- **Off chain: the rate limit.** Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
+- On chain: a membership registry. A member pays a fee and registers a commitment to a secret. The registry keeps all commitments in a Merkle tree and publishes the root.
+- Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
 
 This chapter is a toy version of the registry, following the Logos program in the repository `logos-co/logos-lez-rln`, which is written for this same plan/apply model. That program is the real thing: it keeps an incremental Poseidon tree in a second program, snapshots durations into each membership, and handles renewal. The toy keeps the shape and drops the rest.
 
@@ -68,7 +68,7 @@ enum Effect {
 }
 ```
 
-`plan` cannot read the config, so the price travels in the instruction as a **claim** and the config's `apply` checks it. The Logos program says the same in its own header: "every stored value an instruction depends on travels in it as a claim".
+`plan` cannot read the config, so the price travels in the instruction as a claim and the config's `apply` checks it. The Logos program says the same in its own header: "every stored value an instruction depends on travels in it as a claim".
 
 ## A simple version
 
@@ -135,24 +135,24 @@ fn apply(effect: Effect, pre_data: &[u8]) -> Option<Vec<u8>> {
 
 ## What to notice
 
-**Slashing needs no evidence, only the secret.** The program does not see the two offending messages. Whoever can present `identity_secret` whose hash is a registered commitment may remove it. Only a member who overspent leaks that secret.
+Slashing needs no evidence, only the secret. The program does not see the two offending messages. Whoever can present `identity_secret` whose hash is a registered commitment may remove it. Only a member who overspent leaks that secret.
 
-**The fee is the deterrent.** The Logos program charges `price_per_unit × rate_limit` to a treasury and pays nothing back. A slashed member loses a paid membership. There is no stake and no reward for the slasher.
+The fee is the deterrent. The Logos program charges `price_per_unit × rate_limit` to a treasury and pays nothing back. A slashed member loses a paid membership. There is no stake and no reward for the slasher.
 
-**The clock claim has slack.** `now_ms` may be a little behind the clock, never ahead. An exact match would fail every transaction that straddles a clock update.
+The clock claim has slack. `now_ms` may be a little behind the clock, never ahead. An exact match would fail every transaction that straddles a clock update.
 
-**Claims everywhere.** `price_per_unit` and `rate_limit` are restated by the caller wherever `plan` needs a stored value. A wrong claim fails the transaction in the `apply` of the shard that knows the truth.
+Claims everywhere. `price_per_unit` and `rate_limit` are restated by the caller wherever `plan` needs a stored value. A wrong claim fails the transaction in the `apply` of the shard that knows the truth.
 
 ## What private accounts bring
 
-**One thing, and it matters: the registration can be anonymous.**
+One thing, and it matters: the registration can be anonymous.
 
 RLN hides which member sent a message. It does not hide who the members are. With a public payer, the registration is a signed transaction: everyone sees that this account paid for this commitment. Two consequences follow.
 
 - The membership list is a list of accounts that use the network.
 - When a member is slashed, the published secret gives the commitment, and the commitment gives the account that paid for it.
 
-Pay from a **private** account and both links disappear. `Register` only requires that the payer is authorized and chains a native transfer from it. In a privacy-preserving transaction the debit happens inside the proof, and the chain sees a commitment enter the tree and the treasury receive a fee. This follows from the model. This book did not check whether the Logos repository exercises it.
+Pay from a private account and both links disappear. `Register` only requires that the payer is authorized and chains a native transfer from it. In a privacy-preserving transaction the debit happens inside the proof, and the chain sees a commitment enter the tree and the treasury receive a fee. This follows from the model. This book did not check whether the Logos repository exercises it.
 
 {{#include ../diagrams/rln-private-registration.svg}}
 
@@ -163,13 +163,13 @@ Pay from a **private** account and both links disappear. `Register` only require
 
 On other chains this takes a mixer or a relayer in front of the registry. Here it is the same instruction with a different account.
 
-**What private accounts do not bring.**
+What private accounts do not bring.
 
-- **A private registry.** The tree and its root must be public, because every peer verifies proofs against the root.
-- **The rate limit itself.** That is the off-chain proof. No account, public or private, takes part in it.
-- **A hidden rate limit.** The limit is in the leaf and in the fee.
+- A private registry. The tree and its root must be public, because every peer verifies proofs against the root.
+- The rate limit itself. That is the off-chain proof. No account, public or private, takes part in it.
+- A hidden rate limit. The limit is in the leaf and in the fee.
 
-**A caution.** A commitment that is registered a minute before a burst of messages is easy to connect to that burst. Register early.
+A caution. A commitment that is registered a minute before a burst of messages is easy to connect to that burst. Register early.
 
 ## Limits
 
@@ -180,6 +180,6 @@ On other chains this takes a mixer or a relayer in front of the registry. Here i
 
 ## Variations and ideas
 
-- **Rate limiting on chain.** An earlier version of this chapter ran the whole scheme as a program: each action was a private transaction that wrote its share into a public "share log" account whose address was the nullifier, so a second use in one slot collided. It suits actions that are themselves transactions (a faucet, a public inbox). It is not how Logos uses RLN.
-- **A private counter.** For an action the member performs in their own private transaction, a counter in their own private account is enough: the program refuses to count past the limit, inside the proof. No tree, no shares, no slashing. It limits on-chain actions only.
-- **A reward for slashing.** Hold fees in a vault PDA and pay part to the slasher, into a fresh private slot if they want to stay unknown.
+- Rate limiting on chain. An earlier version of this chapter ran the whole scheme as a program: each action was a private transaction that wrote its share into a public "share log" account whose address was the nullifier, so a second use in one slot collided. It suits actions that are themselves transactions (a faucet, a public inbox). It is not how Logos uses RLN.
+- A private counter. For an action the member performs in their own private transaction, a counter in their own private account is enough: the program refuses to count past the limit, inside the proof. No tree, no shares, no slashing. It limits on-chain actions only.
+- A reward for slashing. Hold fees in a vault PDA and pay part to the slasher, into a fresh private slot if they want to stay unknown.

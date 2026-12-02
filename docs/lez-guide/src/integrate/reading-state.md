@@ -32,7 +32,7 @@ Sixteen methods and two subscriptions.
 | `subscribeToFinalizedBlocks` | block ids as they become irreversible, not the blocks. Fetch the body with `getBlockById` if you need it |
 | `subscribeToEvents(filter)` | `EventRecord` as events are indexed |
 
-The indexer reads **finalized** L1 blocks, so a transaction that has already landed on the zone returns `null` here until its block finalizes, and the indexer can report `CaughtUp` with nothing indexed at all. Ask the sequencer when you need the answer now; it returns the same receipt immediately. That is the practical meaning of "the indexer is for history".
+The indexer reads finalized L1 blocks, so a transaction that has already landed on the zone returns `null` here until its block finalizes, and the indexer can report `CaughtUp` with nothing indexed at all. Ask the sequencer when you need the answer now; it returns the same receipt immediately. That is the practical meaning of "the indexer is for history".
 
 Read the receipt rather than inferring an outcome. `success` is false for a transaction that reverted, and a reverted transaction is still in its block and still paid, so "absent" and "failed" are different answers. Receipts are covered by the block hash, so they are part of the block rather than something the indexer annotates afterwards.
 

@@ -20,7 +20,7 @@ This entry is the smallest version, a one-way channel from a payer to a recipien
 
 ## Off chain
 
-A **voucher** is the payer's signature over `(channel, total)`: "this channel owes the recipient `total` so far".
+A voucher is the payer's signature over `(channel, total)`: "this channel owes the recipient `total` so far".
 
 To pay 1 more, the payer signs a voucher for `total + 1` and hands it to the recipient. Nothing touches the chain. The recipient keeps only the latest voucher.
 
@@ -122,16 +122,16 @@ The payer does not have to appear on chain. `Open` can be a private transaction.
 |---|---|---|
 | Channel record | public | `OpenChannel` is applied at settlement, in the clear |
 | Vault | public PDA | credited with `capacity` at settlement, in the clear |
-| Payer's balance | **private** | debited inside the proof |
+| Payer's balance | private | debited inside the proof |
 
 The transfer from the payer to the vault is an ordinary deshield: the debit is proven, the credit is a public effect. The chain sees that a channel with this capacity was opened. It does not see by whom.
 
 Two settings decide whether the payer stays hidden afterwards:
 
-- **`refund_gate`.** Use `Secret(H(s))`. After the expiry the payer closes the channel in a private transaction, proves knowledge of `s`, and receives the rest in a fresh private slot. An `Account(id)` gate would name a public account.
-- **`voucher_key`.** Make a new key for each channel. It appears in the record, and a reused key links the payer's channels to each other.
+- `refund_gate`. Use `Secret(H(s))`. After the expiry the payer closes the channel in a private transaction, proves knowledge of `s`, and receives the rest in a fresh private slot. An `Account(id)` gate would name a public account.
+- `voucher_key`. Make a new key for each channel. It appears in the record, and a reused key links the payer's channels to each other.
 
-> **With actors.** Anyone can redeem to a private recipient with a plain public transaction, and the refund is pushed to a private payer: both wait in a mailbox until collected. The amount due is computed by the handler, not proposed by the caller. In exchange, the channel can no longer fund itself in `Open` or see its own balance.
+> With actors. Anyone can redeem to a private recipient with a plain public transaction, and the refund is pushed to a private payer: both wait in a mailbox until collected. The amount due is computed by the handler, not proposed by the caller. In exchange, the channel can no longer fund itself in `Open` or see its own balance.
 
 ## Why neither side can cheat
 
@@ -144,8 +144,8 @@ Two settings decide whether the payer stays hidden afterwards:
 | Payer | Recipient | Redeem tx | Chain sees |
 |---|---|---|---|
 | Pub | Pub (`Account` gate) | public, sent by anyone holding a voucher | payer, recipient, capacity, the redeemed total |
-| Pub | Priv (`Secret` gate) | private, by the recipient, into a fresh slot | payer, capacity, the redeemed total; **not the recipient** |
-| Priv | Pub | public | recipient, capacity, total; **not the payer** (the vault was funded from a private account) |
+| Pub | Priv (`Secret` gate) | private, by the recipient, into a fresh slot | payer, capacity, the redeemed total; not the recipient |
+| Priv | Pub | public | recipient, capacity, total; not the payer (the vault was funded from a private account) |
 | Priv | Priv | private | capacity and total only |
 
 ## What leaks
@@ -156,7 +156,7 @@ Compare with a [payment stream](streams.md), which publishes every withdrawal.
 
 ## Variations and ideas
 
-- **Two-way channels.** Both parties sign each new pair of balances with a counter. Closing starts a waiting period (a clock guard) in which the other side can present a newer signed state.
-- **A private channel.** Put the record and vault on a private PDA held by both parties through a group key. Capacity and totals are then hidden too. Private state is single-writer, so a party who keeps updating the account can make the other's prepared redemption fail, up to the expiry.
-- **Routed payments.** A channel can hold an amount locked by a hash, as in the [hash time-locked transfer](escrow-auctions.md). The routing network is off-chain software and is not designed here.
-- **Settling for a private recipient who is offline.** With the `Secret` gate above, only the recipient can redeem. A third gate, `Keys(npk, vpk)`, would let anyone redeem: `plan` derives the id of a fresh slot from those keys and requires the destination to be it. It still takes a privacy-preserving transaction, and it pins the recipient to a private placement, which pattern 17 advises against.
+- Two-way channels. Both parties sign each new pair of balances with a counter. Closing starts a waiting period (a clock guard) in which the other side can present a newer signed state.
+- A private channel. Put the record and vault on a private PDA held by both parties through a group key. Capacity and totals are then hidden too. Private state is single-writer, so a party who keeps updating the account can make the other's prepared redemption fail, up to the expiry.
+- Routed payments. A channel can hold an amount locked by a hash, as in the [hash time-locked transfer](escrow-auctions.md). The routing network is off-chain software and is not designed here.
+- Settling for a private recipient who is offline. With the `Secret` gate above, only the recipient can redeem. A third gate, `Keys(npk, vpk)`, would let anyone redeem: `plan` derives the id of a fresh slot from those keys and requires the destination to be it. It still takes a privacy-preserving transaction, and it pins the recipient to a private placement, which pattern 17 advises against.

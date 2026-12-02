@@ -2,7 +2,7 @@
 
 ## Goal
 
-A vault controlled by `n` members, spendable when `k` of them approve a proposal. Members may be public accounts or private ones; the vault may be public or private; the proposal board may be public or private. **One deployed program covers every combination**; what changes is how the wallet places the accounts and what each placement leaks. Going through them is the best tour of what "uniform interop" means, and of the one rule that makes it possible: the program identifies its own accounts by seed and by content, never by computing an address.
+A vault controlled by `n` members, spendable when `k` of them approve a proposal. Members may be public accounts or private ones; the vault may be public or private; the proposal board may be public or private. One deployed program covers every combination; what changes is how the wallet places the accounts and what each placement leaks. Going through them is the best tour of what "uniform interop" means, and of the one rule that makes it possible: the program identifies its own accounts by seed and by content, never by computing an address.
 
 ## The three placements
 
@@ -10,9 +10,9 @@ A multisig has three pieces of state and each can be public or private:
 
 | Piece | Public | Private |
 |---|---|---|
-| **Vault** (the funds) | public PDA, seed `H(multisig_id)`; balance visible | private PDA under a **group key** shared by members; balance hidden; single writer |
-| **Board** (config + proposals + approvals) | public PDAs; approvals commute, members act concurrently | one group-held private account; approvals serialize |
-| **Member credential** | public account id, authorized by signature | a secret whose hash is registered; proven from instruction data in a private transaction |
+| Vault (the funds) | public PDA, seed `H(multisig_id)`; balance visible | private PDA under a group key shared by members; balance hidden; single writer |
+| Board (config + proposals + approvals) | public PDAs; approvals commute, members act concurrently | one group-held private account; approvals serialize |
+| Member credential | public account id, authorized by signature | a secret whose hash is registered; proven from instruction data in a private transaction |
 
 ## Four executions, drawn
 
@@ -36,10 +36,10 @@ Little about the multisig is public, provided it is deployed with an immutable h
 
 ## One program, any placement
 
-The program below is written so that it **never computes an account id**. It identifies its own accounts in two ways only:
+The program below is written so that it never computes an account id. It identifies its own accounts in two ways only:
 
-- **by seed**, through the runtime: when it chains `custody_transfer(vault, vault_seed, ..)`, the native token program accepts the debit only if `vault` is the multisig's PDA under `vault_seed`, public (`for_public_pda`) or private (a witness bound to `(multisig, seed)`). The multisig does not know which, and does not need to;
-- **by content**, written once at init: the config records the vault's account id, and the vault's own multisig shard records the config's account id and its seed. Both ids come from the `AccountMeta`s the plan is handed, so the plan needs no derivation. Every later action pins the pair with guards on both shards.
+- by seed, through the runtime: when it chains `custody_transfer(vault, vault_seed, ..)`, the native token program accepts the debit only if `vault` is the multisig's PDA under `vault_seed`, public (`for_public_pda`) or private (a witness bound to `(multisig, seed)`). The multisig does not know which, and does not need to;
+- by content, written once at init: the config records the vault's account id, and the vault's own multisig shard records the config's account id and its seed. Both ids come from the `AccountMeta`s the plan is handed, so the plan needs no derivation. Every later action pins the pair with guards on both shards.
 
 With that, the same deployed program serves a public board over a public vault, a group-held private board over a private vault, and any mix. What changes between placements is only how the wallet lists the accounts.
 
@@ -193,23 +193,23 @@ fn apply(effect: Effect, pre_data: &[u8]) -> Option<Vec<u8>> {
 
 ### Why this is safe without any address in the code
 
-- **A forged config.** An attacker can `Init` their own config anywhere, naming the real vault. But the real vault's record already names the real config (write-once), so `VaultBoundTo` fails for the forgery. And they cannot re-init the real vault's record.
-- **A forged vault.** An attacker can create a PDA of the multisig under some seed in their own private family and bind a config to it. That only ever drains their own vault: `ThresholdIsAndVaultIs` on the real config names the real vault.
-- **A proposal from another multisig.** `ProposalBelongsTo` pins every proposal to its config.
-- **A vault that is not this program's PDA.** The chained native transfer refuses an unauthorized sender, and the only way the vault becomes authorized is the seed grant, which the runtime evaluates against the account's real derivation (public) or witness binding (private).
-- **Paying twice, fake approvals, threshold.** As before: `MarkExecuted`, `MemberIs`, and the count carried into both guards.
+- A forged config. An attacker can `Init` their own config anywhere, naming the real vault. But the real vault's record already names the real config (write-once), so `VaultBoundTo` fails for the forgery. And they cannot re-init the real vault's record.
+- A forged vault. An attacker can create a PDA of the multisig under some seed in their own private family and bind a config to it. That only ever drains their own vault: `ThresholdIsAndVaultIs` on the real config names the real vault.
+- A proposal from another multisig. `ProposalBelongsTo` pins every proposal to its config.
+- A vault that is not this program's PDA. The chained native transfer refuses an unauthorized sender, and the only way the vault becomes authorized is the seed grant, which the runtime evaluates against the account's real derivation (public) or witness binding (private).
+- Paying twice, fake approvals, threshold. As before: `MarkExecuted`, `MemberIs`, and the count carried into both guards.
 
 Two subtleties carry the security:
 
 - `Execute` proposes the approval list and its count; the config guard checks the count against the real threshold and the proposal guard checks every listed approval was really recorded. Neither apply sees the other shard, so the *count* is what joins them.
-- `Approve` is **commutative**: appending an index if absent settles correctly in any order, so two members' private approvals prepared against the same proposal both land.
+- `Approve` is commutative: appending an index if absent settles correctly in any order, so two members' private approvals prepared against the same proposal both land.
 
 ### How each kind of member approves
 
 | Member | Transaction | Authorization | Chain sees |
 |---|---|---|---|
 | Public account | public tx, signs; or private tx, signs | `is_authorized` on the member's account | the member's id and signature, `Approve{member}` |
-| Private (secret credential) | private tx, no signature, no private accounts needed (dummies only) | plan hashes the secret from instruction data; the `MemberIs` guard on the config binds it | `MemberIs{index, H(secret)}` and `Approve{member}`: **which slot approved**, nothing about the person |
+| Private (secret credential) | private tx, no signature, no private accounts needed (dummies only) | plan hashes the secret from instruction data; the `MemberIs` guard on the config binds it | `MemberIs{index, H(secret)}` and `Approve{member}`: which slot approved, nothing about the person |
 
 A private member's approval is a private transaction whose only real content is two public effects. It is replay-safe because its dummy nullifiers enter the nullifier set. It cannot be forged because producing the proof needs the secret, and the secret never leaves the prover. The registered value `H(secret)` is public in the config, but that is a pseudonym, not an account.
 
@@ -228,18 +228,18 @@ A private vault means the balance is hidden and so is every payment to a private
 
 ### Recipient placement
 
-A `PayNative` to a private recipient needs the recipient's `(npk, vpk)` and a fresh identifier. If the proposal stores them and the proposal is public, the recipient key is public. Store a **commitment** `H(npk ‖ vpk ‖ identifier)` in the action instead, and have `Execute` carry the preimage in instruction data; the plan recomputes the commitment and the `MarkExecuted` guard compares actions. Public executors then cannot execute (they lack the preimage), which is fine: the proposer or a member does.
+A `PayNative` to a private recipient needs the recipient's `(npk, vpk)` and a fresh identifier. If the proposal stores them and the proposal is public, the recipient key is public. Store a commitment `H(npk ‖ vpk ‖ identifier)` in the action instead, and have `Execute` carry the preimage in instruction data; the plan recomputes the commitment and the `MarkExecuted` guard compares actions. Public executors then cannot execute (they lack the preimage), which is fine: the proposer or a member does.
 
 ## Everything private
 
 The same program, with config, proposals and vault all placed in group-held private accounts (`PrivateShared` for the board, `PrivatePdaShared` for the vault), and every member acting through private transactions with the group's `nsk`.
 
-- Approve: `Update` of the board account with `Effect::Approve{member}` applied **in the proof**. Nothing public at all.
+- Approve: `Update` of the board account with `Effect::Approve{member}` applied in the proof. Nothing public at all.
 - Execute: `Update` of the board and of the vault, chained `custody_transfer` to the recipient.
 
 Leaks: the program claim, and nothing else until a payment reaches a public account. Every transaction names the multisig program in its claims unless members run it undisclosed (immutable header) or as a shadow program, in which case even the claim is gone.
 
-Cost: **approvals serialize**. Every approval spends the board's current commitment, so members must approve one after another, each syncing the other's note first. Two simultaneous approvals collide and one is refused. For a small, coordinating group that is acceptable; for a DAO it is not. There is also no threshold safety from the key model itself: every member holds the full group key and could, with a malicious wallet, write any note; only the program's rules, enforced in the proof, stop that, which is exactly as strong as the public case.
+Cost: approvals serialize. Every approval spends the board's current commitment, so members must approve one after another, each syncing the other's note first. Two simultaneous approvals collide and one is refused. For a small, coordinating group that is acceptable; for a DAO it is not. There is also no threshold safety from the key model itself: every member holds the full group key and could, with a malicious wallet, write any note; only the program's rules, enforced in the proof, stop that, which is exactly as strong as the public case.
 
 ## Private members, public vault, hidden approvals
 
@@ -266,7 +266,7 @@ The last row shows a trap: a public member approving on a private board still si
 
 ## Ideas
 
-- **Weighted thresholds** and **time-locked execution** (a clock guard `TimestampAtLeast(proposed_at + delay)`) fit the public board directly.
-- **Spending limits without approval** for small amounts: a per-period allowance in the config, checked by a clock guard and a counter effect.
-- **Social recovery** of a private account: the account is a private PDA of a recovery program under the owner's key; the program's `Execute` can re-initialize a replacement slot under a new key once `k` guardians approve. The old note is not "taken" (nobody can update it without the owner's `nsk`); the program simply moves what it controls.
-- **What does not work:** a private board with concurrent approvals (nullifier contention), and a private vault spendable by a public-only executor (someone must hold the group `nsk` to build the witness).
+- Weighted thresholds and time-locked execution (a clock guard `TimestampAtLeast(proposed_at + delay)`) fit the public board directly.
+- Spending limits without approval for small amounts: a per-period allowance in the config, checked by a clock guard and a counter effect.
+- Social recovery of a private account: the account is a private PDA of a recovery program under the owner's key; the program's `Execute` can re-initialize a replacement slot under a new key once `k` guardians approve. The old note is not "taken" (nobody can update it without the owner's `nsk`); the program simply moves what it controls.
+- What does not work: a private board with concurrent approvals (nullifier contention), and a private vault spendable by a public-only executor (someone must hold the group `nsk` to build the witness).

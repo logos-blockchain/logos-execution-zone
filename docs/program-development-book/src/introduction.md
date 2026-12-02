@@ -4,15 +4,15 @@ The Logos Execution Zone (LEZ) is a programmable chain with two kinds of account
 
 This book is the developer manual for that programming model. It is written against the state of the repository after the "incremental updates" change (pull request 912), which replaced the older read-then-write program interface with the two-entrypoint `plan` / `apply` model described in [Plan and apply](foundations/plan-apply.md). Everything here assumes that model.
 
-> **A newer model, now the shipped one.** Transactional actors replaced plan/apply in the `v0.4.x` line, and `v0.4.1` is what the live testnet runs. Their manual is `docs/lez-guide/`, which also covers using and integrating with the zone. This book remains the manual for plan/apply, which `v0.3.0` through `v0.3.2` run, so read it as the reference for those releases rather than for anything currently deployed. Releases before `v0.3.0` ran an older whole-account interface that neither book documents. A box marked **With actors** in this book says what changes for that design under the new model.
+> A newer model, now the shipped one. Transactional actors replaced plan/apply in the `v0.4.x` line, and `v0.4.1` is what the live testnet runs. Their manual is `docs/lez-guide/`, which also covers using and integrating with the zone. This book remains the manual for plan/apply, which `v0.3.0` through `v0.3.2` run, so read it as the reference for those releases rather than for anything currently deployed. Releases before `v0.3.0` ran an older whole-account interface that neither book documents. A box marked With actors in this book says what changes for that design under the new model.
 
 ## What this book is
 
 Three things at once.
 
-1. **A manual.** Part I explains every primitive a program author touches: accounts and shards, the plan/apply contract, authorization and program-derived accounts, public and private transactions, keys and notes, program identity, the system programs, and the toolchain.
-2. **A map of the privacy model's edges.** Part II says exactly what a private transaction publishes and lists the things that cannot be done privately today. Several of those limits are structural and shape every design in the catalog, so read that part before designing anything.
-3. **A catalog of designs.** Parts III and IV turn the primitives into a pattern language and then into concrete programs: private donations, multisig in every public/private combination, tokens, an AMM, payment streams and channels, voting, rate-limiting nullifiers, escrow and auctions, tickets and registries, three games with hidden state, and a long list of further ideas including the ones that do not work and why.
+1. A manual. Part I explains every primitive a program author touches: accounts and shards, the plan/apply contract, authorization and program-derived accounts, public and private transactions, keys and notes, program identity, the system programs, and the toolchain.
+2. A map of the privacy model's edges. Part II says exactly what a private transaction publishes and lists the things that cannot be done privately today. Several of those limits are structural and shape every design in the catalog, so read that part before designing anything.
+3. A catalog of designs. Parts III and IV turn the primitives into a pattern language and then into concrete programs: private donations, multisig in every public/private combination, tokens, an AMM, payment streams and channels, voting, rate-limiting nullifiers, escrow and auctions, tickets and registries, three games with hidden state, and a long list of further ideas including the ones that do not work and why.
 
 ## How to read it
 

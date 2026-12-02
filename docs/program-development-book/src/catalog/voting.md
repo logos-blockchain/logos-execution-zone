@@ -2,11 +2,11 @@
 
 ## Goal
 
-A registered set of voters, each voting at most once, with the outcome verifiable. Three privacy targets, of increasing difficulty: hide **who voted** (anonymity), hide **how each voter voted** (ballot secrecy), hide **the running tally** until the end. The account model handles the first well. Ballot secrecy holds only in aggregate, because both designs below publish per-option counts, and the third is available only by serializing voters through one private tally.
+A registered set of voters, each voting at most once, with the outcome verifiable. Three privacy targets, of increasing difficulty: hide who voted (anonymity), hide how each voter voted (ballot secrecy), hide the running tally until the end. The account model handles the first well. Ballot secrecy holds only in aggregate, because both designs below publish per-option counts, and the third is available only by serializing voters through one private tally.
 
 ## The core difficulty
 
-A tally is shared state written by many voters at once, so it has to be **public** (private state is single-writer). Every vote is then a public effect on it, and the effect bytes carry the choice. Ballot secrecy against the chain therefore cannot come from the tally; it has to come from breaking the link between the vote and the voter, or from moving the tally off chain.
+A tally is shared state written by many voters at once, so it has to be public (private state is single-writer). Every vote is then a public effect on it, and the effect bytes carry the choice. Ballot secrecy against the chain therefore cannot come from the tally; it has to come from breaking the link between the vote and the voter, or from moving the tally off chain.
 
 ## Design A: anonymous voters, public ballots
 
@@ -74,7 +74,7 @@ The `TimestampIs` clock guard with an exact value is the wrong tool in a private
 
 {{#include ../diagrams/voting-anonymous-voters.svg}}
 
-> **With actors.** The Merkle tree of credentials, the membership path and the per-vote receipt account are not needed. A voter holds a ballot in a private account, and the tally accepts a vote because the voting program itself sent it.
+> With actors. The Merkle tree of credentials, the membership path and the per-vote receipt account are not needed. A voter holds a ballot in a private account, and the tally accepts a vote because the voting program itself sent it.
 
 ### What it hides and what it does not
 
@@ -84,15 +84,15 @@ The `TimestampIs` clock guard with an exact value is the wrong tool in a private
 
 ## Design B: secret ballots, trusted tallier
 
-Move the tally off chain into notes only the tallier can read, using **init-only receive** (pattern 9) as a ballot box.
+Move the tally off chain into notes only the tallier can read, using init-only receive (pattern 9) as a ballot box.
 
-- The organizer mints one **vote token** per voter (a fungible token with supply = electorate, or one NFT copy each) into each voter's private account. Distribution is `token::Transfer` from the organizer to fresh private slots under each voter's key.
-- To vote for option `k`, a voter transfers their token to a **fresh private slot under the tallier's key** whose identifier encodes the choice: `identifier = H(election, k, random)`... except that identifiers are inside the note and the tallier learns the choice only by decrypting, which is exactly right. Simpler: the tallier publishes one key per option and the voter sends to option `k`'s key.
+- The organizer mints one vote token per voter (a fungible token with supply = electorate, or one NFT copy each) into each voter's private account. Distribution is `token::Transfer` from the organizer to fresh private slots under each voter's key.
+- To vote for option `k`, a voter transfers their token to a fresh private slot under the tallier's key whose identifier encodes the choice: `identifier = H(election, k, random)`... except that identifiers are inside the note and the tallier learns the choice only by decrypting, which is exactly right. Simpler: the tallier publishes one key per option and the voter sends to option `k`'s key.
 - After the election the tallier syncs, counts the tokens per option key, and publishes the result. To make the result verifiable the tallier proves it: a private transaction per batch of seven slots that inspects each one (`HoldsVoteToken`) and emits a public effect `Counted { option, n }` on the election record; the batches add up and each slot is nullified so it cannot be counted twice.
 
 What the chain sees during voting: private token transfers, seven notes each, no public effects, the token program claim. Not who voted.
 
-**The tally is not hidden, and this is a defect in the design rather than a caveat.** The tallier publishes one key per option, and an init note's view tag is one published byte, `H(npk ‖ vpk)[0]`, derived from the recipient's keys ([What a private transaction reveals](../privacy/what-leaks.md)). Each ballot opens a fresh slot under the option's key, so each ballot is an init note and carries a publicly computable tag identifying the option it went to. An observer buckets the private actions in the voting window by tag and reads off per-option counts, contaminated only by the roughly 1-in-256 collision rate from unrelated traffic. The same arithmetic is done earlier for a single key, in [private donations](donations.md), where it narrows "is this a donation to X" from 1 in N to 1 in N/256; here it is worse, because the keys are published by construction rather than merely public.
+The tally is not hidden, and this is a defect in the design rather than a caveat. The tallier publishes one key per option, and an init note's view tag is one published byte, `H(npk ‖ vpk)[0]`, derived from the recipient's keys ([What a private transaction reveals](../privacy/what-leaks.md)). Each ballot opens a fresh slot under the option's key, so each ballot is an init note and carries a publicly computable tag identifying the option it went to. An observer buckets the private actions in the voting window by tag and reads off per-option counts, contaminated only by the roughly 1-in-256 collision rate from unrelated traffic. The same arithmetic is done earlier for a single key, in [private donations](donations.md), where it narrows "is this a donation to X" from 1 in N to 1 in N/256; here it is worse, because the keys are published by construction rather than merely public.
 
 Nothing in this design hides the running tally. Treat Design B as hiding *who* voted, not *how the vote is going*. The "who" half does hold, and for a reason worth naming: a voter spends from their own existing private slot, which is an update, and update notes carry a random tag, so the organiser who minted the tokens cannot follow them. A fix needs ballots that do not carry a per-option recipient key, which this model has no primitive for: see [Design C](#design-c-hidden-tally-hidden-ballots-no-trust-not-available).
 
@@ -117,8 +117,8 @@ A tally that is both hidden and updated by many voters would be a private accoun
 
 ## Ideas
 
-- **Weighted voting** with Design A: the leaf commits to a weight, `leaf = H(secret ‖ weight)`, the effect carries the weight, the apply adds it. The weight is then public per vote.
-- **Delegation** (liquid democracy) needs the delegate to prove the delegation, which is a second leaf set or a signed statement carried in instruction data and checked in the plan; workable in Design A.
-- **Quadratic voting**: the plan computes the cost from the choice vector; a public effect debits a public vault; the vault debit reveals the cost and hence the intensity.
-- **Elections over many blocks with prepared votes**: a voter can prove a vote days before the window and hand it to anyone to submit; validity windows enforce the period; the vote is a bearer object until submitted. Useful for voters without a node, dangerous for coercion (the holder can see the choice).
-- **What does not work:** anonymous voting from a *public* registration list by public account ids. The membership proof is over credentials the voter can prove in zero knowledge; a public account id is proven by signature, which names the voter. To vote anonymously a voter needs a secret, so registration must hand out secrets (or let voters register `H(secret)` from their public account, which links the credential to the account at registration time but not at voting time, and is a fine compromise).
+- Weighted voting with Design A: the leaf commits to a weight, `leaf = H(secret ‖ weight)`, the effect carries the weight, the apply adds it. The weight is then public per vote.
+- Delegation (liquid democracy) needs the delegate to prove the delegation, which is a second leaf set or a signed statement carried in instruction data and checked in the plan; workable in Design A.
+- Quadratic voting: the plan computes the cost from the choice vector; a public effect debits a public vault; the vault debit reveals the cost and hence the intensity.
+- Elections over many blocks with prepared votes: a voter can prove a vote days before the window and hand it to anyone to submit; validity windows enforce the period; the vote is a bearer object until submitted. Useful for voters without a node, dangerous for coercion (the holder can see the choice).
+- What does not work: anonymous voting from a *public* registration list by public account ids. The membership proof is over credentials the voter can prove in zero knowledge; a public account id is proven by signature, which names the voter. To vote anonymously a voter needs a secret, so registration must hand out secrets (or let voters register `H(secret)` from their public account, which links the credential to the account at registration time but not at voting time, and is a fine compromise).

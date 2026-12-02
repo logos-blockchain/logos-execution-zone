@@ -18,7 +18,7 @@ This is the whole hello-world program from `examples/program_deployment/methods/
 
 `actor_entrypoint!` only writes the guest's `main`. It reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
 
-> **Improvement over plan/apply.** A program used to have two entry points. `plan` decided what to do without seeing any state, and `apply` saw one piece of state without knowing why. Every decision that depended on state was made twice: proposed by the caller, then checked. A handler sees its state and decides once. Compare the payment channel in both books: the old `Redeem` takes the amount due as a parameter and verifies it, and the new one computes it.
+> Improvement over plan/apply. A program used to have two entry points. `plan` decided what to do without seeing any state, and `apply` saw one piece of state without knowing why. Every decision that depended on state was made twice: proposed by the caller, then checked. A handler sees its state and decides once. Compare the payment channel in both books: the old `Redeem` takes the amount due as a parameter and verifies it, and the new one computes it.
 
 ## What the handler receives
 
@@ -72,7 +72,7 @@ A SyncMessage is a message delivered immediately, inside the same transaction.
 
 A SyncMessage does not return a value. The name suggests it does, and that is the most common misunderstanding of this model. If the sender needs an answer, the receiver sends a second message back, and the sender's handler runs again to receive it. See "Replies" below.
 
-**Who can be reached by a SyncMessage:**
+Who can be reached by a SyncMessage:
 
 - any public actor the transaction declares;
 - a private actor whose owner is building this transaction.
@@ -87,19 +87,19 @@ An AsyncMessage is a message that is allowed to wait.
 |---|---|
 | a public actor the transaction declares | delivered in this transaction, like a SyncMessage |
 | one of the submitter's own private actors, when the submitter asks for it | delivered in this transaction |
-| any other address | **stored on chain** for its owner to collect later |
+| any other address | stored on chain for its owner to collect later |
 
 The third row is the new capability. The sender's transaction completes. The message stays in a global mailbox. The owner of the destination later builds a transaction whose root is that stored message, and their handler runs then.
 
 Two rules for stored messages:
 
-- **A public sender needs a registered address.** A stored message from a public actor is published in the clear with a recovery note that lets the owner recognise it. The note comes from a recovery binding, and a plain public transaction cannot carry one: `PublicExecution` is a root call and a fee, with nowhere to put it. A binding introduced alongside the message does count, but only a privacy-preserving transaction can introduce one. That is why a wallet sending to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. A private sender does not need one: it seals the message to the recipient's keys. See [Private accounts](private-accounts.md).
-- **Only private addresses can hold stored messages.** An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction.
-- **The sender cannot be told about failure.** If the receiver's handler later refuses the message, the sender's transaction is long finished. Design receiving handlers so that a legitimate message always succeeds.
+- A public sender needs a registered address. A stored message from a public actor is published in the clear with a recovery note that lets the owner recognise it. The note comes from a recovery binding, and a plain public transaction cannot carry one: `PublicExecution` is a root call and a fee, with nowhere to put it. A binding introduced alongside the message does count, but only a privacy-preserving transaction can introduce one. That is why a wallet sending to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. A private sender does not need one: it seals the message to the recipient's keys. See [Private accounts](private-accounts.md).
+- Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction.
+- The sender cannot be told about failure. If the receiver's handler later refuses the message, the sender's transaction is long finished. Design receiving handlers so that a legitimate message always succeeds.
 
 An AsyncMessage carries no PDA seeds and passes on no grants.
 
-> **Improvement over plan/apply.** There was no way to leave something for a private account. Paying one meant creating a new private account under the recipient's key, inside a privacy-preserving transaction with a proof, even when the payer was public. The recipient ended up with one account per payment. Now a public payer sends an ordinary signed transaction, and the credit is collected into the recipient's one account.
+> Improvement over plan/apply. There was no way to leave something for a private account. Paying one meant creating a new private account under the recipient's key, inside a privacy-preserving transaction with a proof, even when the payer was public. The recipient ended up with one account per payment. Now a public payer sends an ordinary signed transaction, and the credit is collected into the recipient's one account.
 
 ## Choosing between them
 
@@ -111,7 +111,7 @@ An AsyncMessage carries no PDA seeds and passes on no grants.
 | the same code to work whether the receiver is public or private | AsyncMessage |
 | the receiver to be free to act later, or never | AsyncMessage |
 
-The native token is the model example. `Transfer` debits the sender and **sends** `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
+The native token is the model example. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
 
 ## Order of execution
 
@@ -153,7 +153,7 @@ A message submitted by the transaction's author has no sender, so nothing can re
 
 ## Message types
 
-Messages are bytes. The receiver's program defines the format, and the sender must encode in it. A program therefore needs a handler for every message it can **receive**, not for those it sends.
+Messages are bytes. The receiver's program defines the format, and the sender must encode in it. A program therefore needs a handler for every message it can receive, not for those it sends.
 
 A layout that keeps handlers honest:
 

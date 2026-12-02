@@ -19,7 +19,7 @@ pub enum Message {
 }
 ```
 
-- `Transfer` needs a grant over the balance actor it debits, which the caller attaches. It debits the receiver's own balance and **sends** `Credit` to the destination as an async message.
+- `Transfer` needs a grant over the balance actor it debits, which the caller attaches. It debits the receiver's own balance and sends `Credit` to the destination as an async message.
 - `Credit` is accepted only from the native token program itself.
 - `ReadState` replies to the sender with a `StateReply`, a separate type rather than a variant of this one, and the reply hands back the grant the reader lent with `with_lent_grant` so the reader can act on what it read.
 
@@ -62,7 +62,7 @@ fn handle_message(input: &ReceiveInput) -> Response {
 
 Checking the sender matters: `Reply::from_message` decodes without verifying who sent it, so a program that skips the `input.from` check will accept a forged reply from anything that can reach it.
 
-**Reading costs validity.** A private transaction that read the clock stays valid only while the rounded value is still the one it read. A granularity of 1 expires almost immediately; a coarse one survives.
+Reading costs validity. A private transaction that read the clock stays valid only while the rounded value is still the one it read. A granularity of 1 expires almost immediately; a coarse one survives.
 
 ### Gating on time without reading
 
@@ -98,7 +98,7 @@ It keeps no state and never learns the time. The deadline arrives in the message
 
 `.with_grants([payer])` is the program handing authority to the message it sends. Authority is scoped and passed explicitly rather than inherited from whoever signed the transaction. [Authorization](authorization.md) covers it.
 
-**So: window or read?** A window is cheaper, needs no reply, and covers "not before" and "not after". Read the clock only when the program has to store the time or branch on it.
+So: window or read? A window is cheaper, needs no reply, and covers "not before" and "not after". Read the clock only when the program has to store the time or branch on it.
 
 ## Fee
 
@@ -110,7 +110,7 @@ The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/brid
 
 Withdrawals are not available. `wallet bridge withdraw` still exists as a command, and the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone and does not yet move back off it.
 
-- The root goes to a **receipt** actor: a PDA derived from the deposit's id.
+- The root goes to a receipt actor: a PDA derived from the deposit's id.
 - The handler requires the receipt to be empty, writes a marker, and pays the recipient from the bridge's custody PDA.
 - A second delivery of the same deposit finds the marker and fails.
 

@@ -22,9 +22,9 @@ A message that only the program's own actors may send is guarded with `input.fro
 
 ## 4. Know who is speaking: the owner, or a seat
 
-**The owner.** An operation that only the account's owner may start checks two things: `input.is_authorized()` and `input.from.is_none()`. The flag alone says the owner's credential is in the transaction. It does not say the owner sent this message. See [Authorization](../build/authorization.md).
+The owner. An operation that only the account's owner may start checks two things: `input.is_authorized()` and `input.from.is_none()`. The flag alone says the owner's credential is in the transaction. It does not say the owner sent this message. See [Authorization](../build/authorization.md).
 
-**A seat.** When a shared actor needs to know *which participant* is speaking, each participant gets an actor of the same program on their own account. The participant talks to their seat, which does the owner check above. The seat talks to the shared actor, which checks `input.from_own_program()` and the seat's account id.
+A seat. When a shared actor needs to know *which participant* is speaking, each participant gets an actor of the same program on their own account. The participant talks to their seat, which does the owner check above. The seat talks to the shared actor, which checks `input.from_own_program()` and the seat's account id.
 
 *Why a seat.* A sender's account id proves nothing by itself: any program can be run on any public account without its owner. A seat is a sender whose code you wrote.
 
@@ -66,7 +66,7 @@ A private actor presents a blinded address as its sender. The public side sees a
 
 Pattern 7 says *what kind of actor* spoke. Pattern 8 says *which one, under a name of its choosing*.
 
-The name hides the account from observers and from public actors. It does not hide it from a **private** party who sends to that address: sealing a message needs the recipient's keys and blinding factor, which reveal the account. See [Private accounts](../build/private-accounts.md).
+The name hides the account from observers and from public actors. It does not hide it from a private party who sends to that address: sealing a message needs the recipient's keys and blinding factor, which reveal the account. See [Private accounts](../build/private-accounts.md).
 
 ## 9. Async message for strangers
 
@@ -126,13 +126,13 @@ A payment that should trigger something at the destination carries a small instr
 
 ## Anti-patterns
 
-- **Trusting `is_authorized()` alone** for an operation only the owner should start. Pair it with `from.is_none()`.
-- **Marking more actors `:sign` than the call needs.** The root program holds every grant you mark and can pass any of them on.
-- **Treating collection as consent.** It no longer is, so a design that expects it to be stops working rather than misbehaving.
-- **A SyncMessage to a stranger's private actor.** It fails. Use an AsyncMessage.
-- **A reply with fast-changing data to a private actor.** The proof goes stale in one block.
-- **One enum for everything a program sends and receives.** It forces handlers for messages that should never arrive.
-- **A receiving handler that can refuse value.** The value is stranded.
-- **State that grows without bound.** Nothing prunes it, and every later run pays to load it.
-- **Identifying a person by the sender's account id alone.** Any program can run on any public account without its owner. Check the sending program too: see the seat in [Multisig](../catalog/multisig.md).
-- **Deriving meaning from an address.** An address is a name. Check the sender and the state.
+- Trusting `is_authorized()` alone for an operation only the owner should start. Pair it with `from.is_none()`.
+- Marking more actors `:sign` than the call needs. The root program holds every grant you mark and can pass any of them on.
+- Treating collection as consent. It no longer is, so a design that expects it to be stops working rather than misbehaving.
+- A SyncMessage to a stranger's private actor. It fails. Use an AsyncMessage.
+- A reply with fast-changing data to a private actor. The proof goes stale in one block.
+- One enum for everything a program sends and receives. It forces handlers for messages that should never arrive.
+- A receiving handler that can refuse value. The value is stranded.
+- State that grows without bound. Nothing prunes it, and every later run pays to load it.
+- Identifying a person by the sender's account id alone. Any program can run on any public account without its owner. Check the sending program too: see the seat in [Multisig](../catalog/multisig.md).
+- Deriving meaning from an address. An address is a name. Check the sender and the state.

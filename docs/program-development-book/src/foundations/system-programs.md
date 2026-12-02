@@ -1,12 +1,12 @@
 # System programs and the block
 
-> **Two system programs changed shape under actors.** The cross-zone inbox and outbox this chapter describes were deleted outright. The clock's three fixed accounts, `CLOCK_01`, `CLOCK_10` and `CLOCK_50`, became one account that a reader queries at a granularity of its choosing, and the `AssertTimestamp` message it describes is gone in favour of reads with replies and of validity windows. Both are documented here as the `v0.3.x` releases shipped them, not because anything current does.
+> Two system programs changed shape under actors. The cross-zone inbox and outbox this chapter describes were deleted outright. The clock's three fixed accounts, `CLOCK_01`, `CLOCK_10` and `CLOCK_50`, became one account that a reader queries at a granularity of its choosing, and the `AssertTimestamp` message it describes is gone in favour of reads with replies and of validity windows. Both are documented here as the `v0.3.x` releases shipped them, not because anything current does.
 
 Some programs are part of the protocol's operation rather than user applications. Program authors mostly consume them (the clock) or must stay out of their way (fee and clock accounts). This chapter covers what each one offers a program and how a block is put together.
 
 ## The block
 
-Every block is: user transactions, then the **fee** transaction, then the **clock** transaction, both forced and byte-checked by every follower (`lez/chain_state/src/apply.rs`). Every user transaction's diff, public or private, then passes `validate_user_state_modification` (`lez/common/src/transaction.rs`): it may never change a clock or fee account; it may change the bridge escrow only by increasing its native balance (a deposit's debit is a sequencer injection, never a user transaction); and it may never change any account's cross-zone inbox shard (only a dispatch does). Those accounts can be **read** by anyone, through guards, but not written.
+Every block is: user transactions, then the fee transaction, then the clock transaction, both forced and byte-checked by every follower (`lez/chain_state/src/apply.rs`). Every user transaction's diff, public or private, then passes `validate_user_state_modification` (`lez/common/src/transaction.rs`): it may never change a clock or fee account; it may change the bridge escrow only by increasing its native balance (a deposit's debit is a sequencer injection, never a user transaction); and it may never change any account's cross-zone inbox shard (only a dispatch does). Those accounts can be read by anyone, through guards, but not written.
 
 ## Clock
 
@@ -49,7 +49,7 @@ The bridge program mints L1 deposits: a sequencer-injected `Deposit` credits the
 
 ## Cross-zone messaging
 
-The programs in this section exist only on a zone whose sequencer config enables `cross_zone`; genesis registers them only then (`lez/testnet_initial_state/src/lib.rs`), and the shipped devnet config leaves it off. Zones talk through two programs and a watcher. A program on the source zone chains into `cross_zone_outbox::Emit`, which writes an `OutboxRecord` into a slot PDA keyed by `(emitter, target zone, ordinal)`; the emitter must refuse to be chained into by any program (`assert!(input.caller_account_id.is_none())`), because the outbox records its **immediate** caller while cross-zone discovery names the top-level program. The destination zone's sequencer watches the peer's finalized blocks and injects `cross_zone_inbox::Dispatch`, which records the delivery in a per-peer-block "seen" shard and chains into the target program with a **source marker** PDA at position 0 followed by the selectors the message named.
+The programs in this section exist only on a zone whose sequencer config enables `cross_zone`; genesis registers them only then (`lez/testnet_initial_state/src/lib.rs`), and the shipped devnet config leaves it off. Zones talk through two programs and a watcher. A program on the source zone chains into `cross_zone_outbox::Emit`, which writes an `OutboxRecord` into a slot PDA keyed by `(emitter, target zone, ordinal)`; the emitter must refuse to be chained into by any program (`assert!(input.caller_account_id.is_none())`), because the outbox records its immediate caller while cross-zone discovery names the top-level program. The destination zone's sequencer watches the peer's finalized blocks and injects `cross_zone_inbox::Dispatch`, which records the delivery in a per-peer-block "seen" shard and chains into the target program with a source marker PDA at position 0 followed by the selectors the message named.
 
 A target that wants to accept cross-zone messages must do two things, both shown by `wrapped_token` and `ping_receiver`:
 

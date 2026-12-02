@@ -1,6 +1,6 @@
 # Using a Keycard
 
-> **This does not work today, in any build.** Public accounts now rotate their signing key per nonce, and a Keycard holds one fixed key, so it cannot produce the next key an account needs. Signing through a Keycard fails unconditionally with `Keycard accounts are not supported: a Keycard key cannot rotate`, which a test pins (`lez/wallet/src/keycard_support.rs`). The `wallet keycard` subcommand is also behind a `keycard` cfg flag that nothing in the repository sets. This chapter is kept for the hardware and firmware steps, which are still accurate, and because Keycard support is intended to return; do not expect to complete it end to end.
+> This does not work today, in any build. Public accounts now rotate their signing key per nonce, and a Keycard holds one fixed key, so it cannot produce the next key an account needs. Signing through a Keycard fails unconditionally with `Keycard accounts are not supported: a Keycard key cannot rotate`, which a test pins (`lez/wallet/src/keycard_support.rs`). The `wallet keycard` subcommand is also behind a `keycard` cfg flag that nothing in the repository sets. This chapter is kept for the hardware and firmware steps, which are still accurate, and because Keycard support is intended to return; do not expect to complete it end to end.
 
 This tutorial walks you through using Keycard with Wallet CLI. Keycard is optional hardware that can offer enhance security to a LEZ wallet. A LEZ wallet that utilizes Keycard does not store any secret keys for public accounts (eventually, this will extend to private accounts). Instead, Wallet CLI retrieves the appropriate public keys and signatures from Keycard.
 
@@ -20,7 +20,7 @@ git clone --recurse-submodules https://github.com/keycard-tech/status-keycard.gi
 cd status-keycard
 ```
 
-The build requires **OpenJDK 11 specifically** (newer JDKs aren't compatible with its Gradle/plugin versions):
+The build requires OpenJDK 11 specifically (newer JDKs aren't compatible with its Gradle/plugin versions):
 
 ```bash
 sudo apt-get install -y openjdk-11-jdk
@@ -41,13 +41,13 @@ Build and install onto a connected, blank card (disconnect all other card reader
 
 This uses the GlobalPlatform default keys (`404142434445464748494a4b4c4d4e4f`) or the Keycard development-card key (`c212e073ff8b4bbfaff4de8ab655221f`) to load it onto the card.
 
-**Warning: `./gradlew install` uninstalls and reinstalls the applet, which erases any existing personalization.** If you run this against a card that's already personalized (identity certificate, PIN, PUK, and any loaded keys), all of that is wiped, regardless of whether the firmware source changed at all — reinstalling the exact same build twice has the same effect.
+Warning: `./gradlew install` uninstalls and reinstalls the applet, which erases any existing personalization. If you run this against a card that's already personalized (identity certificate, PIN, PUK, and any loaded keys), all of that is wiped, regardless of whether the firmware source changed at all — reinstalling the exact same build twice has the same effect.
 
 ### Personalizing your card
 
-**Personalization is mandatory, not optional — every card requires it before any command will work, immediately after installing the firmware.** A freshly installed (or freshly reinstalled) card has no identity certificate, and refuses every command.
+Personalization is mandatory, not optional — every card requires it before any command will work, immediately after installing the firmware. A freshly installed (or freshly reinstalled) card has no identity certificate, and refuses every command.
 
-**Important:** keycard can only connect with one application at a time; if another tool is using the keycard then Wallet CLI cannot access the same keycard, and vice-versa.
+Important: keycard can only connect with one application at a time; if another tool is using the keycard then Wallet CLI cannot access the same keycard, and vice-versa.
 
 ## PIN entry
 
@@ -93,7 +93,7 @@ Keycard uses Secure Channel V2 (applet version >= 4.0) — the wallet authentica
 | `wallet keycard connect`         | Opens a secure channel with the Keycard and verifies the PIN          |
 | `wallet keycard load`            | Loads a mnemonic phrase onto the Keycard                              |
 | `wallet keycard factory-reset`   | Wipes PIN/PUK/keys back to uninitialized, for re-`init` |
-| `wallet keycard get-private-keys`| Prints NSK and VSK for a BIP-32 path — **debug builds only** (see below) |
+| `wallet keycard get-private-keys`| Prints NSK and VSK for a BIP-32 path — debug builds only (see below) |
 
 1. Check keycard availability
 ```bash
@@ -138,7 +138,7 @@ Keycard PIN:
 
 5. `factory-reset`
 
-Wipes the card's PIN, PUK, and loaded keys back to an uninitialized state, so it can be re-`init`ialized — the counterpart to `init`. It does **not** remove the identity certificate, so the card doesn't need re-personalizing afterward. Irreversibly destroys any keys currently on the card, so it requires `--confirm`:
+Wipes the card's PIN, PUK, and loaded keys back to an uninitialized state, so it can be re-`init`ialized — the counterpart to `init`. It does not remove the identity certificate, so the card doesn't need re-personalizing afterward. Irreversibly destroys any keys currently on the card, so it requires `--confirm`:
 ```bash
 wallet keycard factory-reset --confirm
 
@@ -146,7 +146,7 @@ wallet keycard factory-reset --confirm
 ✅ Keycard factory-reset. Run `wallet keycard init` to reinitialize it.
 ```
 
-6. `get-private-keys` (**debug builds only**)
+6. `get-private-keys` (debug builds only)
 
 Requires building the wallet with the `keycard-debug` feature:
 ```bash

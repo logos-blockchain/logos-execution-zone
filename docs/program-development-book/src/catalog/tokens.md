@@ -27,7 +27,7 @@ A definition *is* its account id. There is no registry; a token is identified by
 | `Burn { amount, kind }` | definition, holding (authorized) | holder | `BurnSupply` on definition, `BurnHolding` on holding |
 | `PrintNft { definition_id }` | master (authorized), printed (empty) | master holder | `PrintCopy` on master, `Create` on printed |
 
-Every instruction is a **two-sided binding**: the descriptor or kind crosses from one effect to the other and both applies check it against their own bytes. `Transfer` is the canonical example: the recipient's `Deposit` never sees the sender, so the sender's `Withdraw` is what ties the amount to a real balance.
+Every instruction is a two-sided binding: the descriptor or kind crosses from one effect to the other and both applies check it against their own bytes. `Transfer` is the canonical example: the recipient's `Deposit` never sees the sender, so the sender's `Withdraw` is what ties the amount to a real balance.
 
 ### Placements
 
@@ -50,7 +50,7 @@ A subtle point in the Priv-definition rows: `Burn` names the definition, so a ho
 
 ### NFTs
 
-An NFT is a definition with `printable_supply`, a master holding that can `PrintNft` copies, and printed copies whose `owned: bool` flips on transfer. A printed copy in a **private** holding is a privately owned NFT: nobody sees who holds it, and transfers between private accounts are invisible. Proving ownership without transferring is an attestation (see [Tickets, attestations and registries](access-and-attestations.md)).
+An NFT is a definition with `printable_supply`, a master holding that can `PrintNft` copies, and printed copies whose `owned: bool` flips on transfer. A printed copy in a private holding is a privately owned NFT: nobody sees who holds it, and transfers between private accounts are invisible. Proving ownership without transferring is an attestation (see [Tickets, attestations and registries](access-and-attestations.md)).
 
 ## Associated token accounts
 
@@ -61,13 +61,13 @@ seed = H(owner_id ‖ definition_id ‖ token_program_id)
 ata  = AccountId::for_public_pda(&ata_program_id, &seed)
 ```
 
-It owns no shard. Every effect it emits is an **inspect** on the token program's shards (`AtaContents`, `DefinitionKind`), and every write happens in a chained call into `token` with the ATA's seed delegated. This is the purest example of a program that is only authority plus guards.
+It owns no shard. Every effect it emits is an inspect on the token program's shards (`AtaContents`, `DefinitionKind`), and every write happens in a chained call into `token` with the ATA's seed delegated. This is the purest example of a program that is only authority plus guards.
 
 `Create` takes the claimed contents of the ATA (`Empty`, `Intended`, `Squatted`) as a proposal and pins it with an inspect; the comment in `create.rs` explains why taking it on faith would let anyone zeroize a funded ATA. Read that comment; it is the proposal-and-guard discipline stated as an attack.
 
 ### Private owners
 
-An ATA with a private owner uses the owner's **private account id** in the seed. The ATA is still a *public* PDA (the holding is visible), and its seed contains the owner's private id. Anyone who knows or guesses that id can confirm the ATA is theirs; the id itself is not recoverable from the address. The owner spends by a private transaction that authorizes their private account (with `ask`), and the ATA program delegates the seed. What the chain sees: a public holding moving, authorized by a program, with no signature. The owner's identity is a hash preimage away from public.
+An ATA with a private owner uses the owner's private account id in the seed. The ATA is still a *public* PDA (the holding is visible), and its seed contains the owner's private id. Anyone who knows or guesses that id can confirm the ATA is theirs; the id itself is not recoverable from the address. The owner spends by a private transaction that authorizes their private account (with `ask`), and the ATA program delegates the seed. What the chain sees: a public holding moving, authorized by a program, with no signature. The owner's identity is a hash preimage away from public.
 
 A fully private variant would use a private PDA family: `for_private_pda(ata_program, H(definition), owner_npk, owner_vpk, Identifier::ZERO)`. The wallet can derive and discover it, the program authorizes it by seed, and nothing about it is public. The shipped ATA does not do this, but nothing in the model prevents it.
 
@@ -76,11 +76,11 @@ A fully private variant would use a private PDA family: `for_private_pda(ata_pro
 - A transfer into a public holding publishes `Deposit { descriptor, amount }`: the token and the amount.
 - A transfer out of a public holding publishes `Withdraw { descriptor, amount }` and the holder is either a signer (public tx) or the sole non-signing public account (private tx with a public sender is impossible without its signature; so a public key-held holding always signs, while a public PDA holding such as an ATA is authorized by seed).
 - Definition creation publishes name and supply if the definition is public.
-- Program claims disclose that the token program ran, for any private token transfer (it is a deployed guest, unlike the native token), unless the prover runs it undisclosed, which needs an immutable header and no public effects. A token whose transfers should disclose nothing must be a **shadow program** token, which then can only ever have private holdings.
+- Program claims disclose that the token program ran, for any private token transfer (it is a deployed guest, unlike the native token), unless the prover runs it undisclosed, which needs an immutable header and no public effects. A token whose transfers should disclose nothing must be a shadow program token, which then can only ever have private holdings.
 
 ## Ideas
 
-- **Confidential-supply token with public holdings**: private definition, public holdings. Odd but legal: balances visible, total supply not. Mints are private transactions by the owner whose `Deposit` on a public holding shows the amount.
-- **Soulbound tokens**: a `Transfer` variant that asserts `sender.account_id == recipient.account_id` never, i.e. a program wrapping `token` that refuses to delegate. Simpler: an NFT whose master holding is a PDA of a program that never chains a transfer.
-- **Wrapped native**: a token whose `Mint` is a chained native `custody_transfer` into a vault and whose `Burn` releases it, with a two-sided binding between the supply and the vault balance (inspect the vault's native shard).
-- **Token-gated programs**: any program can inspect a holding shard it is handed: `plan.inspect(holding, token_program, Guard::HoldsAtLeast(n))`. For a private holding, the guard runs in the holder's proof and nothing about it is published (private effects never reach the chain), though the gating program's claim is; for a public holding it is a public effect that names the holding.
+- Confidential-supply token with public holdings: private definition, public holdings. Odd but legal: balances visible, total supply not. Mints are private transactions by the owner whose `Deposit` on a public holding shows the amount.
+- Soulbound tokens: a `Transfer` variant that asserts `sender.account_id == recipient.account_id` never, i.e. a program wrapping `token` that refuses to delegate. Simpler: an NFT whose master holding is a PDA of a program that never chains a transfer.
+- Wrapped native: a token whose `Mint` is a chained native `custody_transfer` into a vault and whose `Burn` releases it, with a two-sided binding between the supply and the vault balance (inspect the vault's native shard).
+- Token-gated programs: any program can inspect a holding shard it is handed: `plan.inspect(holding, token_program, Guard::HoldsAtLeast(n))`. For a private holding, the guard runs in the holder's proof and nothing about it is published (private effects never reach the chain), though the gating program's claim is; for a public holding it is a public effect that names the holding.

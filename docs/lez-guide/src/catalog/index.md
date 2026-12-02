@@ -2,13 +2,13 @@
 
 Each entry follows the same shape.
 
-- **Goal.** What the program does for its users.
-- **Actors.** Which actors exist, where each lives (see [Where state lives](../patterns/state-placement.md)), and who authorizes it.
-- **Messages.** The message types, with who may send each.
-- **Handler.** Illustrative Rust. It follows the real API and has not been built or tested. Helper names such as `decode` and `Ship::from_bytes` stand for ordinary serialization code.
-- **What to notice.** The points the example exists to make.
-- **Public and private.** What changes, and what an observer sees, for each mix of participants.
-- **Going further.** What a real version would add, and what does not work.
+- Goal. What the program does for its users.
+- Actors. Which actors exist, where each lives (see [Where state lives](../patterns/state-placement.md)), and who authorizes it.
+- Messages. The message types, with who may send each.
+- Handler. Illustrative Rust. It follows the real API and has not been built or tested. Helper names such as `decode` and `Ship::from_bytes` stand for ordinary serialization code.
+- What to notice. The points the example exists to make.
+- Public and private. What changes, and what an observer sees, for each mix of participants.
+- Going further. What a real version would add, and what does not work.
 
 Patterns are cited by number, as in "(pattern 7)". They are defined in [The pattern language](../patterns/index.md).
 
@@ -29,7 +29,7 @@ The diagrams are terse on purpose. The text around each one explains it.
 
 Every entry is the smallest program that shows its idea. A real token has freezing, metadata and allowances; the one here has three messages. Each entry ends with "Going further" for what a real version would add.
 
-Each entry opens with a **Shows** line naming the patterns it demonstrates.
+Each entry opens with a Shows line naming the patterns it demonstrates.
 
 | Entry | The one idea |
 |---|---|

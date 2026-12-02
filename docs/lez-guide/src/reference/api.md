@@ -125,7 +125,7 @@ These fail the transaction. Most come from the engine (`ExecutionError`, `lee/st
 | `BoundaryMismatch`, `CrossMessageMismatch` | the public side did not do what the proof assumed |
 | `LoaderOutsidePublicExecution` | a message to the program loader inside a private transaction |
 | `EmptyValidityWindowIntersection` | two handlers' validity windows do not overlap. A caller sees it as `LeeError::OutOfValidityWindow` |
-| `UnboundAsyncDestination` | an AsyncMessage **from a public actor** to an address with no recovery binding, which includes any undeclared public account. Raised at settlement, so it is a `LeeError` (`lee/state_machine/src/error.rs`), not an `ExecutionError` |
+| `UnboundAsyncDestination` | an AsyncMessage from a public actor to an address with no recovery binding, which includes any undeclared public account. Raised at settlement, so it is a `LeeError` (`lee/state_machine/src/error.rs`), not an `ExecutionError` |
 
 ## Testing
 
