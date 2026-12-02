@@ -10,7 +10,7 @@ Its contents are on chain in the clear, readable by anyone, forever. Its balance
 wallet account get --scope all --account-id Public/<id>
 ```
 
-Transactions touching it are executed by the sequencer and land in one block. The fee is charged per transaction rather than per account. A user public transaction declares its fee; a privacy-preserving transaction carries a reserve proven inside itself, which crosses to the fee inbox and settles at the block's base fees, with the unused part refunded (`lez/chain_state/src/classify.rs`). Omitting either is rejected, with `MissingFeeDeclaration` or `MissingPrivateFee`.
+Transactions touching it are executed by the sequencer and land in one block. The fee is charged per transaction rather than per account. A user public transaction declares its fee; a privacy-preserving transaction carries a reserve proven inside itself, which crosses to the fee inbox and settles at the block's base fees, with a surplus above a small minimum refunded and the rest kept as tip, or has one of its public signers declare the fee instead (`lez/chain_state/src/classify.rs`). Omitting either is rejected, with `MissingFeeDeclaration` or `MissingPrivateFee`.
 
 ## A private account
 

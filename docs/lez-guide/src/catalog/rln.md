@@ -1,6 +1,6 @@
 # Rate-limiting nullifiers
 
-**Shows:** the seat (4) · the proof-carrying message (7) · pseudonym (8) · clock assertion (17)
+**Shows:** the seat (4) · the proof-carrying message (7) · pseudonym (8)
 
 ## Goal
 
@@ -99,14 +99,14 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 {{#include ../diagrams/rln-lifecycle.svg}}
 
-1. **Register.** The member tells their seat to register. The seat pays the fee from the account it sits on and tells the registry. Both SyncMessages are in one transaction: if the registry refuses, the payment is undone.
+1. **Register.** The member tells their seat to register. The seat pays the fee from the account it sits on and tells the registry. Both SyncMessages are in one transaction: if the registry refuses, the payment is undone. The member's transaction marks both the seat and their native balance actor, or attaching the grant fails with `UnheldGrant`.
 2. **Send messages.** Off chain, with proofs against the registry's root.
 3. **Overspend.** Two messages in one slot expose the secret.
 4. **Slash.** Anyone sends the secret to the registry. The member is gone, and the root changes.
 
 ## What to notice
 
-**The registry never sees the money move, and does not need to.** It cannot read the treasury's balance. It trusts the message `Enroll { fee, treasury }` because the message comes from a seat of its own program, and the only code in this program that sends `Enroll` has just sent that transfer. The registry only checks that the amount and the destination are the right ones.
+**The registry never sees the money move, and does not need to.** It does not read the treasury's balance. It trusts the message `Enroll { fee, treasury }` because the message comes from a seat of its own program, and the only code in this program that sends `Enroll` has just sent that transfer. The registry only checks that the amount and the destination are the right ones.
 
 **Slashing needs no evidence, only the secret.** The registry does not see the two offending messages. Only a member who overspent leaks their secret.
 

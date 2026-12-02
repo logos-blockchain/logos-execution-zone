@@ -1,8 +1,8 @@
 # Errors
 
-Two error types matter to a reader. `ExecutionError` comes from the engine while a transaction executes. `LeeError` is everything else: proving, validation, serialization, settlement.
+Four error types matter to a reader. `ExecutionError` comes from the engine while a transaction executes, and reaches a caller wrapped in `LeeError::InvalidProgramBehavior`. `InvalidTransaction` comes from the checks made before execution, and reaches a caller as `LeeError::InvalidInput` carrying its message. `ClassifyError` comes from fee classification, before execution, and a client sees its message rather than its name. `LeeError` is everything else: proving, validation, serialization, settlement.
 
-Sources: `lee/state_machine/core/src/execution_state.rs` and `lee/state_machine/src/error.rs`.
+Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src/transaction_message.rs`, `lez/chain_state/src/classify.rs` and `lee/state_machine/src/error.rs`.
 
 ## The ones you will actually hit
 
@@ -12,7 +12,7 @@ Sources: `lee/state_machine/core/src/execution_state.rs` and `lee/state_machine/
 | `UndeclaredActor` | a `SyncMessage` to an actor the transaction did not declare and so cannot run |
 | `UnboundAsyncDestination` | an `AsyncMessage` **from a public actor** to an address with no recovery binding on chain and none introduced by the same transaction, so it cannot be stored |
 | `UnadmittedPublicActor` | a public actor the transaction touched without admitting it |
-| `MissingFeeDeclaration` | a user public transaction built with the fee-exempt `try_new` instead of `try_new_with_fees` |
+| `MissingFeeDeclaration` (`ClassifyError`, as are the next four) | a user public transaction built with the fee-exempt `try_new` instead of `try_new_with_fees` |
 | `MissingPrivateFee` | a privacy-preserving transaction with no fee reserve crossing to the fee inbox |
 | `TooManyPrivateActions` | more than eight private actions in one transaction |
 | `InvalidFeeFallback` | the fallback a proof names does not pay exactly the reserve priced for it |
@@ -25,7 +25,7 @@ Sources: `lee/state_machine/core/src/execution_state.rs` and `lee/state_machine/
 
 ## Engine errors in full
 
-`PublicActorStateUnavailable`, `DuplicateWitness`, `FamilyBindingConflict`, `PublicFamilyMemberDeclared`, `AliasCollision`, `MissingSenderPresentation`, `LoaderOutsidePublicExecution`, `UndeclaredActor`, `UnadmittedPublicActor`, `UnreachedPromotion`, `TransitionInputMismatch`, `EmptyValidityWindowIntersection`, `PublicAndPrivate`, `MissingPredictedCrossMessages`, `UnusedPredictedCrossMessages`, `UndeclaredCrossMessageSender`, `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary`.
+`PublicActorStateUnavailable`, `DuplicateWitness`, `FamilyBindingConflict`, `PublicFamilyMemberDeclared`, `AliasCollision`, `MissingSenderPresentation`, `LoaderOutsidePublicExecution`, `UndeclaredActor`, `UnadmittedPublicActor`, `UnreachedPromotion`, `TransitionInputMismatch`, `EmptyValidityWindowIntersection`, `PublicAndPrivate`, `MissingPredictedCrossMessages`, `UnmarkedPrivateSigner`, `UnheldGrant`, `UnusedPredictedCrossMessages`, `UnwitnessedFeePayer`, `FeePayerWithoutAuthorization`, `UndeclaredCrossMessageSender`, `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary`.
 
 Several are about the boundary between public and private execution, and they mean the prover and the sequencer disagree about what crossed it. A client building transactions by hand rather than through the wallet is the usual cause.
 

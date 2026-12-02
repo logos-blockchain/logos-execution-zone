@@ -2,7 +2,7 @@
 
 ## Goal
 
-A registered set of voters, each voting at most once, with the outcome verifiable. Three privacy targets, of increasing difficulty: hide **who voted** (anonymity), hide **how each voter voted** (ballot secrecy), hide **the running tally** until the end. The account model handles the first two well with public tallies, and the third only by trusting a tallier or by serializing.
+A registered set of voters, each voting at most once, with the outcome verifiable. Three privacy targets, of increasing difficulty: hide **who voted** (anonymity), hide **how each voter voted** (ballot secrecy), hide **the running tally** until the end. The account model handles the first well. Ballot secrecy holds only in aggregate, because both designs below publish per-option counts, and the third is available only by serializing voters through one private tally.
 
 ## The core difficulty
 
@@ -53,7 +53,7 @@ Instruction::Vote { secret, path, choice, now_ms } => {
     assert!(choice < MAX_OPTIONS);
     // the clock must be inside the window; use a bounded window rather than an exact time
     plan.inspect(clock, clock.program_account_id, &Effect::TimestampIs(now_ms));
-    plan.timestamp_window(now_ms.saturating_sub(SLACK_MS)..now_ms + SLACK_MS);
+    plan.timestamp_window(TimestampValidityWindow::try_from(now_ms.saturating_sub(SLACK_MS)..now_ms + SLACK_MS).expect("non-empty window"));
     plan.effect(election, &Effect::RootIsAndOpenAt { root, now_ms, choice });
     plan.effect(receipt, &Effect::CastOnce);
 }
@@ -104,7 +104,7 @@ Double voting is prevented by the token supply, not by receipts: a voter has one
 
 ## Design C: hidden tally, hidden ballots, no trust: not available
 
-A tally that is both hidden and updated by many voters would be a private account with many writers. It is single-writer. The nearest approximations are Design B (trusted holder of the ballot box) and a sequential private tally (a group-key account each voter updates in turn, unworkable beyond a handful of voters). Homomorphic tallying inside effects is not possible either: an `apply` on a public shard runs in the clear on the sequencer with the effect bytes as its only input, so it cannot add an encrypted vote to an encrypted tally without the sequencer being able to do the same computation on any bytes it likes. That is not a decryption leak, but it means the tally's confidentiality would rest on a threshold decryption ceremony that LEZ has no primitive for.
+A tally that is both hidden and updated by many voters would be a private account with many writers. It is single-writer. The nearest approximations are Design B (trusted holder of the ballot box) and a sequential private tally (a group-key account each voter updates in turn, unworkable beyond a handful of voters). Homomorphic tallying inside effects does not close the gap either: an `apply` on a public shard is ordinary code and can add an encrypted vote to an encrypted tally, but the tally's confidentiality would then rest on a threshold decryption ceremony that LEZ has no primitive for.
 
 ## Interoperability matrix
 

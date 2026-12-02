@@ -55,7 +55,7 @@ pub struct AccountMeta {
 }
 ```
 
-`AccountMeta` deliberately carries no data. `plan` never sees shard contents; only `apply` does, one shard at a time. This is the single most important fact about the model and the next chapter is about it.
+`AccountMeta` deliberately carries no data. `plan` never sees shard contents; only `apply` does, one shard at a time. This is the single most important fact about the model and [Plan and apply](plan-apply.md) is about it.
 
 ## Account ids
 

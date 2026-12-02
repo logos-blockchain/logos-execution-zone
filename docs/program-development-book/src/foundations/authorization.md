@@ -72,7 +72,7 @@ plan.effect(config, &Effect::Mint { caller_account_id: input.caller_account_id, 
 
 Note the third shape: the config holds the allowed caller, `plan` cannot read the config, so the caller id travels in the effect and the check happens in `apply`.
 
-A program that does **not** check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. The cross-zone inbox used to spell out the consequence: any deployed program was a possible target of a peer zone's message unless it authenticated its caller. Cross-zone messaging has since been removed, which narrows who can reach a program but does not change the rule, since any program in the same zone can still call it.
+A program that does **not** check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. The cross-zone inbox spells out the consequence: on a zone that enables cross-zone messaging, any deployed program is a possible target of a peer zone's message unless it authenticates its caller ([Cross-zone messaging](system-programs.md#cross-zone-messaging)). On a zone that does not, any program in the same zone can still call it.
 
 ## Authorizing a public account inside a private transaction
 
@@ -83,5 +83,5 @@ This is how a public account can pay into a private one (a shielded transfer) wi
 ## What `is_authorized` does not mean
 
 - It does not mean "owner". It means "this transaction carries authority over this account". A program may let unauthorized accounts be written (credits, initialization, public bulletin boards) and many do.
-- It does not transfer across programs by default. If program `A` is called with an authorized account and chains into `B` without a seed grant, `B` sees the account as authorized only if the original authorization (signature or `ask`) applies, which it does: root-level authorization is a property of the account for the whole transaction. What does not transfer is PDA authority, which needs the seed at each delegating call (and then propagates downward).
+- Root authorization carries across programs; PDA authority does not. If program `A` is called with an authorized account and chains into `B` without a seed grant, `B` still sees the account as authorized when the original authorization (signature or `ask`) applies: root-level authorization is a property of the account for the whole transaction. What does not transfer is PDA authority, which needs the seed at each delegating call (and then propagates downward).
 - It is not checked for you. A program that forgets `assert!(meta.is_authorized)` before debiting has a bug the runtime will not catch. The `hello_world` example writes without checking, on purpose, to show the difference.

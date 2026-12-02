@@ -19,7 +19,7 @@ This is the smallest version: a one-way channel from a payer to a recipient.
 
 ```rust
 enum Message {
-    /// Once, by the payer.
+    /// Once, by anyone: needs no authorization.
     Open { voucher_key: VerifyingKey, recipient: AccountId, refund_to: AccountId,
            capacity: u128, expiry: Timestamp, seed: PdaSeed },
     /// By anyone holding a voucher.
@@ -62,7 +62,7 @@ Message::Close => {
 
 `Open` writes the settings once. It must also check that the seed is its own: `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`. If a wrong seed were stored, every later payout would fail and the funds would be stuck.
 
-Funding is a plain transfer of `capacity` to the channel's account. The handler cannot read its own balance (it is another actor), so the recipient checks off chain that the account really holds `capacity` before accepting vouchers.
+Funding is a plain transfer of `capacity` to the channel's account. This handler does not read that balance (it could, with the native token's `ReadState`), so the recipient checks off chain that the account really holds `capacity` before accepting vouchers.
 
 Checking a signature inside a handler is ordinary code. The stake program already does it for its approvals (`lez/programs/sequencer_stake/src/main.rs`).
 

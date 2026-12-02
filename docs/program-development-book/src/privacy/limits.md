@@ -40,7 +40,7 @@ Consequences: a private "balance" is really a set of notes; sweeping them into o
 
 ## Identity and linkability
 
-**Init nullifiers are deterministic.** As released. `H(account_id)`, keyed by `nsk` on `dev` but in no tag yet. Anyone who knows an account id sees its initialization. Random identifiers make ids unguessable; predictable ones (a public counter, a username hash) make every payment to them watchable. This is the difference between a private donation and a public one that happens to be encrypted.
+**Init nullifiers are deterministic.** As released. `H(account_id)`, keyed by `nsk` from `v0.4.0`. Anyone who knows an account id sees its initialization. Random identifiers make ids unguessable; predictable ones (a public counter, a username hash) make every payment to them watchable. This is the difference between a private donation and a public one that happens to be encrypted.
 
 **Public co-signers are linked.** Structural. A public account that authorizes a private transaction signs it and appears in the witness set with its nonce.
 
@@ -60,7 +60,7 @@ Consequences: a private "balance" is really a set of notes; sweeping them into o
 
 ## Economics
 
-**Private transactions are fee-exempt.** As released, and marked interim in `classify.rs`. Under actors they pay through a reserve proven inside the transaction, so this and the payer linkage below are settled there. This is a denial-of-service surface the protocol accepts for now, and it also means there is no private fee payer to design around yet. When private fees arrive, a payer will have to be named, which will create a new linkage to think about.
+**Private transactions are fee-exempt.** As released, and marked interim in `classify.rs`. Under actors they pay through a reserve proven inside the transaction. In `v0.3.x` this is a denial-of-service surface the protocol accepts, and it also means there is no private fee payer to design around.
 
 **A refused private transaction costs nothing on chain.** Current. Good for prepared offers, bad for spam analysis. Proving cost is the only rate limit.
 
@@ -72,7 +72,7 @@ Consequences: a private "balance" is really a set of notes; sweeping them into o
 
 **A private transaction cannot deploy and call in one step.** Current (loader is public-only).
 
-**Cross-zone messages are public.** Structural for the current design: the inbox is a sequencer-injected public transaction over the peer's public chain.
+**Cross-zone messages are public.** Structural for the current design, on a zone that enables cross-zone messaging (the shipped devnet config does not): the inbox is a sequencer-injected public transaction over the peer's public chain.
 
 ## No randomness, no oracles
 

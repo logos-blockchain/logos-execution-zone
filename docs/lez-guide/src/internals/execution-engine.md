@@ -4,7 +4,7 @@ One engine runs every transaction. The sequencer uses it directly for a public t
 
 It is also tested as such. `a_generated_call_graph_runs_the_same_whole_and_split` generates a call graph and asserts it produces the same result run whole and run split across the boundary (`lee/state_machine/core/src/execution_state/tests.rs`). If that test ever fails, the premise of the privacy model has failed with it.
 
-Source: `lee/state_machine/core/src/execution_state.rs`, about 1,400 lines, with settlement in `lee/state_machine/src/validated_state_diff/mod.rs` and the executor wrapper in `lee/state_machine/src/program/mod.rs`.
+Source: `lee/state_machine/core/src/execution_state.rs`, about 1,700 lines, with settlement in `lee/state_machine/src/validated_state_diff/mod.rs` and the executor wrapper in `lee/state_machine/src/program/mod.rs`.
 
 ## The shapes
 
@@ -67,6 +67,6 @@ Two consequences follow, and both are stated elsewhere in this guide because the
 
 ## How this chapter was checked
 
-Every claim above corresponds to a named test in the tree, and the suite passes: 483 tests across `lee` and `lee_core`, all green, run with `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core`.
+Every claim above corresponds to a named test in the tree. `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs them, among the 607 tests in `lee` and `lee_core`.
 
 That is deliberately a weaker claim than "this chapter is correct". A passing test proves the behaviour it asserts; it does not prove this prose characterises that behaviour well. The test names are quoted so a reader can check the characterisation against the assertion rather than taking it on trust.

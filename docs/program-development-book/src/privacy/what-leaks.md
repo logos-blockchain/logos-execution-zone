@@ -93,4 +93,4 @@ Conclusion: a private swap hides *who* traded, not *what* was traded. The catalo
 
 ## A second example: private donation to a published key
 
-Donor's private account, `Init` of a fresh account under the charity's key with a random identifier, native transfer. The chain sees seven private actions and nothing else: no public actions, no signatures, no claims (native transfers make none). Two dummy-looking `Init`s among seven actions. This is as private as LEZ gets; the [donations chapter](../catalog/donations.md) builds on it.
+Donor's private account, `Init` of a fresh account under the charity's key with a random identifier, native transfer. The chain sees seven private actions and nothing else: no public actions, no signatures, no claims (native transfers make none). Two real actions (an `Update` of the donor's note and an `Init` of the charity's account) among seven. This is as private as LEZ gets; the [donations chapter](../catalog/donations.md) builds on it.

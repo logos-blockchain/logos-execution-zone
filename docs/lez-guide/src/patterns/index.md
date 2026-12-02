@@ -1,12 +1,12 @@
 # The pattern language
 
-These are the recurring moves of actor programs on LEZ. The catalog refers to them by number. Patterns 1 to 6 are about writing a correct handler. Patterns 7 to 12 are where public and private actors meet. Patterns 13 to 18 are about time, custody and exactly-once.
+These are the recurring moves of actor programs on LEZ. The catalog refers to them by number. Patterns 1 to 6 are about writing a correct handler. Patterns 7 to 12 are where public and private actors meet. Patterns 13 to 18 are about time, custody and exactly-once. Pattern 19 is a design for a payment that triggers work.
 
 ## 1. Tell, do not write
 
 A handler changes only its own actor. To change another actor, send it a message and let its handler decide.
 
-*Example.* The every-block clock does not write the slower clocks. It sends them `Record`.
+*Example.* A native `Transfer` does not write the recipient's balance. It debits its own and sends the recipient's balance actor `Credit` (`lee/state_machine/core/src/native_token.rs`).
 
 ## 2. Route on the sender first
 
@@ -33,19 +33,21 @@ A message that only the program's own actors may send is guarded with `input.fro
 To read another actor's value, send a request that carries your own context, and have the other actor reply with the value and the context back.
 
 ```rust
-// request
-Stamp { payload: Vec<u8> }
+// request, in an actor you write
+Query { payload: Vec<u8> }
 // reply, sent to input.from
-Stamped { block_id: u64, timestamp: u64, payload: Vec<u8> }
+Answer { value: u64, payload: Vec<u8> }
 ```
 
 The asking handler runs twice: once to ask, once to continue. The echoed payload saves it from storing intermediate state. Always check that the reply's sender is the actor you asked.
+
+The shipped readers do not echo. The clock's `ReadTimestamp` replies `Reply::Timestamp(ms)` (`lez/programs/clock/core/src/lib.rs`) and the native token's `ReadState` replies `StateReply { state }`, so a handler that reads them keeps its context in its own state.
 
 ## 6. Receive without failing
 
 A handler that receives value by AsyncMessage must accept every legitimate message. A stored message cannot bounce.
 
-*Example.* The token program's `Credit` creates the holding if it is missing. For the one case it cannot handle (a holding of another kind), the owner has `EnsureHolding` to repair it.
+*Example.* The native token's `Credit` reads an empty balance as zero, so the first credit creates the balance. It refuses only a credit that no native `Transfer` sent, and an overflow.
 
 ## 7. The proof-carrying message
 
@@ -92,7 +94,7 @@ Use it for games, disputes, and any protocol with a "your move" step.
 
 ## 13. Seed-authorized custody
 
-Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If the seed is supplied by a caller and stored, check on that first write that it derives the actor's own account. A stored seed that does not is a permanent lock on the funds.
+Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If the seed is supplied by a caller and stored, check on that first write that it derives the actor's own account (for a private PDA the derivation also takes the npk and vpk). A stored seed that does not is a permanent lock on the funds.
 
 ## 14. The receipt actor
 
@@ -120,7 +122,7 @@ Shared hidden state: a private PDA whose keys come from a group secret. Any memb
 
 A payment that should trigger something at the destination carries a small instruction for the receiver to forward.
 
-*Example.* The token's `Credit` takes an optional `notify { to, payload }`. After depositing, the holding actor SyncMessages `to` with a notification. "Pay and tell" becomes one message.
+*Example.* No shipped program has this hook: the native token's `Credit` carries only an amount. A token written as in [A minimal token](../catalog/tokens.md) could give `Credit` an optional `notify { to, payload }`. After depositing, the balance actor SyncMessages `to` with a notification, and "pay and tell" becomes one message.
 
 ## Anti-patterns
 

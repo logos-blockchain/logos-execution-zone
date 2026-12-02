@@ -64,7 +64,7 @@ assert_eq!(badge.program_account_id, BADGES_PROGRAM, "not from a badge");
 
 {{#include ../diagrams/credentials-show.svg}}
 
-1. **Issue.** The issuer's actor sends `Badge` to the holder's address as an async message.
+1. **Issue.** The issuer's actor sends `Badge` to the holder's address as an async message. The issuer is public, so the message is published in the clear, and the holder's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first or the issue fails with `UnboundAsyncDestination`.
 2. **Collect.** The holder's badge actor stores the issuer. It accepts `Badge` only from the badges program.
 3. **Show.** The holder sends `Show` in a private transaction. The badge sends a SyncMessage to the venue under a fresh blinded address.
 4. **Admit.** The venue sees a message from the badges program naming an issuer it trusts.

@@ -1,6 +1,6 @@
 # Deep Space Radio: a game of private ships
 
-**Shows:** every pattern at once, with different names
+**Shows:** the owner check (4) · the proof-carrying message (7) · pseudonym (8) · async message for strangers (9) · clock assertion (17); and, under Going further, accept by answering (10) · the public referee (12) · group-owned private PDA (18)
 
 ## Goal
 
@@ -71,7 +71,7 @@ Command::Radio { to, text, cargo } => {
     let mut ship = Ship::from_bytes(&input.pre_state);
     ship.cargo = ship.cargo.checked_sub(cargo).expect("you do not carry that much");
     Response::set_state(ship.to_bytes())
-        .send_async(Actor::new(to, me.program_account_id), &Internal::Signal { text, cargo })
+        .send_async(Actor::new(to, input.receiver.program_account_id), &Internal::Signal { text, cargo })
 }
 
 // On the receiving ship, when its captain collects the message:
@@ -102,12 +102,13 @@ Command::Dock { station } => {
     assert!(input.is_authorized() && input.from.is_none(), "only the captain commands");
     let ship = Ship::from_bytes(&input.pre_state);
     Response::keep_state()
-        .send_sync(Actor::new(station, me.program_account_id), &Internal::Docking { at: ship.position })
+        .send_sync(Actor::new(station, input.receiver.program_account_id), &Internal::Docking { at: ship.position })
 }
 
 // On the station:
 Internal::Docking { at } => {
     assert!(input.from_own_program(), "not a ship");
+    let mut station = Station::from_bytes(&input.pre_state);
     assert_eq!(at, station.location, "you are not here");
     station.docked.push(input.from.unwrap().account_id);   // a call sign
     Response::set_state(station.to_bytes())

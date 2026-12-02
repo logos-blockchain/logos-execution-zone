@@ -4,7 +4,7 @@ Five programs, each adding exactly one idea to the one before. The full source o
 
 They live at `examples/program_deployment/methods/guest/src/bin/`, with a runner each under `src/bin/`. Run everything from `examples/program_deployment`, with `EXAMPLES` exported as in the [quickstart](quickstart.md).
 
-Every runner but the third takes the same last two arguments: the account to send to, and a funded public account to pay the fee. Each private run also pays its fee from a funded private account, so fund one first as in the [quickstart](quickstart.md#the-same-program-privately). Each runner returns once the sequencer accepts its transaction, so wait a block before the next command.
+The runners of programs 1, 2 and 4 end with the same two arguments: the account to send to, and a funded public account to pay the fee. The runners of programs 3 and 5 differ, as their sections show. Each private run also pays its fee from a funded private account, so fund one first as in the [quickstart](quickstart.md#the-same-program-privately). Each runner returns once the sequencer accepts its transaction, so wait a block before the next command.
 
 ## 1. hello_world
 
@@ -34,8 +34,6 @@ One line more:
 
 ```rust
 fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
-    // the grant is minted by the protocol: from a signer mark on this actor at the root, or from a
-    // PDA seed the sending program granted.
     assert!(input.is_authorized(), "Missing required authorization");
 
     let mut bytes = input.pre_state.to_vec();
@@ -49,7 +47,7 @@ cargo run --bin run_hello_world_with_authorization \
   $EXAMPLES/hello_world_with_authorization.bin <account> <payer>
 ```
 
-Authorization comes from a transaction signature for a public account, or from knowledge of `ask` for a private one. Covered by [Authorization](authorization.md).
+Authorization comes from a transaction signature for a public account, from knowledge of `ask` for a private one, or from a PDA seed the sending program attaches (program 5). Covered by [Authorization](authorization.md).
 
 Do this next, deliberately: point the *unauthorized* runner at this program.
 
@@ -121,7 +119,7 @@ cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_mo
 
 The sync before the move matters: the move builds on the private account's local state. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
 
-Three things are worth seeing in those twenty lines.
+Three things are worth seeing in that program.
 
 The program is identical in all three runs and never learns which accounts are public. The runner decides that when it builds the transaction. This is the property the whole privacy model rests on, and it is in [Transactions, public and private](transactions.md).
 
@@ -218,7 +216,7 @@ Smaller and sharper, under `test_programs/guest/src/bin/`. They are built with `
 
 `cooldown.rs` and `time_locked_transfer.rs` are the two to read for time. Between them they show both halves of the approach: a validity window when the program only needs a deadline, and a read with a reply when it has to store or branch on the time.
 
-`grant_relay.rs` is the one to read for authority. It is the whole forwarding rule in twenty lines: it looks at `input.grants`, filters to the ones it cares about, re-attaches them on the way out, and spends at the far end. Nothing it does could be inferred from a chapter alone.
+`grant_relay` is the one to read for authority. `grant_relay.rs` is a one-line wrapper; the function is in `test_guest_core/src/guests.rs` and is the whole forwarding rule in one short function: it re-attaches every grant in `input.grants` on each hop, and at the last hop spends the native ones. Nothing it does could be inferred from a chapter alone.
 
 ## What no example covers yet
 

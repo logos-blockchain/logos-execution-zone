@@ -13,7 +13,7 @@ PrivacyPreservingCircuitInput {
     shadow_program_witnesses,
     responses,
     sender_presentations,
-    message_seals,
+    publication_modes,
     predicted_cross_messages,
 }
 ```
@@ -42,7 +42,7 @@ Native token operations are recomputed from protocol code rather than proved, wh
 
 `obfuscate_output_ordering` sorts the published actions so their order carries nothing. Nullifiers and commitments are sorted separately, which decouples them: you cannot tell which commitment replaced which nullifier.
 
-`emit_dummy_output` fills the padding. The wallet pads every private transaction to seven private actions, so one real action and six are indistinguishable from any other combination, and the dummies are generated here. `note_ciphertext_is_padded_to_the_requested_length` asserts the length side of it.
+`emit_dummy_output` fills the padding. The wallet pads every private transaction to seven private actions, so one real action and six are indistinguishable from any other combination, and the dummies are emitted here from inputs the prover supplies, so their randomness is the prover's responsibility. `note_ciphertext_is_padded_to_the_requested_length` asserts the length side of it.
 
 Uniform length is what makes padding work, and it is tested per note kind: `every_sealed_note_under_its_floor_has_one_length` and `every_recovery_note_has_one_length`. A note whose size varied with its contents would leak through that size no matter how well it was encrypted.
 
@@ -56,7 +56,7 @@ This is the mechanism behind a sentence that appears several times in Part III: 
 
 ## How this chapter was checked
 
-Every claim above corresponds to a named test, and the suite passes: 483 tests across `lee` and `lee_core`, all green, under `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core`. The circuit's own tests are in `lee/state_machine/src/privacy_preserving_transaction/circuit/tests.rs`, with the note and seal properties in `lee/state_machine/core/src/{sealing.rs,recovery.rs}`.
+Every claim above corresponds to a named test. `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs them, among the 607 tests in `lee` and `lee_core`. The circuit's own tests are in `lee/state_machine/src/privacy_preserving_transaction/circuit/tests.rs`, with the note and seal properties in `lee/state_machine/core/src/{sealing.rs,recovery.rs}`.
 
 Note what dev mode does and does not buy. `RISC0_DEV_MODE=1` skips real proof generation, so these runs exercise the circuit's logic, its assertions and its output, but not the cryptographic soundness of the proofs themselves. The tests that do prove for real are the slow ones, and they are plain `#[test]` rather than feature-gated.
 

@@ -6,7 +6,7 @@ A grant is not a type. It is an `Actor`, an account id paired with a program acc
 
 ## Where a grant comes from
 
-Only the engine mints one (`Execution::authorize`, `lee/state_machine/core/src/execution_state.rs`). There are four sources:
+Only the engine mints one (`Executor::root_grants`, `authorize` and `queue_fee`, `lee/state_machine/core/src/execution_state.rs`). There are four sources:
 
 | Source | Grants | Reaches |
 |---|---|---|
@@ -17,7 +17,7 @@ Only the engine mints one (`Execution::authorize`, `lee/state_machine/core/src/e
 
 A program cannot mint a grant. It can only pass on one it holds, by naming it on an outgoing sync message with `with_grants`, or by handing back the one it was lent with `with_lent_grant`. Attaching a grant the sender does not hold fails the transaction with `UnheldGrant`.
 
-Nothing propagates on its own. A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit but unbounded in length. `test_programs/guest/src/bin/grant_relay.rs` is that rule as working code, and `integration_tests/tests/private_grants.rs` exercises it across a router and a pool. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
+Nothing propagates on its own. A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit but unbounded in length. `grant_relay` in `test_guest_core/src/guests.rs` is that rule as working code, and `integration_tests/tests/private_grants.rs` exercises it across a router and a pool. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
 
 The practical rule for a transaction builder: mark the fewest actors the call needs. In the wallet CLI an actor authorizes only when it is written `:sign`. Everything the root program is handed, it can pass on.
 
@@ -42,7 +42,7 @@ fn handle_message(input: &ReceiveInput, callee: AccountId) -> Response {
 }
 ```
 
-This is `examples/program_deployment/methods/guest/src/bin/tail_call_with_pda.rs`. The engine checks that the seed, hashed with the **sending** program's id, gives the receiving account. If so, the receiver sees `is_authorized == true`.
+This is abbreviated from `examples/program_deployment/methods/guest/src/bin/tail_call_with_pda.rs`. The engine checks that the seed, hashed with the **sending** program's id, gives the receiving account. If so, the receiver sees `is_authorized == true`.
 
 A private PDA works the same way. Its id also includes the holder's public keys, so several groups can each have their own private PDA for the same program and seed.
 
@@ -100,6 +100,6 @@ That gap is still the model's main footgun, though it is a much smaller one than
 Rules that follow:
 
 - **For program authors.** If an operation must be started by the owner and nobody else, check both `input.is_authorized()` and `input.from.is_none()`. At a sync root `from` is `None`, and the grant exists only because the actor was marked, so the pair is a stronger statement than it used to be. If another program may start it, decide which one and check `input.from`.
-- **For program authors sending on.** `send_sync` still compiles and attaches nothing. A program ported from the old model builds cleanly and then fails at runtime with `UnauthorizedSender` or `UnheldGrant`. Use `SyncMessage::new(..).with_grants([actor])` when the callee needs authority, and `with_lent_grant(input)` when replying to a reader so it can act on what it read.
+- **For program authors sending on.** `send_sync` still compiles and attaches nothing. A program ported from the old model builds cleanly and then fails at runtime wherever the callee checks authorization (the native token refuses with `UnauthorizedSender`). Use `SyncMessage::new(..).with_grants([actor])` when the callee needs authority, and `with_lent_grant(input)` when replying to a reader so it can act on what it read.
 - **For transaction builders.** Mark the fewest actors the call needs. Everything you mark, the root program holds and can pass on.
 - **For users.** A transaction is only as trustworthy as the programs you hand grants to, and the damage is bounded by the actors you marked.

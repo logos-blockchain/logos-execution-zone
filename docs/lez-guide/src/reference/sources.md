@@ -1,6 +1,6 @@
 # Sources
 
-The book was written from the code of pull request 935, "transactional actors with side-effects", at commit `faaa07251`. Nothing in it was run.
+The guide was first written from the code of pull request 935, "transactional actors with side-effects", before it merged (as `fa68310f6`), and has since been updated against `dev`, last merged into it at commit `126ade1f4`. Most of it was read from the code, not run. The exceptions say so where they appear: the terminal transcripts in keys and rotation, accounts and transfers and running a node were captured on a local devnet, and the C ABI chapter says what building and linking it verified.
 
 ## In the repository
 

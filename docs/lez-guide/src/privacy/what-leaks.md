@@ -79,7 +79,7 @@ If a public account in the transaction is authorized by signature, its id and no
 - **Timing.** When a transaction lands, and how it correlates with others.
 - **Network.** Who submitted it, unless the user takes care.
 - **Patterns.** A pseudonym used twice is linkable to itself.
-- **Fees.** A private transaction carries a reserve proven inside itself, which crosses to the fee inbox. The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee, since the unused part is refunded.
+- **Fees.** A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded, and a smaller one is kept as tip (`lez/chain_state/src/apply.rs`).
 
 ## Worked example: a private voter
 

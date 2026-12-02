@@ -163,7 +163,7 @@ VOTING = [
         "subtitle": "Vote tokens sent privately to a tallier, who publishes the count.",
         "columns": [
             {"head": "Vote", "who": "each voter", "tx": "private",
-             "hidden": ["who", "which option"], "chain": ["token program named"]},
+             "hidden": ["who"], "chain": ["token program named", "option, by its view tag"]},
             {"head": "Count", "who": "tallier", "tx": "private",
              "hidden": ["who voted what"], "chain": ["option 2: 5 votes"]},
         ],

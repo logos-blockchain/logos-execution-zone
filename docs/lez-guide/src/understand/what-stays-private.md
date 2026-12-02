@@ -8,7 +8,7 @@ A summary for deciding whether LEZ fits a problem. The exhaustive versions are [
 |---|---|
 | the contents of a private account | that a transaction happened, and when |
 | the ids of private accounts, unless a sender presents canonically or a payer is handed a canonical address | every effect on a public account, in full: amounts, recipients, the lot |
-| which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for a collected message, padded to seven |
+| which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for each stored message collected or claimed, padded to seven |
 | the inputs and responses of private handlers | which programs ran. Undisclosed needs an immutable header and is a per-transaction choice, and `Disclosed` is the default |
 | messages between private actors delivered inside the transaction | the validity window the handler set |
 | events emitted by private handlers, which are dropped entirely | a stored message's destination binding, so it can be collected |
@@ -25,7 +25,7 @@ A message to a stranger's private actor must be stored rather than delivered. Th
 
 A stored message cannot bounce. If the recipient never collects, the protocol does not return it. A design that sends value this way has to accept that it may sit uncollected.
 
-One transaction collects one stored message. Draining a full mailbox costs one proof per message.
+One transaction can collect several stored messages: one as its root, the rest as claims queued ahead of it. The reference wallet claims only native credits, at most four per send, so a proof clears up to five credits, and any other kind of message still costs a proof of its own.
 
 Events from private handlers are dropped, so if anything off chain must learn a fact, a public actor has to announce it.
 

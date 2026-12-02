@@ -15,7 +15,7 @@ All ids are 32 bytes. All hashes are SHA-256. Each derivation starts with a 32-b
 | Shadow program | the image id | `/LEE/v0.3/AccountId/Shadow/` | `AccountId::for_shadow_program` |
 | Immutable-program mirror | the program header's account id | `/LEE/v0.3/AccountId/ImmutMirror/` | `AccountId::for_immutable_mirror` |
 
-The functions without a file are in `lee/state_machine/core/src/program/mod.rs`.
+The functions without a file are in `lee/state_machine/core/src/program/mod.rs`, except `AccountId::for_initial_key`, which is in `lee/state_machine/core/src/account.rs`.
 
 ## Fixed ids
 

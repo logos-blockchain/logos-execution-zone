@@ -70,15 +70,15 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 {{#include ../diagrams/requests-accept.svg}}
 
-1. **Request.** Bob's requester sends `Ask` to Alice's mandate as an async message. It is stored, then collected into her mandate's state. Nothing has happened to Alice's money, and nothing could have.
-2. **Read.** Alice's wallet shows the recorded asks: "pay 10 to this account, asked by this sender".
+1. **Request.** Bob's requester sends `Ask` to Alice's mandate as an async message. It is stored, then collected into her mandate's state. If Bob's requester is public, the ask is published in the clear, so the mandate's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or the ask fails with `UnboundAsyncDestination`. Nothing has happened to Alice's money, and nothing could have.
+2. **Read.** Alice's wallet shows the recorded asks: "pay 10 to this account". The mandate does not record who asked.
 3. **Decide.**
 
 | Alice | Effect |
 |---|---|
 | ignores it | nothing, forever |
-| sends `Pay` without marking her balance actor | the handler refuses: `is_authorized()` is false |
-| sends `Pay` marking only one of the two actors | the handler refuses, or the `Transfer` fails with `UnheldGrant` |
+| sends `Pay` without marking her mandate | the handler refuses: `is_authorized()` is false |
+| sends `Pay` marking the mandate but not her balance actor | attaching the grant fails with `UnheldGrant`, so the `Transfer` is never sent |
 | sends `Pay` marking both the mandate and her balance | her balance is debited and a credit goes to Bob |
 
 The ask is removed from the mandate's state when paid, so it cannot be paid twice.
@@ -105,7 +105,7 @@ wallet program call --program <mandate> --to alice@<mandate>:sign \
 | Public | who asked, the payer's address, the amount |
 | Private | a sealed message |
 
-The payment itself is a private transaction. If Bob is public, the credit to him crosses to the public side and is visible, with Alice hidden.
+The payment itself is a private transaction. If Bob is public, the credit to him crosses to the public side and is visible, with Alice hidden. If Bob is private, the ask carries only his address, so Alice's wallet needs more from him off chain: his keys and factor to seal the credit, or an address of his whose recovery binding is on chain, to send it in the clear.
 
 {{#include ../diagrams/requests-public-requester.svg}}
 

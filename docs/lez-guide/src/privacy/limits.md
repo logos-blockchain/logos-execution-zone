@@ -6,7 +6,7 @@ Every design in the catalog is shaped by the limits below. Each one is stated wi
 >
 > - **Reading.** A program could inspect another program's state directly. A handler must ask and wait for a reply.
 > - **Staying valid.** A private transaction never read public state. Its public effects were evaluated at settlement, so it stayed valid while that state changed. Here that still holds for a message from private to public, and it is lost for a reply coming back.
-> - **Receiving.** Received funds needed no second step. A stored message must be collected, one per transaction.
+> - **Receiving.** Received funds needed no second step. A stored message must be collected, in a private transaction of the recipient's own.
 
 ## Nobody can make a private actor act
 
@@ -56,15 +56,15 @@ A public actor that sends an async message to a private address publishes it.
 
 When a public actor replies to a private one inside a private transaction, the proof commits to the exact reply. If the public state changes before the transaction lands, the reply differs and the transaction fails.
 
-**Consequence.** A private actor cannot reliably read fast-changing public state, such as the every-block clock or a busy pool's reserves.
+**Consequence.** A private actor cannot reliably read fast-changing public state, such as the clock read at a fine granularity or a busy pool's reserves.
 
 **Way around.** Read coarse or slow-moving values. Or do not read: assert a range and let the transaction fail if the range no longer holds.
 
-## One collected message per transaction
+## Collecting costs a proof
 
-Draining a mailbox of N messages takes N private transactions and N proofs.
+The protocol lets one transaction collect several stored messages: one as its root, the others as claims queued ahead of it, within the cap of eight private actions. The reference wallet claims only native credits this way, up to four alongside each private send (`lez/wallet/src/lib.rs`), and collects any other message as the root of a transaction of its own. So with today's wallet, draining N native credits takes about N/5 proofs, and N other messages take N.
 
-**Consequence.** Designs that send many small messages to a private actor are expensive for the receiver.
+**Consequence.** Designs that send many small non-credit messages to a private actor are expensive for the receiver.
 
 **Way around.** Accumulate on the public side and send one message. Or let the sender batch.
 
@@ -72,7 +72,7 @@ Draining a mailbox of N messages takes N private transactions and N proofs.
 
 If the receiving handler refuses a stored message, nothing returns to the sender.
 
-**Way around.** Receiving handlers for value must accept every legitimate message, or offer the owner a repair path, as the token program does with `EnsureHolding`.
+**Way around.** Receiving handlers for value must accept every legitimate message, or offer the owner a repair path.
 
 ## Events are dropped privately
 

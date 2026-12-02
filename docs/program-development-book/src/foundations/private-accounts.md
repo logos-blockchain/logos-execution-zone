@@ -63,7 +63,7 @@ and the account's nonce advances: to `H(account_id)`-derived on Init, to `H(nsk 
 
 ## Notes
 
-The `encrypted_post_state` is the **note**: the whole post-state `Account` (all its shards) borsh-encoded behind a 97-byte header that says which kind of account it is (regular with its identifier, or PDA with authority, seed and identifier), encrypted with ChaCha20 under a key derived from an ML-KEM-768 shared secret and the nullifier. Alongside it travel the KEM ciphertext (`epk`, 1088 bytes) and a one-byte **view tag** `H("…/ViewTag/" ‖ npk ‖ vpk)[0]`.
+The `encrypted_post_state` is the **note**: the whole post-state `Account` (all its shards) borsh-encoded behind a 97-byte header that says which kind of account it is (regular with its identifier, or PDA with authority, seed and identifier), encrypted with ChaCha20 under a key derived from an ML-KEM-768 shared secret and the nullifier. Alongside it travel the KEM ciphertext (`epk`, 1088 bytes) and a one-byte **view tag**: `H("…/ViewTag/" ‖ npk ‖ vpk)[0]` on an Init note, a random byte on an Update note.
 
 Padding: the prover asks for a minimum plaintext length (`ciphertext_padding`, at most 8 KiB); the wallet uses 512 bytes. An account whose encoded state outgrows the pad ships a longer note, and the wallet warns that the note is identifiable by length.
 
@@ -73,7 +73,7 @@ Dummies: the wallet pads every private transaction to `MAX_PRIVATE_ACCOUNTS` = 7
 
 ## Discovery
 
-`wallet account sync-private` walks the chain's private actions. For each key it holds it computes the view tag once and skips every action whose tag differs (255 of 256 on average); for the rest it decapsulates `epk` with `vsk`, decrypts, and if the note decodes to an account whose header names one of its keys, stores the account and its commitment. A recipient sees a payment only after syncing; nothing pushes notes to wallets. Syncing is also how a wallet learns of private PDAs created for it by a program: the note header carries the authority and seed.
+`wallet account sync-private` walks the chain's private actions. It first matches each action's nullifier against the next nullifier of every account it already holds, which finds that account's updates. For the remaining actions it computes each key's view tag once and skips every action whose tag differs (255 of 256 on average); for the rest it decapsulates `epk` with `vsk`, decrypts, and if the note decodes to an account whose header names one of its keys, stores the account and its commitment. A recipient sees a payment only after syncing; nothing pushes notes to wallets. Syncing is also how a wallet learns of private PDAs created for it by a program: the note header carries the authority and seed.
 
 ## Kinds of private accounts
 
