@@ -2271,6 +2271,15 @@ async fn follow_update_records_deposits_for_the_production_drain() {
 /// the channel notes `notes`.
 fn deposit_info(op_id: [u8; 32], amount: u64, notes: &[NoteId]) -> DepositInfo {
     let recipient = DepositRecipient::Identified(create_signing_key_for_account1().evidence());
+    deposit_info_to(op_id, amount, notes, recipient)
+}
+
+fn deposit_info_to(
+    op_id: [u8; 32],
+    amount: u64,
+    notes: &[NoteId],
+    recipient: DepositRecipient,
+) -> DepositInfo {
     let metadata = borsh::to_vec(&DepositMetadata { recipient }).unwrap();
     let notes: Vec<DepositNote> = notes
         .iter()
@@ -2923,6 +2932,40 @@ async fn reorg_to_genesis(
             ..empty_channel_update()
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
+    for (op_id, seed) in [
+        ([0x62; 32], fee_core::fee_inbox_seed()),
+        ([0x63; 32], fee_core::fee_escrow_seed()),
+    ] {
+        let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+        let mut state = sequencer.with_state(Clone::clone).await;
+        let recipient = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
+            program: programs::fee_account_id(),
+            seed,
+        });
+        let honest_op_id = [0x64; 32];
+        sequencer
+            .on_channel_update(&ChannelUpdate {
+                deposits: vec![
+                    (EARLY, deposit_info_to(op_id, 5, &[], recipient)),
+                    (EARLY, deposit_info(honest_op_id, 5, &[])),
+                ],
+                ..empty_channel_update()
+            })
+            .await;
+
+        let height = sequencer.run_production_turn().await.unwrap();
+        let block = block_at(&sequencer, height)
+            .await
+            .expect("produced block is stored");
+        assert_eq!(mint_count(&block, op_id, 5), 0);
+        assert_eq!(mint_count(&block, honest_op_id, 5), 1);
+        chain_state::apply_block_to_state(&block, &mut state).expect("adopters accept the block");
+        sequencer.run_production_turn().await.unwrap();
+    }
 }
 
 #[tokio::test]
