@@ -12,12 +12,12 @@ use integration_tests::{TIME_TO_WAIT_FOR_BLOCK_SECONDS, config::SequencerPartial
 use lee::{AccountId, Actor, test_utils::TestSigner};
 use lee_core::account::Nonce;
 use sequencer_core::config::ChannelParams;
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
 };
 use testnet_initial_state::initial_pub_accounts_private_keys;
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 #[test]
 async fn reject_oversized_transaction() -> Result<()> {
@@ -59,7 +59,7 @@ async fn reject_oversized_transaction() -> Result<()> {
     let tx = LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set));
 
     // Try to submit the transaction and expect an error
-    let result = ctx.sequencer_client().send_transaction(tx.into()).await;
+    let result = ctx.sequencer_client().send_transaction(tx).await;
 
     assert!(
         result.is_err(),
@@ -125,7 +125,7 @@ async fn accept_transaction_within_limit() -> Result<()> {
     let tx = LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set));
 
     // This should succeed
-    let result = ctx.sequencer_client().send_transaction(tx.into()).await;
+    let result = ctx.sequencer_client().send_transaction(tx).await;
 
     assert!(
         result.is_ok(),
@@ -203,26 +203,20 @@ async fn transaction_deferred_to_next_block_when_current_full() -> Result<()> {
 
     // Submit both segment writes back to back, before either lands.
     ctx.sequencer_client()
-        .send_transaction(
-            build_tx(
-                &segment_signer_a,
-                segment_id_a,
-                filler_a.clone(),
-                payer_nonce,
-            )
-            .into(),
-        )
+        .send_transaction(build_tx(
+            &segment_signer_a,
+            segment_id_a,
+            filler_a.clone(),
+            payer_nonce,
+        ))
         .await?;
     ctx.sequencer_client()
-        .send_transaction(
-            build_tx(
-                &segment_signer_b,
-                segment_id_b,
-                filler_b.clone(),
-                Nonce(payer_nonce.0 + 1),
-            )
-            .into(),
-        )
+        .send_transaction(build_tx(
+            &segment_signer_b,
+            segment_id_b,
+            filler_b.clone(),
+            Nonce(payer_nonce.0 + 1),
+        ))
         .await?;
 
     // Wait for first block

@@ -6,8 +6,7 @@ use lee::{
     public_transaction::{Message, WitnessSet},
 };
 use program_deployment::{admission_evidence, deploy_program, fee_paid_by};
-use sequencer_service_rpc::RpcClient as _;
-use wallet::WalletCore;
+use wallet::{WalletCore, WalletSequencerClient as _};
 
 // Before running this example, compile the `hello_world.rs` guest program with:
 //
@@ -84,7 +83,7 @@ async fn main() {
     // Submit the transaction
     let _response = wallet_core
         .client_owned()
-        .send_transaction(LeeTransaction::Public(tx).into())
+        .send_transaction(LeeTransaction::Public(tx))
         .await
         .unwrap();
 }

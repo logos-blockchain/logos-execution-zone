@@ -13,12 +13,13 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use integration_tests::config::{self, SequencerPartialConfig};
 use lee::test_utils::TestSigner;
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
+use sequencer_service_rpc::SequencerClient;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
 };
 use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 const PHASE_TIMEOUT: Duration = Duration::from_secs(360);
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -73,7 +74,7 @@ async fn gossiped_transaction_reaches_producing_sequencer() -> Result<()> {
     let to_balance_before = seq_client_a.get_account_balance(to).await?;
     let nonce = seq_client_b.get_accounts_nonces(vec![from]).await?[0];
     let tx = common::test_utils::create_transaction_native_token_transfer_in(
-        &seq_client_b.get_zone_id().await?.0,
+        &seq_client_b.get_zone_id().await?,
         from,
         nonce.0,
         to,
@@ -81,7 +82,7 @@ async fn gossiped_transaction_reaches_producing_sequencer() -> Result<()> {
         &signer,
     );
     seq_client_b
-        .send_transaction(tx.into())
+        .send_transaction(tx)
         .await
         .context("Failed to submit the transfer to B")?;
 

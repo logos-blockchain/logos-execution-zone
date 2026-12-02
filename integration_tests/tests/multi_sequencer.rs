@@ -18,13 +18,14 @@ use integration_tests::{
 };
 use lee::test_utils::TestSigner;
 use logos_blockchain_zone_sdk::key_management_system_service::keys::Ed25519Key;
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
+use sequencer_service_rpc::SequencerClient;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
     spawn_channel_observer,
 };
 use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 const TRANSFER_AMOUNT: u128 = 10;
 /// Several turn windows, at the test posting timeframe and 5 s blocks.
@@ -103,14 +104,14 @@ async fn multi_sequencer_committee_converges() -> Result<()> {
     let to_balance_before = a.get_account_balance(to).await?;
     let nonce = b.get_accounts_nonces(vec![from]).await?[0];
     let tx = common::test_utils::create_transaction_native_token_transfer_in(
-        &b.get_zone_id().await?.0,
+        &b.get_zone_id().await?,
         from,
         nonce.0,
         to,
         TRANSFER_AMOUNT,
         &signer,
     );
-    b.send_transaction(tx.into())
+    b.send_transaction(tx)
         .await
         .context("Failed to submit the transfer to B")?;
 

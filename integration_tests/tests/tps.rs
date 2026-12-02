@@ -32,12 +32,11 @@ use lee_core::{
     account::Nonce, encryption::ViewingPublicKey, execution_state::TransactionEntry,
 };
 use sequencer_core::config::{ChannelParams, DepositRecipient, GenesisAction};
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
 };
 use tokio::test;
-use wallet::DEFAULT_MAX_FEE;
+use wallet::{DEFAULT_MAX_FEE, WalletSequencerClient as _};
 
 /// Genesis supply per TPS account: enough to cover one transfer's fee reserve
 /// (`gas_limit x base_fee` ≈ 0.8M at genesis fees) with ample headroom.
@@ -169,7 +168,7 @@ pub async fn tps_test() -> Result<()> {
     for (i, tx) in txs.into_iter().enumerate() {
         let tx_hash = ctx
             .sequencer_client()
-            .send_transaction(LeeTransaction::Public(tx).into())
+            .send_transaction(LeeTransaction::Public(tx))
             .await
             .unwrap();
         tracing::info!(index = i, "Sent tx");

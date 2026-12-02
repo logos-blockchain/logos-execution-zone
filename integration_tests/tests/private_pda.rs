@@ -21,11 +21,11 @@ use lee_core::{
     native_token::Message as NativeMessage,
     program::{PdaSeed, SyncMessage},
 };
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
+use sequencer_service_rpc::SequencerClient;
 use test_guest_core::Script;
 use testnet_initial_state::initial_pub_accounts_private_keys;
 use tokio::test;
-use wallet::{AccountIdentity, AsyncDelivery, WalletCore};
+use wallet::{AccountIdentity, AsyncDelivery, WalletCore, WalletSequencerClient as _};
 
 /// Funds a private PDA with a native transfer from a public sender, initializing it under its
 /// owner's `nsk`; the fee comes from a funded private account of the wallet.
@@ -185,13 +185,10 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
             &[&segment_signers[i], &payer_signer],
         );
         ctx.sequencer_client()
-            .send_transaction(
-                LeeTransaction::Public(lee::PublicTransaction::new(
-                    segment_message,
-                    segment_witness_set,
-                ))
-                .into(),
-            )
+            .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
+                segment_message,
+                segment_witness_set,
+            )))
             .await?;
         next_payer_nonce = next_payer_nonce.saturating_add(1);
 
@@ -220,13 +217,10 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
         &[&proxy_signer, &payer_signer],
     );
     ctx.sequencer_client()
-        .send_transaction(
-            LeeTransaction::Public(lee::PublicTransaction::new(
-                header_message,
-                header_witness_set,
-            ))
-            .into(),
-        )
+        .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
+            header_message,
+            header_witness_set,
+        )))
         .await?;
 
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;

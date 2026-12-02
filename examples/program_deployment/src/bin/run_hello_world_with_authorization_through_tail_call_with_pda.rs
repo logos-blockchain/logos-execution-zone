@@ -12,8 +12,7 @@ use lee::{
 };
 use lee_core::program::PdaSeed;
 use program_deployment::{deploy_program, fee_paid_by};
-use sequencer_service_rpc::RpcClient as _;
-use wallet::WalletCore;
+use wallet::{WalletCore, WalletSequencerClient as _};
 
 // Before running this example, compile the `tail_call_with_pda.rs` and
 // `hello_world_with_authorization.rs` guest programs with:
@@ -95,7 +94,7 @@ async fn main() {
     // Submit the transaction
     let _response = wallet_core
         .client_owned()
-        .send_transaction(LeeTransaction::Public(tx).into())
+        .send_transaction(LeeTransaction::Public(tx))
         .await
         .unwrap();
 

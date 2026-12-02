@@ -40,7 +40,6 @@ use logos_blockchain_zone_sdk::{
     },
     node_types::ApiBlock,
 };
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder,
     config::{
@@ -49,6 +48,7 @@ use test_fixtures::{
     },
 };
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 const TIME_TO_FINALIZE_DEPOSIT_EVENT_ON_BEDROCK: Duration = Duration::from_mins(2);
 
@@ -89,10 +89,7 @@ async fn public_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
     let bridge_balance_before = account_balance(&ctx, bridge_account_id).await?;
     let recipient_balance_before = account_balance(&ctx, recipient_id).await?;
 
-    let tx_hash = ctx
-        .sequencer_client()
-        .send_transaction(attack_tx.into())
-        .await?;
+    let tx_hash = ctx.sequencer_client().send_transaction(attack_tx).await?;
 
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
 
@@ -153,10 +150,7 @@ async fn public_bridge_deposit_with_zero_amount_is_rejected() -> anyhow::Result<
         .get_account_balance(recipient_id)
         .await?;
 
-    let tx_hash = ctx
-        .sequencer_client()
-        .send_transaction(attack_tx.into())
-        .await?;
+    let tx_hash = ctx.sequencer_client().send_transaction(attack_tx).await?;
 
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
 
@@ -253,10 +247,7 @@ async fn private_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
 
     // The attack carries no in-proof fee, so admission already refuses it; were it admitted, the
     // bridge program would drop the private invocation at settlement.
-    let refused = ctx
-        .sequencer_client()
-        .send_transaction(attack_tx.into())
-        .await;
+    let refused = ctx.sequencer_client().send_transaction(attack_tx).await;
     assert!(
         refused.is_err(),
         "Privacy-preserving bridge::Deposit invocation should be rejected, got {refused:?}"

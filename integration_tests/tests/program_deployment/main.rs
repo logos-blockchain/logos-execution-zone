@@ -9,14 +9,13 @@ use anyhow::Result;
 use common::transaction::LeeTransaction;
 use integration_tests::{TIME_TO_WAIT_FOR_BLOCK_SECONDS, TestContext, get_account, new_account};
 use lee::test_utils::TestSigner;
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
     public_mention,
 };
 use tokio::test;
 use wallet::{
-    AccountIdentity, DryRunReport, ExecutionFailureKind,
+    AccountIdentity, DryRunReport, ExecutionFailureKind, WalletSequencerClient as _,
     cli::{Command, programs::program_loader::ProgramLoaderSubcommand},
     config::WalletConfigOverrides,
 };
@@ -123,7 +122,7 @@ async fn deploy_and_execute_program() -> Result<()> {
     let transaction = lee::PublicTransaction::new(message, witness_set);
     let _response = ctx
         .sequencer_client()
-        .send_transaction(LeeTransaction::Public(transaction).into())
+        .send_transaction(LeeTransaction::Public(transaction))
         .await?;
 
     tracing::info!("Waiting for next block creation");

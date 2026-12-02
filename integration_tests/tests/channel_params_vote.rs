@@ -23,7 +23,6 @@ use logos_blockchain_zone_sdk::{
     adapter::{Node as _, NodeHttpClient},
     core::mantle::channel::ChannelState,
 };
-use sequencer_service_rpc::RpcClient as _;
 use sequencer_stake_core::{ChannelParams, SequencerStakeConfig};
 use test_fixtures::{
     MultiZoneTestContextBuilder, TestContext, ZoneTestContextBuilder,
@@ -33,7 +32,7 @@ use test_fixtures::{
     },
 };
 use tokio::test;
-use wallet::program_facades::sequencer_stake::SequencerStake;
+use wallet::{WalletSequencerClient as _, program_facades::sequencer_stake::SequencerStake};
 
 async fn channel_state(ctx: &TestContext) -> Result<ChannelState> {
     let bedrock_url = addr_to_url(UrlProtocol::Http, ctx.bedrock_addr())
@@ -170,7 +169,7 @@ async fn channel_params_change_once_two_thirds_of_the_committee_vote() -> Result
     )?;
     let before_vote = ctx
         .sequencer_client()
-        .send_transaction(segment_write.clone().into())
+        .send_transaction(segment_write.clone())
         .await;
     ensure!(
         !refused_as_too_large(&before_vote),
@@ -216,7 +215,7 @@ async fn channel_params_change_once_two_thirds_of_the_committee_vote() -> Result
         || async {
             let result = ctx
                 .sequencer_client()
-                .send_transaction(segment_write.clone().into())
+                .send_transaction(segment_write.clone())
                 .await;
             Ok(refused_as_too_large(&result))
         },
