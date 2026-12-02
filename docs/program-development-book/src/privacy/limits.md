@@ -1,6 +1,6 @@
 # What you cannot do privately
 
-The privacy model has hard edges. Some are consequences of the plan/apply design, some of the note model, some of the current implementation. This chapter lists them so a design does not discover them halfway through. Each item says whether it is structural (would need a protocol change) or current (an implementation choice that may change).
+The privacy model has hard edges. Some are consequences of the plan/apply design, some of the note model, some of the current implementation. Each item says whether it is structural (would need a protocol change) or current (an implementation choice that may change).
 
 ## Reading
 
@@ -14,11 +14,11 @@ Apply sees one shard. Structural. An `apply` cannot compare two accounts, sum tw
 
 ## Writing
 
-You cannot send to an initialized private account you do not control. Structural. Updating a private account needs its `nsk`, its plaintext and a membership proof. A stranger has none. Receiving therefore always means initializing a fresh account under the recipient's key, which is why identifiers exist and why the wallet picks a random one per payment. A private account is a one-shot mailbox: written once by anyone, thereafter only by its owner, or by a party the owner has given a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask) (`nsk` and viewing seed, no `ask`), who can then credit it but not spend from it.
+You cannot send to an initialized private account you do not control. Structural. Updating a private account needs its `nsk`, its plaintext and a membership proof. A stranger has none. Receiving therefore always means initializing a fresh account under the recipient's key, which is why identifiers exist and why the wallet picks a random one per payment. A private account is written once by anyone, then only by its owner or the holder of a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask).
 
-Consequences: a private "balance" is really a set of notes; sweeping them into one is the owner's job; a program cannot "credit Alice's private account" in the abstract, only "create a new private account of Alice's holding this".
+Consequences: a private "balance" is a set of notes; sweeping them into one is the owner's job; a program cannot "credit Alice's private account" in the abstract, only "create a new private account of Alice's holding this".
 
-Shared private state is single-writer. Structural. Two transactions that update the same private account spend the same nullifier; the second is refused. A group holding one private account through a group key can take turns, not act concurrently. Public state has no such limit because deferred effects commute at settlement.
+Shared private state is single-writer. Structural. Two transactions that update the same private account spend the same nullifier; the second is refused. Shared private state is therefore single-writer per block, in practice per proving round: a group holding one private account through a [group key](../foundations/private-accounts.md#shared-private-accounts) can take turns, not act concurrently. This drives most of the multisig and voting designs. Public state has no such limit because deferred effects commute at settlement.
 
 Public effects run in the clear. Structural. Anything a private transaction does to a public account is a `DeferredPublicEffect` applied by the sequencer with its bytes on chain. A private transaction can move value into public accounts and gate itself on public state, but the *what* of both is public.
 
@@ -26,13 +26,13 @@ A shadow program cannot touch public state. Structural. Shadow programs are neve
 
 Undisclosed programs disclose themselves through public effects. Structural. The effect names the program.
 
-The program loader cannot run privately. Current. Deployment is a public, charged transaction.
+The program loader cannot run privately ([Program identity](../foundations/program-identity.md#summary)). Current. Deployment is a public, charged transaction.
 
 ## Counting and sizing
 
 At most seven private accounts per transaction, or the count leaks. Current (wallet constant `MAX_PRIVATE_ACCOUNTS`). The circuit itself accepts any number; padding hides only up to seven.
 
-Notes are padded to 512 bytes, at most 8 KiB. Current (wallet constant; protocol `MAX_CIPHERTEXT_PADDING`). Private accounts with large shards are recognizable by note length. Keep private shards small, or accept the fingerprint.
+Notes are padded to 512 bytes, at most 8 KiB. Current (wallet constant; protocol `MAX_CIPHERTEXT_PADDING`). Private accounts with large shards are recognizable by note length ([Private actions](what-leaks.md#private-actions)).
 
 Root call plus ten chained calls. Structural (`MAX_NUMBER_CHAINED_CALLS`). Deep composition needs flattening.
 
@@ -44,9 +44,9 @@ Init nullifiers are deterministic. As released. `H(account_id)`, keyed by `nsk` 
 
 Public co-signers are linked. Structural. A public account that authorizes a private transaction signs it and appears in the witness set with its nonce.
 
-View tags correlate init notes to keys, weakly. Current design choice. One byte, key-derived on init only; random on update.
+View tags correlate init notes to keys, weakly. Current design choice. One byte, key-derived on init only, random on update ([Notes](../foundations/private-accounts.md#notes)).
 
-Program claims disclose the programs. Structural for disclosed and for anything with public effects; avoidable only by undisclosed (no public effects, immutable header) or shadow (no public effects, no deployment). `Disclosed` is the default a prover gets without asking, so an author cannot keep their own program undisclosed.
+Program claims disclose the programs. Structural for disclosed and for anything with public effects; avoidable only by undisclosed (no public effects, immutable header) or shadow (no public effects, no deployment). `Disclosed` is the default ([Program identity](../foundations/program-identity.md#disclosed)).
 
 Amounts crossing the public boundary are visible. Structural. Shielding and deshielding show the amount on the public side.
 
@@ -54,17 +54,17 @@ Amounts crossing the public boundary are visible. Structural. Shielding and desh
 
 Time is a guard, evaluated at settlement. Structural. A private transaction proposes a timestamp; the sequencer checks the clock when it applies the transaction, and the proposed value is public. You can build "not before T" and "not after T" (validity windows), and "the clock said T when this settled". You cannot compute with the current time inside the proof.
 
-Events are dropped. Current. A private execution cannot emit events. Notify through a shard write, which is a public effect if the target is public.
+Events are dropped. Current ([Events](../foundations/plan-apply.md#events)). Notify through a shard write, which is a public effect if the target is public.
 
 No timers, no callbacks. Structural. Nothing runs unless a transaction invokes it. "At time T, release the funds" needs someone to submit a transaction at T; the program can only refuse to act before T.
 
 ## Economics
 
-Private transactions are fee-exempt. As released, and marked interim in `classify.rs`. Under actors they pay through a reserve proven inside the transaction. In `v0.3.x` this is a denial-of-service surface the protocol accepts, and it also means there is no private fee payer to design around.
+Private transactions are fee-exempt. Current (interim): a denial-of-service surface, and no private payer to design around ([Private fees](../foundations/transactions.md#private-fees)).
 
-A refused private transaction costs nothing on chain. Current. Good for prepared offers, bad for spam analysis. Proving cost is the only rate limit.
+A refused private transaction costs nothing on chain. Current. Good for prepared offers, bad for spam analysis; proving cost is the only rate limit.
 
-Proving is slow. Current. Tens of seconds to minutes per transaction on a laptop. Designs that need many private transactions per user per minute do not fit.
+Proving is slow. Current. Tens of seconds to minutes per transaction on a laptop ([Proving](../foundations/transactions.md#proving)). Designs that need many private transactions per user per minute do not fit.
 
 ## Composition
 
@@ -82,4 +82,4 @@ There is no oracle. Structural. External prices, results or identities enter onl
 
 ## What is fine
 
-To balance the list: a private transaction *can* move native tokens and custom tokens between any mix of accounts, run any program over private accounts with full logic, chain up to ten calls, gate on the clock and on public state through guards, be prepared long before submission, hold value in program-controlled private PDAs, be authorized by a program-derived grant with no key at all, and disclose nothing about which program ran when the program is shadow. The catalog is about using that set well.
+To balance the list: a private transaction *can* move native tokens and custom tokens between any mix of accounts, run any program over private accounts with full logic, chain up to ten calls, gate on the clock and on public state through guards, be prepared long before submission, hold value in program-controlled private PDAs, be authorized by a program-derived grant with no key at all, and disclose nothing about which program ran when the program is shadow.

@@ -1,6 +1,6 @@
 # Automated market maker
 
-The shipped AMM (`logos-blockchain/lez-programs: programs/amm/`) is a constant-product pool over the token program. After the incremental-updates change it settles fixed offers rather than quoting at execution, and that change is the clearest illustration of how a program should be shaped so that private transactions stay valid while public state moves.
+The shipped AMM (`logos-blockchain/lez-programs: programs/amm/`) is a constant-product pool over the token program. It settles fixed offers rather than quoting at execution, which keeps private transactions valid while public state moves.
 
 ## Accounts
 
@@ -34,11 +34,11 @@ This is pattern 12 (commutative public effects) and pattern 1 (proposal and guar
 
 ## Add and remove liquidity
 
-Both carry the exact amounts and the exact LP delta as proposals; the pool's apply recomputes the ideal deposit and the minted or burned LP and requires equality. These are `==` guards, so a prepared add-liquidity is brittle: any reserve change between preparation and settlement changes the ideal ratio and the transaction is refused. That is a deliberate choice: liquidity provision is not something you want settled at a ratio you did not compute. Traders get inequalities, LPs get equalities.
+Both carry the exact amounts and the exact LP delta as proposals; the pool's apply recomputes the ideal deposit and the minted or burned LP and requires equality. These are `==` guards, so a prepared add-liquidity is brittle: any reserve change between preparation and settlement changes the ideal ratio and the transaction is refused. Liquidity provision should not settle at a ratio the LP did not compute. Traders get inequalities, LPs get equalities.
 
 {{#include ../diagrams/amm-prepared-offer.svg}}
 
-The third column is the prepared-offer behaviour: an offer the live curve cannot afford is simply not included, the trader's note stays unspent, and the same transaction can be resubmitted when the price comes back.
+In the third column the refused offer leaves the trader's note unspent.
 
 ## Interoperability matrix
 
@@ -53,13 +53,13 @@ For LPs the same table applies to the three user holdings; `RemoveLiquidity` fro
 
 ## What leaks, precisely
 
-A private swap publishes on the pool: `token_program_id, input_vault_id, output_vault_id, definition_id_in, definition_id_out, amount_in, amount_out`. It publishes on each vault: `Deposit`/`Withdraw { descriptor, amount }`. It publishes the AMM's and the token program's image claims. It publishes nothing about the trader's accounts. The trader's anonymity set is "everyone who could have made a private swap", which is everyone.
+A private swap publishes on the pool: `token_program_id, input_vault_id, output_vault_id, definition_id_in, definition_id_out, amount_in, amount_out`. It publishes on each vault: `Deposit`/`Withdraw { descriptor, amount }`. It publishes the AMM's and the token program's image claims. It publishes nothing about the trader's accounts. The trader's anonymity set is every private-swap user.
 
 There is no way, in this design, to hide the trade itself: the pool is public state and every change to it is a public effect. The only knobs are amount granularity (round numbers reveal less than exact ones) and timing.
 
 ## Ideas
 
-- Limit orders are free. A fixed offer with `plan.timestamp_window(..expiry)` is a good-till-time limit order that anyone can hold and submit when the price crosses. The AMM does not need an order book: the offers are the book, held off chain by their makers, and the sequencer's mempool is where they compete.
+- Limit orders. A fixed offer with `plan.timestamp_window(..expiry)` is a good-till-time limit order that anyone can hold and submit when the price crosses. The AMM does not need an order book: the offers are the book, held off chain by their makers, and the sequencer's mempool is where they compete.
 - Private LP positions. LP holdings can be private today. LP *shares* of the pool are inferable from the public LP supply and the public adds and removes, so privacy of a position is only as good as the crowd of other LPs.
 - Fee switch and rewards. `fees` is a field the shipped pool does not use. A fee would be an extra `amount_in` fraction kept in the reserves; per-LP rewards would need the LP definition's supply and a rewards accumulator, both public.
 - Batch settlement to blunt front-running. Offers are visible in the mempool before inclusion and a sequencer can order them. A pool that instead settles all offers in a block at one clearing price cannot be written as an LEZ program: `apply` sees one shard at a time and one effect at a time, so "the set of offers this block" is not an input. Ordering fairness is a sequencer-level property.

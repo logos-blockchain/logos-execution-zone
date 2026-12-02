@@ -1,6 +1,6 @@
 # Private accounts in depth
 
-A private account is a normal account whose current value is known only to holders of its viewing key, whose existence on chain is a commitment, and whose every update is proven rather than executed by the sequencer. This chapter covers the keys, the lifecycle of a private account, what a note is, how the wallet finds notes, and the two families of private program-derived accounts.
+A private account is a normal account whose current value is known only to holders of its viewing key, whose existence on chain is a commitment, and whose every update is proven rather than executed by the sequencer.
 
 Sources: `lee/state_machine/core/src/{nullifier,commitment,circuit_io}.rs`, `lee/state_machine/core/src/encryption/mod.rs`, `lee/privacy_preserving_circuit/src/output.rs`, `lee/key_protocol/src/key_management/`, `lez/wallet/src/account_manager.rs`.
 
@@ -15,7 +15,7 @@ secret spending key (32 bytes, from mnemonic)
       └─ vpk  viewing public key     = ML-KEM-768 encapsulation key (1184 bytes)
 ```
 
-Three capabilities fall out of the chain, and they separate cleanly:
+Three separate capabilities fall out of the chain:
 
 | Holding | Lets you |
 |---|---|
@@ -65,7 +65,7 @@ and the account's nonce advances: to `H(account_id)`-derived on Init, to `H(nsk 
 
 The `encrypted_post_state` is the note: the whole post-state `Account` (all its shards) borsh-encoded behind a 97-byte header that says which kind of account it is (regular with its identifier, or PDA with authority, seed and identifier), encrypted with ChaCha20 under a key derived from an ML-KEM-768 shared secret and the nullifier. Alongside it travel the KEM ciphertext (`epk`, 1088 bytes) and a one-byte view tag: `H("…/ViewTag/" ‖ npk ‖ vpk)[0]` on an Init note, a random byte on an Update note.
 
-Padding: the prover asks for a minimum plaintext length (`ciphertext_padding`, at most 8 KiB); the wallet uses 512 bytes. An account whose encoded state outgrows the pad ships a longer note, and the wallet warns that the note is identifiable by length.
+Padding: the prover asks for a minimum plaintext length (`ciphertext_padding`, at most 8 KiB); the wallet uses 512 bytes. An account whose encoded state outgrows the pad ships a longer note ([what that reveals](../privacy/what-leaks.md#private-actions)).
 
 Ordering: the circuit sorts private actions by nullifier bytes and independently sorts the commitments, so the position of an action says nothing about which witness produced it.
 
@@ -84,17 +84,17 @@ pub enum PrivateAccountKind {
 }
 ```
 
-A regular private account is authorized by `ask`. A private PDA is authorized by its authority program delegating its seed, exactly like a public PDA. Its id also includes the holder's `(npk, vpk)` and an identifier, so a program's PDA is not one account but a family: one per key pair and identifier. `AccountId::for_private_pda(&program, &seed, &npk, &vpk, identifier)`.
+A regular private account is authorized by `ask`. A private PDA is authorized by its authority program delegating its seed, like a public PDA. Its id also includes the holder's `(npk, vpk)` and an identifier, so a program's PDA is not one account but a family: one per key pair and identifier. `AccountId::for_private_pda(&program, &seed, &npk, &vpk, identifier)`.
 
 That is the private counterpart of "a vault per user". A public program keeps per-user vaults at `for_public_pda(program, H(user))`. A private program keeps them at `for_private_pda(program, seed, user_npk, user_vpk, id)`: the user's wallet can see and discover them, the program alone can authorize them.
 
 ### Shared private accounts
 
-Several parties can hold one private account by sharing key material. The key protocol provides a group key holder (`GroupKeyHolder`, `lee/key_protocol/src/key_management/group_key_holder.rs`): a 32-byte group master secret, sealed to each member under their sealing key, from which every member derives the same `ask`/`nsk`/`vsk` for a given `(program, seed)` or shared-account identifier. The wallet exposes it as `wallet group new`, `wallet group join`, and `wallet account new private-gms`. Every member then sees and can advance the account. What the group cannot do is act concurrently: two updates against the same commitment spend the same nullifier and the second is refused. Shared private state is single-writer per block, in practice single-writer per proving round. This constraint drives most of the multisig and voting designs.
+Several parties can hold one private account by sharing key material. The key protocol provides a group key holder (`GroupKeyHolder`, `lee/key_protocol/src/key_management/group_key_holder.rs`): a 32-byte group master secret, sealed to each member under their sealing key, from which every member derives the same `ask`/`nsk`/`vsk` for a given `(program, seed)` or shared-account identifier. The wallet exposes it as `wallet group new`, `wallet group join`, and `wallet account new private-gms`. Every member then sees and can advance the account, but the group cannot act concurrently ([single-writer](../privacy/limits.md#writing)).
 
 ## Deposit keys: sharing `nsk` and `vsk` without `ask`
 
-The three keys separate cleanly, and the runtime honours the separation: a witness of kind `Regular { ask: None }` with an `Update { nsk, .. }` is accepted, the circuit checks the `ask`-to-`nsk` link only when `ask` is present, and `authorize` marks such an account unauthorized in every call. So a party who holds a private account's `nsk` and viewing seed, but not its `ask`, can do exactly two things: read it, and build transactions that update it as an unauthorized input.
+The runtime honours the key separation: a witness of kind `Regular { ask: None }` with an `Update { nsk, .. }` is accepted, the circuit checks the `ask`-to-`nsk` link only when `ask` is present, and `authorize` marks such an account unauthorized in every call. So a party who holds a private account's `nsk` and viewing seed, but not its `ask`, can do two things: read it, and build transactions that update it as an unauthorized input.
 
 That is a deposit key. Give it to a payroll processor, an exchange, a merchant terminal, a back office, and they can:
 

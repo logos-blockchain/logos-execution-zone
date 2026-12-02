@@ -6,7 +6,7 @@ A registered set of voters, each voting at most once, with the outcome verifiabl
 
 ## The core difficulty
 
-A tally is shared state written by many voters at once, so it has to be public (private state is single-writer). Every vote is then a public effect on it, and the effect bytes carry the choice. Ballot secrecy against the chain therefore cannot come from the tally; it has to come from breaking the link between the vote and the voter, or from moving the tally off chain.
+A tally is shared state written by many voters at once, so it has to be public (private state is [single-writer](../privacy/limits.md#writing)). Every vote is then a public effect on it, and the effect bytes carry the choice. Ballot secrecy against the chain therefore cannot come from the tally; it has to come from breaking the link between the vote and the voter, or from moving the tally off chain.
 
 ## Design A: anonymous voters, public ballots
 
@@ -17,7 +17,7 @@ Voters register a credential `H(secret)`. To vote, a voter proves membership in 
 | Account | Placement | Contents |
 |---|---|---|
 | Election | any public account the organizer chooses | `Election { members_root: [u8;32], options: u8, start_ms, end_ms, tally: Vec<u128> }` |
-| Ballot receipt | public PDA of the program with seed `nullifier = H("ballot", election.account_id, secret)` | one marker byte; public by design, so deriving its address in the plan is right |
+| Ballot receipt | public PDA of the program with seed `nullifier = H("ballot", election.account_id, secret)` | one marker byte; public by design ([pattern 17](../patterns/index.md#17-bind-by-content-spend-by-seed-never-derive-an-address)) |
 | Clock | public | read-only |
 | Voter | no account needed: the secret lives in instruction data | |
 
@@ -70,7 +70,7 @@ Effect::CastOnce => { assert!(pre_data.is_empty(), "already voted"); Some(vec![1
 
 The secret and the Merkle path never leave the prover: the instruction data of a private transaction is not published. The only public effects are `RootIsAndOpenAt { root, now, choice }` on the election and `CastOnce` on a receipt whose address is a hash of a value nobody else can compute. Two votes from the same secret produce the same receipt address and the second is refused at settlement.
 
-The `TimestampIs` clock guard with an exact value is the wrong tool in a private transaction (it will rarely settle at exactly that millisecond); the sketch keeps it to show the shape but a real program uses `TimestampAtLeast(start)` plus `plan.timestamp_window(..end)` to bound the vote to the election period.
+A real program uses `TimestampAtLeast(start)` plus `plan.timestamp_window(..end)` instead of the exact `TimestampIs` shown, which rarely settles ([pattern 14](../patterns/index.md#14-clock-proposal)).
 
 {{#include ../diagrams/voting-anonymous-voters.svg}}
 
@@ -84,17 +84,17 @@ The `TimestampIs` clock guard with an exact value is the wrong tool in a private
 
 ## Design B: secret ballots, trusted tallier
 
-Move the tally off chain into notes only the tallier can read, using init-only receive (pattern 9) as a ballot box.
+Ballots go to notes only the tallier can read, using init-only receive (pattern 9) as a ballot box. The tally is still readable on chain; see below.
 
 - The organizer mints one vote token per voter (a fungible token with supply = electorate, or one NFT copy each) into each voter's private account. Distribution is `token::Transfer` from the organizer to fresh private slots under each voter's key.
-- To vote for option `k`, a voter transfers their token to a fresh private slot under the tallier's key whose identifier encodes the choice: `identifier = H(election, k, random)`... except that identifiers are inside the note and the tallier learns the choice only by decrypting, which is exactly right. Simpler: the tallier publishes one key per option and the voter sends to option `k`'s key.
+- To vote for option `k`, a voter transfers their token to a fresh private slot under the tallier's key for option `k` (the tallier publishes one key per option).
 - After the election the tallier syncs, counts the tokens per option key, and publishes the result. To make the result verifiable the tallier proves it: a private transaction per batch of seven slots that inspects each one (`HoldsVoteToken`) and emits a public effect `Counted { option, n }` on the election record; the batches add up and each slot is nullified so it cannot be counted twice.
 
 What the chain sees during voting: private token transfers, seven notes each, no public effects, the token program claim. Not who voted.
 
-The tally is not hidden, and this is a defect in the design rather than a caveat. The tallier publishes one key per option, and an init note's view tag is one published byte, `H(npk ‖ vpk)[0]`, derived from the recipient's keys ([What a private transaction reveals](../privacy/what-leaks.md)). Each ballot opens a fresh slot under the option's key, so each ballot is an init note and carries a publicly computable tag identifying the option it went to. An observer buckets the private actions in the voting window by tag and reads off per-option counts, contaminated only by the roughly 1-in-256 collision rate from unrelated traffic. The same arithmetic is done earlier for a single key, in [private donations](donations.md), where it narrows "is this a donation to X" from 1 in N to 1 in N/256; here it is worse, because the keys are published by construction rather than merely public.
+The tally is not hidden, and this is a defect in the design rather than a caveat. Each ballot opens a fresh slot under the option's published key, so each ballot is an init note whose view tag is derived from that key ([Notes](../foundations/private-accounts.md#notes)) and identifies the option. An observer buckets the private actions in the voting window by tag and reads off per-option counts, contaminated only by the roughly 1-in-256 collision rate from unrelated traffic. This is the [donations](donations.md#what-leaks) correlation, made worse because the keys are published by construction.
 
-Nothing in this design hides the running tally. Treat Design B as hiding *who* voted, not *how the vote is going*. The "who" half does hold, and for a reason worth naming: a voter spends from their own existing private slot, which is an update, and update notes carry a random tag, so the organiser who minted the tokens cannot follow them. A fix needs ballots that do not carry a per-option recipient key, which this model has no primitive for: see [Design C](#design-c-hidden-tally-hidden-ballots-no-trust-not-available).
+Design B hides who voted, not how the vote is going. A voter spends from their own existing private slot, which is an update, and update notes carry a random tag, so the organiser who minted the tokens cannot follow them. A fix needs ballots that do not carry a per-option recipient key, which this model has no primitive for: see [Design C](#design-c-hidden-tally-hidden-ballots-no-trust-not-available).
 
 Trust: the tallier could refuse to count some ballots (it cannot forge them: it has no vote tokens). Voters cannot verify their own ballot was counted without the tallier revealing per-slot information. A committee tallier under a group key spreads the trust without changing the mechanics: the ballot slots are independent notes under the tallier key, the `Counted` effect on the public record commutes, and the group key is needed only to build the witnesses, so counting does not serialize on it.
 
@@ -104,7 +104,7 @@ Double voting is prevented by the token supply, not by receipts: a voter has one
 
 ## Design C: hidden tally, hidden ballots, no trust: not available
 
-A tally that is both hidden and updated by many voters would be a private account with many writers. It is single-writer. The nearest approximations are Design B (trusted holder of the ballot box) and a sequential private tally (a group-key account each voter updates in turn, unworkable beyond a handful of voters). Homomorphic tallying inside effects does not close the gap either: an `apply` on a public shard is ordinary code and can add an encrypted vote to an encrypted tally, but the tally's confidentiality would then rest on a threshold decryption ceremony that LEZ has no primitive for.
+A tally that is both hidden and updated by many voters would be a private account with many writers. It is [single-writer](../privacy/limits.md#writing). The nearest approximations are Design B (trusted holder of the ballot box) and a sequential private tally (a group-key account each voter updates in turn, unworkable beyond a handful of voters). An encrypted tally updated homomorphically in a public `apply` would still need a threshold decryption ceremony to read, and LEZ has no primitive for one.
 
 ## Interoperability matrix
 
@@ -113,7 +113,7 @@ A tally that is both hidden and updated by many voters would be a private accoun
 | public account id, votes by signing (public tx) | public | no | no | yes |
 | public account id, votes by signing a private tx | private | no (signature) | no | yes |
 | secret credential, Design A | private | yes | no (in aggregate only) | yes |
-| vote token in a private account, Design B | private | yes | no: the per-option view tag leaks it | yes: per-option counts are readable throughout |
+| vote token in a private account, Design B | private | yes | in aggregate only; per-option counts leak through view tags | yes: per-option counts are readable throughout |
 
 ## Ideas
 

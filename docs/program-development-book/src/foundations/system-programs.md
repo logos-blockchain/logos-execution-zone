@@ -1,8 +1,8 @@
 # System programs and the block
 
-> Two system programs changed shape under actors. The cross-zone inbox and outbox this chapter describes were deleted outright. The clock's three fixed accounts, `CLOCK_01`, `CLOCK_10` and `CLOCK_50`, became one account that a reader queries at a granularity of its choosing, and the `AssertTimestamp` message it describes is gone in favour of reads with replies and of validity windows. Both are documented here as the `v0.3.x` releases shipped them, not because anything current does.
+> The clock and the cross-zone inbox and outbox are described as `v0.3.x` ships them. Under actors the clock's three fixed accounts (`CLOCK_01`, `CLOCK_10`, `CLOCK_50`) are one account read at a chosen granularity, `AssertTimestamp` gives way to reads with replies and validity windows, and cross-zone messaging is removed.
 
-Some programs are part of the protocol's operation rather than user applications. Program authors mostly consume them (the clock) or must stay out of their way (fee and clock accounts). This chapter covers what each one offers a program and how a block is put together.
+Some programs are part of the protocol's operation rather than user applications. Program authors mostly consume them (the clock) or must stay out of their way (fee and clock accounts).
 
 ## The block
 
@@ -29,15 +29,15 @@ plan.inspect(&clock, clock.program_account_id, &Effect::TimestampIs(proposed));
 
 The pattern (from `test_programs/guest/src/bin/cooldown.rs`) is: the instruction proposes the current time, the clock guard pins it, and the program's own effects use the proposed value. `time_locked_transfer.rs` shows the inequality form (`timestamp >= deadline`). The clock is the only source of time and of "now"; there is no host call.
 
-In a private transaction the clock guard is a deferred public effect: it runs at settlement, on the sequencer, against the clock as it is then. A private "withdraw what has vested" therefore proposes a timestamp, the note is proven with it, and the settlement checks the clock has reached it. If the proposed time is in the past the transaction settles; if in the future it waits, or rather is refused until resubmitted. Combine with a timestamp validity window to bound how long a prepared transaction stays acceptable.
+In a private transaction the clock guard is a deferred public effect: it runs at settlement, on the sequencer, against the clock as it is then. A private "withdraw what has vested" therefore proposes a timestamp, the note is proven with it, and the settlement checks the clock has reached it. If the proposed time is in the past the transaction settles; if in the future it is refused and must be resubmitted later. Combine with a timestamp validity window to bound how long a prepared transaction stays acceptable.
 
 ## Fee
 
-The fee program owns three PDAs: state (the market), escrow, and inbox. User programs never interact with it; the sequencer invokes it. What matters to authors is in [Transactions](transactions.md): public calls declare gas and pay per cycle, private calls are exempt for now, and a program cannot itself be a fee payer or recipient except by explicit transfers into its own PDAs.
+The fee program owns three PDAs: state (the market), escrow, and inbox. User programs never interact with it; the sequencer invokes it. Fees are covered in [Transactions](transactions.md#fees) (public) and [Private fees](transactions.md#private-fees). A program cannot itself be a fee payer or recipient except by explicit transfers into its own PDAs.
 
 ## Native token
 
-The native token program (`lee/state_machine/core/src/native_token.rs`) is protocol code with one instruction, `Transfer { amount }`, over exactly two native-balance selectors: an authorized sender and a distinct recipient. Effects are `Debit(amount)` and `Credit(amount)`, applied with checked arithmetic. Programs move native balance only by chaining into it, and delegate a PDA seed to spend from a vault (`custody_transfer`). Because it is recomputed in the circuit rather than proven, native transfers are cheap in private transactions and disclose no program.
+The native token program (`lee/state_machine/core/src/native_token.rs`) is protocol code with one instruction, `Transfer { amount }`, over two native-balance selectors: an authorized sender and a distinct recipient. Effects are `Debit(amount)` and `Credit(amount)`, applied with checked arithmetic. Programs move native balance only by chaining into it, and delegate a PDA seed to spend from a vault (`custody_transfer`). Because it is recomputed in the circuit rather than proven, native transfers are cheap in private transactions and disclose no program.
 
 ## Bridge
 
@@ -45,7 +45,7 @@ The bridge program mints L1 deposits: a sequencer-injected `Deposit` credits the
 
 ## Sequencer stake
 
-`sequencer_stake` (`lez/programs/sequencer_stake/`) records who is on the committee: a stake is a native transfer into a per-owner funds PDA plus an entry in a config PDA; unstaking is a two-step request (dated by a `requested_at` block the request must land close to) and a permissionless finalize allowed only after the channel's `exit_delay` blocks; slashing burns a stake into a sink PDA on two-thirds committee approval. It is a good reference for a program with a global config PDA, per-user records, a permissionless instruction whose safety rests entirely on recorded state, and ed25519 signature checking inside `apply`.
+`sequencer_stake` (`lez/programs/sequencer_stake/`) records who is on the committee: a stake is a native transfer into a per-owner funds PDA plus an entry in a config PDA; unstaking is a two-step request (dated by a `requested_at` block the request must land close to) and a permissionless finalize allowed only after the channel's `exit_delay` blocks; slashing burns a stake into a sink PDA on two-thirds committee approval. Read it as an example of a global config PDA, per-user records, a permissionless instruction whose safety rests on recorded state, and ed25519 signature checking inside `apply`.
 
 ## Cross-zone messaging
 

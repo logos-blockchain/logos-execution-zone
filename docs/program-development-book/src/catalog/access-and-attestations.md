@@ -1,7 +1,5 @@
 # Tickets, attestations and registries
 
-Small programs that turn "I hold something" into "I am allowed to do something", plus the registries that make holding possible.
-
 ## Tickets: prove you hold, without showing what
 
 A venue issues tickets as NFT printed copies (the token program) into buyers' private accounts. At the door the holder must prove they hold a ticket to this event, once.
@@ -31,9 +29,9 @@ Guard::HoldsPrintedCopy { definition_id } => {
 
 The inspect on the private holding runs in the proof: the chain never sees the holding, only that the proof required one. The public effects say "one more admission" and burn a receipt that no *stranger* can link to a ticket.
 
-The venue can link it, and the venue is the party this design exists to hide attendance from. Binding the receipt to the holding, below, makes its address a deterministic function of `holding_account_id`. Under the issuance in this chapter the venue names each buyer's private account to write the holding onto it, so it holds the whole preimage set. That is a property of this issuance, not of the protocol: a bearer voucher the buyer redeems themselves never shows the venue an account id, and its receipt is then unlinkable to the venue too. It can compute every receipt address and read off exactly which tickets were used. Hashing is not concealment when the preimage set is known and small, which is the rule stated in [What a private transaction reveals](../privacy/what-leaks.md).
+The venue can link it, and the venue is the party this design exists to hide attendance from. Binding the receipt to the holding, below, makes its address a deterministic function of `holding_account_id`. Under the issuance in this chapter the venue names each buyer's private account to write the holding onto it, so it holds the whole preimage set and can compute every receipt address and read off which tickets were used. That is a property of this issuance, not of the protocol: a bearer voucher the buyer redeems themselves never shows the venue an account id, and its receipt is then unlinkable to the venue too. Hashing is not concealment when the preimage set is known and small, which is the rule stated in [What a private transaction reveals](../privacy/what-leaks.md).
 
-The tension is real and the chapter cannot have both: an unlinkable receipt and one-admission-per-ticket are not simultaneously available here. With a random per-holder `secret` the receipt is unlinkable and one ticket admits many people. With the binding below, admission is capped and the issuer can enumerate. This chapter takes the capped one: the receipt nullifier is `H(event ‖ holding_account_id)`, and the plan knows `holding.account_id` from `AccountMeta`. That binds one admission per ticket-holding account. Read the receipt as unlinkable to the public and linkable by whoever knows the holding account ids, which for venue-issued tickets is the venue.
+An unlinkable receipt and one admission per ticket are not both available here. With a random per-holder `secret` the receipt is unlinkable and one ticket admits many people. With the binding below, admission is capped and the issuer can enumerate. This chapter takes the capped one: the receipt nullifier is `H(event ‖ holding_account_id)`, and the plan knows `holding.account_id` from `AccountMeta`. That binds one admission per ticket-holding account. Read the receipt as unlinkable to the public and linkable by whoever knows the holding account ids, which for venue-issued tickets is the venue.
 
 Transferable tickets stay transferable: the token program moves them privately between accounts. The receipt is per holding account, not per ticket, so a ticket admits again from every new holding account, used or not: a holder who moves a used ticket to a second account of their own gets in twice. This design does not stop that.
 
@@ -52,7 +50,7 @@ plan.effect(public_target, &Effect::Attested(claim));            // public state
 
 Examples: "my donation receipt for campaign C is at least X" ([donations](donations.md)), "my private balance of token T is at least N" (inspect on the holder's own token shard), "I completed level 10" ([LeZork](lezork.md)), "I am over the age in this credential" (a credential issued into a private PDA by an issuer, see below).
 
-The statement is exactly as strong as the program that emits it: the verifier of `Attested(claim)` must trust that the emitting program's `plan` only emits it behind the right guard, and must pin the program (`caller_account_id` if chained, or the effect's `program_account_id` in the public action). Because the emitting program is disclosed by its claim or its public effect, the verifier can check which one it was.
+The statement is as strong as the program that emits it: the verifier of `Attested(claim)` must trust that the emitting program's `plan` only emits it behind the right guard, and must pin the program (`caller_account_id` if chained, or the effect's `program_account_id` in the public action). Because the emitting program is disclosed by its claim or its public effect, the verifier can check which one it was.
 
 ## Credentials issued into private accounts
 
@@ -84,7 +82,7 @@ A public Merkle root of eligible leaves; a claimant proves a leaf in instruction
 
 - Leaf `H(secret)`: fully anonymous claims. The issuer must have distributed secrets, off chain.
 - Leaf `H(public_account_id)`: claimant must sign, so claims are public. Simpler distribution.
-- Private receipts instead of public ones: the receipt is a private PDA of the airdrop program under the claimant's key with identifier pinned to `Identifier::ZERO` (the instruction carries `npk` and `vpk`, the plan recomputes `for_private_pda(.., Identifier::ZERO)` and requires the listed account to be it). Since a private account initializes at most once, the second claim's `Init` is refused by the nullifier set. That is a one-per-key rule with no public receipt at all, and it does not stop a second claim of the same leaf: the claimant supplies `npk` and `vpk`, so a fresh key pair gives a fresh address and a fresh `Init`. Use it only where one claim per key is the intended rule; an airdrop that must pay each leaf once needs the public receipt per leaf nullifier. This is one of the few legitimate address derivations in a plan: the point of the derivation is exactly to pin the *identifier*, and the keys it needs travel in private instruction data.
+- Private receipts instead of public ones: the receipt is a private PDA of the airdrop program under the claimant's key with identifier pinned to `Identifier::ZERO` (the instruction carries `npk` and `vpk`, the plan recomputes `for_private_pda(.., Identifier::ZERO)` and requires the listed account to be it). Since a private account initializes at most once, the second claim's `Init` is refused by the nullifier set. That is a one-per-key rule with no public receipt at all, and it does not stop a second claim of the same leaf: the claimant supplies `npk` and `vpk`, so a fresh key pair gives a fresh address and a fresh `Init`. Use it only where one claim per key is the intended rule; an airdrop that must pay each leaf once needs the public receipt per leaf nullifier. The plan may derive this address because the point is to pin the identifier ([pattern 17](../patterns/index.md#17-bind-by-content-spend-by-seed-never-derive-an-address)), and the keys it needs travel in private instruction data.
 
 ## Interoperability matrix
 

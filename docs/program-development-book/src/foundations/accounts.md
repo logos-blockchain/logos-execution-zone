@@ -28,7 +28,7 @@ This matters for design: "credit an account" is not a special operation. It is a
 
 A program may write only the shards keyed by its own account id. It may inspect any shard it is handed, meaning run a check against its bytes without changing them. The state machine enforces this in `validate_apply_output`: an `ApplyOutput` with `post_data: Some(..)` whose selector names another program's shard is rejected as `ForeignShardWrite`.
 
-Consequences worth internalizing:
+Consequences:
 
 - A token balance is data in the token program's shard on the holder's account. Only the token program can move it. A wallet, an AMM, a multisig, none of them can touch it except by chaining a call into the token program and getting that program to agree.
 - Two programs never fight over the same bytes. Program `A`'s shard and program `B`'s shard on the same account are independent.
@@ -55,7 +55,7 @@ pub struct AccountMeta {
 }
 ```
 
-`AccountMeta` deliberately carries no data. `plan` never sees shard contents; only `apply` does, one shard at a time. This is the single most important fact about the model and [Plan and apply](plan-apply.md) is about it.
+`AccountMeta` carries no data. `plan` never sees shard contents; only `apply` does, one shard at a time. [Plan and apply](plan-apply.md) covers what follows from this.
 
 ## Account ids
 
@@ -81,7 +81,7 @@ The chain state (`V03State`, `lee/state_machine/src/state/mod.rs`) holds:
 
 A private account is never stored. What the chain holds is `Commitment::new(account_id, account)` = `H(account_id ‖ H(borsh(account)))`, plus an encrypted note the owner can decrypt. Each update appends a new commitment and inserts a nullifier that marks the previous commitment spent. The account's history is a chain of commitments that only the owner can link.
 
-The account *structure* is identical on both sides. The private `Account` has the same nonce and the same shard map. When a program's `apply` runs on a private account's shard, it sees exactly the bytes it would see on a public one.
+The account *structure* is identical on both sides. The private `Account` has the same nonce and the same shard map. When a program's `apply` runs on a private account's shard, it sees the bytes it would see on a public one.
 
 ## What an account is not
 

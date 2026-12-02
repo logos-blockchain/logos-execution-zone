@@ -1,6 +1,6 @@
 # Where state lives
 
-The first design decision for any program is where each piece of state goes. The placement decides who can read it, who can write it, how many parties can write it at once, and what a transaction reveals when it touches it. This table is the whole trade-off space.
+The first design decision for any program is where each piece of state goes. The placement decides who can read it, who can write it, how many parties can write it at once, and what a transaction reveals when it touches it.
 
 | Placement | Address | Who sees it | Who can write (given the program agrees) | Concurrent writers | Touching it in a private tx reveals |
 |---|---|---|---|---|---|
@@ -20,13 +20,13 @@ Personal and hidden (a balance, a position, a ballot, a subscription): private a
 
 Controlled by a program, hidden from everyone but one party (an escrow the program releases, a vesting position, a ticket the program can burn): private PDA. The program authorizes it by seed; the party sees it; a stranger can initialize it (fund it) once.
 
-Controlled by a program, hidden, shared by a group (a private treasury, a private multisig vault): group-held private PDA. Hidden from the world, visible to members, but strictly one writer per round.
+Controlled by a program, hidden, shared by a group (a private treasury, a private multisig vault): group-held private PDA. Hidden from the world, visible to members, but one writer per round ([single-writer](../privacy/limits.md#writing)).
 
 Rules that must not be visible (a private game, a bilateral contract): a shadow program over private accounts. The chain enforces the bytecode and learns nothing, not even the program's existence, at the cost of never touching public state directly.
 
 ## Mixed placements in one program
 
-Most real programs mix placements. A donation program has a public receipt ledger and private recipient slots. A multisig has a public proposal board and private member credentials. A stream has a public schedule and a private beneficiary account. The uniform account model is what makes this cheap: the program writes `plan.effect(&meta, ..)` the same way regardless, and the wallet decides which `meta` is public and which is private.
+Most real programs mix placements. A donation program has a public receipt ledger and private recipient slots. A multisig has a public proposal board and private member credentials. A stream has a public schedule and a private beneficiary account. The uniform account model makes this cheap: the program writes `plan.effect(&meta, ..)` the same way regardless, and the wallet decides which `meta` is public and which is private.
 
 Two rules keep the mix sound:
 
@@ -35,4 +35,4 @@ Two rules keep the mix sound:
 
 ## A note on "who can read"
 
-For public state, "everyone" includes every program: any program can be handed a public shard and inspect it. For private state, "the `vsk` holder" means only the wallet; no program can read it either, except in a transaction that the holder builds. The holder's wallet supplies the plaintext as a witness, and the program's apply then runs over it inside the proof. So private state is readable by the program *only when its owner chooses to run the program on it*.
+For public state, "everyone" includes every program: any program can be handed a public shard and inspect it. For private state, "the `vsk` holder" means only the wallet; no program can read it either, except in a transaction that the holder builds. The holder's wallet supplies the plaintext as a witness, and the program's apply then runs over it inside the proof.

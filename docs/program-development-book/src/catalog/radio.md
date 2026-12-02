@@ -4,7 +4,7 @@
 
 A space game. Every player commands a ship whose position and cargo are hidden from everyone else. Stations are public places. Players talk by radio, and radio can carry cargo.
 
-The game is in the catalog because each game mechanic is a protocol feature under another name:
+Each game mechanic is a protocol feature under another name:
 
 | In the game | In the protocol |
 |---|---|
@@ -139,7 +139,7 @@ Docking is the one moment a ship reveals where it is. That is the player's choic
 | taking cargo | a private transaction |
 | docking | the station and its location, as a public effect |
 
-A pod's note carries a one-byte view tag derived from the recipient's keys, so pods to the same ship are weakly correlated. The station's `Docked` effect is applied by whatever code is deployed at the game's address when the transaction settles, so deploy the game immutable.
+A pod's note is an init note whose one-byte view tag is derived from the recipient's keys ([Notes](../foundations/private-accounts.md#notes)), so pods to the same ship are weakly correlated. The station's `Docked` effect is applied by whatever code is deployed at the game's address when the transaction settles, so deploy the game immutable.
 
 The game program is named in the claims of every one of these, unless it is deployed immutable and run undisclosed. An undisclosed program cannot dock, because a public effect names its program.
 

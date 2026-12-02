@@ -101,14 +101,14 @@ The sequencer, for each private transaction:
 1. checks the message is well formed (non-empty private actions, unique public accounts, nullifiers, commitments), that the nonce count matches the signatures, that the signatures verify, that the nonces match the chain, and that the block and timestamp are inside the windows;
 2. rebuilds the circuit output it expects: the `is_authorized` bit of every public action from the actual signers, and every `Disclosed` image claim from the program actually deployed at that account id; then verifies the proof against those bytes. A prover that lied about either produces a proof that does not verify;
 3. checks the commitments are new and the nullifiers unspent against known roots;
-4. applies the deferred public effects in the clear: for each public account, in the order the traversal emitted them, it loads the owning program from chain state, runs its `apply` against the live shard, and validates the output as usual. A panic here refuses the transaction (it is simply not included) without touching anything;
+4. applies the deferred public effects in the clear: for each public account, in the order the traversal emitted them, it loads the owning program from chain state, runs its `apply` against the live shard, and validates the output as usual. A panic here refuses the transaction (it is not included) without touching anything;
 5. inserts the commitments and nullifiers, advances the public signers' nonces.
 
 Nothing in step 4 depends on what the prover saw. That is what makes a private transaction prepared in advance still settle later against whatever the public shards hold, as long as every guard still passes. It is also why every public guard must be strong enough on its own: the sequencer will not re-run `plan`, only the applies.
 
-### Fees, today
+### Private fees
 
-Private transactions are fee-exempt as released (`lez/chain_state/src/classify.rs`) and excluded from gas metering, so a refused one costs its sender nothing on chain and can be resubmitted; the proof is the only cost. The `FeeTxView::Private { payer }` shape and the private verification gas constant anticipated the private payer, which arrived with actors: there a reserve crosses to the fee inbox and the payer is the sender of that crossing.
+Private transactions are fee-exempt (`lez/chain_state/src/classify.rs`, marked interim) and excluded from gas metering, so a refused one costs its sender nothing on chain and can be resubmitted; the proof is the only cost. This leaves spam unpriced, and a design has no private payer to account for. The `FeeTxView::Private { payer }` shape and the private verification gas constant exist in the fee code, but nothing charges them. Under actors a private transaction pays through a reserve that crosses to the fee inbox, and the sender of that crossing is the payer.
 
 ## Choosing the form
 
@@ -119,7 +119,7 @@ Private transactions are fee-exempt as released (`lez/chain_state/src/classify.r
 | Program dependencies | resolved on chain, may be deployed in the same tx | supplied to the prover, must already be deployed unless shadow |
 | Reads of public state | live, in `apply` | only through guards evaluated at settlement |
 | Failure | charged revert, nonce advances | not included, nothing changes, free to retry |
-| Fees | declared and charged | exempt (interim) |
+| Fees | declared and charged | exempt (interim, [Private fees](#private-fees)) |
 | Events | recorded | dropped |
 | Latency | one block | proving time plus one block |
 | Can be prepared ahead | no (nonce and gas price bound it loosely) | yes; validity windows bound it |

@@ -6,8 +6,6 @@ Two players hide their fleets and take turns shooting. Each must say truthfully 
 
 On most chains this needs a commitment at the start and a full reveal at the end, and a liar is caught only after the game. Here a player cannot answer falsely. The answer is a guard on the player's own private shard, checked inside their proof. A proof of a false answer does not exist.
 
-The entry uses two-sided binding (pattern 2) between a private shard and a public one, and binds accounts by content (pattern 17).
-
 ## Accounts
 
 | Account | Placement | Contents |

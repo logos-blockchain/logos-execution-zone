@@ -46,7 +46,7 @@ Two parties, each with a private note, want to exchange. The obvious "one transa
 
 1. Two HTLCs on public vaults. Each party locks into a public vault gated by the same hash; each claims privately. Amounts are public, parties hidden.
 2. Pairwise group key. Both parties derive a shared key and create a private PDA under it for the exchange program. Party A initializes it with A's asset and terms; party B updates it (B holds the group `nsk`) depositing B's asset and taking A's, all inside the program's rules, all in one private transaction with no public footprint. The single-writer constraint is harmless with two parties acting in turn. Every detail of the trade is hidden from the chain.
-3. Bearer offer. A prepares a private transaction whose plan gives A's asset to a fresh slot of B and takes B's asset from an account B must authorize... which B cannot do in A's proof. Rejected: authorization for B's note requires B's `ask` in B's prover. A bearer offer can only take from a public account of B (B signs A's prepared message) or from a program vault B funded.
+3. Bearer offer. A's prepared transaction cannot take B's asset from B's private note, because authorizing that note needs B's `ask`, which is in B's prover, not A's. A bearer offer can only take from a public account of B (B signs A's prepared message) or from a program vault B funded.
 
 {{#include ../diagrams/escrow-pairwise-swap.svg}}
 
@@ -62,9 +62,9 @@ Commit-reveal is native to private accounts: a bid held in a bidder's private ac
 
 - Bid: a private transaction that initializes the bid PDA with the amount and the funds (a transfer from the bidder's note). Nothing public except a clock guard (`before end_ms`) and the auction program's claim. Each bid is still its own transaction with that guard, so the number of bids is visible; the seven-note padding hides only how many accounts each bid touches.
 - Reveal: a private transaction that updates the bid PDA (the program's guard reads `amount` from the private shard, in the proof) and emits a public effect `Reveal { amount, bidder_tag }` on the auction, whose apply keeps the maximum. `bidder_tag = H(secret)` lets the winner later prove they are the winner. The amount becomes public at reveal, as in every sealed-bid auction; the bidder does not.
-- Settle: after `reveal_end_ms`, anyone submits; the winner's funds move from their bid PDA to the seller, which needs the winner's transaction (only they can update their PDA) or, better, a program-authorized move: the winner's bid PDA is a private PDA of the auction program, so the auction program can `custody_transfer` from it in *the winner's* reveal transaction, conditionally on winning... but winning is not known at reveal time. So settlement is a second transaction by the winner: `Claim` with a guard on the auction record (`best_bidder_tag == H(my secret)`), and the loser's `Withdraw` is symmetric. Both are private transactions with one public guard effect each.
+- Settle: after `reveal_end_ms`, anyone submits; the winner's funds move from their bid PDA to the seller. Winning is not known at reveal time, so settlement is a second transaction by the winner: `Claim` with a guard on the auction record (`best_bidder_tag == H(my secret)`), and the loser's `Withdraw` is symmetric. Both are private transactions with one public guard effect each.
 
-Chain sees: reveals (amounts and tags), the winning amount, the seller's credit. Hidden: every bidder's identity, losing bids that were never revealed (a bidder may simply not reveal and withdraw later), the funding of bids.
+Chain sees: reveals (amounts and tags), the winning amount, the seller's credit. Hidden: every bidder's identity, losing bids that were never revealed (a bidder may not reveal and withdraw later), the funding of bids.
 
 ## Flash loans
 
@@ -92,4 +92,4 @@ If the callback does not return the funds, step 4 panics and the whole transacti
 - Escrow with private amount: put the vault in a pairwise group PDA and the record with it. Only the two parties (and the program, in their proofs) know the amount. Add a private arbiter by sealing the group key to a third party.
 - Dutch auction: price decreases with the clock; `Buy { now_ms, price }` with a clock guard `>=` and a record guard `price == price_at(now)`. The `==` on price makes prepared buys brittle; propose the time and let the apply compute the price from it instead, with `price_paid >= price_at(now)` and the surplus kept, which is the AMM's fixed-offer trick again.
 - Vickrey (second-price): same reveal machinery; the apply tracks the top two amounts.
-- What does not work: private atomic swaps with no shared key and no public vault; auctions whose bids are hidden *after* the auction ends (a bid must be revealed to compete; unrevealed bids simply lose); any escrow where the program must "take" from a private account without its owner's transaction.
+- What does not work: private atomic swaps with no shared key and no public vault; auctions whose bids are hidden *after* the auction ends (a bid must be revealed to compete; unrevealed bids lose); any escrow where the program must "take" from a private account without its owner's transaction.

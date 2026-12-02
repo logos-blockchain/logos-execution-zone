@@ -17,7 +17,7 @@ Time comes only from the clock, and the clock is public state, so every stream d
 | Clock | `CLOCK_01_PROGRAM_ACCOUNT_ID` | read-only |
 | Recipient | anything: public account, or a fresh private slot under the recipient's key per withdrawal | credited |
 
-`recipient_gate` decides who may withdraw: `Account(id)` (a public account that must be authorized), `Secret(H(s))` (a private recipient proving knowledge in a private transaction, pattern 11), or `Anyone` (the stream pays whoever asks, into a fixed destination).
+`gate` decides who may withdraw: `Account(id)` (a public account that must be authorized), `Secret(H(s))` (a private recipient proving knowledge in a private transaction, pattern 11), or `Anyone` (the stream pays whoever asks, into a fixed destination).
 
 ### Instructions and effects
 
@@ -112,7 +112,7 @@ fn apply(effect: Effect, pre_data: &[u8]) -> Option<Vec<u8>> {
 
 Because no address is derived, the same program serves a stream whose record is a public account and a stream whose record and vault are the private PDA of Design B below; only the wallet's account list changes.
 
-The clock guard is `>=` on purpose. In a private transaction it runs at settlement; a recipient who proves at `now_ms` and lands a block later still passes, and the stream's own accounting uses the *proposed* `now_ms`, which is at most the real time, so the recipient can never withdraw more than has actually vested. Using an exact `TimestampIs` here would make every private withdrawal race the clock and lose.
+The clock guard is `>=` on purpose. In a private transaction it runs at settlement; a recipient who proves at `now_ms` and lands a block later still passes, and the stream's own accounting uses the *proposed* `now_ms`, which is at most the real time, so the recipient can never withdraw more than has actually vested. An exact `TimestampIs` would rarely settle ([pattern 14](../patterns/index.md#14-clock-proposal)).
 
 `Cancel` mirrors it with `TimestampAtLeast` and a refund guard `refund == total - vested(now) - withdrawn`; the payer signs. Note a cancel and a withdraw prepared against the same stream cannot both settle: each re-checks the live record, so whichever lands second is refused (after a withdraw, the cancel's refund guard no longer matches `withdrawn`) and has to be prepared again. A recipient cannot be cheated by a race, only preempted.
 
@@ -142,9 +142,9 @@ Put the whole stream inside the recipient's private state:
 
 `Open` is a private transaction by the payer that initializes the PDA (anyone may initialize a private account) with the stream record in the program's shard and `total` in its native shard, via a transfer from the payer. From then on only the recipient can update it (`nsk`), and only the program can authorize it (seed). `Withdraw` is the recipient's private transaction: `Update` the PDA (program guard on the record, clock guard on the public clock), and `custody_transfer` from the PDA's native shard to the recipient's own account.
 
-Chain sees, per withdrawal: one clock guard effect `TimestampAtLeast(now)` on the public clock account. The amount, the stream, the recipient: nothing. The `Open` shows a debit on the payer if the payer is public, otherwise nothing.
+Chain sees, per withdrawal: the stream program's claim and one clock guard `TimestampAtLeast(now)` on the public clock account. Not the amount, the stream or the recipient. The `Open` shows a debit on the payer if the payer is public, otherwise nothing.
 
-Cost: the payer cannot cancel. The record lives in a note only the recipient can update. To make it cancellable, the PDA must be under a pairwise group key the payer and recipient share, which makes both able to update it (the program's rules still decide what each may do) and makes the stream single-writer between them, which for two parties is fine.
+Cost: the payer cannot cancel. The record lives in a note only the recipient can update. To make it cancellable, the PDA must be under a pairwise group key the payer and recipient share, which makes both able to update it (the program's rules still decide what each may do) and makes the stream [single-writer](../privacy/limits.md#writing) between them, which for two parties is fine.
 
 {{#include ../diagrams/streams-private-stream.svg}}
 
@@ -159,6 +159,6 @@ Vesting is a stream with a cliff: `vested(now) = 0` until `cliff_ms`, then linea
 ## Ideas
 
 - Streams as salary in private tokens. Design B with a token shard instead of native: the PDA holds a token holding, withdrawals chain `token::Transfer` with the seed delegated.
-- Cancellable and private: pairwise group key, as above. Or a hybrid: public stream record (times and amounts public), private funds in a group-held PDA (balance hidden), which hides nothing extra and is not worth it.
+- Cancellable and private: pairwise group key, as above.
 - Top-ups. A public vault can be topped up by anyone with a plain transfer; the stream record's `total` then needs an `Extend` instruction with a vault-balance inspect. A private PDA cannot be topped up by the payer after opening (they cannot update the note), unless the recipient hands the payer a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask) for it: then the payer can credit the same private stream account repeatedly, sees its balance, and still cannot withdraw.
-- What does not work: "pay per block automatically". Nothing runs without a transaction; the recipient (or a keeper they pay) must submit withdrawals. Prepared withdrawals with validity windows can be pre-signed and handed to a keeper, at the cost of the keeper seeing them.
+- What does not work: "pay per block automatically". Nothing runs without a transaction ([Scheduled execution](ideas.md#things-that-do-not-fit-collected)); the recipient (or a keeper they pay) must submit withdrawals. Prepared withdrawals with validity windows can be pre-signed and handed to a keeper, at the cost of the keeper seeing them.

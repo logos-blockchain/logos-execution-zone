@@ -1,6 +1,6 @@
 # Authorization and program-derived accounts
 
-`AccountMeta::is_authorized` is a single bit per input account. The runtime computes it; the program decides what it means. This chapter is about how the bit gets set and how a program can pass it on.
+`AccountMeta::is_authorized` is a single bit per input account. The runtime computes it; the program decides what it means.
 
 Source: `ExecutionState::authorize` in `lee/state_machine/core/src/execution_state.rs`.
 
@@ -10,7 +10,7 @@ Source: `ExecutionState::authorize` in `lee/state_machine/core/src/execution_sta
 2. A private key proof. A private account is authorized when its witness carries the authorization secret key `ask` and the circuit checks that `ask` derives the account's nullifier key. Nobody sees `ask`; the proof is the authorization.
 3. A program-derived account grant. A chained call may list PDA seeds. For each seed, the callee sees as authorized the account derived from `(caller_program_id, seed)`, public or private. The grant is scoped to that call and everything it chains into.
 
-The three are uniform from the program's point of view. `token::Transfer` asserts `sender.is_authorized` and does not know, or care, which of the three set it.
+The three are uniform from the program's point of view. `token::Transfer` asserts `sender.is_authorized` and does not know which of the three set it.
 
 ## Program-derived accounts
 
@@ -48,10 +48,10 @@ plan.call(custody_transfer(vault_id, vault_seed, recipient_id, amount));
 
 which expands to a native `Transfer` naming the vault as sender and `.with_pda_seeds(vec![vault_seed])`. For `token`, the AMM does the same with `transfer_call(..).with_pda_seeds(vec![compute_vault_pda_seed(..)])`.
 
-Three things follow.
+Consequences:
 
-- Custody is exactly as safe as the program's plan. The program is the only party that can produce the seed in a call, and it does so only where its code says. Every check that guards a withdrawal has to sit in that program.
-- The seed is not a secret. Vault seeds are derived from public data (pool id, token id). Knowing the seed gives nothing; only the program at the right address can delegate it. `ata_core::compute_ata_seed` (`logos-blockchain/lez-programs: programs/ata/core`) is public for exactly that reason.
+- Custody is as safe as the program's plan. The program is the only party that can produce the seed in a call, and it does so only where its code says. Every check that guards a withdrawal has to sit in that program.
+- The seed is not a secret. Vault seeds are derived from public data (pool id, token id). Knowing the seed gives nothing; only the program at the right address can delegate it. `ata_core::compute_ata_seed` (`logos-blockchain/lez-programs: programs/ata/core`) is public for that reason.
 - Seeds are namespaces. Different seeds give unrelated accounts. A program with per-user vaults derives the seed from the user's id.
 
 ## Restricting the caller
@@ -72,7 +72,7 @@ plan.effect(config, &Effect::Mint { caller_account_id: input.caller_account_id, 
 
 Note the third shape: the config holds the allowed caller, `plan` cannot read the config, so the caller id travels in the effect and the check happens in `apply`.
 
-A program that does not check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. The cross-zone inbox spells out the consequence: on a zone that enables cross-zone messaging, any deployed program is a possible target of a peer zone's message unless it authenticates its caller ([Cross-zone messaging](system-programs.md#cross-zone-messaging)). On a zone that does not, any program in the same zone can still call it.
+A program that does not check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. On a zone with cross-zone messaging enabled, that includes a peer zone's message ([Cross-zone messaging](system-programs.md#cross-zone-messaging)).
 
 ## Authorizing a public account inside a private transaction
 
@@ -83,5 +83,5 @@ This is how a public account can pay into a private one (a shielded transfer) wi
 ## What `is_authorized` does not mean
 
 - It does not mean "owner". It means "this transaction carries authority over this account". A program may let unauthorized accounts be written (credits, initialization, public bulletin boards) and many do.
-- Root authorization carries across programs; PDA authority does not. If program `A` is called with an authorized account and chains into `B` without a seed grant, `B` still sees the account as authorized when the original authorization (signature or `ask`) applies: root-level authorization is a property of the account for the whole transaction. What does not transfer is PDA authority, which needs the seed at each delegating call (and then propagates downward).
+- Root authorization (a signature or `ask`) holds for the account in every call of the transaction. PDA authority does not: it needs the seed at the delegating call, and then holds in that call and every call it chains into (`ExecutionState::authorize`).
 - It is not checked for you. A program that forgets `assert!(meta.is_authorized)` before debiting has a bug the runtime will not catch. The `hello_world` example writes without checking, on purpose, to show the difference.
