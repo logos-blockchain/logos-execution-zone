@@ -1,6 +1,6 @@
 # A minimal token
 
-**Shows:** tell, do not write (1) · internal messages (3) · async message for strangers (9) · receive without failing (6)
+Shows: tell, do not write (1) · internal messages (3) · async message for strangers (9) · receive without failing (6)
 
 ## Goal
 
@@ -59,15 +59,15 @@ That is the whole program.
 
 ## What to notice
 
-**The sender debits itself and tells the recipient.** No handler ever touches two balances. Supply is conserved because the only way to send `Credit` is one of the two arms above.
+The sender debits itself and tells the recipient. No handler ever touches two balances. Supply is conserved because the only way to send `Credit` is one of the two arms above.
 
-**`Credit` trusts its sender, not a signature.** `from_own_program()` is the entire mint protection.
+`Credit` trusts its sender, not a signature. `from_own_program()` is the entire mint protection.
 
-**The credit is an AsyncMessage.** To a public recipient that the transaction declares, it lands in the same transaction. To a private recipient it waits in their mailbox. The handler does not know which.
+The credit is an AsyncMessage. To a public recipient that the transaction declares, it lands in the same transaction. To a private recipient it waits in their mailbox. The handler does not know which.
 
-**Receiving needs no setup.** An empty state reads as zero, so the first credit creates the balance.
+Receiving needs no setup. An empty state reads as zero, so the first credit creates the balance.
 
-> **Improvement over plan/apply.** A transfer used to be one call that listed both holdings and emitted a matching effect on each, so the sender's transaction needed the recipient's account as an input. Now the sender's actor does not need the recipient to exist yet, to be public, or to be online.
+> Improvement over plan/apply. A transfer used to be one call that listed both holdings and emitted a matching effect on each, so the sender's transaction needed the recipient's account as an input. Now the sender's actor does not need the recipient to exist yet, to be public, or to be online.
 
 ## Public and private
 
@@ -84,6 +84,6 @@ The program has no code for any of these four cases. They come from which accoun
 
 ## Going further
 
-- **The shipped token** (`logos-blockchain/lez-programs: programs/token`) adds token definitions with an optional mint authority, NFTs and burning. It is not an actor program: it pins `lee_core` at `v0.2.5-rc2`, the whole-account interface, so its `Transfer` names both holdings, creates the recipient's holding when it is empty, and refuses one of another definition or kind. It sends no messages and has no notify hook (pattern 19 is a design, not a shipped feature).
-- **Custody by other programs.** `Transfer` needs only a grant over the balance it debits, so a program can move tokens it holds on a PDA by granting the seed (pattern 13).
-- **The same check is the footgun.** A grant does not say who sent the `Transfer`. Read [what it does not mean](../build/authorization.md) before copying this handler.
+- The shipped token (`logos-blockchain/lez-programs: programs/token`) adds token definitions with an optional mint authority, NFTs and burning. It is not an actor program: it pins `lee_core` at `v0.2.5-rc2`, the whole-account interface, so its `Transfer` names both holdings, creates the recipient's holding when it is empty, and refuses one of another definition or kind. It sends no messages and has no notify hook (pattern 19 is a design, not a shipped feature).
+- Custody by other programs. `Transfer` needs only a grant over the balance it debits, so a program can move tokens it holds on a PDA by granting the seed (pattern 13).
+- The same check is the footgun. A grant does not say who sent the `Transfer`. Read [what it does not mean](../build/authorization.md) before copying this handler.

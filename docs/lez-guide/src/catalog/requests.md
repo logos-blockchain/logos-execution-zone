@@ -1,6 +1,6 @@
 # Payment requests
 
-**Shows:** accept by answering (10)
+Shows: accept by answering (10)
 
 ## Goal
 
@@ -70,9 +70,9 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ![A payment request: private requester](../diagrams/requests-accept.svg)
 
-1. **Request.** Bob's requester sends `Ask` to Alice's mandate as an async message. It is stored, then collected into her mandate's state. If Bob's requester is public, the ask is published in the clear, so the mandate's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or the ask fails with `UnboundAsyncDestination`. Nothing has happened to Alice's money, and nothing could have.
-2. **Read.** Alice's wallet shows the recorded asks: "pay 10 to this account". The mandate does not record who asked.
-3. **Decide.**
+1. Request. Bob's requester sends `Ask` to Alice's mandate as an async message. It is stored, then collected into her mandate's state. If Bob's requester is public, the ask is published in the clear, so the mandate's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or the ask fails with `UnboundAsyncDestination`. Nothing has happened to Alice's money, and nothing could have.
+2. Read. Alice's wallet shows the recorded asks: "pay 10 to this account". The mandate does not record who asked.
+3. Decide.
 
 | Alice | Effect |
 |---|---|
@@ -96,7 +96,7 @@ wallet program call --program <mandate> --to alice@<mandate>:sign \
   --actor alice@native_token:sign --message-hex <Pay{index}>
 ```
 
-> **Improvement over plan/apply.** The request itself is unchanged: a stranger can still put a message in front of you without your involvement. What changed is that answering it is now an ordinary authorized call rather than a special property of collection, so the dangerous version of this design, where a wallet could pay a bill by attaching a key, no longer exists to get wrong.
+> Improvement over plan/apply. The request itself is unchanged: a stranger can still put a message in front of you without your involvement. What changed is that answering it is now an ordinary authorized call rather than a special property of collection, so the dangerous version of this design, where a wallet could pay a bill by attaching a key, no longer exists to get wrong.
 
 ## Public and private
 
@@ -109,10 +109,10 @@ The payment itself is a private transaction. If Bob is public, the credit to him
 
 ![A payment request: public requester](../diagrams/requests-public-requester.svg)
 
-A **public** payer can be asked this way now, which the old design could not manage: the ask is just a record, and the payer answers with a signed public transaction marking their own balance actor.
+A public payer can be asked this way now, which the old design could not manage: the ask is just a record, and the payer answers with a signed public transaction marking their own balance actor.
 
 ## Going further
 
-- **Limits on chain.** Let the mandate accept an allowance: a sender and a maximum, set by Alice in an authorized call. It can then pay matching asks on a later root call without her reviewing each one, while still only ever spending through the grant her transaction supplies.
-- **Requests for anything.** The same move works for any message an owner might want to approve: a swap offer, a vote delegation, a multisig proposal. Record the ask, authorize the answer.
-- **What does not work: forcing payment.** Nobody can make Alice answer.
+- Limits on chain. Let the mandate accept an allowance: a sender and a maximum, set by Alice in an authorized call. It can then pay matching asks on a later root call without her reviewing each one, while still only ever spending through the grant her transaction supplies.
+- Requests for anything. The same move works for any message an owner might want to approve: a swap offer, a vote delegation, a multisig proposal. Record the ask, authorize the answer.
+- What does not work: forcing payment. Nobody can make Alice answer.

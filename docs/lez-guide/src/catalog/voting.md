@@ -1,6 +1,6 @@
 # Private voting
 
-**Shows:** the proof-carrying message (7) · pseudonym (8) · windows for expiry (16)
+Shows: the proof-carrying message (7) · pseudonym (8) · windows for expiry (16)
 
 ## Goal
 
@@ -34,13 +34,13 @@ enum Message {
 
 ![An election: private voter](../diagrams/voting-anonymous.svg)
 
-**1. Open.** The organiser sends `Open` with the voters' addresses. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or `Open` fails with `UnboundAsyncDestination`.
+1. Open. The organiser sends `Open` with the voters' addresses. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or `Open` fails with `UnboundAsyncDestination`.
 
-**2. Collect the ballot.** Each voter collects their `Ballot`. Their private ballot actor checks that it comes from the voting program, and records the election.
+2. Collect the ballot. Each voter collects their `Ballot`. Their private ballot actor checks that it comes from the voting program, and records the election.
 
-**3. Vote.** The voter sends `CastVote` to their ballot actor in a private transaction. The handler checks that the ballot is unused, marks it used, and sends `Vote` to the election under a fresh blinded address.
+3. Vote. The voter sends `CastVote` to their ballot actor in a private transaction. The handler checks that the ballot is unused, marks it used, and sends `Vote` to the election under a fresh blinded address.
 
-**4. Tally.** The election's handler checks `from_own_program()` and the deadline, and adds one to the chosen option.
+4. Tally. The election's handler checks `from_own_program()` and the deadline, and adds one to the chosen option.
 
 ## Handler
 
@@ -79,14 +79,14 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ## Why a voter cannot cheat
 
-- **Vote without a ballot.** The ballot actor's state is empty, so `CastVote` fails. A ballot state can only be written by a `Ballot` from the voting program.
-- **Vote twice.** `used` is true after the first vote. The second run starts from that state, because the proof ties each run to the account's real, latest state.
-- **Forge a `Vote` directly.** The election accepts `Vote` only from an actor of the voting program. The only code path in the voting program that sends `Vote` is the one above.
-- **Use someone else's ballot.** A ballot is state on the voter's own private account. Nobody else can run its handler.
+- Vote without a ballot. The ballot actor's state is empty, so `CastVote` fails. A ballot state can only be written by a `Ballot` from the voting program.
+- Vote twice. `used` is true after the first vote. The second run starts from that state, because the proof ties each run to the account's real, latest state.
+- Forge a `Vote` directly. The election accepts `Vote` only from an actor of the voting program. The only code path in the voting program that sends `Vote` is the one above.
+- Use someone else's ballot. A ballot is state on the voter's own private account. Nobody else can run its handler.
 
 The election never checks a signature, a membership proof or a nullifier. All of that is done by the engine.
 
-> **Improvement over plan/apply.** The earlier design needed a Merkle tree of registered secrets, a membership path in every vote, and a public receipt account per vote to stop double voting. All three are gone. Eligibility is holding a ballot, and voting twice is impossible because the ballot's own state says it was used.
+> Improvement over plan/apply. The earlier design needed a Merkle tree of registered secrets, a membership path in every vote, and a public receipt account per vote to stop double voting. All three are gone. Eligibility is holding a ballot, and voting twice is impossible because the ballot's own state says it was used.
 
 ## What leaks
 
@@ -116,6 +116,6 @@ A public voter's ballot cannot be stored: only private addresses have a mailbox.
 
 ## Going further
 
-- **Hidden tally until the end.** Votes carry a commitment, opened after the deadline by a second message.
-- **Delegation.** A voter forwards their ballot to a delegate's address.
-- **What does not work: coercion resistance.** A voter can prove how they voted by showing their transaction and its secrets.
+- Hidden tally until the end. Votes carry a commitment, opened after the deadline by a second message.
+- Delegation. A voter forwards their ballot to a delegate's address.
+- What does not work: coercion resistance. A voter can prove how they voted by showing their transaction and its secrets.

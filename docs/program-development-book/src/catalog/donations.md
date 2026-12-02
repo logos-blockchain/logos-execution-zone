@@ -4,7 +4,7 @@
 
 A charity publishes one key. Anyone can send it money, from a public or a private account, so that an observer of the chain cannot tell who donated, how much, or how much the charity has received in total. The charity can spend what it received, privately or publicly, later.
 
-This needs **no program**. It is the native receive model used well. A second half of the chapter adds a small program for the things a plain transfer cannot do: receipts, matching, refunds.
+This needs no program. It is the native receive model used well. A second half of the chapter adds a small program for the things a plain transfer cannot do: receipts, matching, refunds.
 
 ## Accounts
 
@@ -41,26 +41,26 @@ On the command line this is `wallet auth-transfer send --from <donor> --to-keys 
 
 {{#include ../diagrams/donations-three-placements.svg}}
 
-> **With actors.** A public donor sends a plain signed transfer, with no proof, and the charity collects every donation into one account instead of finding a new account per donation.
+> With actors. A public donor sends a plain signed transfer, with no proof, and the charity collects every donation into one account instead of finding a new account per donation.
 
 ## Interoperability matrix
 
 | Donor | Slot | Works | Chain sees |
 |---|---|---|---|
 | Priv | Priv | yes | 7 private actions, no public actions, no signatures, no program claims. Nothing else. |
-| Pub | Priv | yes | the donor's account id and signature, a `Debit(amount)` on it: **who and how much**, not to whom |
-| Priv | Pub (charity's public account) | yes | `Credit(amount)` on the charity: **how much and to whom**, not from whom |
+| Pub | Priv | yes | the donor's account id and signature, a `Debit(amount)` on it: who and how much, not to whom |
+| Priv | Pub (charity's public account) | yes | `Credit(amount)` on the charity: how much and to whom, not from whom |
 | Pub | Pub | yes | everything; an ordinary transfer |
 
 The private→private row is the strongest privacy the protocol offers: a native transfer makes no program claim and both endpoints are notes.
 
 ## What leaks
 
-- **Nothing about the amount or the donor**, in the private→private case. The transaction is indistinguishable from any other private native transfer of the same shape (two real notes among seven).
-- **The identifier matters.** The slot's init nullifier is `H(account_id)`. If the charity published identifiers or donors used a predictable one (a counter, a hash of their name), an observer who computes the id sees the donation land. Random identifiers are what the wallet does by default; keep it that way.
-- **The view tag** of every slot is the same byte (it depends only on the charity's key). Over many donations, notes with that tag are 256 times more likely to be the charity's than a random note. This narrows "is this a donation to X" from 1 in N to roughly 1 in N/256, and only for someone who knows the charity's key, which is public. It never reveals amounts or donors.
-- **Timing and shape.** A private transfer whose only real notes are one `Update` and one `Init` is the shape of a payment. Many transactions have that shape.
-- **Spending.** When the charity later deshields or pays a public account, the amount and the recipient are public. Sweeping many slots into one private account first (an `Update` of one and `Update` of others to zero, seven per transaction) keeps the total off chain.
+- Nothing about the amount or the donor, in the private→private case. The transaction is indistinguishable from any other private native transfer of the same shape (two real notes among seven).
+- The identifier matters. The slot's init nullifier is `H(account_id)`. If the charity published identifiers or donors used a predictable one (a counter, a hash of their name), an observer who computes the id sees the donation land. Random identifiers are what the wallet does by default; keep it that way.
+- The view tag of every slot is the same byte (it depends only on the charity's key). Over many donations, notes with that tag are 256 times more likely to be the charity's than a random note. This narrows "is this a donation to X" from 1 in N to roughly 1 in N/256, and only for someone who knows the charity's key, which is public. It never reveals amounts or donors.
+- Timing and shape. A private transfer whose only real notes are one `Update` and one `Init` is the shape of a payment. Many transactions have that shape.
+- Spending. When the charity later deshields or pays a public account, the amount and the recipient are public. Sweeping many slots into one private account first (an `Update` of one and `Update` of others to zero, seven per transaction) keeps the total off chain.
 
 ## Limits to know
 
@@ -70,7 +70,7 @@ The private→private row is the strongest privacy the protocol offers: a native
 
 ## A donation program
 
-Three things a bare transfer cannot do: give the donor a **receipt**, let a sponsor **match** donations, and **refund** if a goal is missed. All three are small.
+Three things a bare transfer cannot do: give the donor a receipt, let a sponsor match donations, and refund if a goal is missed. All three are small.
 
 ### Accounts
 
@@ -190,7 +190,7 @@ fn apply(effect: Effect, pre_data: &[u8]) -> Option<Vec<u8>> {
 
 Nothing in this program computes an account id. The campaign may therefore be a public account of any kind, and the match vault may be a public PDA or, for a sponsor who wants to hide the match budget, a private PDA under the sponsor's key initialized with the funds: `custody_transfer` works on either because authorization comes from the seed grant, not from the address ([pattern 17](../patterns/index.md)). The clock is the one address the plan asserts, and it is public by design.
 
-`Refund` is the mirror: the donor lists the campaign (guard `state == Failed`), their receipt (`ConsumeReceipt`), and a destination; the program chains a `custody_transfer` out of the campaign's own vault. For refunds to be possible the donations must have gone into a **program vault** (a public PDA), not straight into the charity's private slots, because the program cannot later pull money back out of a private account it does not hold keys for. So a refundable campaign is public in its total and per-donation amounts (the `RecordDonation` bytes), while donors stay hidden if they donate privately.
+`Refund` is the mirror: the donor lists the campaign (guard `state == Failed`), their receipt (`ConsumeReceipt`), and a destination; the program chains a `custody_transfer` out of the campaign's own vault. For refunds to be possible the donations must have gone into a program vault (a public PDA), not straight into the charity's private slots, because the program cannot later pull money back out of a private account it does not hold keys for. So a refundable campaign is public in its total and per-donation amounts (the `RecordDonation` bytes), while donors stay hidden if they donate privately.
 
 {{#include ../diagrams/donations-campaign.svg}}
 
@@ -203,14 +203,14 @@ Nothing in this program computes an account id. The campaign may therefore be a 
 | Pub | either | private PDA under the donor's key, if the donor has one | either | donor id and amount |
 | any | private slots, no campaign record | private | no | nothing (that is the bare transfer) |
 
-The campaign record is the price of matching and refunds: a public running total means every donation's amount is public. A campaign that wants hidden amounts drops `RecordDonation` and with it the goal logic, and matches a **fixed unit** per donation instead of a proportion, so the match transfer reveals only that a donation happened.
+The campaign record is the price of matching and refunds: a public running total means every donation's amount is public. A campaign that wants hidden amounts drops `RecordDonation` and with it the goal logic, and matches a fixed unit per donation instead of a proportion, so the match transfer reveals only that a donation happened.
 
 ## Variations and ideas
 
-- **Receipts as proofs.** A donor can later prove "I donated at least X to campaign C" by a private transaction that inspects their receipt PDA (in the proof) and emits a public effect `Attest { campaign, at_least: X }` on some verifier's public shard. The receipt never leaves the proof. See [Tickets, attestations and registries](access-and-attestations.md).
-- **Anonymous top-donor board.** Not possible without revealing amounts: a board is public state and every entry is a public effect. A private ranking would need the charity to compute it off chain from its notes, which it can.
-- **Recurring donations.** A payment stream from the donor's public vault to the charity's private slots, one fresh slot per withdrawal; see [Payment streams](streams.md).
-- **Sweeping.** A "consolidate" transaction is seven private accounts at a time: one destination `Update` and six sources set to zero. A charity with thousands of small slots does many sweeps; each is a private transaction with no public footprint.
-- **Charity spending privately.** Paying suppliers into *their* published keys keeps the whole flow off the public ledger. The only public moment is a deshield.
-- **A deposit key for a trusted collector.** If the charity gives one party (its own back office, a payment processor) a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask) for a single private account, that party can top up the *same* account repeatedly instead of the charity sweeping one slot per donation. Donors still pay into fresh slots; the collector sweeps them into the deposit-key account. The collector can see the balance and cannot spend it.
-- **What does not work:** "donate to the charity's *existing* private account" (only the charity can update it), and "goal-based refunds with hidden amounts" (the total must be public to be checked at settlement by strangers' transactions).
+- Receipts as proofs. A donor can later prove "I donated at least X to campaign C" by a private transaction that inspects their receipt PDA (in the proof) and emits a public effect `Attest { campaign, at_least: X }` on some verifier's public shard. The receipt never leaves the proof. See [Tickets, attestations and registries](access-and-attestations.md).
+- Anonymous top-donor board. Not possible without revealing amounts: a board is public state and every entry is a public effect. A private ranking would need the charity to compute it off chain from its notes, which it can.
+- Recurring donations. A payment stream from the donor's public vault to the charity's private slots, one fresh slot per withdrawal; see [Payment streams](streams.md).
+- Sweeping. A "consolidate" transaction is seven private accounts at a time: one destination `Update` and six sources set to zero. A charity with thousands of small slots does many sweeps; each is a private transaction with no public footprint.
+- Charity spending privately. Paying suppliers into *their* published keys keeps the whole flow off the public ledger. The only public moment is a deshield.
+- A deposit key for a trusted collector. If the charity gives one party (its own back office, a payment processor) a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask) for a single private account, that party can top up the *same* account repeatedly instead of the charity sweeping one slot per donation. Donors still pay into fresh slots; the collector sweeps them into the deposit-key account. The collector can see the balance and cannot spend it.
+- What does not work: "donate to the charity's *existing* private account" (only the charity can update it), and "goal-based refunds with hidden amounts" (the total must be public to be checked at settlement by strangers' transactions).

@@ -33,7 +33,7 @@ pub struct EventRecord {
 }
 ```
 
-> **The indexer keeps no events by default.** `event_filter` defaults to keeping nothing, and a query or subscription naming a program or selector the filter does not cover is refused as uncovered rather than returning an empty list. The indexer says so at startup: "Configured event filter keeps no events". Set `"event_filter": "archival"` to keep everything, as the debug configuration does, or name the sources you want. Coverage is tracked per block range, so changing the filter later splits history into segments a ranged query has to sit inside.
+> The indexer keeps no events by default. `event_filter` defaults to keeping nothing, and a query or subscription naming a program or selector the filter does not cover is refused as uncovered rather than returning an empty list. The indexer says so at startup: "Configured event filter keeps no events". Set `"event_filter": "archival"` to keep everything, as the debug configuration does, or name the sources you want. Coverage is tracked per block range, so changing the filter later splits history into segments a ranged query has to sit inside.
 
 Query them with `getEvents`, or stream them with `subscribeToEvents`. The two take different filters, because a live stream has no block range:
 

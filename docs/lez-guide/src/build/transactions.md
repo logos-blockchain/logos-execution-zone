@@ -11,7 +11,7 @@ A public transaction contains:
 | Root | the actor to deliver to, and the message bytes |
 | Declared actors | every public actor the execution may reach |
 | Authorized accounts | the accounts that sign |
-| Nonces and witnesses | one witness entry per public signer, in `nonces` order, each carrying its authentication data and the account's **next** key. Every signer signs over the transaction, all the next keys, and the zone id, so a signature cannot be replayed on another chain. See [Keys, nonces and rotation](keys-and-rotation.md) |
+| Nonces and witnesses | one witness entry per public signer, in `nonces` order, each carrying its authentication data and the account's next key. Every signer signs over the transaction, all the next keys, and the zone id, so a signature cannot be replayed on another chain. See [Keys, nonces and rotation](keys-and-rotation.md) |
 | Fee declaration | payer, gas limit, tip, maximum fee |
 | Admission evidence | proof that a not-yet-existing account id is a real public address |
 
@@ -19,20 +19,20 @@ The sequencer checks the signatures and nonces, reserves the fee, runs the root 
 
 ### Declaring actors
 
-The engine runs a public handler only for an actor the transaction declared. A SyncMessage to an undeclared actor fails the transaction. An AsyncMessage to an undeclared **private** address is stored for later. An AsyncMessage to an undeclared public account fails, since there is nowhere to store it.
+The engine runs a public handler only for an actor the transaction declared. A SyncMessage to an undeclared actor fails the transaction. An AsyncMessage to an undeclared private address is stored for later. An AsyncMessage to an undeclared public account fails, since there is nowhere to store it.
 
 This is why an AsyncMessage "just works" in both worlds: the builder of the transaction decides, by declaring or not, whether the destination is handled now.
 
 ### Admission
 
-Before any public actor receives a message, its account must be **admitted**. An account passes if one of these is true:
+Before any public actor receives a message, its account must be admitted. An account passes if one of these is true:
 
 - it already exists on chain;
 - it signed the transaction;
 - the transaction carries evidence for it: the public key or the program-and-seed that hashes to its id;
 - the sender granted a seed that derives it.
 
-Admission stops messages from creating state at ids nobody can ever control. Its practical effect: **the first payment to a fresh public account must carry that account's public key.** Without it, the transaction fails and the payer is charged.
+Admission stops messages from creating state at ids nobody can ever control. Its practical effect: the first payment to a fresh public account must carry that account's public key. Without it, the transaction fails and the payer is charged.
 
 ### Fees
 
@@ -59,14 +59,14 @@ It may also carry signatures, when a public account in it must be authorized.
 
 The same execution engine runs three times, each with a different job.
 
-1. **Dry run**, on the user's machine. All handlers run, public and private. The wallet learns which messages will cross from public to private.
-2. **Private part**, on the user's machine and inside the circuit. Only private handlers run. Each message that crosses to the public side is written to the **boundary** instead of being executed.
-3. **Public part**, on the sequencer. Only public handlers run. Each time a message crosses, the sequencer compares it with the next boundary entry. A mismatch fails the transaction.
+1. Dry run, on the user's machine. All handlers run, public and private. The wallet learns which messages will cross from public to private.
+2. Private part, on the user's machine and inside the circuit. Only private handlers run. Each message that crosses to the public side is written to the boundary instead of being executed.
+3. Public part, on the sequencer. Only public handlers run. Each time a message crosses, the sequencer compares it with the next boundary entry. A mismatch fails the transaction.
 
 The two halves check each other:
 
-- A message from private to public is a **demand**. The proof says "my handler sent exactly this", and the sequencer carries it out.
-- A message from public to private is an **assumption**. The proof says "I assumed the public side would send exactly this", and the sequencer confirms it did.
+- A message from private to public is a demand. The proof says "my handler sent exactly this", and the sequencer carries it out.
+- A message from public to private is an assumption. The proof says "I assumed the public side would send exactly this", and the sequencer confirms it did.
 
 ### An example
 
@@ -87,12 +87,12 @@ A stored message is collected by a private transaction whose root is that messag
 
 The user's machine produces one inner proof per message delivered to a private actor, and one proof for the circuit that checks them all. Two things reduce the count:
 
-- **Public handlers are never proven.** The sequencer runs them.
-- **The native token needs no inner proof.** The circuit computes it directly.
+- Public handlers are never proven. The sequencer runs them.
+- The native token needs no inner proof. The circuit computes it directly.
 
 So collecting a native credit is one proof. A token transfer between two of your own private accounts is three when the credit is delivered in the same transaction: two handler runs and the circuit.
 
-> **Improvement over plan/apply.** During review of the pull request, a reviewer counted receipts in both models: a private token transfer went from three to two, and a swap between a private trader and a public pool from five to two. The old model proved a plan for every call, including calls into public programs. This one proves only private handlers. These are counts, not timings, and the author noted that some cases grow, since there is one proof per message a private actor handles.
+> Improvement over plan/apply. During review of the pull request, a reviewer counted receipts in both models: a private token transfer went from three to two, and a swap between a private trader and a public pool from five to two. The old model proved a plan for every call, including calls into public programs. This one proves only private handlers. These are counts, not timings, and the author noted that some cases grow, since there is one proof per message a private actor handles.
 
 ### Fees, today
 

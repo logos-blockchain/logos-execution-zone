@@ -19,9 +19,9 @@ Three capabilities fall out of the chain, and they separate cleanly:
 
 | Holding | Lets you |
 |---|---|
-| `vsk` | decrypt notes addressed to the key: **see** the account |
-| `nsk` | compute nullifiers and build `Update` witnesses: **advance** the account, unauthorized |
-| `ask` | prove authorization: **spend** from the account, in the program's sense |
+| `vsk` | decrypt notes addressed to the key: see the account |
+| `nsk` | compute nullifiers and build `Update` witnesses: advance the account, unauthorized |
+| `ask` | prove authorization: spend from the account, in the program's sense |
 
 A wallet's "private accounts key" is `(npk, vpk)`. Publishing that pair is how you receive. It is what `wallet account show-keys` exports and what `--to-keys` consumes.
 
@@ -44,9 +44,9 @@ pub enum NullifierWitness {
 }
 ```
 
-**Init** creates the account. The nullifier is `H("…/Nullifier/Initialize/" ‖ account_id)`, deterministic, so an account id can be initialized exactly once in the chain's life. Anyone who knows `(npk, vpk, identifier)` can initialize the account: no secret is needed, the pre-state is empty, and the transaction's program decides what the first value is. This is how a stranger sends you tokens: they initialize a fresh account of yours with a balance.
+Init creates the account. The nullifier is `H("…/Nullifier/Initialize/" ‖ account_id)`, deterministic, so an account id can be initialized exactly once in the chain's life. Anyone who knows `(npk, vpk, identifier)` can initialize the account: no secret is needed, the pre-state is empty, and the transaction's program decides what the first value is. This is how a stranger sends you tokens: they initialize a fresh account of yours with a balance.
 
-**Update** replaces the current value. The witness carries the current plaintext, the `nsk`, and a Merkle membership proof of the current commitment. The nullifier is `H("…/Nullifier/Update/" ‖ commitment_pre ‖ nsk)`: unlinkable to the account, to the previous nullifier, and to the new commitment. Only an `nsk` holder can update, so **nobody but the owner can send to an initialized private account**. Every design in the catalog that receives privately is built around that fact.
+Update replaces the current value. The witness carries the current plaintext, the `nsk`, and a Merkle membership proof of the current commitment. The nullifier is `H("…/Nullifier/Update/" ‖ commitment_pre ‖ nsk)`: unlinkable to the account, to the previous nullifier, and to the new commitment. Only an `nsk` holder can update, so nobody but the owner can send to an initialized private account. Every design in the catalog that receives privately is built around that fact.
 
 After either step the circuit emits one `PrivateAction` per private account:
 
@@ -63,7 +63,7 @@ and the account's nonce advances: to `H(account_id)`-derived on Init, to `H(nsk 
 
 ## Notes
 
-The `encrypted_post_state` is the **note**: the whole post-state `Account` (all its shards) borsh-encoded behind a 97-byte header that says which kind of account it is (regular with its identifier, or PDA with authority, seed and identifier), encrypted with ChaCha20 under a key derived from an ML-KEM-768 shared secret and the nullifier. Alongside it travel the KEM ciphertext (`epk`, 1088 bytes) and a one-byte **view tag**: `H("…/ViewTag/" ‖ npk ‖ vpk)[0]` on an Init note, a random byte on an Update note.
+The `encrypted_post_state` is the note: the whole post-state `Account` (all its shards) borsh-encoded behind a 97-byte header that says which kind of account it is (regular with its identifier, or PDA with authority, seed and identifier), encrypted with ChaCha20 under a key derived from an ML-KEM-768 shared secret and the nullifier. Alongside it travel the KEM ciphertext (`epk`, 1088 bytes) and a one-byte view tag: `H("…/ViewTag/" ‖ npk ‖ vpk)[0]` on an Init note, a random byte on an Update note.
 
 Padding: the prover asks for a minimum plaintext length (`ciphertext_padding`, at most 8 KiB); the wallet uses 512 bytes. An account whose encoded state outgrows the pad ships a longer note, and the wallet warns that the note is identifiable by length.
 
@@ -84,30 +84,30 @@ pub enum PrivateAccountKind {
 }
 ```
 
-A **regular** private account is authorized by `ask`. A **private PDA** is authorized by its authority program delegating its seed, exactly like a public PDA. Its id also includes the holder's `(npk, vpk)` and an identifier, so a program's PDA is not one account but a **family**: one per key pair and identifier. `AccountId::for_private_pda(&program, &seed, &npk, &vpk, identifier)`.
+A regular private account is authorized by `ask`. A private PDA is authorized by its authority program delegating its seed, exactly like a public PDA. Its id also includes the holder's `(npk, vpk)` and an identifier, so a program's PDA is not one account but a family: one per key pair and identifier. `AccountId::for_private_pda(&program, &seed, &npk, &vpk, identifier)`.
 
 That is the private counterpart of "a vault per user". A public program keeps per-user vaults at `for_public_pda(program, H(user))`. A private program keeps them at `for_private_pda(program, seed, user_npk, user_vpk, id)`: the user's wallet can see and discover them, the program alone can authorize them.
 
 ### Shared private accounts
 
-Several parties can hold one private account by sharing key material. The key protocol provides a **group key holder** (`GroupKeyHolder`, `lee/key_protocol/src/key_management/group_key_holder.rs`): a 32-byte group master secret, sealed to each member under their sealing key, from which every member derives the same `ask`/`nsk`/`vsk` for a given `(program, seed)` or shared-account identifier. The wallet exposes it as `wallet group new`, `wallet group join`, and `wallet account new private-gms`. Every member then sees and can advance the account. What the group **cannot** do is act concurrently: two updates against the same commitment spend the same nullifier and the second is refused. Shared private state is single-writer per block, in practice single-writer per proving round. This constraint drives most of the multisig and voting designs.
+Several parties can hold one private account by sharing key material. The key protocol provides a group key holder (`GroupKeyHolder`, `lee/key_protocol/src/key_management/group_key_holder.rs`): a 32-byte group master secret, sealed to each member under their sealing key, from which every member derives the same `ask`/`nsk`/`vsk` for a given `(program, seed)` or shared-account identifier. The wallet exposes it as `wallet group new`, `wallet group join`, and `wallet account new private-gms`. Every member then sees and can advance the account. What the group cannot do is act concurrently: two updates against the same commitment spend the same nullifier and the second is refused. Shared private state is single-writer per block, in practice single-writer per proving round. This constraint drives most of the multisig and voting designs.
 
 ## Deposit keys: sharing `nsk` and `vsk` without `ask`
 
-The three keys separate cleanly, and the runtime honours the separation: a witness of kind `Regular { ask: None }` with an `Update { nsk, .. }` is accepted, the circuit checks the `ask`-to-`nsk` link only when `ask` is present, and `authorize` marks such an account **unauthorized** in every call. So a party who holds a private account's `nsk` and viewing seed, but not its `ask`, can do exactly two things: read it, and build transactions that update it as an unauthorized input.
+The three keys separate cleanly, and the runtime honours the separation: a witness of kind `Regular { ask: None }` with an `Update { nsk, .. }` is accepted, the circuit checks the `ask`-to-`nsk` link only when `ask` is present, and `authorize` marks such an account unauthorized in every call. So a party who holds a private account's `nsk` and viewing seed, but not its `ask`, can do exactly two things: read it, and build transactions that update it as an unauthorized input.
 
-That is a **deposit key**. Give it to a payroll processor, an exchange, a merchant terminal, a back office, and they can:
+That is a deposit key. Give it to a payroll processor, an exchange, a merchant terminal, a back office, and they can:
 
 - see the account's balance and shards (they decrypt its notes and sync it like you do);
-- **credit it repeatedly**, as the recipient of a native `Transfer`, a `token::Deposit`, a credential issue, or any program effect that does not require the account to be authorized, instead of initializing a fresh slot per payment;
+- credit it repeatedly, as the recipient of a native `Transfer`, a `token::Deposit`, a credential issue, or any program effect that does not require the account to be authorized, instead of initializing a fresh slot per payment;
 - do nothing that requires authorization: every debit path in the shipped programs asserts `is_authorized`, which only `ask` or a seed grant can set. `nsk` is `H(ask)`, so the deposit key does not leak the spending key.
 
 Two caveats, both structural:
 
-1. **Griefing, not theft.** An `nsk` holder can advance the account with any *unauthorized* program write (a no-op update, or a program like `hello_world` that writes its shard without checking authorization). Every update changes the commitment, so a transaction you prepared against the old commitment is refused. A deposit-key holder can deny you service until you re-sync; they cannot move value out.
-2. **Wallet support is partial.** The wallet's `PrivatePdaShared { nsk, .. }` already carries an `nsk` without `ask` for PDAs, but there is no "regular account, `nsk` and viewing seed, no `ask`" identity, and sync decrypts only for key chains it holds in full. The protocol path exists; a wallet needs a small new identity and a sync entry to use it.
+1. Griefing, not theft. An `nsk` holder can advance the account with any *unauthorized* program write (a no-op update, or a program like `hello_world` that writes its shard without checking authorization). Every update changes the commitment, so a transaction you prepared against the old commitment is refused. A deposit-key holder can deny you service until you re-sync; they cannot move value out.
+2. Wallet support is partial. The wallet's `PrivatePdaShared { nsk, .. }` already carries an `nsk` without `ask` for PDAs, but there is no "regular account, `nsk` and viewing seed, no `ask`" identity, and sync decrypts only for key chains it holds in full. The protocol path exists; a wallet needs a small new identity and a sync entry to use it.
 
-Compare with sharing only the viewing seed `(d, z)`: that gives **view-only** access (an auditor sees, cannot advance, cannot spend), and with a group key: that gives **full** access (every member spends). The deposit key sits between the two. See also [pattern 18](../patterns/index.md).
+Compare with sharing only the viewing seed `(d, z)`: that gives view-only access (an auditor sees, cannot advance, cannot spend), and with a group key: that gives full access (every member spends). The deposit key sits between the two. See also [pattern 18](../patterns/index.md).
 
 ## What the owner must keep
 

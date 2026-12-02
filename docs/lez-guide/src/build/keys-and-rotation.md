@@ -6,7 +6,7 @@ A public account does not have a key. It has a sequence of them, one per nonce, 
 
 You hold one 32-byte secret. From it the wallet derives a key pair per nonce, so the key that signs your tenth transaction is not the key that signed your first.
 
-The account id is fixed for life and is derived from the **nonce-0** key alone:
+The account id is fixed for life and is derived from the nonce-0 key alone:
 
 ```text
 id = SHA256(prefix ‖ SHA256(type prefix ‖ key commitment of c₀))
@@ -56,7 +56,7 @@ The nonce went from 9 to 10 and the key changed completely, from `00e927d5…` t
 
 ## What a transaction carries
 
-One witness entry per public signer, in the same order as `nonces`. Each entry holds that signer's authentication data **and its next key**, and every signer signs a message that covers the transaction plus all signers' next keys together (`lee/state_machine/src/transaction_message.rs`).
+One witness entry per public signer, in the same order as `nonces`. Each entry holds that signer's authentication data and its next key, and every signer signs a message that covers the transaction plus all signers' next keys together (`lee/state_machine/src/transaction_message.rs`).
 
 Entries pair with `nonces` positionally and carry no account id of their own, so a count that does not match the signers is refused outright, and an entry in the wrong position fails authentication rather than a name check. A signature also commits to the next key, so you cannot sign now and decide later what the account rotates to.
 

@@ -6,9 +6,9 @@ Source: `ExecutionState::authorize` in `lee/state_machine/core/src/execution_sta
 
 ## Three sources of authorization
 
-1. **A signature.** A public account is authorized in a transaction when a signature by its key is in the witness set. The account id is `H("…/Public/" ‖ pubkey)`, the scheme is BIP-340 Schnorr over secp256k1, and the message is the transaction's `Message` hash, which covers the instruction, the selectors, the nonces and the fee declaration. Every signer's nonce must match the chain and advances by one.
-2. **A private key proof.** A private account is authorized when its witness carries the authorization secret key `ask` and the circuit checks that `ask` derives the account's nullifier key. Nobody sees `ask`; the proof is the authorization.
-3. **A program-derived account grant.** A chained call may list PDA seeds. For each seed, the callee sees as authorized the account derived from `(caller_program_id, seed)`, public or private. The grant is scoped to that call and everything it chains into.
+1. A signature. A public account is authorized in a transaction when a signature by its key is in the witness set. The account id is `H("…/Public/" ‖ pubkey)`, the scheme is BIP-340 Schnorr over secp256k1, and the message is the transaction's `Message` hash, which covers the instruction, the selectors, the nonces and the fee declaration. Every signer's nonce must match the chain and advances by one.
+2. A private key proof. A private account is authorized when its witness carries the authorization secret key `ask` and the circuit checks that `ask` derives the account's nullifier key. Nobody sees `ask`; the proof is the authorization.
+3. A program-derived account grant. A chained call may list PDA seeds. For each seed, the callee sees as authorized the account derived from `(caller_program_id, seed)`, public or private. The grant is scoped to that call and everything it chains into.
 
 The three are uniform from the program's point of view. `token::Transfer` asserts `sender.is_authorized` and does not know, or care, which of the three set it.
 
@@ -30,10 +30,10 @@ let vault = AccountId::for_private_pda(&self_account_id, &seed, &npk, &vpk, iden
 
 The runtime grants authorization like this, in `prepare_call` for the callee:
 
-- for a **public** input account, if the caller listed a seed `s` such that `for_public_pda(caller, s) == account`, the account is authorized;
-- for a **private** input account, if its witness is `WitnessKind::Pda { binding: (caller, s) }` and the caller listed `s`, the account is authorized.
+- for a public input account, if the caller listed a seed `s` such that `for_public_pda(caller, s) == account`, the account is authorized;
+- for a private input account, if its witness is `WitnessKind::Pda { binding: (caller, s) }` and the caller listed `s`, the account is authorized.
 
-Grants **propagate**: an account authorized by a grant in call `C` stays authorized in every call `C` chains into, without listing the seed again. And a `(program, seed)` pair may bind to one account per transaction (`FamilyBindingConflict`), so two private PDAs of the same family cannot both act in one transaction.
+Grants propagate: an account authorized by a grant in call `C` stays authorized in every call `C` chains into, without listing the seed again. And a `(program, seed)` pair may bind to one account per transaction (`FamilyBindingConflict`), so two private PDAs of the same family cannot both act in one transaction.
 
 A PDA is only authorized in a chained call. At top level there is no caller, so `pda_seeds` are ignored and a PDA is never authorized. A program cannot spend from its own vault in its own root call; it chains into the program that owns the shard (usually the native token or `token`) and delegates the seed there.
 
@@ -50,9 +50,9 @@ which expands to a native `Transfer` naming the vault as sender and `.with_pda_s
 
 Three things follow.
 
-- **Custody is exactly as safe as the program's plan.** The program is the only party that can produce the seed in a call, and it does so only where its code says. Every check that guards a withdrawal has to sit in that program.
-- **The seed is not a secret.** Vault seeds are derived from public data (pool id, token id). Knowing the seed gives nothing; only the program at the right address can delegate it. `ata_core::compute_ata_seed` (`logos-blockchain/lez-programs: programs/ata/core`) is public for exactly that reason.
-- **Seeds are namespaces.** Different seeds give unrelated accounts. A program with per-user vaults derives the seed from the user's id.
+- Custody is exactly as safe as the program's plan. The program is the only party that can produce the seed in a call, and it does so only where its code says. Every check that guards a withdrawal has to sit in that program.
+- The seed is not a secret. Vault seeds are derived from public data (pool id, token id). Knowing the seed gives nothing; only the program at the right address can delegate it. `ata_core::compute_ata_seed` (`logos-blockchain/lez-programs: programs/ata/core`) is public for exactly that reason.
+- Seeds are namespaces. Different seeds give unrelated accounts. A program with per-user vaults derives the seed from the user's id.
 
 ## Restricting the caller
 
@@ -72,7 +72,7 @@ plan.effect(config, &Effect::Mint { caller_account_id: input.caller_account_id, 
 
 Note the third shape: the config holds the allowed caller, `plan` cannot read the config, so the caller id travels in the effect and the check happens in `apply`.
 
-A program that does **not** check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. The cross-zone inbox spells out the consequence: on a zone that enables cross-zone messaging, any deployed program is a possible target of a peer zone's message unless it authenticates its caller ([Cross-zone messaging](system-programs.md#cross-zone-messaging)). On a zone that does not, any program in the same zone can still call it.
+A program that does not check its caller is callable by any program with any accounts the transaction listed. That is usually what you want for "library" programs like `token`, and usually not what you want for anything with a privileged instruction. The cross-zone inbox spells out the consequence: on a zone that enables cross-zone messaging, any deployed program is a possible target of a peer zone's message unless it authenticates its caller ([Cross-zone messaging](system-programs.md#cross-zone-messaging)). On a zone that does not, any program in the same zone can still call it.
 
 ## Authorizing a public account inside a private transaction
 

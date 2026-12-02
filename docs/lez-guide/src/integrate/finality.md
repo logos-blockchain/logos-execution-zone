@@ -2,7 +2,7 @@
 
 A LEZ transaction passes through three states, and a client that treats the first as the last will eventually show a user something that gets taken away.
 
-It is **included** when the sequencer puts it in a zone block. It is **settled** when the sequencer has applied its deferred public effects, which for a private transaction is a distinct event from inclusion. It is **final** when the Logos L1 channel carrying that zone block has itself become immutable.
+It is included when the sequencer puts it in a zone block. It is settled when the sequencer has applied its deferred public effects, which for a private transaction is a distinct event from inclusion. It is final when the Logos L1 channel carrying that zone block has itself become immutable.
 
 Only the third is irreversible, and only the third is what `getLastFinalizedBlockId` reports.
 

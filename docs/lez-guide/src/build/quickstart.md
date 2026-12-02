@@ -4,7 +4,7 @@ The shortest path from an empty shell to a program you wrote running on chain an
 
 Everything here runs against a local sequencer. Nothing touches a public network.
 
-> **A program is a Rust program.** It compiles to a RISC Zero guest, its entry point is the `actor_entrypoint!` macro, and its types come from the `lee_core` crate, so writing one means writing Rust. That is only true of programs: a client, a wallet or a service in any language talks to LEZ over JSON-RPC or the [C ABI](../integrate/core-ffi.md), and never compiles a guest.
+> A program is a Rust program. It compiles to a RISC Zero guest, its entry point is the `actor_entrypoint!` macro, and its types come from the `lee_core` crate, so writing one means writing Rust. That is only true of programs: a client, a wallet or a service in any language talks to LEZ over JSON-RPC or the [C ABI](../integrate/core-ffi.md), and never compiles a guest.
 
 ## What you need
 

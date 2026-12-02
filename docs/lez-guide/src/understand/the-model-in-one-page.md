@@ -1,6 +1,6 @@
 # The model in one page
 
-An account is a nonce plus a map from program account ids to byte strings. Each entry in that map is the state of one **actor**: a pair of an account and a program. "Alice's token actor" means the token program's state on Alice's account.
+An account is a nonce plus a map from program account ids to byte strings. Each entry in that map is the state of one actor: a pair of an account and a program. "Alice's token actor" means the token program's state on Alice's account.
 
 A transaction delivers one root message to one actor. The program's handler runs with that actor's state and the message, and returns a new state, a list of synchronous messages and a list of asynchronous messages.
 

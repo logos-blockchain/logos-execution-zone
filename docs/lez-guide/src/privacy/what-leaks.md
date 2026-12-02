@@ -4,7 +4,7 @@ A private transaction hides what happens inside private actors. It does not hide
 
 ## The boundary
 
-The boundary is the list of messages that crossed between private and public actors. **Every entry is in the clear.** For each crossing an observer sees:
+The boundary is the list of messages that crossed between private and public actors. Every entry is in the clear. For each crossing an observer sees:
 
 - the destination actor;
 - the sender, at the address it presented;
@@ -13,9 +13,9 @@ The boundary is the list of messages that crossed between private and public act
 
 This is the main leak, and it is by design: the sequencer has to run the public handler, so it has to see the message.
 
-What you control is the **sender address**. A private sender can present a blinded address. The public side then sees a pseudonym, not the account.
+What you control is the sender address. A private sender can present a blinded address. The public side then sees a pseudonym, not the account.
 
-**Rule of thumb:** anything a private actor says to a public actor is public. Only who said it can be hidden.
+Rule of thumb: anything a private actor says to a public actor is public. Only who said it can be hidden.
 
 Each entry also shows the PDA seeds attached to the message.
 
@@ -31,9 +31,9 @@ If the root message targets a public actor, it is published. If it targets a pri
 
 For each private account the transaction touched, one entry:
 
-- a **nullifier**, which marks an old version as spent;
-- a **commitment** to the new version;
-- an **encrypted note** with the new contents.
+- a nullifier, which marks an old version as spent;
+- a commitment to the new version;
+- an encrypted note with the new contents.
 
 None of the three can be linked to an account or to earlier entries.
 
@@ -45,7 +45,7 @@ A stored message sent by a private actor is published as a commitment and an enc
 
 ## Clear publications
 
-A durable async message is published either sealed or in the clear, and which one is the **sender's choice** rather than a consequence of the sender being public. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, and pays for it by publishing the body in full. The body carries `from`, so the private sender's own address goes out with it. Settlement only requires that the destination is bound on chain, or by the same proof.
+A durable async message is published either sealed or in the clear, and which one is the sender's choice rather than a consequence of the sender being public. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, and pays for it by publishing the body in full. The body carries `from`, so the private sender's own address goes out with it. Settlement only requires that the destination is bound on chain, or by the same proof.
 
 There is no CLI flag for it. The wallet decides, inside `async_destinations`, and reaches for clear when it is paying a certified alias it holds no viewing key for. So a user does not choose this per command; a library or FFI caller building its own `AsyncDelivery` does.
 
@@ -76,10 +76,10 @@ If a public account in the transaction is authorized by signature, its id and no
 
 ## Metadata outside the transaction
 
-- **Timing.** When a transaction lands, and how it correlates with others.
-- **Network.** Who submitted it, unless the user takes care.
-- **Patterns.** A pseudonym used twice is linkable to itself.
-- **Fees.** A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded, and a smaller one is kept as tip (`lez/chain_state/src/apply.rs`).
+- Timing. When a transaction lands, and how it correlates with others.
+- Network. Who submitted it, unless the user takes care.
+- Patterns. A pseudonym used twice is linkable to itself.
+- Fees. A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded, and a smaller one is kept as tip (`lez/chain_state/src/apply.rs`).
 
 ## Worked example: a private voter
 

@@ -4,7 +4,7 @@ Every design in the catalog is assembled from a small set of moves. This chapter
 
 ## 1. Proposal and guard
 
-The plan cannot read state, so the instruction **proposes** what the state is or should become and the shard's own apply **confirms** it. The proposal travels in the effect; the guard is the apply.
+The plan cannot read state, so the instruction proposes what the state is or should become and the shard's own apply confirms it. The proposal travels in the effect; the guard is the apply.
 
 ```rust
 // plan
@@ -20,7 +20,7 @@ Rule of thumb: every value the plan takes from the instruction and later relies 
 
 ## 2. Two-sided binding
 
-A cross-shard invariant (sender has enough, recipient gets the same amount; supply and holding move together) is enforced by emitting **one effect per side, each carrying the shared proposal**, so that both applies check it independently.
+A cross-shard invariant (sender has enough, recipient gets the same amount; supply and holding move together) is enforced by emitting one effect per side, each carrying the shared proposal, so that both applies check it independently.
 
 ```rust
 plan.effect(&definition, &Effect::BurnSupply { kind, amount });
@@ -118,7 +118,7 @@ A private PDA family `(program, seed, npk, vpk, *)` is a namespace of accounts t
 
 ## 11. Secret in the instruction
 
-Instruction data of a private transaction is never published. A program can therefore take a **secret** in its instruction, derive a public value from it in `plan`, and pin that value with a guard: prove knowledge of a preimage, of a share, of a credential, without the secret leaving the prover.
+Instruction data of a private transaction is never published. A program can therefore take a secret in its instruction, derive a public value from it in `plan`, and pin that value with a guard: prove knowledge of a preimage, of a share, of a credential, without the secret leaving the prover.
 
 ```rust
 let tag = sha256(&instruction.secret);
@@ -141,21 +141,21 @@ Read time by proposing it: instruction carries `now`, a clock guard pins it, the
 
 ## 15. Public bulletin, private actor
 
-A program whose state must be shared and concurrently written (a tally, a registry, an order list) keeps that state **public**, and lets private accounts act on it through private transactions whose public effects are the only visible trace. Combine with 11 and 12: the actor proves eligibility from a secret, the effect is commutative, the actor stays hidden and the state stays live.
+A program whose state must be shared and concurrently written (a tally, a registry, an order list) keeps that state public, and lets private accounts act on it through private transactions whose public effects are the only visible trace. Combine with 11 and 12: the actor proves eligibility from a secret, the effect is commutative, the actor stays hidden and the state stays live.
 
 ## 16. Private state, single actor
 
-State that only one party ever writes (a personal ledger, a subscription, a position) goes in a **private** account or private PDA. Everything about it is hidden, including that it changed. The program can still enforce rules over it, and the party can still interact with public state through deferred effects.
+State that only one party ever writes (a personal ledger, a subscription, a position) goes in a private account or private PDA. Everything about it is hidden, including that it changed. The program can still enforce rules over it, and the party can still interact with public state through deferred effects.
 
 ## 17. Bind by content, spend by seed, never derive an address
 
 A program that computes `for_public_pda(self, seed)` in its plan and compares it to a handle has silently decided that account is public. The same program cannot serve a private placement of that account, because the private address also contains keys the plan does not have. To stay placement-free:
 
-- **Spend by seed.** Delegate `pda_seeds` in the chained call and let the runtime decide whether the handle is your PDA under that seed. It resolves the public derivation and the private witness binding for you, and refuses everything else.
-- **Bind by content.** When two of your accounts must belong together (a config and its vault, a proposal and its board), write each one's account id into the other at init, `write_once`, taking the ids from the `AccountMeta`s you were handed. Pin the pair with guards ever after.
-- **Pin by guard, not by address.** "Is this the real config?" becomes "does the vault's record say so?", which is a guard the apply can answer from its own bytes.
+- Spend by seed. Delegate `pda_seeds` in the chained call and let the runtime decide whether the handle is your PDA under that seed. It resolves the public derivation and the private witness binding for you, and refuses everything else.
+- Bind by content. When two of your accounts must belong together (a config and its vault, a proposal and its board), write each one's account id into the other at init, `write_once`, taking the ids from the `AccountMeta`s you were handed. Pin the pair with guards ever after.
+- Pin by guard, not by address. "Is this the real config?" becomes "does the vault's record say so?", which is a guard the apply can answer from its own bytes.
 
-Address derivation in a plan is still right for accounts that are public **by design**: receipt PDAs keyed by a nullifier, name-registry entries, the clock accounts. Use it there and nowhere else.
+Address derivation in a plan is still right for accounts that are public by design: receipt PDAs keyed by a nullifier, name-registry entries, the clock accounts. Use it there and nowhere else.
 
 ## 18. Deposit key
 
@@ -163,11 +163,11 @@ To let a trusted party pay into one private account of yours repeatedly, and see
 
 ## Anti-patterns
 
-- **Trusting the instruction.** A plan that debits `amount` from the caller's proposed balance without a guard on the real shard is a mint.
-- **Reading in plan.** Not possible, but people try to smuggle state into instruction data and forget the guard.
-- **Set instead of update.** `Effect::SetBalance(new)` on a shared public shard makes concurrent private transactions clobber each other or fail at settlement; use deltas.
-- **Big effects on public shards.** Everything in them is public forever.
-- **Storing the same fact in two shards.** Two applies cannot see each other; keep one source of truth and inspect it.
-- **Forgetting `caller_account_id`.** A privileged instruction without a caller check is callable from any program, including a peer zone's inbox.
-- **Deriving your own PDAs' addresses in `plan`.** It pins the placement to public. See pattern 17.
-- **Guards that depend on who is asking.** Settlement applies public effects with no notion of the submitter; a guard must be decidable from the effect bytes and the shard alone.
+- Trusting the instruction. A plan that debits `amount` from the caller's proposed balance without a guard on the real shard is a mint.
+- Reading in plan. Not possible, but people try to smuggle state into instruction data and forget the guard.
+- Set instead of update. `Effect::SetBalance(new)` on a shared public shard makes concurrent private transactions clobber each other or fail at settlement; use deltas.
+- Big effects on public shards. Everything in them is public forever.
+- Storing the same fact in two shards. Two applies cannot see each other; keep one source of truth and inspect it.
+- Forgetting `caller_account_id`. A privileged instruction without a caller check is callable from any program, including a peer zone's inbox.
+- Deriving your own PDAs' addresses in `plan`. It pins the placement to public. See pattern 17.
+- Guards that depend on who is asking. Settlement applies public effects with no notion of the submitter; a guard must be decidable from the effect bytes and the shard alone.

@@ -118,14 +118,14 @@ The clock guard is `>=` on purpose. In a private transaction it runs at settleme
 
 {{#include ../diagrams/streams-public-stream-private-recipient.svg}}
 
-> **With actors.** Releasing to a private recipient is a plain public transaction that anyone can send. The money waits in the recipient's mailbox and is collected into one account, instead of a new account per withdrawal.
+> With actors. Releasing to a private recipient is a plain public transaction that anyone can send. The money waits in the recipient's mailbox and is collected into one account, instead of a new account per withdrawal.
 
 ### Interoperability matrix
 
 | Payer | Recipient | Withdrawal tx | Chain sees per withdrawal |
 |---|---|---|---|
 | Pub | Pub | public, recipient signs | recipient, amount, time |
-| Pub | Priv (secret gate) | private, no signature, destination is a fresh slot under the recipient's key | stream `Withdraw { now, amount, gate: H(s) }` and the vault debit: **amount and time, not the recipient** |
+| Pub | Priv (secret gate) | private, no signature, destination is a fresh slot under the recipient's key | stream `Withdraw { now, amount, gate: H(s) }` and the vault debit: amount and time, not the recipient |
 | Priv (funds a public vault at open) | any | as above | the opening deshields `total` into the vault; the payer is hidden |
 
 Amounts and times are public in every row because the stream record is public. The recipient's identity is hidden when gated by secret.
@@ -136,15 +136,15 @@ Put the whole stream inside the recipient's private state:
 
 | Account | Placement |
 |---|---|
-| Stream record | this program's shard on a **private PDA** `for_private_pda(program, H(stream_id), recipient_npk, recipient_vpk, Identifier::ZERO)` |
-| Funds | the **native shard of that same private PDA** |
+| Stream record | this program's shard on a private PDA `for_private_pda(program, H(stream_id), recipient_npk, recipient_vpk, Identifier::ZERO)` |
+| Funds | the native shard of that same private PDA |
 | Recipient's spending account | a private regular account of the recipient |
 
-`Open` is a private transaction by the payer that **initializes** the PDA (anyone may initialize a private account) with the stream record in the program's shard and `total` in its native shard, via a transfer from the payer. From then on only the recipient can update it (`nsk`), and only the program can authorize it (seed). `Withdraw` is the recipient's private transaction: `Update` the PDA (program guard on the record, clock guard on the public clock), and `custody_transfer` from the PDA's native shard to the recipient's own account.
+`Open` is a private transaction by the payer that initializes the PDA (anyone may initialize a private account) with the stream record in the program's shard and `total` in its native shard, via a transfer from the payer. From then on only the recipient can update it (`nsk`), and only the program can authorize it (seed). `Withdraw` is the recipient's private transaction: `Update` the PDA (program guard on the record, clock guard on the public clock), and `custody_transfer` from the PDA's native shard to the recipient's own account.
 
 Chain sees, per withdrawal: one clock guard effect `TimestampAtLeast(now)` on the public clock account. The amount, the stream, the recipient: nothing. The `Open` shows a debit on the payer if the payer is public, otherwise nothing.
 
-Cost: **the payer cannot cancel**. The record lives in a note only the recipient can update. To make it cancellable, the PDA must be under a **pairwise group key** the payer and recipient share, which makes both able to update it (the program's rules still decide what each may do) and makes the stream single-writer between them, which for two parties is fine.
+Cost: the payer cannot cancel. The record lives in a note only the recipient can update. To make it cancellable, the PDA must be under a pairwise group key the payer and recipient share, which makes both able to update it (the program's rules still decide what each may do) and makes the stream single-writer between them, which for two parties is fine.
 
 {{#include ../diagrams/streams-private-stream.svg}}
 
@@ -158,7 +158,7 @@ Vesting is a stream with a cliff: `vested(now) = 0` until `cliff_ms`, then linea
 
 ## Ideas
 
-- **Streams as salary in private tokens.** Design B with a token shard instead of native: the PDA holds a token holding, withdrawals chain `token::Transfer` with the seed delegated.
-- **Cancellable and private**: pairwise group key, as above. Or a hybrid: public stream record (times and amounts public), private funds in a group-held PDA (balance hidden), which hides nothing extra and is not worth it.
-- **Top-ups.** A public vault can be topped up by anyone with a plain transfer; the stream record's `total` then needs an `Extend` instruction with a vault-balance inspect. A private PDA cannot be topped up by the payer after opening (they cannot update the note), unless the recipient hands the payer a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask) for it: then the payer can credit the same private stream account repeatedly, sees its balance, and still cannot withdraw.
-- **What does not work:** "pay per block automatically". Nothing runs without a transaction; the recipient (or a keeper they pay) must submit withdrawals. Prepared withdrawals with validity windows can be pre-signed and handed to a keeper, at the cost of the keeper seeing them.
+- Streams as salary in private tokens. Design B with a token shard instead of native: the PDA holds a token holding, withdrawals chain `token::Transfer` with the seed delegated.
+- Cancellable and private: pairwise group key, as above. Or a hybrid: public stream record (times and amounts public), private funds in a group-held PDA (balance hidden), which hides nothing extra and is not worth it.
+- Top-ups. A public vault can be topped up by anyone with a plain transfer; the stream record's `total` then needs an `Extend` instruction with a vault-balance inspect. A private PDA cannot be topped up by the payer after opening (they cannot update the note), unless the recipient hands the payer a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask) for it: then the payer can credit the same private stream account repeatedly, sees its balance, and still cannot withdraw.
+- What does not work: "pay per block automatically". Nothing runs without a transaction; the recipient (or a keeper they pay) must submit withdrawals. Prepared withdrawals with validity windows can be pre-signed and handed to a keeper, at the cost of the keeper seeing them.

@@ -80,7 +80,7 @@ Effect::MoveFromTo { world, from, to, needs } => {
 
 A locked door is the same with `key: Some(item)` on both effects: the room confirms the lock wants that item, the player confirms they carry it. The two applies never see each other; the proposal `(dir, to, key)` is the join.
 
-`Take` is `RemoveItem` on the room (a **write** to public state) plus `Pickup` on the player. If two players grab the same item in one block, the room's effects apply in order and the second `RemoveItem` panics: their transaction is refused, nothing else in it happens, and they can try the next room. Contended items are the multiplayer part.
+`Take` is `RemoveItem` on the room (a write to public state) plus `Pickup` on the player. If two players grab the same item in one block, the room's effects apply in order and the second `RemoveItem` panics: their transaction is refused, nothing else in it happens, and they can try the next room. Contended items are the multiplayer part.
 
 `Say` is pattern 11: the riddle's answer is in the instruction of a private transaction; the plan hashes it and the room's guard compares hashes. The answer is never published. Other players see only that *someone* passed the riddle door (the guard effect names the room and the direction).
 
@@ -99,7 +99,7 @@ Player position, inventory and score are never on chain except as the player cho
 
 ## Making movement invisible
 
-The `ExitLeadsTo` guard is a public effect on a specific room, which is what leaks the edge. To hide even that, put a **Merkle root of all rooms** in the world account and let the player carry room data in instruction data:
+The `ExitLeadsTo` guard is a public effect on a specific room, which is what leaks the edge. To hide even that, put a Merkle root of all rooms in the world account and let the player carry room data in instruction data:
 
 ```rust
 Instruction::GoBlind { world_id, from_room_bytes: Vec<u8>, path: Vec<([u8;32], bool)>, dir, to }
@@ -112,7 +112,7 @@ Now every move publishes the same guard on the same account (`RoomsRootIs(root)`
 
 ## Fully private worlds
 
-A **shadow program** version puts the entire world into the player's private PDA as a save file and runs the interpreter with no public effects at all: single player, nothing on chain but nullifiers, and not even the program's existence disclosed. A **group-key** version shares one private world among a party: hidden from everyone else, but single-writer, so the party takes turns, which for a dungeon crawl is arguably the right rule.
+A shadow program version puts the entire world into the player's private PDA as a save file and runs the interpreter with no public effects at all: single player, nothing on chain but nullifiers, and not even the program's existence disclosed. A group-key version shares one private world among a party: hidden from everyone else, but single-writer, so the party takes turns, which for a dungeon crawl is arguably the right rule.
 
 ## Interoperability matrix
 
@@ -126,8 +126,8 @@ A **shadow program** version puts the entire world into the player's private PDA
 
 ## Ideas
 
-- **Player-versus-player**: a `Duel` between two players needs both private PDAs in one transaction, which needs both witnesses: impossible across wallets. Route it through a public arena room: each player posts a commitment, then reveals, the room's apply decides. Or a pairwise group key for the two duellists.
-- **Timed events**: doors that open after `T` are a clock guard on the room: `ExitOpenAfter { dir, t }`.
-- **NPC shops**: an item vault as a token holding in a room PDA; `Buy` chains `token::Transfer` from the player's private token holding into the shop's public one and `AddItem` to the player. Price public, buyer hidden.
-- **Persistent achievements**: an NFT printed into the player's private account by the game program when a guard on the player's shard confirms the condition; the player can later prove it (see [attestations](access-and-attestations.md)) without revealing anything else about their run.
-- **Author economics**: room writes are charged public transactions today; a 100 KiB room is 100 KiB of storage gas. Private moves are free (interim), which is either delightful or a spam problem depending on the day.
+- Player-versus-player: a `Duel` between two players needs both private PDAs in one transaction, which needs both witnesses: impossible across wallets. Route it through a public arena room: each player posts a commitment, then reveals, the room's apply decides. Or a pairwise group key for the two duellists.
+- Timed events: doors that open after `T` are a clock guard on the room: `ExitOpenAfter { dir, t }`.
+- NPC shops: an item vault as a token holding in a room PDA; `Buy` chains `token::Transfer` from the player's private token holding into the shop's public one and `AddItem` to the player. Price public, buyer hidden.
+- Persistent achievements: an NFT printed into the player's private account by the game program when a guard on the player's shard confirms the condition; the player can later prove it (see [attestations](access-and-attestations.md)) without revealing anything else about their run.
+- Author economics: room writes are charged public transactions today; a 100 KiB room is 100 KiB of storage gas. Private moves are free (interim), which is either delightful or a spam problem depending on the day.

@@ -1,6 +1,6 @@
 # Rate-limiting nullifiers
 
-**Shows:** the seat (4) · the proof-carrying message (7) · pseudonym (8)
+Shows: the seat (4) · the proof-carrying message (7) · pseudonym (8)
 
 ## Goal
 
@@ -8,8 +8,8 @@ A rate-limiting nullifier (RLN) lets a network accept anonymous messages and sti
 
 It has two halves, and only one of them is a program.
 
-- **On chain: a membership registry.** A member pays a fee and registers a commitment to a secret. The registry keeps the commitments in a Merkle tree and publishes the root.
-- **Off chain: the rate limit.** Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
+- On chain: a membership registry. A member pays a fee and registers a commitment to a secret. The registry keeps the commitments in a Merkle tree and publishes the root.
+- Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
 
 This entry is a toy version of the registry. The real one is the Logos program in the repository `logos-co/logos-lez-rln`. It is written for the earlier plan/apply model, so what follows is that design moved to actors and cut down.
 
@@ -99,31 +99,31 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ![RLN: registry on chain, rate limit off chain](../diagrams/rln-lifecycle.svg)
 
-1. **Register.** The member tells their seat to register. The seat pays the fee from the account it sits on and tells the registry. Both SyncMessages are in one transaction: if the registry refuses, the payment is undone. The member's transaction marks both the seat and their native balance actor, or attaching the grant fails with `UnheldGrant`.
-2. **Send messages.** Off chain, with proofs against the registry's root.
-3. **Overspend.** Two messages in one slot expose the secret.
-4. **Slash.** Anyone sends the secret to the registry. The member is gone, and the root changes.
+1. Register. The member tells their seat to register. The seat pays the fee from the account it sits on and tells the registry. Both SyncMessages are in one transaction: if the registry refuses, the payment is undone. The member's transaction marks both the seat and their native balance actor, or attaching the grant fails with `UnheldGrant`.
+2. Send messages. Off chain, with proofs against the registry's root.
+3. Overspend. Two messages in one slot expose the secret.
+4. Slash. Anyone sends the secret to the registry. The member is gone, and the root changes.
 
 ## What to notice
 
-**The registry never sees the money move, and does not need to.** It does not read the treasury's balance. It trusts the message `Enroll { fee, treasury }` because the message comes from a seat of its own program, and the only code in this program that sends `Enroll` has just sent that transfer. The registry only checks that the amount and the destination are the right ones.
+The registry never sees the money move, and does not need to. It does not read the treasury's balance. It trusts the message `Enroll { fee, treasury }` because the message comes from a seat of its own program, and the only code in this program that sends `Enroll` has just sent that transfer. The registry only checks that the amount and the destination are the right ones.
 
-**Slashing needs no evidence, only the secret.** The registry does not see the two offending messages. Only a member who overspent leaks their secret.
+Slashing needs no evidence, only the secret. The registry does not see the two offending messages. Only a member who overspent leaks their secret.
 
-**The fee is the deterrent.** The Logos program charges `price_per_unit × rate_limit` to a treasury and pays nothing back. A slashed member loses a paid membership. There is no stake and no reward for the slasher.
+The fee is the deterrent. The Logos program charges `price_per_unit × rate_limit` to a treasury and pays nothing back. A slashed member loses a paid membership. There is no stake and no reward for the slasher.
 
-> **Improvement over plan/apply.** The Logos program's `Register` carries the price, two durations and a program id as "claims": values the caller restates because `plan` cannot read them, each checked later against the stored one. Its header says so: "every stored value an instruction depends on travels in it as a claim". A handler reads its own state, so `Slash` here takes one argument where the original takes six. The two claims left in `Register` exist for a different reason: the seat pays before the registry speaks.
+> Improvement over plan/apply. The Logos program's `Register` carries the price, two durations and a program id as "claims": values the caller restates because `plan` cannot read them, each checked later against the stored one. Its header says so: "every stored value an instruction depends on travels in it as a claim". A handler reads its own state, so `Slash` here takes one argument where the original takes six. The two claims left in `Register` exist for a different reason: the seat pays before the registry speaks.
 
 ## What private actors bring
 
-**One thing, and it matters: the registration can be anonymous.**
+One thing, and it matters: the registration can be anonymous.
 
 RLN hides which member sent a message. It does not hide who the members are. When the seat is on a public account, the registration is a signed transaction: everyone sees that this account paid for this commitment. Two consequences follow.
 
 - The membership list is a list of accounts that use the network.
 - When a member is slashed, the published secret gives the commitment, and the commitment gives the account that paid for it.
 
-Put the seat on a **private** account and both links disappear.
+Put the seat on a private account and both links disappear.
 
 ![RLN: registering from a private account](../diagrams/rln-private-registration.svg)
 
@@ -138,18 +138,18 @@ Put the seat on a **private** account and both links disappear.
 
 The handler has no code for this. It is the same three arms, and the member chooses by which account they use. On other chains this takes a mixer or a relayer in front of the registry.
 
-**What private actors do not bring.**
+What private actors do not bring.
 
-- **A private registry.** The members and the root must be public, because every peer verifies proofs against the root.
-- **The rate limit itself.** That is the off-chain proof. No actor takes part in it.
-- **A hidden rate limit.** The limit is in the leaf and in the fee.
+- A private registry. The members and the root must be public, because every peer verifies proofs against the root.
+- The rate limit itself. That is the off-chain proof. No actor takes part in it.
+- A hidden rate limit. The limit is in the leaf and in the fee.
 
-**A caution.** A commitment registered a minute before a burst of messages is easy to connect to that burst. Register early.
+A caution. A commitment registered a minute before a burst of messages is easy to connect to that burst. Register early.
 
 ## Going further
 
-- **Expiry and renewal.** The Logos program gives each membership an active period and a grace period, lets the member renew by paying again, and lets anyone erase an expired one. Each needs the time: a clock assertion with some slack, since a claim that must equal the clock exactly fails whenever the clock moves.
-- **A real tree.** The toy recomputes the root from the member list. The Logos program keeps a fixed-depth incremental Poseidon tree and updates one path per change.
-- **A cap.** The Logos program limits the sum of all rate limits.
-- **A reward for slashing.** Keep fees on a PDA and send part as an async message to an address the slasher names. A private slasher stays unknown.
-- **A private counter is not RLN.** A counter in a private actor's state limits actions that go through the chain (see [Credentials](credentials.md)). It cannot limit messages that never touch the chain, which is what RLN is for.
+- Expiry and renewal. The Logos program gives each membership an active period and a grace period, lets the member renew by paying again, and lets anyone erase an expired one. Each needs the time: a clock assertion with some slack, since a claim that must equal the clock exactly fails whenever the clock moves.
+- A real tree. The toy recomputes the root from the member list. The Logos program keeps a fixed-depth incremental Poseidon tree and updates one path per change.
+- A cap. The Logos program limits the sum of all rate limits.
+- A reward for slashing. Keep fees on a PDA and send part as an async message to an address the slasher names. A private slasher stays unknown.
+- A private counter is not RLN. A counter in a private actor's state limits actions that go through the chain (see [Credentials](credentials.md)). It cannot limit messages that never touch the chain, which is what RLN is for.

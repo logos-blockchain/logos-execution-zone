@@ -4,88 +4,88 @@ Shorter designs, each in a few lines: what it is, which patterns it uses, and th
 
 ## Money
 
-**Payroll.** A company PDA holds the month's salaries. One public transaction sends a credit to each employee's address as an async message. Employees collect privately. Amounts are public unless the payroll actor is group-owned and private, in which case an officer runs it and the async messages are sealed. *(9, 13, 18)*
+Payroll. A company PDA holds the month's salaries. One public transaction sends a credit to each employee's address as an async message. Employees collect privately. Amounts are public unless the payroll actor is group-owned and private, in which case an officer runs it and the async messages are sealed. *(9, 13, 18)*
 
-**Tip jar.** A creator publishes one blinded address per platform. Tips are plain transfers. *(9, 8)*
+Tip jar. A creator publishes one blinded address per platform. Tips are plain transfers. *(9, 8)*
 
-**Savings lock.** A PDA vault that pays its owner's address only after a date. The owner cannot break it, because no key controls a PDA. *(13, 17)*
+Savings lock. A PDA vault that pays its owner's address only after a date. The owner cannot break it, because no key controls a PDA. *(13, 17)*
 
-**Allowance for a child account.** A mandate actor on the parent's account that accepts bills from one address up to a limit per period. See [Payment requests](requests.md). *(10)*
+Allowance for a child account. A mandate actor on the parent's account that accepts bills from one address up to a limit per period. See [Payment requests](requests.md). *(10)*
 
-**Crowdfunding with a threshold.** A public campaign PDA collects deposits under pseudonyms. At the deadline, anyone pokes it: if the goal is met it pays the creator, otherwise it sends each deposit back to the address it came from as an async message. A refund to a private backer is published in the clear, so that backer's address needs a recovery binding on chain. Backers stay hidden, the total is public. *(8, 11, 13)*
+Crowdfunding with a threshold. A public campaign PDA collects deposits under pseudonyms. At the deadline, anyone pokes it: if the goal is met it pays the creator, otherwise it sends each deposit back to the address it came from as an async message. A refund to a private backer is published in the clear, so that backer's address needs a recovery binding on chain. Backers stay hidden, the total is public. *(8, 11, 13)*
 
-**Private lending between friends.** A group-owned private ledger. No enforcement beyond the group. *(18)*
+Private lending between friends. A group-owned private ledger. No enforcement beyond the group. *(18)*
 
-**Bounties.** A public PDA holds a reward and a hash. The first message carrying the preimage is paid at the address it names. To stop front-running, the claim first commits to the answer and the claimant's address, then reveals. *(13, 14)*
+Bounties. A public PDA holds a reward and a hash. The first message carrying the preimage is paid at the address it names. To stop front-running, the claim first commits to the answer and the claimant's address, then reveals. *(13, 14)*
 
 ## Governance
 
-**Anonymous feedback box.** A public actor that accepts one message per badge per period. *(7, 8, rate limit from [Credentials](credentials.md))*
+Anonymous feedback box. A public actor that accepts one message per badge per period. *(7, 8, rate limit from [Credentials](credentials.md))*
 
-**Petition.** Signers are private. The petition counts proof-carrying signatures, one per badge. The count is public, the signers are not. *(7)*
+Petition. Signers are private. The petition counts proof-carrying signatures, one per badge. The count is public, the signers are not. *(7)*
 
-**Council with secret ballots and public members.** The council list is public. Votes go through private seats under fresh addresses. Everyone knows who may vote, nobody knows how each voted. *(7, 8)*
+Council with secret ballots and public members. The council list is public. Votes go through private seats under fresh addresses. Everyone knows who may vote, nobody knows how each voted. *(7, 8)*
 
-**Whistleblower channel.** A newsroom publishes its keys. A source sends a sealed message from a throwaway private account, with a bond. To be answered, the source includes that account's keys, so the newsroom can seal a reply to it. The newsroom learns one throwaway account and nothing else. *(8, 9)*
+Whistleblower channel. A newsroom publishes its keys. A source sends a sealed message from a throwaway private account, with a bond. To be answered, the source includes that account's keys, so the newsroom can seal a reply to it. The newsroom learns one throwaway account and nothing else. *(8, 9)*
 
-**Jury selection.** Jurors hold badges. A case actor picks jurors by pseudonym from those who volunteered. Jurors vote under the same pseudonym for the case and are paid at it. *(7, 8, 12)*
+Jury selection. Jurors hold badges. A case actor picks jurors by pseudonym from those who volunteered. Jurors vote under the same pseudonym for the case and are paid at it. *(7, 8, 12)*
 
 ## Identity and access
 
-**Age check.** See [Credentials](credentials.md). *(7)*
+Age check. See [Credentials](credentials.md). *(7)*
 
-**Allow-listed token sale.** The sale accepts purchases only with an `Attested` message from a badge, limited to one per badge. *(7)*
+Allow-listed token sale. The sale accepts purchases only with an `Attested` message from a badge, limited to one per badge. *(7)*
 
-**Anonymous forum karma.** A forum sends karma badges to pseudonyms as async messages. Users collect them into their account and show a total under a new pseudonym. *(7, 8, 9)*
+Anonymous forum karma. A forum sends karma badges to pseudonyms as async messages. Users collect them into their account and show a total under a new pseudonym. *(7, 8, 9)*
 
-**Guest list with plus-ones.** A transferable ticket that can be split once. *(7)*
+Guest list with plus-ones. A transferable ticket that can be split once. *(7)*
 
-**Private key rotation.** A private actor that forwards everything it receives to a new address, written once. Old addresses keep working. *(15)*
+Private key rotation. A private actor that forwards everything it receives to a new address, written once. Old addresses keep working. *(15)*
 
 ## Coordination and games
 
-**Secret Santa.** A public organiser actor assigns each participant another participant's address without learning who is behind any address. A gift sent from a public account needs only the address. A gift sent privately needs the recipient's keys, so that giver learns the recipient's account. *(8, 9)*
+Secret Santa. A public organiser actor assigns each participant another participant's address without learning who is behind any address. A gift sent from a public account needs only the address. A gift sent privately needs the recipient's keys, so that giver learns the recipient's account. *(8, 9)*
 
-**Prediction market with hidden positions.** The market and its prices are public. Positions are private actors. Buying and redeeming cross the boundary under pseudonyms. *(7, 8, 13)*
+Prediction market with hidden positions. The market and its prices are public. Positions are private actors. Buying and redeeming cross the boundary under pseudonyms. *(7, 8, 13)*
 
-**Treasure hunt.** Clues are stored messages sealed to whoever solved the previous clue. *(9)*
+Treasure hunt. Clues are stored messages sealed to whoever solved the previous clue. *(9)*
 
-**Turn-based strategy.** See [Deep Space Radio](radio.md) and [Hidden-information games](hidden-games.md).
+Turn-based strategy. See [Deep Space Radio](radio.md) and [Hidden-information games](hidden-games.md).
 
-**Correspondence chess with a clock.** A public match actor, validity windows for each move's deadline. *(12, 16)*
+Correspondence chess with a clock. A public match actor, validity windows for each move's deadline. *(12, 16)*
 
 ## Infrastructure
 
-**Keeper network.** A registry of pokable actors and the fee each pays. Keepers earn by sending the transactions nobody else bothers to send. *(11)*
+Keeper network. A registry of pokable actors and the fee each pays. Keepers earn by sending the transactions nobody else bothers to send. *(11)*
 
-**Relayer for private fees.** A private transaction can pay its fee through a fee declaration by one of its public signers, so a public relayer can sign and pay it, and be repaid by an AsyncMessage inside the same transaction. The relayer's signature links its account to the transaction. *(9)*
+Relayer for private fees. A private transaction can pay its fee through a fee declaration by one of its public signers, so a public relayer can sign and pay it, and be repaid by an AsyncMessage inside the same transaction. The relayer's signature links its account to the transaction. *(9)*
 
-**Message board with expiry.** A public actor that keeps the last N messages and drops older ones, so its state stays bounded.
+Message board with expiry. A public actor that keeps the last N messages and drops older ones, so its state stays bounded.
 
-**Name registry.** A public actor per name, derived from the name's hash (pattern 14). It holds an address. Paying "alice" means reading the address and sending to it. A private owner updates the address under a pseudonym.
+Name registry. A public actor per name, derived from the name's hash (pattern 14). It holds an address. Paying "alice" means reading the address and sending to it. A private owner updates the address under a pseudonym.
 
-**Notification inbox.** A user's private actor that accepts `Notify { topic, text }` from anyone and never acts on it. Wallets read notifications without collecting them. Programs get a standard way to tell a private user something.
+Notification inbox. A user's private actor that accepts `Notify { topic, text }` from anyone and never acts on it. Wallets read notifications without collecting them. Programs get a standard way to tell a private user something.
 
 ## What does not work, and why
 
-**An automated market maker with hidden reserves.** Trading needs the reserves. Whoever trades must see them, so they are public, or one party holds the keys and must run every trade.
+An automated market maker with hidden reserves. Trading needs the reserves. Whoever trades must see them, so they are public, or one party holds the keys and must run every trade.
 
-**A private order book matched by the chain.** Matching compares two parties' secrets. No single transaction can run both parties' private handlers.
+A private order book matched by the chain. Matching compares two parties' secrets. No single transaction can run both parties' private handlers.
 
-**Liquidating a private position.** Nobody can run a private handler but its owner. Collateral that must be seizable has to sit in a public actor.
+Liquidating a private position. Nobody can run a private handler but its owner. Collateral that must be seizable has to sit in a public actor.
 
-**Reading someone's private balance with their permission.** There is no view grant in the protocol. The owner can share their viewing key, which shows everything, or prove a specific claim about the balance with a badge-style program.
+Reading someone's private balance with their permission. There is no view grant in the protocol. The owner can share their viewing key, which shows everything, or prove a specific claim about the balance with a badge-style program.
 
-**Private recurring payments with the payer offline.** A private account does nothing while its owner is away. Pre-fund a public stream.
+Private recurring payments with the payer offline. A private account does nothing while its owner is away. Pre-fund a public stream.
 
-**Refunding a stored credit automatically.** A stored message cannot bounce. The sender needs a return path in the program: a deadline after which they may reclaim, enforced by a public actor.
+Refunding a stored credit automatically. A stored message cannot bounce. The sender needs a return path in the program: a deadline after which they may reclaim, enforced by a public actor.
 
-**A program that scans the mailbox.** Handlers see one message. Scanning is done by wallets, off chain.
+A program that scans the mailbox. Handlers see one message. Scanning is done by wallets, off chain.
 
-**Guaranteed delivery.** An AsyncMessage guarantees that the message is stored, never that it is collected.
+Guaranteed delivery. An AsyncMessage guarantees that the message is stored, never that it is collected.
 
-**Randomness.** No beacon exists. Two parties can produce a shared random value by commit and reveal. A single party cannot produce one that others trust.
+Randomness. No beacon exists. Two parties can produce a shared random value by commit and reveal. A single party cannot produce one that others trust.
 
-**Hiding that you use a program.** A disclosed program is named in every private transaction that runs it. Only immutable programs can run undisclosed.
+Hiding that you use a program. A disclosed program is named in every private transaction that runs it. Only immutable programs can run undisclosed.
 
-**Unbounded fan-out to private recipients.** Each recipient pays a proof per message. A design that sends a thousand people a message a day will be ignored by most of them.
+Unbounded fan-out to private recipients. Each recipient pays a proof per message. A design that sends a thousand people a message a day will be ignored by most of them.

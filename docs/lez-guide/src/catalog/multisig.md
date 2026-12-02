@@ -1,6 +1,6 @@
 # Multisig, in every public/private combination
 
-**Shows:** the seat (4) · the proof-carrying message (7) · pseudonym (8) · async message for strangers (9) · seed-authorized custody (13) · group-owned private PDA (18)
+Shows: the seat (4) · the proof-carrying message (7) · pseudonym (8) · async message for strangers (9) · seed-authorized custody (13) · group-owned private PDA (18)
 
 ## Goal
 
@@ -10,13 +10,13 @@ This entry is the clearest tour of the model. One handler, three design choices,
 
 ## The three choices
 
-**1. The vault is a PDA.** The vault's state and its funds live on an account with no spending key. Only the multisig program can move the funds, by granting the PDA's seed (pattern 13). For a hidden vault, the PDA is private and its keys come from a group secret (pattern 18).
+1. The vault is a PDA. The vault's state and its funds live on an account with no spending key. Only the multisig program can move the funds, by granting the PDA's seed (pattern 13). For a hidden vault, the PDA is private and its keys come from a group secret (pattern 18).
 
-**2. A member is a seat.** Each member has an actor of the multisig program on their own account: `(member_account, multisig)`. The member tells the seat to approve. The seat tells the vault. The vault checks that the message comes from its own program and from a registered seat (patterns 4 and 7).
+2. A member is a seat. Each member has an actor of the multisig program on their own account: `(member_account, multisig)`. The member tells the seat to approve. The seat tells the vault. The vault checks that the message comes from its own program and from a registered seat (patterns 4 and 7).
 
-**3. Seats speak by AsyncMessage.** An AsyncMessage to a public vault that the transaction declares is delivered at once. An AsyncMessage to a hidden vault is stored for a member to collect. The seat's code is the same either way (pattern 9).
+3. Seats speak by AsyncMessage. An AsyncMessage to a public vault that the transaction declares is delivered at once. An AsyncMessage to a hidden vault is stored for a member to collect. The seat's code is the same either way (pattern 9).
 
-> **Improvement over plan/apply.** A hidden member used to be the hash of a secret written into the vault's configuration, checked by its own code path, and the members of a fully hidden vault took turns writing its shared state. Here a hidden member is a seat like any other, at a blinded address, and approving is sending a message. Only the member who operates the vault writes its state.
+> Improvement over plan/apply. A hidden member used to be the hash of a secret written into the vault's configuration, checked by its own code path, and the members of a fully hidden vault took turns writing its shared state. Here a hidden member is a seat like any other, at a blinded address, and approving is sending a message. Only the member who operates the vault writes its state.
 
 ## Actors
 
@@ -26,7 +26,7 @@ This entry is the clearest tour of the model. One handler, three design choices,
 | `(vault, native)` | the funds | same account as above |
 | `(member, multisig)`: a seat | which vault it belongs to | on each member's account, public or private |
 
-The member list holds seat **addresses**. A private member registers a blinded address, so the list never names their account (pattern 8).
+The member list holds seat addresses. A private member registers a blinded address, so the list never names their account (pattern 8).
 
 ## Messages
 
@@ -78,7 +78,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 The vault's settings (`seats`, `threshold`, `seed`) are written once when it is created. That first write must check that the seed derives the vault's own account, or no payout could ever be made. For a hidden vault the derivation also takes the group's npk and vpk (`AccountId::for_private_pda`), so the settings store them too.
 
-A seat is recognised by its address, so a member must speak to a vault from the **same** address every time. A private member's wallet has to reuse the blinding factor it registered with, not pick a fresh one per message. The reference wallet does not: it presents a private account under a fresh blinded address for each message (`WalletPresenter`, `lez/wallet/src/account_manager.rs`). So with today's wallet only public members can approve, and a private member needs a client that keeps the registered factor.
+A seat is recognised by its address, so a member must speak to a vault from the same address every time. A private member's wallet has to reuse the blinding factor it registered with, not pick a fresh one per message. The reference wallet does not: it presents a private account under a fresh blinded address for each message (`WalletPresenter`, `lez/wallet/src/account_manager.rs`). So with today's wallet only public members can approve, and a private member needs a client that keeps the registered factor.
 
 The payout is the native token's `Transfer`, which sends the credit to the recipient as an async message. So the recipient can be public or private too, with no extra code, provided a private recipient can be reached: a public vault's credit is published in the clear and needs the address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, and a hidden vault's credit is sealed, which needs the recipient's keys and factor in the operating member's wallet (`Approved` carries only the address).
 
@@ -114,7 +114,7 @@ This works and is the weak combination. The vault's address needs a [recovery bi
 
 ## What the group secret does and does not give
 
-Every member of a hidden vault holds the same keys for it. That lets any of them **operate** the vault: read its state and collect its messages. It does not let any of them **spend**. A PDA has no spending key, and the program grants the seed only when the threshold is met.
+Every member of a hidden vault holds the same keys for it. That lets any of them operate the vault: read its state and collect its messages. It does not let any of them spend. A PDA has no spending key, and the program grants the seed only when the threshold is met.
 
 So the shared secret is a liveness tool, not a trust assumption about funds.
 
@@ -135,6 +135,6 @@ Two members who try to advance the vault at the same moment both spend the same 
 
 ## Going further
 
-- **Signatures instead of seats.** Members sign the payment off chain and one message carries `k` signatures. One transaction per payment, at the price of signature checks in the handler.
-- **Any action, not only payments.** Let an approval carry `{ target, message }` and have the vault send it with its seed. The vault can then hold tokens, vote, or sit on another multisig.
-- **What does not work: a hidden vault that anyone can execute.** Only a key holder can run a private handler, so a hidden vault always needs one of its members to operate it.
+- Signatures instead of seats. Members sign the payment off chain and one message carries `k` signatures. One transaction per payment, at the price of signature checks in the handler.
+- Any action, not only payments. Let an approval carry `{ target, message }` and have the vault send it with its seed. The vault can then hold tokens, vote, or sit on another multisig.
+- What does not work: a hidden vault that anyone can execute. Only a key holder can run a private handler, so a hidden vault always needs one of its members to operate it.
