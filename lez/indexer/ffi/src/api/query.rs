@@ -392,7 +392,8 @@ pub unsafe extern "C" fn query_transaction_receipt(
 ///
 /// - `indexer`: A pointer to the [`IndexerServiceFFI`] instance to be queried.
 /// - `before`: `FfiOption<u64>` - end block of query
-/// - `limit`: `u64` - number of blocks to query before `before`
+/// - `limit`: `u64` - number of blocks to query before `before`, at most 100; more returns
+///   `InvalidArgument`
 ///
 /// # Returns
 ///
@@ -452,7 +453,8 @@ pub unsafe extern "C" fn query_block_vec(
 /// - `indexer`: A pointer to the [`IndexerServiceFFI`] instance to be queried.
 /// - `account_id`: `FfiAccountId` - id of queried account
 /// - `offset`: `u64` - first tx id of query
-/// - `limit`: `u64` - number of tx ids to query after `offset`
+/// - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
+///   `InvalidArgument`
 ///
 /// # Returns
 ///

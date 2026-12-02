@@ -11,6 +11,9 @@ use common::{
 use lee::{AccountId, V03State};
 use lee_core::BlockId;
 
+/// Most transactions one [`GetAccountTransactions`] returns; each can cost a whole block read.
+pub const MAX_ACCOUNT_TRANSACTIONS_PAGE: u64 = 100;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GetBlock {
     pub block_id: BlockId,

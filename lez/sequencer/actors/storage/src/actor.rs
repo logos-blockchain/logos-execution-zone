@@ -33,9 +33,9 @@ use crate::{
         GetFirstBlockId, GetLastBlockId, GetLatestBlockMeta, GetLeeState, GetPendingDepositEvents,
         GetSlashRecordBytes, GetSystemApprovalsBytes, GetTransactionByHash,
         GetTransactionReceiptByHash, GetTxHashToBlockIdMapItem, GetZoneAnchor, GetZoneCheckpoint,
-        PendingDepositEventRecord, PutFinalConfigsBytes, PutSlashRecordBytes,
-        PutSystemApprovalsBytes, SetZoneAnchor, StoreUpdateOutcome, UpdateZoneCheckpoint,
-        WithdrawalReconciliationKey, ZoneAnchorRecord,
+        MAX_ACCOUNT_TRANSACTIONS_PAGE, PendingDepositEventRecord, PutFinalConfigsBytes,
+        PutSlashRecordBytes, PutSystemApprovalsBytes, SetZoneAnchor, StoreUpdateOutcome,
+        UpdateZoneCheckpoint, WithdrawalReconciliationKey, ZoneAnchorRecord,
     },
 };
 
@@ -571,6 +571,10 @@ impl StorageActor {
         let Some(meta_acc_data) = meta_acc_opt else {
             return Ok(None);
         };
+        let limit = limit.min(MAX_ACCOUNT_TRANSACTIONS_PAGE);
+        if limit == 0 {
+            return Ok(Some(Vec::new()));
+        }
 
         let mut affecting_txs = vec![];
         let mut local_offset = 0;

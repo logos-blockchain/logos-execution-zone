@@ -18,8 +18,8 @@ use crate::{
         AtomicUpdate, GetAccountTransactions, GetBlock, GetBlockByHash, GetBlockEvents,
         GetChannelViewBytes, GetFinalSnapshot, GetFirstBlockId, GetLastBlockId, GetLatestBlockMeta,
         GetLeeState, GetPendingDepositEvents, GetTransactionByHash, GetTransactionReceiptByHash,
-        GetZoneCheckpoint, PendingDepositEventRecord, UpdateZoneCheckpoint,
-        WithdrawalReconciliationKey,
+        GetZoneCheckpoint, MAX_ACCOUNT_TRANSACTIONS_PAGE, PendingDepositEventRecord,
+        UpdateZoneCheckpoint, WithdrawalReconciliationKey,
     },
 };
 /// An update that touches no block, for filling in one bookkeeping field.
@@ -1270,6 +1270,36 @@ fn opening_fails_when_the_db_path_is_a_file() {
     std::fs::write(&db_path, b"not-a-directory").unwrap();
 
     assert!(StorageActor::new(&db_path).is_err());
+}
+
+#[tokio::test]
+async fn an_account_page_is_empty_at_limit_zero_and_capped_above_the_page() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let tx = produce_dummy_empty_transaction();
+    let common::transaction::LeeTransaction::Public(public) = &tx else {
+        unreachable!("the dummy transaction is public");
+    };
+    let account_id = *public.message.nonces.keys().next().expect("one signer");
+    let page = usize::try_from(MAX_ACCOUNT_TRANSACTIONS_PAGE).unwrap();
+    let genesis = produce_dummy_block(1, None, vec![]);
+    let block2 = produce_dummy_block(2, Some(genesis.header.hash), vec![tx; page + 1]);
+    let storage_ref = spawn_with_blocks(dir.path(), vec![genesis, block2]).await;
+
+    let page_len = async |limit| {
+        storage_ref
+            .ask(GetAccountTransactions {
+                account_id,
+                offset: 0,
+                limit,
+            })
+            .await
+            .expect("Failed to read the account's transactions")
+            .expect("the account is indexed")
+            .len()
+    };
+
+    assert_eq!(page_len(0).await, 0);
+    assert_eq!(page_len(u64::MAX).await, page);
 }
 
 /// Restaging a block must not index its transactions again.
