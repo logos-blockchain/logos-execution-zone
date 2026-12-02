@@ -83,7 +83,7 @@ Internal::Signal { cargo, .. } => {
 }
 ```
 
-{{#include ../diagrams/radio-messages.svg}}
+![Deep Space Radio](../diagrams/radio-messages.svg)
 
 Different ways to use the same two arms:
 

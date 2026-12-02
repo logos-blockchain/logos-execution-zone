@@ -9,6 +9,8 @@ src = "src"
 create-missing = false
 
 [output.html]
+additional-css = ["diagrams/sequence.css"]
+additional-js = ["diagrams/sequence.js"]
 default-theme = "light"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/logos-blockchain/logos-execution-zone"

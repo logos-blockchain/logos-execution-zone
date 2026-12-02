@@ -74,9 +74,9 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ### How it runs
 
-{{#include ../diagrams/escrow-all-public.svg}}
+![Escrow: all public](../diagrams/escrow-all-public.svg)
 
-{{#include ../diagrams/escrow-private-parties.svg}}
+![Escrow: private buyer and seller](../diagrams/escrow-private-parties.svg)
 
 ### What leaks
 
@@ -97,7 +97,7 @@ Bidders submit bids nobody can see. After the deadline every bid is revealed and
 
 ### How it runs
 
-{{#include ../diagrams/auction-sealed-bid.svg}}
+![A sealed-bid auction](../diagrams/auction-sealed-bid.svg)
 
 1. **Bid.** The bidder tells their paddle an amount. The paddle stores it, once, and sends the auction `Joined` under a blinded address.
 2. **Reveal.** After the deadline, the bidder tells the paddle to reveal. The paddle sends `Reveal { amount }` with the amount it stored.

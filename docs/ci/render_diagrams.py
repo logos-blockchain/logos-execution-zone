@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Renders a book's diagrams from `<book>/diagrams/specs.py` into `<book>/src/diagrams`, or into
-`--out`, which CI diffs against the committed SVGs.
+"""Renders the program development book's diagrams from `<book>/diagrams/specs.py` into
+`<book>/src/diagrams`, or into `--out`, which CI diffs against the committed SVGs. The LEZ guide's
+come from render_sequences.py.
 
 Each column is a step: the upper band holds what stays hidden, the lower what is on chain. A
 dashed arrow is a private transaction, a solid one a signed public transaction. Chips are at

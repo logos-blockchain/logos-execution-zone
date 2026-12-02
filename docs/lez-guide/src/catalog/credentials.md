@@ -62,7 +62,7 @@ assert_eq!(badge.program_account_id, BADGES_PROGRAM, "not from a badge");
 
 ## How it runs
 
-{{#include ../diagrams/credentials-show.svg}}
+![Showing a badge: private holder](../diagrams/credentials-show.svg)
 
 1. **Issue.** The issuer's actor sends `Badge` to the holder's address as an async message. The issuer is public, so the message is published in the clear, and the holder's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first or the issue fails with `UnboundAsyncDestination`.
 2. **Collect.** The holder's badge actor stores the issuer. It accepts `Badge` only from the badges program.
@@ -84,7 +84,7 @@ The venue checked no signature and no membership proof. It checked which **progr
 | Private | "a badge from this issuer", from a one-time address |
 | Public | the same, and who you are |
 
-{{#include ../diagrams/credentials-public-holder.svg}}
+![Showing a badge: public holder](../diagrams/credentials-public-holder.svg)
 
 ## What leaks
 

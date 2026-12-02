@@ -79,7 +79,7 @@ match message {
 
 ## How it runs
 
-{{#include ../diagrams/battleship-shot.svg}}
+![Battleship: one shot](../diagrams/battleship-shot.svg)
 
 1. **Place.** Each player places a fleet on their own board. The handler checks that it is legal, writes it once, and takes a seat at the match.
 2. **Fire.** The shooter's board sends `Shot` to the match.

@@ -71,7 +71,7 @@ That is the whole program.
 
 ## Public and private
 
-{{#include ../diagrams/tokens-four-transfers.svg}}
+![One token transfer, four placements](../diagrams/tokens-four-transfers.svg)
 
 | Sender | Recipient | What an observer sees |
 |---|---|---|

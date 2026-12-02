@@ -32,7 +32,7 @@ enum Message {
 
 ## How it runs
 
-{{#include ../diagrams/voting-anonymous.svg}}
+![An election: private voter](../diagrams/voting-anonymous.svg)
 
 **1. Open.** The organiser sends `Open` with the voters' addresses. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or `Open` fails with `UnboundAsyncDestination`.
 
@@ -110,7 +110,7 @@ Timing is the remaining risk. In a small election, a vote that appears seconds a
 
 The program does not care. A voter who wants an open vote uses a public account.
 
-{{#include ../diagrams/voting-public-voter.svg}}
+![An election: public voter](../diagrams/voting-public-voter.svg)
 
 A public voter's ballot cannot be stored: only private addresses have a mailbox. The organiser's `Open` transaction has to declare each public voter's ballot actor so the ballot is delivered at once. If one is missing, the whole `Open` fails.
 
