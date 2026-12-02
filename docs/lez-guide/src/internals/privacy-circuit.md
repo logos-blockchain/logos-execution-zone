@@ -52,7 +52,7 @@ Confidentiality and addressing are tested together, which is the right pairing: 
 
 The sequencer does not take the published journal on trust. It rebuilds the parts it can derive independently, the authorization bits from the signatures it actually received and every disclosed image claim from the program actually deployed at that account id, and verifies the proof against those bytes. A prover that claimed a different image, or claimed an account was authorized when no signature covered it, produces a proof that does not verify against the journal the sequencer reconstructs.
 
-This is the mechanism behind a sentence that appears several times in Part III: the chain does not need to trust the prover about anything it can check for itself.
+This is the mechanism behind a sentence that appears several times in this guide: the chain does not need to trust the prover about anything it can check for itself.
 
 ## How this chapter was checked
 

@@ -5,8 +5,8 @@ LEZ has had three program interfaces, and the one you need depends on which vers
 | You are building against | Interface | This guide |
 |---|---|---|
 | `v0.4.1`, the latest release, and `testnet.lez.logos.co`, which runs it | actors | the whole guide applies |
-| `v0.3.0` through `v0.3.2` | plan/apply | Parts I, II and IV apply in outline only: messages, the mailbox and `wallet pending` do not exist there. Part III and Part V describe actors, so use the plan/apply book instead |
-| `v0.2.5-rc3` and earlier | whole accounts | Parts I, II and IV apply in outline only. Neither Part III nor the plan/apply book matches |
+| `v0.3.0` through `v0.3.2` | plan/apply | Parts I, II and VI apply in outline only: messages, the mailbox and `wallet pending` do not exist there. Parts III to V and VII describe actors, so use the plan/apply book instead |
+| `v0.2.5-rc3` and earlier | whole accounts | Parts I, II and VI apply in outline only. Neither Part III nor the plan/apply book matches |
 | the legacy testnet and classic devnet, off the `v0.2.4` line | whole accounts | same |
 
 The actor interface is what `v0.4.1` and the live testnet run, so this guide describes the released product rather than what is coming. plan/apply was the `v0.3.x` line, and the book for it is kept because those releases are still out there, not because anything current runs them.

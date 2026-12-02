@@ -10,7 +10,7 @@ On most chains, privacy is a feature of a particular application: a mixer, a shi
 
 On LEZ, privacy is a property of the account and the transaction, not of the program. A program is a RISC Zero guest binary that receives a message, sees one account's state, and returns a new state. The same compiled binary runs on the sequencer when the account is public, and inside the owner's own prover when the account is private. The program is not compiled differently, configured differently, or even aware of which case it is in.
 
-The practical consequence: you write one program and it serves both. A token that works for public balances works for private ones. A multisig whose members are public works with members who are hidden. The catalog in Part III is mostly an exploration of that one property, including the places it runs out.
+The practical consequence: you write one program and it serves both. A token that works for public balances works for private ones. A multisig whose members are public works with members who are hidden. The [catalog](../catalog/index.md) is mostly an exploration of that one property, including the places it runs out.
 
 ## What it costs
 
@@ -32,7 +32,7 @@ Proofs are generated with RISC Zero. A program is a RISC-V binary for the zkVM, 
 
 ## What this guide will not tell you
 
-It is not a specification. Where this guide and the code disagree, the code is right, and Part V names the file for every claim so you can check.
+It is not a specification. Where this guide and the code disagree, the code is right, and Part VII names the file for every claim so you can check.
 
 It does not cover running validators, staking or the economics of the L1.
 

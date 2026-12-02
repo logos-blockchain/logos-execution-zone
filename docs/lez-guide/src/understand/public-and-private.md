@@ -29,26 +29,37 @@ Transactions touching a private account are executed on your own machine and pro
 
 ## What a private transaction still shows
 
-Private does not mean invisible. A short and honest list of what an observer gets:
+Private does not mean invisible. [What a private transaction reveals](../privacy/what-leaks.md) is the exhaustive version, field by field; this is the summary.
 
-That a transaction happened, and when.
+| Hidden | Published |
+|---|---|
+| the contents of a private account | that a transaction happened, and when |
+| the ids of private accounts, unless a sender presents canonically or a payer is handed a canonical address | every effect on a public account, in full: amounts, recipients, the lot |
+| which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for each stored message collected or claimed, padded to seven ([Private actions](../privacy/what-leaks.md#private-actions)) |
+| the inputs and responses of private handlers | which programs ran, unless proven [undisclosed](../build/programs.md#program-identity-in-a-private-transaction), which is not the default |
+| messages between private actors delivered inside the transaction | the validity window the handler set |
+| events emitted by private handlers, which are dropped entirely | a stored message's destination binding, so it can be collected |
+| how much work the proof covered | the fee reserve, a public amount priced from that work, so it bounds it |
+| | the refund account, if the transaction names a public one rather than the payer's blinded alias ([`--refund-to`](../use/wallet-setup.md#the-commands)) |
 
-Roughly how many private accounts it touched, though the wallet pads every private transaction to seven private actions ([Private actions](../privacy/what-leaks.md#private-actions)).
+Effects on public accounts are the largest source of leaks in practice: if a private transaction pays a public address, the amount and the recipient are public, and the designs in the catalog are mostly about managing that. A private action's nullifier, commitment and note carry no account id and cannot be linked to an account or to each other, and the wallet blinds every private sender with a fresh factor per message.
 
-Every effect it had on a public account, in full. If your private transaction pays a public address, the amount and the recipient are public. This is the single largest source of leaks in practice, and the designs in Part III are mostly about managing it.
+Outside the transaction itself: timing, how a transaction correlates with others, who submitted it at the network level, and any pseudonym reused twice.
 
-Not which private accounts, in the normal case. A private action's nullifier, commitment and note carry no account id and cannot be linked to an account or to each other. An id becomes public only if the transaction puts it there: a private sender that presents canonically instead of blinded, or a public payer that addresses the account at its canonical id rather than at a blinded receive address. The wallet blinds every private sender with a fresh factor per message.
+## What follows from the model
 
-Which programs it used. Each is named in the clear, by account id and image id, unless the prover chose to run an immutable one undisclosed, which is not the default ([Program identity](../build/programs.md#program-identity-in-a-private-transaction)).
+These limits are structural; no implementation work removes them.
 
-The fact of the proof, which is a fixed size. The proof itself says nothing about how much work it covered, but the fee reserve does: it crosses to the fee inbox as a public amount, and it is priced from the work, so it bounds it.
+Nobody can make a private actor act. Advancing a private account needs a proof, and only the owner can produce one. A program cannot reach into a private account on a schedule, on a trigger, or on anyone else's transaction.
 
-Where a fee surplus is refunded, if the transaction names a public account for it rather than taking the payer's blinded alias ([`--refund-to`](../use/wallet-setup.md#the-commands) says when that links the two).
+A message to a stranger's private actor must be stored rather than delivered. The sender cannot run the recipient's handler, so the message waits on chain until the owner collects it, in their own transaction, with their own proof. If the recipient never collects it, nothing returns ([A stored message cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce)).
 
-[What a private transaction reveals](../privacy/what-leaks.md) is the exhaustive version, written from the published object field by field.
+One transaction can collect several stored messages: one as its root, the rest as claims queued ahead of it. The reference wallet claims only native credits, at most four per send, so a proof clears up to five credits, and any other kind of message still costs a proof of its own.
 
-## The thing to take away
+Events from private handlers are dropped, so if anything off chain must learn a fact, a public actor has to announce it.
+
+## The mistake to avoid
 
 "Is this program private?" is not a question with an answer. The same program serves both kinds of account, so privacy is decided per transaction, by which accounts it touches, and by the client that builds it.
 
-A design can hold all its state privately and still leak everything through its shape. If an address is derived deterministically from something an observer already knows, watching that address is as good as reading the state. That mistake, in several forms, is the most common one in the catalog ([The mistake to avoid](what-stays-private.md#the-mistake-to-avoid)).
+A design can hold all its state privately and still leak everything through its shape. The common failure is deriving an address deterministically from a value that some specific party already knows, then treating the address as private. The issuer of a credential knows which accounts it issued to. The organizer of a vote knows the option keys they published. In both cases a deterministic derivation turns "private" into "readable by exactly the party the design was hiding from", and the catalog works through several of these, including designs that do not work and why.
