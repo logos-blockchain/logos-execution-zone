@@ -1462,7 +1462,6 @@ mod tests {
         let mut state = initial_state().with_public_accounts([common::test_utils::producer_seed()]);
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
-        let _ = tip_of(&genesis);
 
         let accounts = initial_pub_accounts_private_keys();
         let payer = accounts[0].account_id;
