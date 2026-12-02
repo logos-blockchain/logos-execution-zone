@@ -48,7 +48,7 @@ Run the read first and the account says `Account is Uninitialized`, even though 
 
 This is not a cache you can skip. There is no query that returns a private account's contents, for you or anyone else, because the server does not have the keys.
 
-A private account's nonce also looks wrong at first glance: a large number rather than a small counter. It is a hash chain rather than a count, which is what lets two versions of the same account be ordered without being linkable.
+A private account's nonce also looks wrong at first glance: a large number rather than a small counter. It is a hash chain rather than a count, which is what lets two versions of the same account be ordered without being linkable, so it changes unpredictably with each update and says nothing about how often the account has been used.
 
 ## Scanning from genesis
 

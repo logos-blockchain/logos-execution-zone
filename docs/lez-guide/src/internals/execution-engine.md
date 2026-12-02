@@ -24,7 +24,7 @@ pub struct TransitionView<'e>     // one handler invocation, as the engine sees 
 
 ## Delivery order
 
-A work stack, processed depth first. When a handler returns several messages, the first is delivered and everything it triggers completes before the second is delivered. Within one response, sync messages go before the async messages that the same transaction can run.
+A work stack, processed depth first, in the order [Order of execution](../build/messages.md#order-of-execution) gives.
 
 Async ordering is more specific than that, and a test states it: `a_parents_async_messages_precede_its_childrens_and_never_run_their_recipients`. A parent's async messages come before its children's, and an async message does not run its recipient inside the sending transaction. The companion on the private side is `a_promoted_private_async_message_keeps_its_own_presentation_and_crosses_after_the_calls`: async crosses the boundary after the calls, not with them.
 
@@ -45,7 +45,7 @@ What bounds a transaction instead:
 
 Two tests pin this down rather than leaving it to inference. `a_long_self_send_chain_completes_in_every_part` builds a long chain of self-sends and asserts it completes in every part of a mixed transaction, and `a_long_self_send_chain_fits_the_public_budget` (`lee/state_machine/src/state/tests/chained_calls.rs`) asserts the same chain fits the public cycle budget. The budget is the bound, not a depth counter. `transitions_share_one_budget` (`lee/state_machine/src/validated_state_diff/tests.rs`) confirms the budget is shared across every transition rather than granted per handler.
 
-Review of the change noted the missing cap as a gap that may be closed before release. Design as if one exists: keep conversations short and state small.
+The missing cap is one of the [limits that are missing](../reference/constants.md#limits-that-are-missing), and may be closed before release.
 
 ## The boundary
 
@@ -67,6 +67,4 @@ Two consequences follow, and both are stated elsewhere in this guide because the
 
 ## How this chapter was checked
 
-Every claim above corresponds to a named test in the tree. `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs them, among the 607 tests in `lee` and `lee_core`.
-
-That is deliberately a weaker claim than "this chapter is correct". A passing test proves the behaviour it asserts; it does not prove this prose characterises that behaviour well. The test names are quoted so a reader can check the characterisation against the assertion rather than taking it on trust.
+Every claim above corresponds to a named test in the tree. [Sources](../reference/sources.md#how-the-internals-chapters-were-checked) says how to run them and what a pass does and does not prove.

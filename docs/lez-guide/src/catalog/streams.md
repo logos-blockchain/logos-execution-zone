@@ -43,7 +43,7 @@ Message::Release { now } => {
 }
 ```
 
-`Open` writes the stream's settings once (`write_once`). It must also check that the seed is its own: `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`. If a wrong seed were stored, every later payout would fail and the funds would be stuck. Funding is a plain transfer to the stream's account.
+`Open` writes the stream's settings once (`write_once`). It also checks that the seed is its own ([pattern 13](../patterns/index.md#13-seed-authorized-custody)): `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`. Funding is a plain transfer to the stream's account.
 
 ## What to notice
 

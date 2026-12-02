@@ -19,7 +19,7 @@ The `--position` is the message's position in the commitment tree, and `list` is
 
 ## What to expect
 
-Collecting costs a proof, so it takes from tens of seconds to a few minutes.
+Collecting costs a proof, so it takes as long as any private transaction ([What it costs](../understand/what-lez-is.md#what-it-costs)).
 
 A collection carries more than its own message. Any privacy-preserving send, including a `pending receive`, first claims up to four of your own pending native credits, largest first, in whatever private-action slots the transaction has left. So collecting one message can clear up to five. The wallet only does this when it is synced to within 64 blocks of the tip; further behind, it claims none and says so in its log. A `--dry-run` is the readable way to see what it would claim.
 
@@ -27,7 +27,7 @@ An uncollected message is not in your balance. This is the part that confuses pe
 
 The reverse surprise is also possible: a credit can leave your mailbox without you collecting it, because an unrelated private send swept it for you.
 
-A stored message cannot bounce. If you never collect it, the protocol does not return it to the sender. Whoever sent it has to live with that, which is a thing to know if you are the sender rather than the recipient.
+A stored message cannot bounce: if you never collect it, the sender does not get it back ([What you cannot do privately](../privacy/limits.md#a-stored-message-cannot-bounce)). That matters when you are the sender rather than the recipient.
 
 ## Why the sender cannot just write to you
 

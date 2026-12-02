@@ -1,6 +1,6 @@
 # The LEZ guide
 
-The Logos Execution Zone is a programmable chain with two kinds of account, public and private, that programs treat identically. A program is a RISC Zero guest binary. It never learns whether the accounts it was given are public or private: the same bytecode runs on the sequencer for a public account and inside the owner's prover for a private one. Privacy is a property of the transaction, not of the program.
+The Logos Execution Zone is a programmable chain with two kinds of account, public and private, that programs treat identically: privacy is a property of the transaction, not of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
 
 > Which version this describes. This guide documents the actor program interface, which is what `v0.4.1` and the live testnet run, so it describes the released product rather than something coming. The `v0.3.x` releases ran the earlier plan/apply interface, and two legacy deployments run an older one still. Part III and Part V describe actors, and so does everything elsewhere about messages, the mailbox and `wallet pending`, none of which plan/apply has. Read [Which interface you are writing for](understand/which-interface.md) before anything else: it is two tables, and it tells you whether the rest of this guide is about the chain you are building on.
 
@@ -22,9 +22,7 @@ Part III's [privacy chapters](privacy/what-leaks.md) say exactly what a private 
 
 ## Conventions
 
-LEE is the Logos Execution Environment: the state machine, the program interface and the privacy circuit. LEZ is the zone built on it: the sequencer, the wallet, the builtin programs. Program authors mostly use types from the `lee_core` crate.
-
-An actor is a pair: an account and a program. "Alice's token actor" means the token program's state on Alice's account.
+LEE and LEZ are defined in [What LEZ is](understand/what-lez-is.md#where-it-sits), and an actor (an account and a program) in [The model in one page](understand/the-model-in-one-page.md).
 
 Code in Parts I, II, III's model chapters and V is taken from the repository or matches it. Code in the catalog is illustrative: it follows the real API but has not been built or tested. Treat it as a design sketch.
 
@@ -34,4 +32,4 @@ Amounts are `u128` unless a program says otherwise. Timestamps are Unix millisec
 
 ## Where this guide came from
 
-It unifies two earlier books, both by Sergio Chouhy. One documented the plan/apply interface and is kept at `docs/program-development-book/`, because plan/apply is what the `v0.3.x` releases run. The other documented the actor interface against pull request 935 before it merged; its content forms Part III here, with the names it predicted brought in line with the code that shipped, and it has been removed so the same material does not live in two places.
+It unifies two earlier books; [Sources](reference/sources.md#where-this-guide-came-from) says which, and what became of each.

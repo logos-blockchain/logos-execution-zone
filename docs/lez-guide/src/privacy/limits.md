@@ -64,9 +64,9 @@ Way around. Accumulate on the public side and send one message. Or let the sende
 
 ## A stored message cannot bounce
 
-If the receiving handler refuses a stored message, nothing returns to the sender.
+If the recipient never collects a stored message, or its handler refuses it, nothing returns to the sender: the protocol has no refund, and the sender's transaction finished long before.
 
-Way around. Receiving handlers for value must accept every legitimate message, or offer the owner a repair path.
+Way around. Receiving handlers for value must accept every legitimate message, or offer the owner a repair path. A sender who may want value back needs a return path in the program: a deadline after which they may reclaim, enforced by a public actor.
 
 ## Events are dropped privately
 

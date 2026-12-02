@@ -64,9 +64,9 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ### What to notice
 
-The deal identifies a party by a seat of its own program, never by an account id alone. Anyone can deliver a message to any program's actor on any public account. So "the sender's account is the buyer's" proves nothing unless the sending program is one that checked the owner's authorization. The seat does that check, and `from_own_program()` proves the sender was a seat.
+The deal identifies a party by a seat of its own program, never by an account id alone, which [identifies nobody](../build/authorization.md#knowing-who-sent-a-message). The seat checks the owner's authorization, and `from_own_program()` proves the sender was a seat.
 
-A private party stays hidden. Their seat presents a blinded address, and that address is what `Open` recorded. The seat must present that same address every time, which the reference wallet does not do: it picks a fresh blinded address per message (see [Multisig](multisig.md)).
+A private party stays hidden. Their seat presents a blinded address, and that address is what `Open` recorded. The seat must present that same address every time, which the reference wallet does not do: it picks a fresh blinded address per message (see [Multisig](multisig.md#handler)).
 
 Payouts are AsyncMessages to those same addresses. The deal is public, so a payout to a private party is published in the clear and needs that address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, unless the paying transaction is a private one that introduces it.
 
@@ -118,7 +118,7 @@ Message::RevealBid => {
 }
 ```
 
-The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program.
+The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program. It must also accept a `Reveal` only from an address that sent `Joined`, or a bidder could skip `Joined` and reveal an amount chosen after seeing the others. So a paddle must present the same blinded address for both messages, which the reference wallet does not do: it picks a fresh blinded address per message (`lez/wallet/src/account_manager.rs`, see [Multisig](multisig.md#handler)), so a private bidder's `Reveal` arrives from an address the auction never saw join. Like a private party to the escrow above, a bidder needs a client that reuses one factor for the whole auction.
 
 ### What to notice
 

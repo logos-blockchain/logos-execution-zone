@@ -1808,7 +1808,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "run Credit(5), prove",
-       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes tens of seconds to a few minutes. Collection is voluntary: a message never collected has no effect, and it does not bounce back."
+       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes minutes. Collection is voluntary: a message never collected has no effect, and it does not bounce back."
       },
       {
        "from": "bob",
@@ -1992,7 +1992,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "run Credit(5), prove",
-       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes tens of seconds to a few minutes. Collection is voluntary: a message never collected has no effect, and it does not bounce back."
+       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes minutes. Collection is voluntary: a message never collected has no effect, and it does not bounce back."
       },
       {
        "from": "bob",
@@ -2446,7 +2446,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "pending receive, prove",
-       "what": "Whenever he chooses, Bob&#x27;s wallet scans publications and reads the recovery note, which tells it the address is his. Until he collects, his balance shows 0. The wallet runs the Credit handler with <code>from</code> set to the sending actor and proves it, which takes tens of seconds to a few minutes."
+       "what": "Whenever he chooses, Bob&#x27;s wallet scans publications and reads the recovery note, which tells it the address is his. Until he collects, his balance shows 0. The wallet runs the Credit handler with <code>from</code> set to the sending actor and proves it, which takes minutes."
       },
       {
        "from": "bob",
@@ -2996,7 +2996,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "pending receive, prove",
-       "what": "Bob collects the payout. The wallet runs the Credit handler with <code>from</code> set to the sending actor and proves it, which takes tens of seconds to a few minutes."
+       "what": "Bob collects the payout. The wallet runs the Credit handler with <code>from</code> set to the sending actor and proves it, which takes minutes."
       },
       {
        "from": "bob",
@@ -3040,7 +3040,7 @@ window.LEZ_SEQUENCES = {
        "to": "alice",
        "kind": "local",
        "label": "pending receive, prove",
-       "what": "Alice collects the refund. The wallet runs the Credit handler with <code>from</code> set to the sending actor and proves it, which takes tens of seconds to a few minutes."
+       "what": "Alice collects the refund. The wallet runs the Credit handler with <code>from</code> set to the sending actor and proves it, which takes minutes."
       },
       {
        "from": "alice",

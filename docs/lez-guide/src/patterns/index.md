@@ -45,7 +45,7 @@ The shipped readers do not echo. The clock's `ReadTimestamp` replies `Reply::Tim
 
 ## 6. Receive without failing
 
-A handler that receives value by AsyncMessage must accept every legitimate message. A stored message cannot bounce.
+A handler that receives value by AsyncMessage must accept every legitimate message, because a stored message [cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce).
 
 *Example.* The native token's `Credit` reads an empty balance as zero, so the first credit creates the balance. It refuses only a credit that no native `Transfer` sent, and an overflow.
 
@@ -78,7 +78,7 @@ A request is an AsyncMessage that asks for something: pay this, sign that, swap 
 
 The handler is written in two halves. The asking message is unauthenticated and does nothing but record it. The answering message arrives as a root call, so it checks `input.is_authorized() && input.from.is_none()` and then attaches the grant it was handed to whatever it has to send.
 
-Collecting the request is not consent: a claim arrives with no grants, so a design that waits for collection to authorize something fails rather than misfiring.
+Collecting the request is [not consent](../build/authorization.md#what-a-grant-does-not-mean), so a design that waits for collection to authorize something fails rather than misfiring.
 
 ## 11. Anyone may poke
 
@@ -94,7 +94,7 @@ Use it for games, disputes, and any protocol with a "your move" step.
 
 ## 13. Seed-authorized custody
 
-Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If the seed is supplied by a caller and stored, check on that first write that it derives the actor's own account (for a private PDA the derivation also takes the npk and vpk). A stored seed that does not is a permanent lock on the funds.
+Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If the seed is supplied by a caller and stored, check on that first write that it derives the actor's own account (for a private PDA the derivation also takes the npk and vpk). A stored seed that does not is a permanent lock on the funds: every later payout fails.
 
 ## 14. The receipt actor
 
@@ -112,7 +112,7 @@ A handler that must not run after a deadline returns a validity window. No messa
 
 ## 17. Clock assertion
 
-A handler that depends on time passing either carries a validity window, which costs nothing and covers most deadlines, or reads the clock with `ReadTimestamp` and handles the reply. Read with the coarsest granularity that is precise enough: a private transaction stays valid only while the rounded value it read still holds.
+A handler that depends on time passing either carries a validity window (pattern 16), which covers most deadlines, or reads the clock with `ReadTimestamp` and handles the reply. Read with the coarsest granularity that is precise enough: a private transaction stays valid only while the rounded value it read still holds.
 
 ## 18. Group-owned private PDA
 

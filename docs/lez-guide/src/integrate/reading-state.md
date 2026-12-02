@@ -85,4 +85,4 @@ The division that works: submit and confirm through the wallet library, display 
 
 ## The explorer
 
-`lez/explorer_service` is a Leptos front end over the same RPC surface, run with `cargo leptos serve --release`. It is useful as a worked example of the read path, and it calls `get_last_finalized_block_id` among others. Whether it is a supported integration surface or an internal tool has not been decided.
+`lez/explorer_service` is a Leptos front end over the same RPC surface, run as [Running a node](running-a-node.md#manually) shows. It is useful as a worked example of the read path, and it calls `get_last_finalized_block_id` among others. Whether it is a supported integration surface or an internal tool has not been decided.

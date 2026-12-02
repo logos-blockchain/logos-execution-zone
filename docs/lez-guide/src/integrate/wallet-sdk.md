@@ -70,7 +70,7 @@ wallet_core
 
 The `programs` argument must list every program the call graph may reach, keyed by deployed account id, each marked disclosed, undisclosed or shadow ([Programs, deployment and identity](../build/programs.md)). A program the execution dispatches to and that was not supplied cannot be proven.
 
-Proving happens in process and takes from tens of seconds to a few minutes depending on the machine and how many handlers run. `RISC0_DEV_MODE=1` skips real proving during development, and must never be used against a real network.
+Proving happens in process ([how long it takes](../understand/what-lez-is.md#what-it-costs)). `RISC0_DEV_MODE=1` skips real proving during development, and must never be used against a real network.
 
 ## Deployment from Rust
 

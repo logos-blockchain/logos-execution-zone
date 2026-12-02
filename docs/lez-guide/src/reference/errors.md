@@ -10,15 +10,22 @@ Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src
 |---|---|
 | `ProgramExecutionFailed("Guest panicked: <msg>")` | your handler's assertion failed, and `<msg>` is yours. Write assertions that name the check |
 | `UndeclaredActor` | a `SyncMessage` to an actor the transaction did not declare and so cannot run |
-| `UnboundAsyncDestination` | an `AsyncMessage` from a public actor to an address with no recovery binding on chain and none introduced by the same transaction, so it cannot be stored |
-| `UnadmittedPublicActor` | a public actor the transaction touched without admitting it |
+| `UnheldGrant` | a `SyncMessage` attaches a grant its sender does not hold |
+| `UnsignedAuthority` (`InvalidTransaction`, as is the next, from `lee/state_machine/src/transaction_message.rs`) | an actor marked `Signer` whose account did not sign |
+| `DuplicateActor` | the same actor declared twice |
+| `UnmarkedPrivateSigner` | a declared private signer that no authorized witness marks |
+| `TransitionInputMismatch` | a handler's proof was made for a different input |
+| `BoundaryMismatch`, `CrossMessageMismatch` | the public side did not do what the proof assumed |
+| `LoaderOutsidePublicExecution` | a message to the program loader inside a private transaction |
+| `UnboundAsyncDestination` | an `AsyncMessage` from a public actor to an address with no recovery binding on chain and none introduced by the same transaction, so it cannot be stored; this includes any undeclared public account. Raised at settlement, so it is a `LeeError`, not an `ExecutionError` |
+| `UnadmittedPublicActor` | a public actor the transaction touched without admitting it: a message to a public account that does not exist and came with no evidence |
 | `MissingFeeDeclaration` (`ClassifyError`, as are the next four) | a user public transaction built with the fee-exempt `try_new` instead of `try_new_with_fees` |
 | `MissingPrivateFee` | a privacy-preserving transaction with no fee reserve crossing to the fee inbox |
 | `TooManyPrivateActions` | more than eight private actions in one transaction |
 | `InvalidFeeFallback` | the fallback a proof names does not pay exactly the reserve priced for it |
 | `InvalidRefundTarget` | a refund aimed at a restricted account: the clock, the fee program or the bridge |
 | `OutOfGas` | the transaction exceeded its declared `gas_limit` |
-| `OutOfValidityWindow` | the block or timestamp fell outside the window the handler set |
+| `OutOfValidityWindow` | the block or timestamp fell outside the window the handler set, or two handlers' windows do not overlap (`EmptyValidityWindowIntersection`, which a caller sees as this) |
 | `UnknownProgram` | a deferred public effect naming a program the sequencer cannot load, which is what a shadow program's public effect does |
 | `MaxAccountNonceReached` | an account's nonce is exhausted |
 | `InvalidPrivacyPreservingProof` | the proof did not verify against the journal the sequencer rebuilt, which is what a prover that lied produces |
@@ -37,7 +44,7 @@ Several are about the boundary between public and private execution, and they me
 
 ## Tooling errors
 
-`Program bytecode splits into N segment(s) but M were supplied` (`SegmentChainError::CountMismatch`, in `lee/program_loader`) from a deploy whose `--segments` count does not match the chunk count. The wallet checks it before sending anything, and it reports the number expected, so the fix is mechanical. A deploy that fails partway cannot currently be resumed over the same accounts.
+`Program bytecode splits into N segment(s) but M were supplied` (`SegmentChainError::CountMismatch`, in `lee/program_loader`) from a deploy whose `--segments` count does not match the chunk count. The wallet checks it before sending anything, and it reports the number expected, so the fix is mechanical. [Deploying](../build/toolchain.md#deploying) has the rest of the deploy rules.
 
 ## Where an error surfaces
 
