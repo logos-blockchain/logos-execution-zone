@@ -266,6 +266,23 @@ pub fn run(
     config: SequencerConfig,
     listen_addr: SocketAddr,
 ) -> impl Future<Output = Result<SequencerHandle>> + Send + 'static {
+    run_with(config, listen_addr, true)
+}
+
+/// Runs a sequencer that follows the channel and never produces a block, whatever turn it is
+/// given: for embedders that only read, such as the explorer.
+pub fn run_read_only(
+    config: SequencerConfig,
+    listen_addr: SocketAddr,
+) -> impl Future<Output = Result<SequencerHandle>> + Send + 'static {
+    run_with(config, listen_addr, false)
+}
+
+fn run_with(
+    config: SequencerConfig,
+    listen_addr: SocketAddr,
+    produce_blocks: bool,
+) -> impl Future<Output = Result<SequencerHandle>> + Send + 'static {
     Box::pin(async move {
         let block_timeout = config.block_create_timeout;
 
@@ -415,18 +432,22 @@ pub fn run(
         #[cfg(not(feature = "rpc"))]
         drop((listen_addr, gossip_publisher));
 
-        scheduler_ref
-            .tell(
-                SetInterval::new(
-                    executor_ref.downgrade(),
-                    block_timeout,
-                    sequencer_executor_actor::protocol::ProduceBlock,
+        if produce_blocks {
+            scheduler_ref
+                .tell(
+                    SetInterval::new(
+                        executor_ref.downgrade(),
+                        block_timeout,
+                        sequencer_executor_actor::protocol::ProduceBlock,
+                    )
+                    .start_delay(block_timeout)
+                    .set_missed_tick_behaviour(tokio::time::MissedTickBehavior::Delay),
                 )
-                .start_delay(block_timeout)
-                .set_missed_tick_behaviour(tokio::time::MissedTickBehavior::Delay),
-            )
-            .await?;
-        info!("Block production scheduler started");
+                .await?;
+            info!("Block production scheduler started");
+        } else {
+            info!("Read-only: block production is not scheduled");
+        }
 
         Ok(SequencerHandle {
             scheduler: ActorHandle::new(scheduler_ref),

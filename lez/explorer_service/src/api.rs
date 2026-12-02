@@ -131,12 +131,22 @@ pub async fn get_transaction_receipt(
     .map(Into::into))
 }
 
+/// The up to `limit` block ids ending at `last`, capped at what one range read serves.
+#[cfg(feature = "ssr")]
+fn page_range(last: BlockId, limit: u64) -> Option<std::ops::RangeInclusive<BlockId>> {
+    use sequencer_executor_actor::protocol::MAX_BLOCK_RANGE_LEN;
+
+    if last == 0 || limit == 0 {
+        return None;
+    }
+    let limit = limit.min(u64::try_from(MAX_BLOCK_RANGE_LEN).expect("range length fits in u64"));
+    Some(last.saturating_sub(limit.saturating_sub(1)).max(1)..=last)
+}
+
 /// Get up to `limit` blocks before `before` (or from the tip), newest first.
 #[server]
 pub async fn get_blocks(before: Option<BlockId>, limit: u64) -> Result<Vec<Block>, ServerFnError> {
-    use sequencer_executor_actor::protocol::{
-        ExecutorStatus, GetBlockRange, GetStatus, MAX_BLOCK_RANGE_LEN,
-    };
+    use sequencer_executor_actor::protocol::{ExecutorStatus, GetBlockRange, GetStatus};
 
     let last = match before {
         Some(before) => before.saturating_sub(1),
@@ -146,14 +156,12 @@ pub async fn get_blocks(before: Option<BlockId>, limit: u64) -> Result<Vec<Block
             ExecutorStatus::Online { height, .. } => height,
         },
     };
-    if last == 0 || limit == 0 {
+    let Some(range) = page_range(last, limit) else {
         return Ok(Vec::new());
-    }
-    let limit = limit.min(u64::try_from(MAX_BLOCK_RANGE_LEN).expect("range length fits in u64"));
-    let first = last.saturating_sub(limit.saturating_sub(1)).max(1);
+    };
 
     let mut blocks: Vec<Block> = ask!(GetBlockRange {
-        range: (first..=last)
+        range: range
             .try_into()
             .expect("a range of at most MAX_BLOCK_RANGE_LEN going forward")
     })?
@@ -202,4 +210,24 @@ pub async fn get_sync_status() -> Result<SyncStatus, ServerFnError> {
             is_our_turn: _,
         } => SyncStatus::Synced { height },
     })
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use sequencer_executor_actor::protocol::MAX_BLOCK_RANGE_LEN;
+
+    use super::page_range;
+
+    #[test]
+    fn page_range_ends_at_last_and_stays_in_bounds() {
+        assert_eq!(page_range(0, 10), None, "empty chain");
+        assert_eq!(page_range(5, 0), None, "empty page");
+        assert_eq!(page_range(20, 10), Some(11..=20));
+        assert_eq!(page_range(5, 10), Some(1..=5), "block ids start at 1");
+        assert_eq!(
+            page_range(u64::MAX, u64::MAX).map(Iterator::count),
+            Some(MAX_BLOCK_RANGE_LEN),
+            "capped at one range read"
+        );
+    }
 }

@@ -21,8 +21,8 @@ async fn main() -> anyhow::Result<()> {
 
     /// LEZ Block Explorer Server CLI arguments.
     ///
-    /// The explorer reads from a sequencer it runs itself, following the channel without ever
-    /// producing: its channel signing key is not staked.
+    /// The explorer reads from a sequencer it runs itself, which follows the channel and is
+    /// never scheduled to produce.
     #[derive(Parser, Debug)]
     #[command(version, about, long_about = None)]
     struct Args {
@@ -46,6 +46,10 @@ async fn main() -> anyhow::Result<()> {
     logging::init();
 
     let Args { sequencer: args } = Args::parse();
+    anyhow::ensure!(
+        !args.create_channel,
+        "The explorer only follows a channel, it does not create one"
+    );
 
     // A fresh home is set up from `--config`, as `sequencer_service setup` would.
     if !args.home.join(sequencer_service::CONFIG_FILE).exists() {
@@ -62,7 +66,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let config = args.load_config()?;
     let sequencer: explorer_service::api::Sequencer = Arc::new(
-        sequencer_service::run(config, args.rpc_listen_address)
+        sequencer_service::run_read_only(config, args.rpc_listen_address)
             .await
             .context("Failed to start the sequencer")?,
     );
@@ -109,14 +113,31 @@ async fn main() -> anyhow::Result<()> {
         }))
         .with_state(leptos_options);
 
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let stop = async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = sigterm.recv() => {}
+        }
+    };
+
     // Run the server, for as long as the sequencer behind it runs.
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     println!("Listening on http://{addr}");
-    tokio::select! {
-        served = axum::serve(listener, app.into_make_service()) => served?,
-        Err(err) = sequencer.failed() => return Err(err.context("The sequencer failed")),
+    let result = tokio::select! {
+        served = axum::serve(listener, app.into_make_service()).with_graceful_shutdown(stop) => {
+            served.map_err(Into::into)
+        }
+        Err(err) = sequencer.failed() => Err(err.context("The sequencer failed")),
+    };
+    // The server is gone by now, and with it the other references to the sequencer, so its
+    // store is closed before exiting.
+    if let Some(sequencer) = Arc::into_inner(sequencer) {
+        sequencer.shutdown().await;
+    } else {
+        tracing::warn!("Sequencer still shared, exiting without waiting for its shutdown");
     }
-    Ok(())
+    result
 }
 
 #[cfg(not(feature = "ssr"))]

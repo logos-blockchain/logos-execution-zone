@@ -12,7 +12,7 @@ A web-based UI for exploring the blockchain state, built with Rust and Leptos fr
 ## Architecture
 
 - **Framework**: Leptos 0.8 with SSR (Server-Side Rendering) and hydration
-- **Data Source**: a read-only sequencer the explorer runs in-process, following the channel without producing (its channel signing key is never staked). Server functions ask its actors directly; there is no RPC.
+- **Data Source**: a read-only sequencer the explorer runs in-process: it follows the channel and is never scheduled to produce blocks. Server functions ask its actors directly; there is no RPC.
 - **Components**: Reusable BlockPreview, TransactionPreview, and AccountPreview components
 - **Styling**: Custom CSS with responsive design
 
@@ -49,6 +49,8 @@ SEQUENCER_CONFIG=$PWD/../sequencer/service/networks/local.json \
 SEQUENCER_WAIT_FOR_CHANNEL=true \
 cargo leptos watch
 ```
+
+`--create-channel` is refused, and `--rpc-listen-address` and `--metrics-listen-address` do nothing: the explorer serves neither the RPC nor the ops endpoints.
 
 The paths are absolute because `cargo leptos` runs the server from the workspace root. `just run-explorer` does this for the local network.
 

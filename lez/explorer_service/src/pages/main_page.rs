@@ -45,9 +45,12 @@ pub fn MainPage() -> impl IntoView {
         |()| async { api::get_blocks(None, RECENT_BLOCKS_LIMIT).await },
     );
 
-    // Update all_blocks when initial load completes
+    // Update all_blocks when a load of the newest blocks completes, unless older pages were
+    // loaded meanwhile, which it would drop.
     Effect::new(move || {
-        if let Some(Ok(blocks)) = recent_blocks_resource.get() {
+        if let Some(Ok(blocks)) = recent_blocks_resource.get()
+            && !paged.get_untracked()
+        {
             let oldest_id = blocks.last().map(|b| b.header.block_id);
             set_has_more_blocks.set(
                 u64::try_from(blocks.len()).expect("usize should fit in u64")
