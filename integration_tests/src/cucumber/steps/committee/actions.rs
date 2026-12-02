@@ -436,7 +436,7 @@ async fn submit_committee_transfer(
     );
     let transaction_hash = sequencer
         .client()
-        .send_transaction(transaction)
+        .send_transaction(transaction.into())
         .await
         .map_err(StepError::query_failed)?;
     let submitted_observation = world

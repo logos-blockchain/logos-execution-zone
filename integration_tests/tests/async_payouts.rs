@@ -179,7 +179,7 @@ async fn settle(
 ) -> Result<()> {
     let tx_hash = ctx
         .sequencer_client()
-        .send_transaction(LeeTransaction::PrivacyPreserving(tx.clone()))
+        .send_transaction(LeeTransaction::PrivacyPreserving(tx.clone()).into())
         .await?;
     wait_for_inclusion(ctx, tx_hash).await?;
     assert_eq!(

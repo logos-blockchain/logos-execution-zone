@@ -123,7 +123,7 @@ async fn deploy_and_execute_program() -> Result<()> {
     let transaction = lee::PublicTransaction::new(message, witness_set);
     let _response = ctx
         .sequencer_client()
-        .send_transaction(LeeTransaction::Public(transaction))
+        .send_transaction(LeeTransaction::Public(transaction).into())
         .await?;
 
     tracing::info!("Waiting for next block creation");

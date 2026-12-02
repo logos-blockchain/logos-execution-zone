@@ -544,6 +544,10 @@ impl GossipActor {
                 tracing::debug!(%source, %reason, "Rejecting gossiped tx");
                 gossipsub::MessageAcceptance::Reject
             }
+            TxEvaluation::Ignore(reason) => {
+                tracing::debug!(%source, %reason, "Ignoring gossiped tx");
+                gossipsub::MessageAcceptance::Ignore
+            }
             TxEvaluation::Accept(tx) => {
                 let hash = tx.hash();
                 if self.seen.contains(&hash) {

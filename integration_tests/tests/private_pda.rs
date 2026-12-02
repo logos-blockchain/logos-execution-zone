@@ -185,10 +185,13 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
             &[&segment_signers[i], &payer_signer],
         );
         ctx.sequencer_client()
-            .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
-                segment_message,
-                segment_witness_set,
-            )))
+            .send_transaction(
+                LeeTransaction::Public(lee::PublicTransaction::new(
+                    segment_message,
+                    segment_witness_set,
+                ))
+                .into(),
+            )
             .await?;
         next_payer_nonce = next_payer_nonce.saturating_add(1);
 
@@ -217,10 +220,13 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
         &[&proxy_signer, &payer_signer],
     );
     ctx.sequencer_client()
-        .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
-            header_message,
-            header_witness_set,
-        )))
+        .send_transaction(
+            LeeTransaction::Public(lee::PublicTransaction::new(
+                header_message,
+                header_witness_set,
+            ))
+            .into(),
+        )
         .await?;
 
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;

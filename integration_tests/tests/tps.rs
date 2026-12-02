@@ -169,7 +169,7 @@ pub async fn tps_test() -> Result<()> {
     for (i, tx) in txs.into_iter().enumerate() {
         let tx_hash = ctx
             .sequencer_client()
-            .send_transaction(LeeTransaction::Public(tx))
+            .send_transaction(LeeTransaction::Public(tx).into())
             .await
             .unwrap();
         tracing::info!(index = i, "Sent tx");

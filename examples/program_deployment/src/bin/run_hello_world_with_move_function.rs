@@ -141,7 +141,7 @@ async fn main() {
             // Submit the transaction
             let _response = wallet_core
                 .client_owned()
-                .send_transaction(LeeTransaction::Public(tx))
+                .send_transaction(LeeTransaction::Public(tx).into())
                 .await
                 .unwrap();
         }
@@ -197,7 +197,7 @@ async fn main() {
             // Submit the transaction
             let _response = wallet_core
                 .client_owned()
-                .send_transaction(LeeTransaction::Public(tx))
+                .send_transaction(LeeTransaction::Public(tx).into())
                 .await
                 .unwrap();
         }

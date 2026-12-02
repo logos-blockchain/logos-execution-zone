@@ -170,7 +170,7 @@ async fn channel_params_change_once_two_thirds_of_the_committee_vote() -> Result
     )?;
     let before_vote = ctx
         .sequencer_client()
-        .send_transaction(segment_write.clone())
+        .send_transaction(segment_write.clone().into())
         .await;
     ensure!(
         !refused_as_too_large(&before_vote),
@@ -216,7 +216,7 @@ async fn channel_params_change_once_two_thirds_of_the_committee_vote() -> Result
         || async {
             let result = ctx
                 .sequencer_client()
-                .send_transaction(segment_write.clone())
+                .send_transaction(segment_write.clone().into())
                 .await;
             Ok(refused_as_too_large(&result))
         },

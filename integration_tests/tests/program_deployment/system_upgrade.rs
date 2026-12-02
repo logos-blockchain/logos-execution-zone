@@ -272,10 +272,9 @@ async fn run_script(
     );
     let tx_hash = ctx
         .sequencer_client()
-        .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
-            message,
-            witness_set,
-        )))
+        .send_transaction(
+            LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set)).into(),
+        )
         .await?;
     ctx.wallet().poll_transaction(tx_hash).await?;
     Ok((target, tx_hash))

@@ -104,10 +104,9 @@ async fn submit(
 
     let tx_hash = ctx
         .sequencer_client()
-        .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
-            message,
-            witness_set,
-        )))
+        .send_transaction(
+            LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set)).into(),
+        )
         .await?;
 
     // Wait for real inclusion rather than a block's worth of sleep. Every caller reads

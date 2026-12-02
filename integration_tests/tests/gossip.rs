@@ -81,7 +81,7 @@ async fn gossiped_transaction_reaches_producing_sequencer() -> Result<()> {
         &signer,
     );
     seq_client_b
-        .send_transaction(tx)
+        .send_transaction(tx.into())
         .await
         .context("Failed to submit the transfer to B")?;
 

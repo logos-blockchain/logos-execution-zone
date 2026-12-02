@@ -110,7 +110,7 @@ async fn multi_sequencer_committee_converges() -> Result<()> {
         TRANSFER_AMOUNT,
         &signer,
     );
-    b.send_transaction(tx)
+    b.send_transaction(tx.into())
         .await
         .context("Failed to submit the transfer to B")?;
 
