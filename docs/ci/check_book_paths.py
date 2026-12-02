@@ -3,7 +3,9 @@
 dead relative link or `{{#include}}` target inside a book.
 
 The plan/apply book is pinned to v0.3.1, so its citations outside docs/ are checked
-against that tag, which must be fetched. KNOWN lists the citations allowed to miss.
+against that tag, and against 2a0957050 (the last tree with its token, ATA and AMM
+programs, removed before v0.3.1). Both must be fetched. KNOWN lists the citations
+allowed to miss.
 """
 
 import os
@@ -13,7 +15,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BOOKS = ("docs/lez-guide", "docs/program-development-book")
-PINNED = {"docs/program-development-book": "v0.3.1"}
+LAST_TOKEN_TREE = "2a0957050d0df17ca4e438233d0a39e6e6f8cf86"
+PINNED = {"docs/program-development-book": ("v0.3.1", LAST_TOKEN_TREE)}
 
 # Prefixes that make a backticked span a repository path.
 TOP = (
@@ -27,12 +30,6 @@ TOP = (
 KNOWN = {
     "lez/sequencer/service/sequencer_home": "runtime directory, created by setup",
     "lee/state_machine/core/src/validation.rs": "deleted by PR 912, cited as history",
-    "lez/programs/token": "plan/apply token, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
-    "lez/programs/amm": "plan/apply AMM, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
-    "lez/programs/amm/src/tests.rs": "plan/apply AMM tests, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
-    "lez/programs/associated_token_account": "plan/apply ATA, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
-    "lez/programs/associated_token_account/core": "plan/apply ATA core, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
-    "lez/programs/associated_token_account/src/create.rs": "plan/apply ATA create, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
 }
 
 # Accepted limits: a second path after a gloss (`a.rs: see also b.rs`) is dropped,
@@ -148,7 +145,7 @@ def main():
     os.chdir(ROOT)
     failures, dead, hits, checked = {}, {}, {}, 0
     for book in BOOKS:
-        pinned = tree(PINNED[book]) if book in PINNED else None
+        pinned = set().union(*map(tree, PINNED[book])) if book in PINNED else None
         for target, where in broken_links(book):
             dead.setdefault(target, []).append("%s %s" % (book, where))
         for path, where in cited_paths(os.path.join(book, "src")):

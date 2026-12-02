@@ -102,6 +102,7 @@
         <div class="lbl-h">What happens</div><p>${m.what}</p>
         <div class="lbl-h">What an observer sees</div>
         <p class="sees${m.sees === undefined ? " none" : ""}">${m.sees === undefined ? "Nothing. This step does not reach the chain." : m.sees}</p>
+        ${m.kind === "private" ? `<p class="src">Like every private transaction, it also publishes which programs ran, its fee and its validity window (<a href="${typeof path_to_root === "string" ? path_to_root : ""}privacy/what-leaks.html">What a private transaction reveals</a>).</p>` : ""}
         ${m.src ? `<p class="src">Source: <code>${esc(m.src)}</code></p>` : ""}`;
       const active = document.activeElement;
       if (focused && (!box.contains(active) || active.disabled)) box.focus({preventScroll: true});

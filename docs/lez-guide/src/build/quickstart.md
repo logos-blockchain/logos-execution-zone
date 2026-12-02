@@ -196,7 +196,7 @@ wallet program-loader deploy \
   --payer Public/<payer account id>
 ```
 
-Create one segment account per 96 KiB of the program's bytecode (the loader counts the guest ELF, not the `.bin` wrapper), and name a funded `--payer`; [Deploying](toolchain.md#deploying) has the rules and the errors.
+Create one segment account per 96 KiB of the guest ELF inside the `.bin` (the client splits only that part, `examples/program_deployment/src/lib.rs`), and name a funded `--payer`; [Deploying](toolchain.md#deploying) has the rules and the errors.
 
 ## Next
 
