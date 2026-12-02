@@ -68,9 +68,10 @@ use tokio::sync::Mutex;
 
 use crate::{
     SequencerCore, TransactionOrigin, build_bridge_deposit_tx_from_event,
-    build_finalize_unstake_tx,
+    build_finalize_unstake_tx, build_finalize_unstake_txs,
     config::{self, BedrockConfig, SequencerConfig},
-    config_target, deposit_already_minted, is_sequencer_only_program, resubmittable_txs,
+    config_target, deposit_already_minted, extract_bridge_deposit_recipient,
+    is_restricted_recipient, is_sequencer_only_program, resubmittable_txs,
 };
 
 /// The inscription a test slash names; only has to match the approvals.
@@ -3006,6 +3007,29 @@ async fn reorg_to_genesis(
         .await;
 }
 
+#[test]
+fn a_deposit_mint_names_its_recipient_and_fee_accounts_are_restricted() {
+    let recipient = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
+        program: programs::fee_account_id(),
+        seed: fee_core::fee_inbox_seed(),
+    });
+    let metadata = borsh::to_vec(&DepositMetadata { recipient }).unwrap();
+    let mint =
+        LeeTransaction::Public(sequencer_bridge::deposit_mint([0x65; 32], 5, &metadata).unwrap());
+
+    assert_eq!(
+        extract_bridge_deposit_recipient(&mint),
+        Some(system_accounts::fee_inbox_account_id())
+    );
+    for account_id in system_accounts::fee_account_ids()
+        .into_iter()
+        .chain([system_accounts::clock_account_id()])
+    {
+        assert!(is_restricted_recipient(account_id));
+    }
+    assert!(!is_restricted_recipient(deposit_recipient()));
+}
+
 #[tokio::test]
 async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
     for (op_id, seed) in [
@@ -4755,6 +4779,50 @@ fn a_top_up_is_rejected_while_an_unstake_request_is_pending() {
         .expect_err("a top up must be rejected while an unstake request is pending");
 }
 
+#[test]
+fn a_finalize_unstake_is_built_only_for_a_creditable_destination() {
+    let funding_key = TestSigner::new(23);
+    let funding_id = funding_key.account_id();
+    let ownership_key = TestSigner::new(24);
+    let ownership_id = ownership_key.account_id();
+    let amount = system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
+    let sequencer_key = test_sequencer_key(0x43);
+
+    for (destination, built) in [
+        (funding_id, 1),
+        (system_accounts::fee_inbox_account_id(), 0),
+        (AccountId::new([0x99; 32]), 0),
+    ] {
+        let mut state = stake_test_state(funding_id, amount);
+        let stake = stake_transaction(
+            &state,
+            (funding_id, &funding_key),
+            (ownership_id, &ownership_key),
+            sequencer_key,
+            amount,
+        );
+        state
+            .transition_from_public_transaction(&stake, 1, 0)
+            .unwrap();
+        let request = unstake_request_transaction(
+            &state,
+            (ownership_id, &ownership_key),
+            sequencer_key,
+            0,
+            destination,
+        );
+        state
+            .transition_from_public_transaction(&request, 2, 0)
+            .unwrap();
+
+        assert_eq!(
+            build_finalize_unstake_txs(&state, &BTreeSet::new()).len(),
+            built,
+            "destination {destination}"
+        );
+    }
+}
+
 /// `FinalizeUnstake` drops a fully drained key's config entry, and the same
 /// ownership account can stake again against it.
 #[test]
@@ -5841,6 +5909,11 @@ fn a_private_withdrawal_to_a_private_destination_is_received_only_by_proof() {
         request_block,
     );
 
+    assert_eq!(
+        build_finalize_unstake_txs(&state, &BTreeSet::from([sequencer_key])).len(),
+        1,
+        "a bound private destination is creditable"
+    );
     let LeeTransaction::Public(finalize) = build_finalize_unstake_tx(
         &state,
         ownership.account_id(),

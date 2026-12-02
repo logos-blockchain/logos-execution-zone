@@ -1337,6 +1337,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             pins.insert(tx.hash(), notes);
             pending_deposits.push_back(tx);
         }
+        // A mint to a restricted account can never settle, so it is not tried.
+        pending_deposits.retain(|tx| {
+            !extract_bridge_deposit_recipient(tx).is_some_and(is_restricted_recipient)
+        });
         let mut pinned_deposit_notes = Vec::new();
         let mut deferred_withdrawals = Vec::new();
 
@@ -2425,6 +2429,12 @@ fn build_finalize_unstake_txs(
         .filter(|(_, sequencer_key, _)| {
             !fully_pending.contains(sequencer_key) || releasable.contains(sequencer_key)
         })
+        // A restricted, or absent and unbound, destination can never be paid.
+        .filter(|(_, _, destination)| {
+            !is_restricted_recipient(*destination)
+                && (state.get_account_by_id_ref(*destination).is_some()
+                    || state.recovery_binding(*destination).is_some())
+        })
         .filter_map(|(ownership_id, sequencer_key, destination)| {
             build_finalize_unstake_tx(state, ownership_id, sequencer_key, destination)
                 .map_err(|err| {
@@ -2549,6 +2559,22 @@ pub fn extract_bridge_deposit_id(tx: &LeeTransaction) -> Option<HashType> {
         } => Some(HashType(l1_deposit_op_id)),
         bridge_core::Message::Withdraw { .. } => None,
     }
+}
+
+fn extract_bridge_deposit_recipient(tx: &LeeTransaction) -> Option<AccountId> {
+    let (to, message) = tx.public_call()?;
+    if to.program_account_id != programs::bridge_account_id() {
+        return None;
+    }
+    match borsh::from_slice::<bridge_core::Message>(message).ok()? {
+        bridge_core::Message::Deposit { recipient_id, .. } => Some(recipient_id),
+        bridge_core::Message::Withdraw { .. } => None,
+    }
+}
+
+fn is_restricted_recipient(account_id: AccountId) -> bool {
+    account_id == system_accounts::clock_account_id()
+        || system_accounts::fee_account_ids().contains(&account_id)
 }
 
 #[must_use]
