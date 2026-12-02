@@ -25,10 +25,10 @@ A program has at most 20 segments (`MAX_PROGRAM_SEGMENTS`). The wallet does the 
 
 ```text
 wallet program-loader deploy --elf path/to/program.bin \
-  --header <account> --segments <account>...
+  --header <account> --segments <account>... --payer Public/<funded account>
 ```
 
-The accounts must exist first: one header, plus one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`). That figure is the client's chunk size and its own comment says so; it is not enforced by the program. What bounds a segment is the per-transaction cap of `max_block_size` less the block overhead. A wrong segment count fails with `SegmentCountMismatch`, which reports the number expected.
+The accounts must exist first: one header, plus one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`). That figure is the client's chunk size and its own comment says so; it is not enforced by the program. What bounds a segment is the per-transaction cap of `max_block_size` less the block overhead. A wrong segment count fails before anything is sent, with `Program bytecode splits into N segment(s) but M were supplied`. Without `--payer`, the wallet picks a payer from the new, empty accounts being written, and the deploy fails on its fee reserve.
 
 Loader messages are allowed only in transactions that carry no proof. A code change must never land in the middle of a transaction whose proof already committed to specific program images.
 
@@ -37,16 +37,16 @@ Loader messages are allowed only in transactions that carry no proof. A code cha
 A header that is not immutable can be pointed at new bytecode. Two things follow for the author.
 
 - **State layout.** The new code reads actor states written by the old code. Version the layout from the first release.
-- **Old messages.** An AsyncMessage sent by the old version may sit in a mailbox for months and be collected after the upgrade. The new handler must still decode and accept every message the old version could have async message.
+- **Old messages.** An AsyncMessage sent by the old version may sit in a mailbox for months and be collected after the upgrade. The new handler must still decode and accept every message the old version could have sent.
 
 Marking a program immutable removes both problems and enables undisclosed execution, below.
 
 ## Built-in programs
 
-Built-in programs live at ids derived from fixed names:
+Built-in system programs live at ids derived from fixed names, as public PDAs of `system_upgrader`:
 
 ```rust
-AccountId::from_builtin_program_name(b"clock")
+AccountId::from_system_program_name(&SystemProgramName::new(b"clock"))
 ```
 
 They are listed in [System programs](system-programs.md). The native token is special: it has a reserved id and no bytecode. The engine and the privacy circuit compute it directly, which is why it needs no inner proof.

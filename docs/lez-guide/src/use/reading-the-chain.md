@@ -50,6 +50,16 @@ This is not a cache you can skip. There is no query that returns a private accou
 
 A private account's nonce also looks wrong at first glance: a large number rather than a small counter. It is a hash chain rather than a count, which is what lets two versions of the same account be ordered without being linkable.
 
+## Scanning from genesis
+
+A new wallet starts synced at the chain tip, so `sync-private` never reads the blocks before it. That is right for keys the wallet just made, and wrong for anything older. Importing a private account or joining a group hands those blocks back by itself. To rediscover every private account the wallet's keys open, from block 1:
+
+```bash
+wallet account sync-private --rescan
+```
+
+It keeps every other record and the sync cursor. It fails with `History ends before block N` when the cursor is past the end of the chain, which is what a wallet set up against one network and then pointed at a younger one has; start a new wallet home for that chain.
+
 ## The chain itself
 
 ```bash

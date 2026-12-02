@@ -4,7 +4,7 @@ Five programs, each adding exactly one idea to the one before. The full source o
 
 They live at `examples/program_deployment/methods/guest/src/bin/`, with a runner each under `src/bin/`. Run everything from `examples/program_deployment`, with `EXAMPLES` exported as in the [quickstart](quickstart.md).
 
-Every runner takes the same last two arguments: the account to send to, and a funded account to pay the fee.
+Every runner but the third takes the same last two arguments: the account to send to, and a funded public account to pay the fee. Each private run also pays its fee from a funded private account, so fund one first as in the [quickstart](quickstart.md#the-same-program-privately). Each runner returns once the sequencer accepts its transaction, so wait a block before the next command.
 
 ## 1. hello_world
 
@@ -57,7 +57,7 @@ Do this next, deliberately: point the *unauthorized* runner at this program.
 cargo run --bin run_hello_world $EXAMPLES/hello_world_with_authorization.bin <account> <payer>
 ```
 
-The sequencer logs `ProgramExecutionFailed("Guest panicked: Missing required authorization")`. Seeing your own assertion message come back as a transaction failure, once, early, teaches more than the chapter does.
+The sequencer's terminal shows the guest's own panic, `panicked at …/hello_world_with_authorization.rs:15:5:` followed by `Missing required authorization`, and the transaction is still included and still pays its fee, with no change to the account. Seeing your own assertion message come back as a transaction failure, once, early, teaches more than the chapter does.
 
 ## 3. hello_world_with_move_function
 
@@ -107,14 +107,19 @@ fn append(input: &ReceiveInput, data: &[u8]) -> Response {
 }
 ```
 
+This runner takes the payer first, then the function and its arguments. Each run without `--program-id` deploys a new instance of the program, with its own state, so pass the id the first run prints to the two after it:
+
 ```bash
 cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_move_function.bin \
-  <payer> write-public <account> mundo!
+  <payer> write-public <public account> mundo!
 cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_move_function.bin \
-  <payer> write-private <private account> Hola
+  <payer> --program-id <program id> write-private <private account> Hola
+wallet account sync-private
 cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_move_function.bin \
-  <payer> move-data-public-to-private <public account> <private account>
+  <payer> --program-id <program id> move-data-public-to-private <public account> <private account>
 ```
+
+The sync before the move matters: the move builds on the private account's local state. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
 
 Three things are worth seeing in those twenty lines.
 

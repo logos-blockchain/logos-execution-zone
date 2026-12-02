@@ -8,18 +8,27 @@ Everything here runs against a local sequencer. Nothing touches a public network
 
 ## What you need
 
-Rust (the workspace pins a toolchain in `rust-toolchain.toml`), the RISC Zero toolchain (`rzup install`), and Docker for reproducible guest builds.
+Rust (the workspace pins a toolchain in `rust-toolchain.toml`), the RISC Zero toolchain (`rzup install`), Docker for reproducible guest builds, and the system packages the repository's `README.md` lists: on Debian or Ubuntu `build-essential clang libclang-dev libssl-dev pkg-config`, on macOS `pkg-config openssl`.
 
 Install the wallet from the repository root:
 
 ```bash
-cargo install --path lez/wallet --force
-wallet change-network local
+cargo install --path lez/wallet --force --locked
 ```
 
-The second command matters. A wallet with no configuration writes one pointing at `https://testnet.lez.logos.co`, so without it every command below runs against the public testnet rather than the node you are about to start. `local` means `http://127.0.0.1:3040`; `change-network` also takes `testnet` or any sequencer URL. Alternatively `just run-wallet <args>` uses the repository's debug configuration, which already points at the local node.
+`--locked` builds against the repository's `Cargo.lock` rather than resolving every dependency afresh.
 
-Now start the stack. It is three processes, each in its own terminal, and they must start in this order.
+## Start a node
+
+The quickest node for writing programs is the sequencer alone, with no L1 and no indexer:
+
+```bash
+just run-sequencer-standalone
+```
+
+The first run sets up a home at `lez/sequencer/service/sequencer_home` and then starts it; later runs reuse it. It produces blocks every 15 seconds and answers the wallet, which is everything this chapter needs. [Running a node](../integrate/running-a-node.md) says what standalone leaves out.
+
+The full stack is three processes, each in its own terminal, and they must start in this order. Use it when you need the indexer's queries or blocks written to an L1.
 
 The Logos L1 node, from Docker:
 
@@ -46,11 +55,14 @@ RUST_LOG=info cargo run -p sequencer_service -- start lez/sequencer/service/sequ
 
 That public key is the local Bedrock node's funded key, fixed for the debug configuration. `--create-channel` is the step that brings the zone into existence: a zone is a channel on the L1, and every block the sequencer later produces is written into it. You only do it once.
 
-Then check the wallet can reach the sequencer:
+## Point the wallet at it
 
 ```bash
+wallet change-network local
 wallet check-health
 ```
+
+Make `change-network` the first wallet command you run. A wallet with no configuration writes one pointing at `https://testnet.lez.logos.co`, so without it every command below runs against the public testnet rather than your node. `local` means `http://127.0.0.1:3040`; `change-network` also takes `testnet` or any sequencer URL. Alternatively `just run-wallet <args>` uses the repository's debug configuration in `lez/wallet/configs/debug`, which already points at the local node.
 
 On first run the wallet asks for a password twice. An empty password leaves the wallet store unencrypted, which is fine for a local devnet. A non-empty one is then required by every later command, or read from `LEE_WALLET_PASSWORD`.
 
@@ -102,7 +114,7 @@ The handler takes a `&ReceiveInput` and your own message type, here `Vec<u8>`, d
 
 A `Response` is what you return rather than something you mutate. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. There is no way to write anywhere else, which is the model's one rule.
 
-Its manifest needs three dependencies, `lee_core`, `borsh` and `risc0-zkvm`, and nothing else.
+Its manifest needs three dependencies, `lee_core`, `borsh` and `risc0-zkvm`, and nothing else. [Toolchain](toolchain.md#a-program-crate) shows them for a crate outside this repository.
 
 ## Two accounts
 
@@ -134,7 +146,7 @@ It prints `Account is Uninitialized`. The `Public/` prefix tells the wallet whic
 cargo run --bin run_hello_world $EXAMPLES/hello_world.bin <first account id> <payer account id>
 ```
 
-The runner deploys the program and then sends it a message, in that order, so there is no separate deploy step. Watch the sequencer's terminal to see the transaction land.
+The runner deploys the program and then sends it a message, in that order, so there is no separate deploy step. It returns once the sequencer has accepted the message, not once a block includes it, so wait for the next block (up to 15 seconds locally) before reading the account or running another command that pays from the same account. Run too soon and the read says `Account is Uninitialized`, or the next send is refused because the payer's nonce is already pending. Watch the sequencer's terminal to see the block land.
 
 Then read the account back:
 
@@ -165,10 +177,13 @@ Without `--raw` the wallet prints each actor state separately and decodes the st
 
 ```bash
 wallet account new private --label first-private
+wallet auth-transfer send --from Public/<payer account id> --to first-private --amount 1000000000
 cargo run --bin run_hello_world_private $EXAMPLES/hello_world.bin <private account id> <payer account id>
 ```
 
-This one takes from thirty seconds to a few minutes: your machine is executing the program and proving it, rather than the sequencer executing it. Expect no change to the program. The bytecode is identical, and the only difference is the privacy of the account it was pointed at.
+The transfer is not optional. The payer account pays to deploy the program, but a private execution pays its fee from inside the proof, out of a private account, and the new one holds nothing: without it the runner fails with `Fee reserve of … fails`. The transfer itself is paid by the public sender, and one billion covers every private run in this guide's examples.
+
+This one takes minutes rather than seconds, ten on a laptop is not unusual: your machine is executing the program and proving it, rather than the sequencer executing it. Expect no change to the program. The bytecode is identical, and the only difference is the privacy of the account it was pointed at.
 
 Reading it back needs one extra step, because the chain holds only a commitment and an encrypted note:
 
@@ -177,7 +192,7 @@ wallet account sync-private
 wallet account get --raw --scope all --account-id Private/<private account id>
 ```
 
-Before the sync the wallet still reports the account uninitialized, because it has not yet scanned the chain for notes it can decrypt. After it, the state reads the same `Hola mundo!` as the public run, and the nonce is a large number rather than 0: a private account's nonce is a hash chain, not a counter.
+Before the sync the wallet still shows only the balance the transfer left, with no `hello_world` state, because it has not yet scanned the chain for notes it can decrypt. After it, the state reads the same `Hola mundo!` as the public run, and the nonce is a large number rather than 0: a private account's nonce is a hash chain, not a counter.
 
 ## What just happened
 
@@ -210,10 +225,13 @@ wallet program-loader deploy \
   --elf $EXAMPLES/hello_world.bin \
   --header my-header \
   --segments my-seg-0 my-seg-1 my-seg-2 \
-  --immutable
+  --immutable \
+  --payer Public/<payer account id>
 ```
 
-The CLI chunks the ELF but does not create accounts: you need one segment account per `MAX_SEGMENT_DATA_LEN` of 96 KiB, and a wrong count fails with `SegmentCountMismatch`, which reports the number expected. A deploy that fails partway cannot currently be resumed over the same accounts.
+`--payer` names who pays for every segment and header transaction. Without it the wallet picks a payer from the accounts being written, which are new and hold nothing, so the deploy fails on its fee reserve.
+
+The CLI chunks the ELF but does not create accounts: you need one segment account per `MAX_SEGMENT_DATA_LEN` of 96 KiB, and a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot currently be resumed over the same accounts.
 
 ## Next
 

@@ -43,7 +43,7 @@ Actor::new(account_id, program_account_id)
 Actor::native_balance(account_id)
 
 AccountId::for_public_pda(&program_account_id, &seed)
-AccountId::from_builtin_program_name(b"clock")
+AccountId::from_system_program_name(&SystemProgramName::new(b"clock"))
 account_id.blinded(&factor)
 
 PdaSeed::new([u8; 32])

@@ -2,7 +2,7 @@
 
 Moving native tokens between accounts, at every combination of public and private.
 
-The transcripts below were captured on a local devnet at `d81e637aa`. Your ids and block heights will differ, and the heights here jump where the session paused. Two things are elided and nothing else is changed: every send prints a third line, `Transaction data is <the whole transaction, Debug-formatted>`, which runs to tens of thousands of characters and can be suppressed with `SUPPRESS_VERBOSE_PRINTS`; and viewing keys, which are 1184 bytes, are cut short with `…`.
+The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, recaptured later on a standalone sequencer when the wallet began printing its fee lines. Your ids and block heights will differ, and the heights here jump where the session paused. Two things are elided and nothing else is changed: every send prints a third line, `Transaction data is <the whole transaction, Debug-formatted>`, which runs to tens of thousands of characters and can be suppressed with `SUPPRESS_VERBOSE_PRINTS`; and viewing keys, which are 1184 bytes, are cut short with `…`.
 
 The flag table below is the surface of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
 
@@ -17,7 +17,7 @@ New wallet starts synced at block 22
 Imported public account Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 ```
 
-That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports, and it changes with the devnet's genesis, so take it from the recipe rather than from here, and on a local devnet it is where your first tokens come from: a fresh account cannot fund its own first transaction. Starting at the tip means nothing before block 22 is ever scanned, and [Reading the chain](reading-the-chain.md) covers the ways back.
+That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports, and it changes with the devnet's genesis, so take it from the recipe rather than from here, and on a local devnet it is where your first tokens come from: a fresh account cannot fund its own first transaction. Starting at the tip means nothing before block 22 is ever scanned, and [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
 
 ```
 $ wallet account new public --label alice
@@ -66,8 +66,10 @@ Dry run: nothing sent
   fee payer:        7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
   declared gas:     0
   metered cycles:   0
-  wire bytes:       588
-  base fees:        exec 8 / stor 8 (height 22)
+  wire bytes:       621
+  base fees:        exec 8 / stor 8 (height 3)
+  fee at head:      4968 (tip 0)
+  reserve at head:  4968 (max fee 8073)
   signer authority: 7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain under 11111111111111111111111111111111
   action:           applies
 ```
@@ -108,7 +110,7 @@ Dry run: nothing sent
   action:           applies
 ```
 
-`--fee-payer` is the flag that decides whether this works, and it takes a prefixed id:
+`--fee-payer` decides who pays, and it takes a prefixed id. Left out, the wallet chooses. An owned private account that holds the fee pays it, even one the transaction does not mention; only when none does is it the public signer, which is what happens here, on a wallet whose one private account is still empty. Name the payer when it matters which.
 
 `Public/<id>` has the public signer declare and pay the fee. That is the easy case and usually what you want when shielding, because the private account you are paying into does not exist yet and so holds nothing.
 
