@@ -225,32 +225,45 @@ impl RocksDBIO {
         offset: u64,
         limit: u64,
     ) -> DbResult<Vec<LeeTransaction>> {
-        let mut tx_batch = vec![];
-
         let tx_hashes = self.get_acc_transaction_hashes(acc_id, offset, limit)?;
+        let block_ids = self.get_block_ids_by_tx_vec(&tx_hashes)?;
 
-        let associated_blocks_multi_get = self
-            .get_block_batch_seq(self.get_block_ids_by_tx_vec(&tx_hashes)?.into_iter())?
-            .into_iter()
-            .zip(tx_hashes);
-
-        for (block, tx_hash) in associated_blocks_multi_get {
-            let transaction = block
-                .body
-                .transactions
-                .iter()
-                .find(|tx| tx.hash().0 == tx_hash)
-                .ok_or_else(|| {
-                    DbError::db_interaction_error(format!(
-                        "Missing transaction in block {} with hash {:#?}",
-                        block.header.block_id, tx_hash
-                    ))
-                })?;
-
-            tx_batch.push(transaction.clone());
+        // One read per block, held only while its transactions are taken out.
+        let mut tx_batch = vec![None; tx_hashes.len()];
+        let mut distinct = block_ids.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        for block_id in distinct {
+            for block in self.get_block_batch_seq(std::iter::once(block_id))? {
+                let by_hash: std::collections::HashMap<_, _> = block
+                    .body
+                    .transactions
+                    .iter()
+                    .map(|tx| (tx.hash().0, tx))
+                    .collect();
+                for (slot, (_, tx_hash)) in tx_batch
+                    .iter_mut()
+                    .zip(block_ids.iter().zip(&tx_hashes))
+                    .filter(|(_, (id, _))| **id == block_id)
+                {
+                    let transaction = by_hash.get(tx_hash).ok_or_else(|| {
+                        DbError::db_interaction_error(format!(
+                            "Missing transaction in block {} with hash {tx_hash:#?}",
+                            block.header.block_id
+                        ))
+                    })?;
+                    *slot = Some((*transaction).clone());
+                }
+            }
         }
 
-        Ok(tx_batch)
+        tx_batch
+            .into_iter()
+            .zip(block_ids)
+            .map(|(tx, block_id)| {
+                tx.ok_or_else(|| DbError::db_interaction_error(format!("Missing block {block_id}")))
+            })
+            .collect()
     }
 }
 
