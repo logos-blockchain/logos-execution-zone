@@ -7612,7 +7612,7 @@ async fn the_build_loop_takes_no_candidate_past_its_deadline() {
 }
 
 #[tokio::test]
-async fn a_privacy_transaction_failing_a_state_lookup_is_refused_before_its_proof() {
+async fn a_privacy_transaction_under_a_root_the_head_lacks_reaches_its_proof() {
     let (mut sequencer, _mempool_handle) = common_setup().await;
     let zone = head_zone(&sequencer).await;
     let accounts = initial_pub_accounts_private_keys();
@@ -7645,11 +7645,42 @@ async fn a_privacy_transaction_failing_a_state_lookup_is_refused_before_its_proo
 
     let refused = sequencer.admit(&tx).await;
     assert!(
-        matches!(
-            &refused,
-            Err(crate::AdmissionError::AtHead(err))
-                if err.to_string().contains("Unrecognized commitment set digest")
+        matches!(&refused, Err(crate::AdmissionError::InvalidProof)),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_replayed_privacy_transaction_is_refused_as_seen_before_its_fee() {
+    let (mut sequencer, _mempool_handle) = common_setup().await;
+    let binding = lee::RecoveryBinding {
+        address: lee::AccountId::new([7; 32]),
+        note: lee::EncryptedNote::default(),
+    };
+    {
+        let mut chain = sequencer.chain.lock().await;
+        let head = chain.head_state_mut();
+        *head = std::mem::take(head).with_recovery_bindings([binding.clone()]);
+    }
+    // No fee and no proof: the fee screen would refuse it too, but a replay is reported as one.
+    let message = lee::privacy_preserving_transaction::Message {
+        execution: lee_core::ProvenExecution {
+            recovery_bindings: vec![binding],
+            ..lee_core::ProvenExecution::default()
+        },
+        ..lee::privacy_preserving_transaction::Message::default()
+    };
+    let tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+        message,
+        lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+            vec![],
+            lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
         ),
+    ));
+
+    let refused = sequencer.admit(&tx).await;
+    assert!(
+        matches!(&refused, Err(crate::AdmissionError::AlreadySeen(_))),
         "{refused:?}"
     );
 }

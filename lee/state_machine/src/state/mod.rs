@@ -530,14 +530,25 @@ impl V03State {
         Ok(())
     }
 
+    pub(crate) fn check_nullifiers_are_unspent(
+        &self,
+        new_nullifiers: &[(Nullifier, CommitmentSetDigest)],
+    ) -> Result<(), LeeError> {
+        if new_nullifiers
+            .iter()
+            .any(|(nullifier, _)| self.private_state.1.contains(nullifier))
+        {
+            return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_nullifiers_are_valid(
         &self,
         new_nullifiers: &[(Nullifier, CommitmentSetDigest)],
     ) -> Result<(), LeeError> {
-        for (nullifier, digest) in new_nullifiers {
-            if self.private_state.1.contains(nullifier) {
-                return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
-            }
+        self.check_nullifiers_are_unspent(new_nullifiers)?;
+        for (_, digest) in new_nullifiers {
             if !self.is_known_commitment_root(digest) {
                 return Err(LeeError::InvalidInput(
                     "Unrecognized commitment set digest".to_owned(),

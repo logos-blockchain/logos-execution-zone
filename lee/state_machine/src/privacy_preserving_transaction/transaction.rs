@@ -58,14 +58,20 @@ impl PrivacyPreservingTransaction {
         acc_set.into_iter().collect()
     }
 
-    /// Checks its commitments, nullifiers and recovery bindings are new in `state` and every
-    /// nullifier's commitment root is known: the lookups a replay fails, far cheaper than the
-    /// proof.
-    pub fn check_unspent(&self, state: &crate::V03State) -> Result<(), crate::error::LeeError> {
+    /// Checks its commitments, nullifiers and recovery bindings are new in `state` and its binding
+    /// addresses distinct: the lookups a replay fails, far cheaper than the proof. A root `state`
+    /// does not know yet is not checked.
+    pub fn check_unseen(&self, state: &crate::V03State) -> Result<(), crate::error::LeeError> {
         let execution = &self.message.execution;
         state.check_commitments_are_new(&execution.commitments())?;
-        state.check_nullifiers_are_valid(&execution.nullifiers())?;
+        state.check_nullifiers_are_unspent(&execution.nullifiers())?;
         state.check_recovery_bindings_are_new(&execution.recovery_bindings)
+    }
+
+    /// [`Self::check_unseen`], and every nullifier's commitment root is known.
+    pub fn check_unspent(&self, state: &crate::V03State) -> Result<(), crate::error::LeeError> {
+        self.check_unseen(state)?;
+        state.check_nullifiers_are_valid(&self.message.execution.nullifiers())
     }
 
     /// Whether the proof verifies against the message: the part of its check that no head state
