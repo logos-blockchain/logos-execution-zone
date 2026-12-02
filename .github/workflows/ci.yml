@@ -49,8 +49,7 @@ jobs:
             --jq '.[].filename')"
 
           # An empty list means the API told us nothing, so assume code.
-          # Anything under docs/ is documentation whatever its extension: the
-          # books carry .toml, .py, .svg and .gitignore alongside their markdown.
+          # docs/ holds only documentation, including the books' .toml, .py and .svg files.
           if [[ -n "$files" && -z "$(sed -e '/\.md$/d' -e '\|^docs/|d' <<< "$files")" ]]; then
             echo "Documentation-only pull request; skipping the code jobs."
             echo "code=false" >> "$GITHUB_OUTPUT"
@@ -674,13 +673,9 @@ jobs:
           fi
           echo "✅ Dashboards are up to date"
 
-  # Not gated on `changes`: the citation check resolves paths against the code,
-  # so a commit that moves a cited file has to run it even when it edits no
-  # documentation. This lives here rather than in its own workflow because a
-  # workflow with a path filter never reports on a pull request that misses the
-  # filter, so it could never be a required check. The workflow's own
-  # `paths-ignore` still applies, so a markdown-only push skips the run; every
-  # pull request is covered.
+  # Not gated on `changes`: moving a cited file breaks the books without touching
+  # docs/. It lives in this workflow because a path-filtered workflow cannot be a
+  # required check.
   books:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -698,8 +693,7 @@ jobs:
           with_retry 'curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # Both books set create-missing = false, so a SUMMARY entry whose file is
-      # missing fails here rather than silently rendering an empty page.
+      # create-missing = false makes a SUMMARY entry without a file fail the build.
       - name: Build both books
         run: |
           for book in docs/lez-guide docs/program-development-book; do
@@ -711,14 +705,9 @@ jobs:
       - name: Check cited repository paths
         run: python3 docs/ci/check_book_paths.py
 
-      # A path check cannot see a behaviour that changed under a sentence. This
-      # catches the narrower case that still hurts: a snippet a chapter claims to
-      # quote verbatim, which the source no longer contains.
       - name: Check verbatim snippets still match their source
         run: python3 docs/ci/check_snippets.py
 
-      # Diagrams are generated from each book's diagrams/specs.py. Committed SVGs
-      # that no longer match their spec mean a chapter shows a stale picture.
       - name: Check diagrams reproduce from their generator
         run: |
           for book in docs/lez-guide docs/program-development-book; do

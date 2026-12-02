@@ -124,16 +124,16 @@ impl WalletConfig {
         }
     }
 
-    /// Points the config at `config_path` to `sequencer_addr`, writing the default first if there
-    /// is none, and keeps every other field.
-    pub fn set_sequencer_at_path(config_path: &Path, sequencer_addr: Url) -> Result<Self> {
+    /// Writes `sequencer_addr`, with no basic auth, into the config at `config_path`, creating the
+    /// default first if there is none. Other fields are kept.
+    pub fn set_sequencer_at_path(config_path: &Path, sequencer_addr: Url) -> Result<()> {
         let mut config = Self::from_path_or_initialize_default(config_path)?;
         config.sequencer = SequencerConnectionData {
             sequencer_addr,
             basic_auth: None,
         };
         std::fs::write(config_path, serde_json::to_vec_pretty(&config)?)?;
-        Ok(config)
+        Ok(())
     }
 
     pub fn apply_overrides(&mut self, overrides: WalletConfigOverrides) {
@@ -236,13 +236,17 @@ mod tests {
     }
 
     #[test]
-    fn pointing_a_config_at_a_sequencer_keeps_its_other_fields() {
+    fn pointing_a_config_at_a_sequencer_keeps_its_other_fields_and_drops_basic_auth() {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("wallet_config.json");
-        let config = WalletConfig {
+        let mut config = WalletConfig {
             seq_poll_max_retries: 42,
             ..WalletConfig::default()
         };
+        config.sequencer.basic_auth = Some(BasicAuth {
+            username: "user".to_owned(),
+            password: None,
+        });
         std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
         let other: Url = "http://10.0.0.1:3040".parse().unwrap();
 
@@ -251,5 +255,6 @@ mod tests {
         let stored = WalletConfig::from_path_or_initialize_default(&path).unwrap();
         assert_eq!(stored.sequencer.sequencer_addr, other);
         assert_eq!(stored.seq_poll_max_retries, 42);
+        assert!(stored.sequencer.basic_auth.is_none());
     }
 }

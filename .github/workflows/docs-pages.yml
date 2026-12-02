@@ -5,22 +5,19 @@ on:
     paths:
       - "docs/lez-guide/**"
       - "docs/program-development-book/**"
-      - "docs/ci/render_diagrams.py"
+      - "docs/pages-index.html"
       - ".github/workflows/docs-pages.yml"
 
-  # Deploying by hand is the escape hatch when Pages was enabled after the last
-  # docs change, so there is nothing to push to trigger a first run.
+  # For a first deploy when no docs change has landed since Pages was enabled.
   workflow_dispatch:
 
-# Only a push to `dev` deploys. A pull request cannot: the token has no Pages
-# write on a fork, and docs under review should not be the published ones.
+# The github-pages environment allows only `dev`.
 permissions:
   contents: read
   pages: write
   id-token: write
 
-# One deploy at a time, and never cancel one halfway: Pages serves whatever the
-# last completed deploy left.
+# Never cancel a deploy halfway.
 concurrency:
   group: docs-pages
   cancel-in-progress: false
@@ -47,8 +44,6 @@ jobs:
           with_retry 'curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # Both books under one site, each at its own path, with an index that is
-      # the only hand-written page here.
       - name: Build both books into one site
         run: |
           mkdir -p site
