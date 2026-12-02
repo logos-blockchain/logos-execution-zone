@@ -1,6 +1,6 @@
 # Toolchain: build, deploy, test
 
-The repository has a complete worked example in `examples/program_deployment`. This chapter follows it.
+The worked example is `examples/program_deployment`.
 
 ## A program crate
 
@@ -44,9 +44,9 @@ CARGO_TARGET_DIR=target/<methods dir> \
 
 The output is one `.bin` file per binary in the guest crate, under `target/<methods dir>/riscv32im-risc0-zkvm-elf/docker/`.
 
-Two caps apply to the program's own memory layout rather than to its size on chain, and both are checked when the image id is computed, so a deployment that exceeds either aborts: at most 8 loadable segments, and at most 4 MiB of loadable memory. Large static arrays and a big `.bss` are what hit them. The 20-segment limit is a different thing: that one bounds the bytecode chain the loader writes.
+Two caps apply to the program's own memory layout rather than to its size on chain, and both are checked when the image id is computed, so a deployment that exceeds either aborts: at most 8 loadable segments, and at most 4 MiB of loadable memory. Large static arrays and a big `.bss` are what hit them. The 20-segment limit is separate: it bounds the bytecode chain the loader writes.
 
-Pin the image tag. The image decides the image id, so a different builder gives a different id for identical source, and `just build-artifact` pins exactly this tag. Without it you get whatever your local `cargo-risczero` defaults to, which at the time of writing is an older image. Setting `CARGO_TARGET_DIR` keeps one guest crate's output away from another's, and is what puts the output under the methods directory rather than the workspace root, which the path above assumes. `just build-artifact` sets both, which is why copying a bare `cargo risczero build` from elsewhere gives you something different.
+Pin the image tag. The image decides the image id, so a different builder gives a different id for identical source; `just build-artifact` pins this tag, and without it you get your local `cargo-risczero` default, an older image. Setting `CARGO_TARGET_DIR` keeps one guest crate's output away from another's, and is what puts the output under the methods directory rather than the workspace root, which the path above assumes. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
 
 ## Deploying
 
@@ -58,7 +58,7 @@ wallet program-loader deploy --elf path/to/hello_world.bin \
   --payer Public/<funded account>
 ```
 
-`deploy` takes no positional path. The accounts must exist already with an empty `program_loader` state, and the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot currently be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
+`deploy` takes no positional path. The accounts must exist already with an empty `program_loader` state, and the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
 
 ## Accounts
 
@@ -89,7 +89,7 @@ cargo run --bin run_hello_world -- ...
 cargo run --bin run_hello_world_private -- ...
 ```
 
-The two runners differ only in the account they are given. The program is the same. Read `examples/program_deployment/src/bin/` for the code; it is the template for your own client.
+The two runners differ only in the account they are given; the program is the same. Read `examples/program_deployment/src/bin/` for the code; it is the template for your own client.
 
 ## Receiving stored messages
 

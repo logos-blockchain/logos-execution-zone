@@ -6,8 +6,6 @@ Shows: the proof-carrying message (7) · pseudonym (8) · windows for expiry (16
 
 An election where the list of eligible voters is public, the running tally is public, and nobody can tell how any voter voted, or whether they voted at all.
 
-This is the reference use of the proof-carrying message (pattern 7): the public tally trusts a vote because it comes from its own program, running on hidden state it never sees.
-
 ## Actors
 
 | Actor | What it holds | Placement |

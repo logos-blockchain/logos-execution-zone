@@ -2,7 +2,7 @@
 
 A local stack is three processes: a Logos blockchain node, the LEZ indexer, and the LEZ sequencer. The sequencer needs a channel on the L1 node, which it creates once during setup.
 
-The commands below are the full set. If they ever drift, the repository `README.md` under "Run the sequencer and node" is where the canonical version lives.
+The repository `README.md` under "Run the sequencer and node" holds the canonical version of these commands.
 
 ## With `just`
 
@@ -49,7 +49,7 @@ cargo run -p sequencer_service -- setup lez/sequencer/service/sequencer_home \
 RUST_LOG=info cargo run -p sequencer_service -- start lez/sequencer/service/sequencer_home
 ```
 
-That public key is the local Bedrock node's funded key, fixed for the debug configuration. `--create-channel` is the step that makes the zone exist, and you only do it once: a zone is a channel on the L1, and everything the sequencer later writes is an inscription into it ([Finality](finality.md)).
+That public key is the local Bedrock node's funded key, fixed for the debug configuration. `--create-channel` makes the zone exist, and is used once: a zone is a channel on the L1, and everything the sequencer later writes is an inscription into it ([Finality](finality.md)).
 
 Optionally the explorer:
 
@@ -58,13 +58,13 @@ cargo install cargo-leptos
 cd lez/explorer_service && cargo leptos serve --release
 ```
 
-The directory matters: the leptos configuration lives in that crate's manifest, not the workspace root. `just run-explorer` does the same thing. The explorer is also a service in the root compose file, which is the easier route if you are already running the stack that way.
+The directory matters: the leptos configuration lives in that crate's manifest, not the workspace root. `just run-explorer` does the same thing. The explorer is also a service in the root compose file, the easier route if you run the stack that way.
 
 ## Or all of it in one container stack
 
 A single `docker-compose.yml` at the repository root runs the whole thing: a development Bedrock node, a four-sequencer committee, the indexer and the explorer, with `--profile monitoring` adding Prometheus and Grafana. Copy `.env.local` to `.env` first; every port, image, key and cross-service URL in the compose file is a variable with a default, so that file is where you change any of them.
 
-State lives in named volumes, so the stack resumes across restarts. `docker compose down -v` is what gives you a fresh chain, and note that it discards the L1 chain too.
+State lives in named volumes, so the stack resumes across restarts. `docker compose down -v` is what gives you a fresh chain, and it discards the L1 chain too.
 
 ## Watching it
 
@@ -82,13 +82,13 @@ Both services shut down on Ctrl-C or SIGTERM, the latter being what a container 
 
 Each `start` option reads `SEQUENCER_<OPTION>` as well. A flag wins over its environment variable, and both win over the config file. There is a test that checks the mapping for every argument, so the list cannot drift: `SEQUENCER_HOME`, `_CONFIG`, `_CREATE_CHANNEL`, `_WAIT_FOR_CHANNEL`, `_CHANNEL_SIGNING_KEY_FILE`, `_FUNDING_PUBLIC_KEY`, `_BEDROCK_NODE_URL`, `_CHANNEL_ID`, `_RPC_LISTEN_ADDRESS`, `_METRICS_LISTEN_ADDRESS`, `_GOSSIP_LISTEN_ADDR` and `_GOSSIP_BOOTSTRAP_PEER`.
 
-Two of those are worth knowing by name. `--wait-for-channel` makes a node with no genesis poll until the channel's creator opens it instead of failing, so startup order does not have to be exact; a node that finds the channel already there drops its own genesis and replays the channel's, so a restarting creator cannot diverge from it. And the RPC has no caller authentication, so `--rpc-listen-address` should only be widened past `127.0.0.1` behind a firewall.
+`--wait-for-channel` makes a node with no genesis poll until the channel's creator opens it instead of failing, so startup order does not have to be exact; a node that finds the channel already there drops its own genesis and replays the channel's, so a restarting creator cannot diverge from it. The RPC has no caller authentication, so `--rpc-listen-address` should only be widened past `127.0.0.1` behind a firewall.
 
 ## Which network
 
-`lez/sequencer/service/networks/` holds `local.json`, `devnet.json` and `testnet.json`, and a network is chosen by pointing `setup --config` or `start --config` at one of them. There is no `--network` flag; one existed briefly and was removed in favour of taking the network from the config.
+`lez/sequencer/service/networks/` holds `local.json`, `devnet.json` and `testnet.json`, and a network is chosen by pointing `setup --config` or `start --config` at one of them. There is no `--network` flag.
 
-Only `local.json` carries funded genesis accounts and a small minimum stake, which is what makes it the one to develop against.
+Only `local.json` carries funded genesis accounts and a small minimum stake, so develop against it.
 
 ## Starting clean
 
@@ -100,11 +100,11 @@ Three directories hold state, and leaving any of them behind gives a confusing h
 
 `just clean` removes the LEZ side and also takes the Docker stack down with its volumes, so it resets the Dockerised L1 chain too.
 
-One upgrade trap: the genesis fingerprint hashes commitments and nullifiers as well as the account set, so a sequencer home or indexer store written by a build that hashed only the account set fingerprints differently. The indexer does not stop, it logs that the stored fingerprint does not match and keeps running on its own genesis, which is exactly the confusing half-restart this section is about. Wipe both stores when you upgrade across that.
+One upgrade trap: the genesis fingerprint hashes commitments and nullifiers as well as the account set, so a sequencer home or indexer store written by a build that hashed only the account set fingerprints differently. The indexer does not stop, it logs that the stored fingerprint does not match and keeps running on its own genesis, the confusing half-restart above. Wipe both stores when you upgrade across that.
 
 ## Voting channel parameters
 
-Joining a live channel, staking into the committee, unstaking and slashing are operator concerns this chapter leaves out. Channel parameters can change after genesis by a committee vote, under the rule in [Sequencer stake](../build/system-programs.md#sequencer-stake); `vote-params` casts one:
+Channel parameters can change after genesis by a committee vote, under the rule in [Sequencer stake](../build/system-programs.md#sequencer-stake); `vote-params` casts one:
 
 ```
 $ sequencer_service vote-params --sequencer-key 0a4cad59... --max-block-size 524288
@@ -115,4 +115,4 @@ The channel params are now ChannelParams { ... max_block_size: 524288 ... }, by 
 
 On a one-sequencer devnet that carries at once, because one key is two thirds of a committee of one.
 
-Two things to know before you try it. Parameters you leave out keep their current values, so a vote is a whole parameter set rather than a delta. And the vote is signed by the stake's ownership account, not by the signing key you pass to `--sequencer-key`: for a channel you created, that account comes from the home's `sequencer_stake_signing_key`, and the wallet must hold it or you get `The wallet holds no key for the stake's ownership account <id>; import it with wallet account import public`. `withdraw-params-vote` takes a standing vote back.
+Parameters you leave out keep their current values, so a vote is a whole parameter set rather than a delta. The vote is signed by the stake's ownership account, not by the signing key you pass to `--sequencer-key`: for a channel you created, that account comes from the home's `sequencer_stake_signing_key`, and the wallet must hold it or you get `The wallet holds no key for the stake's ownership account <id>; import it with wallet account import public`. `withdraw-params-vote` takes a standing vote back.

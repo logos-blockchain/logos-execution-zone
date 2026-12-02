@@ -16,7 +16,7 @@ Values read from the code at commit `126ade1f4`. Check them against your checkou
 
 ## Limits that are missing
 
-Review of the pull request found no cap on two things. Both may change before release.
+Nothing caps these two, though both may change:
 
 - The size of an actor's state.
 - The number of messages one transaction may send. Execution is bounded by the cycle budget, not by a count.

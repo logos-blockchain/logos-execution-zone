@@ -14,13 +14,13 @@ pub struct ProgramEvent {
 }
 ```
 
-A handler attaches one with `Response::event(..)`. The selector convention matters: it is what lets a consumer filter without decoding, and following it means an indexer can distinguish your events from another program's with the same name.
+A handler attaches one with `Response::event(..)`. The selector convention lets a consumer filter without decoding, and following it lets an indexer distinguish your events from another program's with the same name.
 
 Source: `lee/state_machine/core/src/program/mod.rs`.
 
 ## Consuming
 
-The indexer records each event with the context a consumer needs to make sense of it:
+The indexer records each event with its context:
 
 ```rust
 pub struct EventRecord {
@@ -55,7 +55,7 @@ pub struct EventSubscriptionFilter {
 
 Every field is optional with one exception: a `getEvents` call must carry either `tx_hash` or `from_block`, and is rejected otherwise. Filtering on `program_account_id` plus `selector` is the normal case: one program's one event type.
 
-A ranged query is checked against the tip first, so `FromPastTip`, `ToPastTip` or `Inverted` come before anything else: on a fresh indexer, asking for blocks 0 to 2000 gives `to_block 2000 exceeds the indexed tip 0` rather than a span error. `SpanExceeded` only follows, once the range is inside the tip, if it asks for more than 1000 blocks at once. The response is separately capped at 8 MiB. Both caps mean a client reading history pages through it rather than asking for all of it.
+A ranged query is checked against the tip first, so `FromPastTip`, `ToPastTip` or `Inverted` come before anything else: on a fresh indexer, asking for blocks 0 to 2000 gives `to_block 2000 exceeds the indexed tip 0` rather than a span error. `SpanExceeded` only follows, once the range is inside the tip, if it asks for more than 1000 blocks at once. The response is separately capped at 8 MiB. So a client reading history pages through it.
 
 Source: `lez/indexer/service/protocol/src/lib.rs`.
 
@@ -65,7 +65,7 @@ Events emitted by a private handler are dropped. Not encrypted, not deferred: di
 
 So if an indexer or a UI has to learn that something happened, the announcement must come from a public actor. The usual shape is that the private actor sends a message to a public one, which emits the event as part of its own handling. The private side proves the fact; the public side publishes it.
 
-This is the same constraint stated from the design side in [What you cannot do privately](../privacy/limits.md), and it is the most common reason a design that works in testing shows nothing in a UI.
+See also [What you cannot do privately](../privacy/limits.md).
 
 ## What events are not
 

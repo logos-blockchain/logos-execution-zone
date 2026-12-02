@@ -1,6 +1,6 @@
 # Idea catalog: more designs, and what does not work
 
-Shorter designs, each in a few lines: what it is, which patterns it uses, and the catch. Patterns are numbered as in [The pattern language](../patterns/index.md). The second half lists things that do not fit the model, with the reason.
+Each design names the patterns it uses in parentheses, numbered as in [The pattern language](../patterns/index.md), and its catch. The second half lists things that do not fit the model, with the reason.
 
 ## Money
 
@@ -50,7 +50,7 @@ Prediction market with hidden positions. The market and its prices are public. P
 
 Treasure hunt. Clues are stored messages sealed to whoever solved the previous clue. *(9)*
 
-Turn-based strategy. See [Deep Space Radio](radio.md) and [Hidden-information games](hidden-games.md).
+Turn-based strategy. See [Deep Space Radio](radio.md) and [Battleship](hidden-games.md).
 
 Correspondence chess with a clock. A public match actor, validity windows for each move's deadline. *(12, 16)*
 

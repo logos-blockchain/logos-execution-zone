@@ -6,8 +6,6 @@ Shows: the seat (4) · the proof-carrying message (7) · pseudonym (8) · async 
 
 A vault that pays out only when `k` of its `n` members approve. The same program must work when the vault is public or hidden, and when each member is public or hidden, in any mix.
 
-This entry is the clearest tour of the model. One handler, three design choices, four placements.
-
 ## The three choices
 
 1. The vault is a PDA. The vault's state and its funds live on an account with no spending key. Only the multisig program can move the funds, by granting the PDA's seed (pattern 13). For a hidden vault, the PDA is private and its keys come from a group secret (pattern 18).
@@ -104,13 +102,13 @@ The vault learns that seat number three approved. Nobody learns who holds seat n
 
 The vault is a group-owned private PDA. Approvals are sealed AsyncMessages, stored on chain. Any member who holds the group secret collects them. The protocol allows several per transaction, but the reference wallet collects one non-credit message per transaction. When the collected approval is the `k`-th, the same transaction pays.
 
-An observer sees sealed messages and unlinkable notes. If the recipient is private as well, they see nothing else at all. A hidden vault paying a public recipient reveals the amount and the recipient, and still hides the vault.
+An observer sees sealed messages and unlinkable notes. If the recipient is private as well, they see nothing else. A hidden vault paying a public recipient reveals the amount and the recipient, and still hides the vault.
 
 ### Hidden vault, public members
 
 ![Multisig: hidden vault, public members](../diagrams/multisig-hidden-vault-public-members.svg)
 
-This works and is the weak combination. The vault's address needs a [recovery binding](../build/private-accounts.md#recovery-bindings) on chain before the first approval, or the approval fails with `UnboundAsyncDestination`. A public seat's AsyncMessage is stored in the clear, so each approval is a readable message from a known account to the vault's address. The vault's balance stays hidden. Its membership and what it approves do not.
+This works but is the weak combination. The vault's address needs a [recovery binding](../build/private-accounts.md#recovery-bindings) on chain before the first approval, or the approval fails with `UnboundAsyncDestination`. A public seat's AsyncMessage is stored in the clear, so each approval is a readable message from a known account to the vault's address. The vault's balance stays hidden. Its membership and what it approves do not.
 
 ## What the group secret does and does not give
 

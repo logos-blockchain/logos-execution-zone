@@ -6,12 +6,12 @@ Shows: the seat (4) · the proof-carrying message (7) · pseudonym (8)
 
 A rate-limiting nullifier (RLN) lets a network accept anonymous messages and still limit how many each member sends. Logos uses it to protect its mix network from spam.
 
-It has two halves, and only one of them is a program.
+It has two halves:
 
 - On chain: a membership registry. A member pays a fee and registers a commitment to a secret. The registry keeps the commitments in a Merkle tree and publishes the root.
 - Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
 
-This entry is a toy version of the registry. The real one is the Logos program in the repository `logos-co/logos-lez-rln`. It is written for the earlier plan/apply model, so what follows is that design moved to actors and cut down.
+What follows is a toy version of the registry. The real one, the Logos program in `logos-co/logos-lez-rln`, is written for the earlier plan/apply model; the toy moves that design to actors and cuts it down.
 
 ## Off chain, in brief
 
@@ -30,7 +30,7 @@ The proof shows that the sender's leaf is under the on-chain root, that `slot` i
 
 Sending more than `rate_limit` messages in an epoch forces a slot to be used twice. Two messages in one slot give two points on one line, and two points give `a0`. The network notices because the two messages carry the same nullifier.
 
-None of this touches the chain. Peers verify the proofs against the root they read from the registry. The arithmetic follows the RLN v2 design as this book understands it. The proving code lives in other Logos repositories that this book has not examined.
+None of this touches the chain. Peers verify the proofs against the root they read from the registry. The arithmetic follows RLN v2 as this guide understands it. The proving code lives in other Logos repositories, which this guide has not examined.
 
 ## Actors
 
@@ -106,7 +106,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ## What to notice
 
-The registry never sees the money move, and does not need to. It does not read the treasury's balance. It trusts the message `Enroll { fee, treasury }` because the message comes from a seat of its own program, and the only code in this program that sends `Enroll` has just sent that transfer. The registry only checks that the amount and the destination are the right ones.
+The registry never sees the money move. It does not read the treasury's balance. It trusts the message `Enroll { fee, treasury }` because the message comes from a seat of its own program, and the only code in this program that sends `Enroll` has just sent that transfer. It only checks that the amount and the destination are right.
 
 Slashing needs no evidence, only the secret. The registry does not see the two offending messages. Only a member who overspent leaks their secret.
 
@@ -116,9 +116,9 @@ The fee is the deterrent. The Logos program charges `price_per_unit × rate_limi
 
 ## What private actors bring
 
-One thing, and it matters: the registration can be anonymous.
+The registration can be anonymous.
 
-RLN hides which member sent a message. It does not hide who the members are. When the seat is on a public account, the registration is a signed transaction: everyone sees that this account paid for this commitment. Two consequences follow.
+RLN hides which member sent a message. It does not hide who the members are. When the seat is on a public account, the registration is a signed transaction: everyone sees that this account paid for this commitment.
 
 - The membership list is a list of accounts that use the network.
 - When a member is slashed, the published secret gives the commitment, and the commitment gives the account that paid for it.
@@ -136,7 +136,7 @@ Put the seat on a private account and both links disappear.
 | Public | payer, commitment, rate limit, fee | the commitment, and so the payer |
 | Private | commitment, rate limit, fee | the commitment only |
 
-The handler has no code for this. It is the same three arms, and the member chooses by which account they use. On other chains this takes a mixer or a relayer in front of the registry.
+The handler has no code for this: the same three arms run, and the member chooses by which account they use.
 
 What private actors do not bring.
 
@@ -144,7 +144,7 @@ What private actors do not bring.
 - The rate limit itself. That is the off-chain proof. No actor takes part in it.
 - A hidden rate limit. The limit is in the leaf and in the fee.
 
-A caution. A commitment registered a minute before a burst of messages is easy to connect to that burst. Register early.
+A commitment registered a minute before a burst of messages is easy to connect to that burst. Register early.
 
 ## Going further
 

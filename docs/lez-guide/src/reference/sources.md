@@ -30,18 +30,18 @@ The guide was first written from the code of pull request 935, "transactional ac
 - Cross-zone messaging.
 - Shadow programs.
 - The wallet's handling of blinded addresses, beyond the engine's support for them.
-- Proving times. Proof counts in the book come from the engine's structure, not from measurement.
+- Proving times. Proof counts in this guide come from the engine's structure, not from measurement.
 
 ## How the internals chapters were checked
 
 Every claim in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) corresponds to a named test in the tree. `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs them, among the 607 tests in `lee` and `lee_core`.
 
-That is deliberately a weaker claim than "those chapters are correct". A passing test proves the behaviour it asserts; it does not prove the prose characterises that behaviour well. The test names are quoted so a reader can check the characterisation against the assertion rather than taking it on trust.
+A passing test proves the behaviour it asserts, not that the prose characterises it well; the test names are quoted so a reader can check one against the other.
 
 Dev mode skips real proof generation, so these runs exercise the circuit's logic, its assertions and its output, but not the cryptographic soundness of the proofs themselves. The tests that do prove for real are the slow ones, and they are plain `#[test]` rather than feature-gated.
 
 ## Where this guide came from
 
-This guide unifies two earlier books, both by Sergio Chouhy. One documented the actor interface against pull request 935 before it merged; its chapters form Parts III to V here, and it has been removed rather than kept, so there is only ever one copy of that material. The other documented the plan/apply interface, and it is kept at `docs/program-development-book/` because plan/apply is what the `v0.3.x` releases run. [Which interface you are writing for](../understand/which-interface.md) says which applies to you.
+This guide unifies two earlier books, both by Sergio Chouhy. One documented the actor interface against pull request 935 before it merged; its chapters form Parts III to V here, and it has been removed. The other documented the plan/apply interface, and is kept at `docs/program-development-book/` because plan/apply is what the `v0.3.x` releases run. [Which interface you are writing for](../understand/which-interface.md) says which applies to you.
 
-Both were written before 935 merged, so the names they predicted have been brought in line with the code that shipped: `Call` is `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, `WholeTransaction` is `WholeExecution`, and `Scope` is `Mode`.
+Both predate the merge of 935, and their names map to the shipped code as follows: `Call` is `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, `WholeTransaction` is `WholeExecution`, and `Scope` is `Mode`.

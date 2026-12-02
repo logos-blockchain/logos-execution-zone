@@ -1,7 +1,5 @@
 # What you cannot do privately
 
-Every design in the catalog is shaped by the limits below. Each one is stated with its reason and with the usual way around it.
-
 ## Nobody can make a private actor act
 
 A private handler runs only inside a proof made by the account's owner. A stored message that the owner never collects never runs.
@@ -56,7 +54,7 @@ Way around. Read coarse or slow-moving values. Or do not read: assert a range an
 
 ## Collecting costs a proof
 
-The protocol lets one transaction collect several stored messages: one as its root, the others as claims queued ahead of it, within the cap of eight private actions. The reference wallet claims only native credits this way, up to four alongside each private send (`lez/wallet/src/lib.rs`), and collects any other message as the root of a transaction of its own. So with today's wallet, draining N native credits takes about N/5 proofs, and N other messages take N.
+The protocol lets one transaction collect several stored messages: one as its root, the others as claims queued ahead of it, within the cap of eight private actions. The reference wallet claims only native credits this way, up to four alongside each private send (`lez/wallet/src/lib.rs`), and collects any other message as the root of a transaction of its own. So with the reference wallet, draining N native credits takes about N/5 proofs, and N other messages take N.
 
 Consequence. Designs that send many small non-credit messages to a private actor are expensive for the receiver.
 

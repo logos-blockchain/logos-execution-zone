@@ -8,7 +8,7 @@ User transactions cannot modify the clock accounts or the fee accounts. A transa
 
 ## Native token
 
-The native token is the simplest complete actor program, and worth reading in full (`lee/state_machine/core/src/native_token.rs`).
+The native token is the simplest complete actor program (`lee/state_machine/core/src/native_token.rs`).
 
 <!-- verbatim: lee/state_machine/core/src/native_token.rs -->
 ```rust
@@ -90,25 +90,23 @@ fn handle_message(
 }
 ```
 
-Three things are worth drawing out of those eighteen lines.
-
-It keeps no state and never learns the time. The deadline arrives in the message, and `timestamp_window(deadline..)` says the transaction is only valid from that moment on. No clock message, no assertion, no reply to wait for.
+It keeps no state and never learns the time. The deadline arrives in the message, and `timestamp_window(deadline..)` says the transaction is only valid from that moment on.
 
 `Actor::native_balance(..)` addresses the native token program's state on an account, which is how a program moves balance: by sending to the balance actor rather than writing a number.
 
-`.with_grants([payer])` is the program handing authority to the message it sends. Authority is scoped and passed explicitly rather than inherited from whoever signed the transaction. [Authorization](authorization.md) covers it.
+`.with_grants([payer])` is the program handing authority to the message it sends. [Authorization](authorization.md) covers it.
 
-So: window or read? A window is cheaper, needs no reply, and covers "not before" and "not after". Read the clock only when the program has to store the time or branch on it.
+A window is cheaper, needs no reply, and covers "not before" and "not after". Read the clock only when the program has to store the time or branch on it.
 
 ## Fee
 
-The fee program holds the fee market's state and distributes each block's fees to the producer. It runs only as the sequencer's system transaction. It is a good example of the reply pattern: it asks a native balance actor for its state and continues when the reply arrives (`lez/programs/fee/src/main.rs`).
+The fee program holds the fee market's state and distributes each block's fees to the producer. It runs only as the sequencer's system transaction. It uses the reply pattern: it asks a native balance actor for its state and continues when the reply arrives (`lez/programs/fee/src/main.rs`).
 
 ## Bridge
 
 The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per finalized deposit.
 
-Withdrawals are not available. `wallet bridge withdraw` still exists as a command, and the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone and does not yet move back off it.
+Withdrawals are not available. `wallet bridge withdraw` exists as a command, but the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone and does not yet move back off it.
 
 - The root goes to a receipt actor: a PDA derived from the deposit's id.
 - The handler requires the receipt to be empty, writes a marker, and pays the recipient from the bridge's custody PDA.
@@ -124,7 +122,7 @@ The stake program holds the committee's stakes and the channel configuration. St
 
 It is also where system upgrades are approved. `system_upgrader` is the fifth builtin, the only one seeded immutable, and the root every other system program's address derives from as a PDA. Its messages are `Schedule`, `Apply`, `Cancel` and `Install`. Three of them carry committee approvals; `Apply` carries none and is instead valid only in the block it was scheduled for, which is what makes the activation height the commitment rather than the approval. The operator side is the `approve_system_change` binary and the `submitSystemApproval` and `getSystemProposals` RPCs (`lez/programs/system_upgrader`).
 
-`getSystemProposals` reports the threshold alongside the queue, and on a fresh devnet it answers `{"threshold":2,"proposals":[]}`. That 2 is a floor, not a count: the threshold is two thirds of the committee but never fewer than two, deliberately, so a single-key committee cannot upgrade itself unilaterally. Channel params voting has no such floor, which is why a lone sequencer can change parameters but cannot approve a system change. Expect to need a second staked key to exercise this at all.
+`getSystemProposals` reports the threshold alongside the queue, and on a fresh devnet it answers `{"threshold":2,"proposals":[]}`. That 2 is a floor, not a count: the threshold is two thirds of the committee but never fewer than two, so a single-key committee cannot upgrade itself unilaterally. Channel params voting has no such floor, which is why a lone sequencer can change parameters but cannot approve a system change. Exercising it needs a second staked key.
 
 ## Cross-zone messaging
 

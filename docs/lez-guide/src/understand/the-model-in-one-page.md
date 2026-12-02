@@ -10,11 +10,11 @@ A `SyncMessage` is delivered at once, inside the same transaction, and if anythi
 
 Handlers of public actors run on the sequencer. Handlers of private actors run on the owner's machine inside a zero-knowledge proof, and the sequencer checks only the proof and the messages that crossed between the two sides.
 
-A program never learns whether the accounts it was given are public or private. The same bytecode runs either way. Privacy is a property of the transaction, not of the program, and every privacy limit in this guide follows from that one sentence.
+A program never learns whether the accounts it was given are public or private. The same bytecode runs either way. Privacy is a property of the transaction, not of the program.
 
 ## Why this shape
 
-Three properties fall out of it, and they are what make the designs in [the catalog](../catalog/index.md) possible.
+Three properties follow, and they make the designs in [the catalog](../catalog/index.md) possible.
 
 A program only reasons about itself, so you can audit a handler without reading the rest of the system.
 
@@ -24,4 +24,4 @@ A private actor cannot lie. When a private actor sends a message, the proof cove
 
 ## Where to go from here
 
-[Build on LEZ](../build/quickstart.md) starts from an empty shell and ends with a program you wrote running on chain. [Accounts, actors and state](../build/actors.md) is the same material as this page at full depth.
+[Build on LEZ](../build/quickstart.md) starts from an empty shell and ends with a program you wrote running on chain. [Accounts, actors and state](../build/actors.md) covers this page at full depth.

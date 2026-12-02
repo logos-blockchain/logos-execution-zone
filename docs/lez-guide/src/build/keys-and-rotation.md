@@ -1,6 +1,6 @@
 # Keys, nonces and rotation
 
-A public account does not have a key. It has a sequence of them, one per nonce, and the chain remembers only the current one. This is the part of the model most likely to surprise someone who has used a chain where an address is a public key.
+A public account does not have a key. It has a sequence of them, one per nonce, and the chain remembers only the current one.
 
 ## What a public account is
 
@@ -12,7 +12,7 @@ The account id is fixed for life and is derived from the nonce-0 key alone:
 id = SHA256(prefix ‖ SHA256(type prefix ‖ key commitment of c₀))
 ```
 
-That is a double hash with a per-key-type prefix, `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Only `Schnorr` is allowed as an initial key type today.
+That is a double hash with a per-key-type prefix, `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Only `Schnorr` is allowed as an initial key type.
 
 Because the id commits to the first key and nothing else, rotation changes what signs without changing where you are.
 
@@ -50,7 +50,7 @@ Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 005cf79f6021860f8401a84798f0398260c28b4e71647b3dd38a64a24727427a0d
 ```
 
-The nonce went from 9 to 10 and the key changed completely, from `00e927d5…` to `005cf79f…`. The account id did not move, because it commits to the nonce-0 key and nothing else. That record is what a verifier checks the next signature against, which is why rotation needs no announcement: it is a state transition like any other.
+The nonce went from 9 to 10 and the key changed from `00e927d5…` to `005cf79f…`, while the account id did not move. That record is what the next signature is checked against, so rotation needs no announcement: it is a state transition like any other.
 
 `4bfm5whU…` is the signature program, which has no code to call ([above](#where-the-current-key-lives)).
 

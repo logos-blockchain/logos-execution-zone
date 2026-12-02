@@ -55,7 +55,7 @@ A private actor of program P sends a message to a public actor of P. The public 
 
 Because the private handler ran inside the proof, the public actor now knows a fact about hidden state: "an actor running my code, in a state my code allowed, decided to send this". It does not know which account.
 
-This is the most productive pattern in the model. Anonymous votes, hidden multisig members, credentials and honest hidden-information games are all this pattern.
+Anonymous votes, hidden multisig members, credentials and honest hidden-information games all use it.
 
 ## 8. Pseudonym
 

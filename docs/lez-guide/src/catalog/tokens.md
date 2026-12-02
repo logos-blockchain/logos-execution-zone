@@ -4,7 +4,7 @@ Shows: tell, do not write (1) · internal messages (3) · async message for stra
 
 ## Goal
 
-A token with balances and transfers, in one screen of code. It is the native token's design (`lee/state_machine/core/src/native_token.rs`) with minting added, and it is the smallest program that shows why the actor model suits money.
+A token with balances and transfers, in one screen of code. It is the native token's design (`lee/state_machine/core/src/native_token.rs`) with minting added.
 
 ## Actors
 
@@ -54,8 +54,6 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
     }
 }
 ```
-
-That is the whole program.
 
 ## What to notice
 

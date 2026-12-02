@@ -14,9 +14,9 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-This is the whole hello-world program from `examples/program_deployment/methods/guest/src/bin/hello_world.rs`. It appends the message to its own state.
+The whole hello-world program (`examples/program_deployment/methods/guest/src/bin/hello_world.rs`) appends the message to its own state.
 
-`actor_entrypoint!` only writes the guest's `main`. It reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
+`actor_entrypoint!` only writes the guest's `main`, which reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
 
 A program ported from plan/apply folds `plan` and `apply` into this one handler ([Which interface](../understand/which-interface.md#what-actually-differs)).
 
@@ -31,8 +31,6 @@ pub struct ReceiveInput {
     pub message: MessageData,     // the message bytes
 }
 ```
-
-Three points to remember:
 
 - `receiver` tells the handler which actor it is. One program serves many accounts, and some programs behave differently per account (the clock accepts `Tick` only at one fixed account).
 - `from` is filled in by the system. A program cannot forge it. A stored message keeps its original sender when it is collected.
@@ -70,7 +68,7 @@ A SyncMessage is a message delivered immediately, inside the same transaction.
 - If it fails, everything fails, including the sender's state change.
 - A SyncMessage can carry PDA seeds, which authorize the receiver (see [Authorization](authorization.md)).
 
-A SyncMessage does not return a value. The name suggests it does, and that is the most common misunderstanding of this model. If the sender needs an answer, the receiver sends a second message back, and the sender's handler runs again to receive it. See "Replies" below.
+A SyncMessage does not return a value. If the sender needs an answer, the receiver sends a second message back, and the sender's handler runs again to receive it. See "Replies" below.
 
 Who can be reached by a SyncMessage:
 
@@ -89,9 +87,9 @@ An AsyncMessage is a message that is allowed to wait.
 | one of the submitter's own private actors, when the submitter asks for it | delivered in this transaction |
 | any other address | stored on chain for its owner to collect later |
 
-The third row is the new capability. The sender's transaction completes. The message stays in a global mailbox. The owner of the destination later builds a transaction whose root is that stored message, and their handler runs then.
+The sender's transaction completes and the message stays in a global mailbox. The owner of the destination later builds a transaction whose root is that stored message, and their handler runs then.
 
-Two rules for stored messages:
+Rules for stored messages:
 
 - A public sender needs a registered address: its stored message is published in the clear with a recovery note, which only a binding on chain or one introduced by a privacy-preserving transaction provides. A private sender seals the message to the recipient's keys instead. See [Recovery bindings](private-accounts.md#recovery-bindings).
 - Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction.
@@ -109,7 +107,7 @@ An AsyncMessage carries no PDA seeds and passes on no grants.
 | the same code to work whether the receiver is public or private | AsyncMessage |
 | the receiver to be free to act later, or never | AsyncMessage |
 
-The native token is the model example. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
+The native token shows this. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
 
 ## Order of execution
 
@@ -166,7 +164,7 @@ enum Internal { Credit(u128) }
 enum Outbound { StateReply(..) }
 ```
 
-The handler looks at `input.from` first, then decodes with the type that sender is allowed to use. This is a recommendation of this book. The shipped programs use one enum each and check the sender inside the match arm.
+The handler looks at `input.from` first, then decodes with the type that sender is allowed to use. The shipped programs instead use one enum each and check the sender inside the match arm.
 
 ## Validity windows
 

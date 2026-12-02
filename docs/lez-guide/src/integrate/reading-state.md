@@ -32,11 +32,11 @@ Sixteen methods and two subscriptions.
 | `subscribeToFinalizedBlocks` | block ids as they become irreversible, not the blocks. Fetch the body with `getBlockById` if you need it |
 | `subscribeToEvents(filter)` | `EventRecord` as events are indexed |
 
-The indexer reads finalized L1 blocks, so a transaction that has already landed on the zone returns `null` here until its block finalizes, and the indexer can report `CaughtUp` with nothing indexed at all. Ask the sequencer when you need the answer now; it returns the same receipt immediately. That is the practical meaning of "the indexer is for history".
+The indexer reads finalized L1 blocks, so a transaction that has already landed on the zone returns `null` here until its block finalizes, and the indexer can report `CaughtUp` with nothing indexed at all. Ask the sequencer when you need the answer now; it returns the same receipt immediately.
 
 Read the receipt rather than inferring an outcome. `success` is false for a transaction that reverted, and a reverted transaction is still in its block and still paid, so "absent" and "failed" are different answers. Receipts are covered by the block hash, so they are part of the block rather than something the indexer annotates afterwards.
 
-`getSchema` is worth calling once during development rather than transcribing shapes from this page: it is generated from the same types the server uses, so it cannot drift.
+Call `getSchema` once during development rather than transcribing shapes from this page: it is generated from the same types the server uses, so it cannot drift.
 
 ## The sequencer's own RPC
 
@@ -51,7 +51,7 @@ The indexer is for history. The sequencer answers about now, and a client writin
 | `getProofsAndRoot(commitments, message_positions)` | two lists of membership paths, one per commitment and one per message leaf, plus the root they are all under |
 | `getMessagePath(position)` | the path for one published message |
 | `getRecoveryBinding(address)` | the binding that lets an owner recognise a stored message |
-| `getProgramIds()` | today, one hardcoded entry for the privacy circuit, which is the single id `wallet check-health` compares. Its implementation carries a TODO to read programs from state, so do not treat it as a program inventory |
+| `getProgramIds()` | one hardcoded entry for the privacy circuit, which is the single id `wallet check-health` compares. Its implementation carries a TODO to read programs from state, so do not treat it as a program inventory |
 | `getSystemProposals()`, `submitSystemApproval(..)` | the system upgrade queue and a committee approval |
 
 It also mirrors several reads the indexer offers, for accounts, blocks and transactions, so a client that only needs current state can talk to one service.
@@ -75,7 +75,7 @@ Prefer `getAccountSummary` or `getAccountView` for list views. A full read of an
 
 It cannot read private accounts. Their contents are not on chain; the chain holds a commitment and an encrypted note. No RPC method will ever return the state of a private account, because the server does not have the keys. The only path is a client that holds them, which means the wallet library ([Building on the wallet library](wallet-sdk.md)) and its `sync-private` scan.
 
-It cannot tell you about a transaction that was refused. A private transaction that fails at settlement is simply not included, so there is nothing to query. A client that submits one and then polls for it must treat "not found" as a possible terminal state rather than as "not yet", and distinguish them by block height.
+It cannot tell you about a transaction that was refused. A private transaction that fails at settlement is not included, so there is nothing to query. A client that submits one and then polls for it must treat "not found" as a possible terminal state rather than as "not yet", and distinguish them by block height.
 
 ## It lags the sequencer
 

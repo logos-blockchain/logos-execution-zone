@@ -111,7 +111,7 @@ Response::keep_state().timestamp_window(deadline..)
 
 ## Errors you can trigger
 
-[Errors](errors.md#the-ones-you-will-actually-hit) lists what a handler or a transaction can trigger, which error type each is, and where it surfaces.
+[Errors](errors.md#common-errors) lists what a handler or a transaction can trigger, which error type each is, and where it surfaces.
 
 ## Testing
 
