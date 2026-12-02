@@ -287,6 +287,7 @@ def render_legend():
         f'height="{height}" role="img" aria-label="Diagram legend">',
         "<title>Diagram legend</title>",
         f"<style>{STYLE}</style>",
+        f'<rect width="{width}" height="{height}" class="bg"/>',
         *out,
         "</svg>",
     ]) + "\n"

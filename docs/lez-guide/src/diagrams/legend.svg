@@ -9,6 +9,7 @@ svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--
 .s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
 .bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
 </style>
+<rect width="774" height="102" class="bg"/>
 <line x1="12" y1="25" x2="42" y2="25" class="s-pub" stroke-width="2"/>
 <polygon points="50,25 42,20 42,30" class="pub"/>
 <text x="60.0" y="29.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">signed public transaction</text>

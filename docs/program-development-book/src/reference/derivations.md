@@ -54,7 +54,7 @@ Reserved: native token program `[0; 32]`, program loader `[0xFE; 32]`, clock acc
 | Note key | `SHA256("LEE/v0.3/KDF-SHA256/" ‖ shared_secret ‖ nullifier)`, ChaCha20 with zero IV |
 | Note plaintext | 97-byte `PrivateAccountKind` header (`0x00 ‖ identifier(32) ‖ 0^64` or `0x01 ‖ program(32) ‖ seed(32) ‖ identifier(32)`) ‖ borsh(account), zero-padded to the pad length |
 
-## Program-specific seeds shipped in the zone
+## Program-specific seeds
 
 The ATA and AMM rows are from the plan/apply programs at `2a0957050`, removed before v0.3.1 ([Tokens](../catalog/tokens.md)).
 

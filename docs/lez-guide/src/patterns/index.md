@@ -1,6 +1,6 @@
 # The pattern language
 
-These are the recurring moves of actor programs on LEZ. The catalog refers to them by number. Patterns 1 to 6 are about writing a correct handler. Patterns 7 to 12 are where public and private actors meet. Patterns 13 to 18 are about time, custody and exactly-once. Pattern 19 is a design for a payment that triggers work.
+These are the recurring moves of actor programs on LEZ. The catalog refers to them by number. Patterns 1 to 6 are about writing a correct handler. Patterns 7 to 12 are where public and private actors meet. Patterns 13 to 18 are about time, custody and exactly-once.
 
 ## 1. Tell, do not write
 
@@ -117,12 +117,6 @@ A handler that depends on time passing either carries a validity window (pattern
 ## 18. Group-owned private PDA
 
 Shared hidden state: a private PDA whose keys come from a group secret. Any member can operate it. Only the program can authorize spending from it. Combine with pattern 13 for a hidden vault.
-
-## 19. The notify hook
-
-A payment that should trigger something at the destination carries a small instruction for the receiver to forward.
-
-*Example.* No shipped program has this hook: the native token's `Credit` carries only an amount. A token written as in [A minimal token](../catalog/tokens.md) could give `Credit` an optional `notify { to, payload }`. After depositing, the balance actor SyncMessages `to` with a notification, and "pay and tell" becomes one message.
 
 ## Anti-patterns
 
