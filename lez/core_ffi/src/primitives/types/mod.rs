@@ -233,8 +233,8 @@ impl TryFrom<FfiVecU8> for MlKem768EncapsulationKey {
 
     fn try_from(value: FfiVecU8) -> Result<Self, Self::Error> {
         if value.len == 1184 {
-            let std_vec = value.into();
-            Ok(Self::from_bytes(std_vec)
+            let std_vec: Vec<u8> = value.into();
+            Ok(Self::from_bytes(&std_vec)
                 .expect("primitives_ffi: length already validated to 1184 bytes"))
         } else {
             Err(PrimitiveOperationStatus::CastError)
@@ -251,7 +251,7 @@ impl FfiPrivateAccountKeys {
     pub fn vpk(&self) -> Result<lee_core::encryption::ViewingPublicKey, PrimitiveOperationStatus> {
         if self.viewing_public_key.len == 1184 {
             let std_vec = unsafe { self.viewing_public_key.read_to_vec() };
-            Ok(lee_core::encryption::ViewingPublicKey::from_bytes(std_vec)
+            Ok(lee_core::encryption::ViewingPublicKey::from_bytes(&std_vec)
                 .expect("primitives_ffi: length already validated to 1184 bytes"))
         } else {
             Err(PrimitiveOperationStatus::CastError)

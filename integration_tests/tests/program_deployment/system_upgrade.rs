@@ -270,13 +270,11 @@ async fn run_script(
         &ctx.default_zone_id().await?,
         &[&signers[0], &signers[1]],
     );
-    let tx_hash = ctx
-        .sequencer_client()
-        .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
-            message,
-            witness_set,
-        )))
-        .await?;
+    let tx_hash = wallet::WalletSequencerClient::send_transaction(
+        ctx.sequencer_client(),
+        LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set)),
+    )
+    .await?;
     ctx.wallet().poll_transaction(tx_hash).await?;
     Ok((target, tx_hash))
 }

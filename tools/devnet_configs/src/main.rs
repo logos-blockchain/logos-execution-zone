@@ -62,8 +62,8 @@ fn main() -> Result<()> {
         .as_mut()
         .context("The template config has no genesis")?;
     genesis.channel_params.posting_timeframe = POSTING_TIMEFRAME;
-    // A regenerated devnet is a new chain, so it must not share a zone with the last one.
-    genesis.salt = random_key();
+    // Drawn by the creating node, so no two devnets share a zone.
+    genesis.salt = None;
     config.gossip = Some(GossipConfig {
         listen_addr: GOSSIP_LISTEN_ADDR
             .parse()
