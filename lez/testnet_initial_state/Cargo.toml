@@ -4,13 +4,6 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 
-[[bin]]
-name = "regenerate_genesis_recovery_bindings"
-required-features = ["regenerate"]
-
-[features]
-regenerate = ["dep:rand"]
-
 [dependencies]
 key_protocol.workspace = true
 lee.workspace = true
@@ -20,8 +13,6 @@ programs.workspace = true
 system_upgrader_core.workspace = true
 
 serde.workspace = true
-borsh.workspace = true
-rand = { workspace = true, optional = true }
 
 [dev-dependencies]
 lee = { workspace = true, features = ["test-utils"] }
