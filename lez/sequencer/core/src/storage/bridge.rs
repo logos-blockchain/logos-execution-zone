@@ -3,77 +3,25 @@
 
 use std::collections::HashSet;
 
-use borsh::{BorshDeserialize, BorshSerialize};
 use common::HashType;
 use kameo::{actor::ActorRef, error::SendError};
 use sequencer_storage_actor::{
-    ColumnFamily, Storable, Stores, Writes,
+    Stores, Writes,
     error::Error,
-    full_type_name,
     protocol::{Delete, Get, GetRange, Store},
     utils::Pages,
 };
 
+pub use self::{
+    pending_deposit_event::PendingDepositEventRecord,
+    pending_withdrawal::{PendingWithdrawalRecord, WithdrawalReconciliationKey},
+};
+
+pub mod pending_deposit_event;
+pub mod pending_withdrawal;
+
 /// How many pending deposits [`pending_deposits`] reads at a time.
 const PENDING_DEPOSITS_PAGE: usize = 64;
-
-/// An L1 deposit event observed but not yet seen finalized.
-///
-/// Purely a liveness queue: whether to emit a mint is decided against chain
-/// state, and the record is dropped once its mint finalizes.
-#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct PendingDepositEventRecord {
-    pub deposit_op_id: HashType,
-    pub source_tx_hash: HashType,
-    pub amount: u64,
-    pub metadata: Vec<u8>,
-}
-
-impl Storable for PendingDepositEventRecord {
-    type Key = HashType;
-
-    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::ShortLived;
-    const TYPE_NAME: &'static str = full_type_name!(PendingDepositEventRecord);
-}
-
-/// Identity of one withdrawal: the id of the channel note it releases.
-///
-/// Shared by the intent recorded when the sequencer publishes a withdrawal and
-/// the Bedrock event that later reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WithdrawalReconciliationKey {
-    pub released_note_id: [u8; 32],
-}
-
-impl AsRef<[u8]> for WithdrawalReconciliationKey {
-    fn as_ref(&self) -> &[u8] {
-        &self.released_note_id
-    }
-}
-
-impl TryFrom<&[u8]> for WithdrawalReconciliationKey {
-    type Error = std::array::TryFromSliceError;
-
-    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
-        Ok(Self {
-            released_note_id: bytes.try_into()?,
-        })
-    }
-}
-
-/// An L2 withdraw intent this sequencer published, awaiting the Bedrock event
-/// that reports it.
-///
-/// Carries no value: the key is the whole fact, and presence is the intent.
-#[derive(BorshSerialize, BorshDeserialize)]
-pub struct PendingWithdrawalRecord;
-
-impl Storable for PendingWithdrawalRecord {
-    type Key = WithdrawalReconciliationKey;
-
-    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::ShortLived;
-    const TYPE_NAME: &'static str = full_type_name!(PendingWithdrawalRecord);
-}
 
 /// Deletes and stores of pending deposits.
 #[derive(Writes)]

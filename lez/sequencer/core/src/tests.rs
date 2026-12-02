@@ -55,7 +55,7 @@ use sequencer_bedrock_actor::{
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_slasher_actor::SlasherActor;
 use sequencer_storage_actor::{
-    StorageActor, Writes,
+    Schema, StorageActor, Writes,
     encoding::{BigEndian, BorshArc},
     protocol::{Get, GetFirst, GetLast, Store, WriteBatch},
 };
@@ -71,7 +71,7 @@ use crate::{
     config_target, deposit_already_minted, extract_bridge_deposit_recipient,
     is_restricted_recipient, is_sequencer_only_program, resubmittable_txs,
     storage::{
-        ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord,
+        self, ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord,
         blocks::{BlockEventsRecord, BlockRecord},
         bridge::{PendingDepositEventRecord, pending_deposits},
     },
@@ -85,6 +85,8 @@ const TEST_CHANNEL_ID: [u8; 32] = [0xC1; 32];
 const TEST_STAKE_SALT: [u8; 32] = [0; 32];
 /// The tips the fee distribution tests pay out.
 const TIPS: u128 = 7;
+/// What a test sequencer and its slasher store.
+const SCHEMA: Schema = Schema::merge(&[storage::SCHEMA, sequencer_slasher_actor::storage::SCHEMA]);
 
 /// The bootstrap sequencer's key for `config`: read from `config.home`'s key
 /// file if present, else generated and persisted there. Callers building
@@ -190,7 +192,8 @@ async fn start_sequencer_bare_on(
     SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
     MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
 ) {
-    let storage = StorageActor::new(&config.db_path()).expect("Failed to open database");
+    let storage =
+        StorageActor::new(&config.db_path(), SCHEMA, &[]).expect("Failed to open database");
     let storage_ref = StorageActor::spawn(storage);
 
     if storage_ref
