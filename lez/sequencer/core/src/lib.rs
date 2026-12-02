@@ -12,7 +12,7 @@ use borsh::BorshDeserialize as _;
 use bridge_core::DepositMetadata;
 use chain_state::{AcceptOutcome, ChainState, ChannelEntry, PublishRecord, full_stake_releases};
 use common::{
-    HashType,
+    Finality, HashType,
     block::{BedrockStatus, Block, BlockMeta, HashableBlockData, TransactionReceipt},
     system_upgrades::ProposalApprovals,
     transaction::{FeePayee, LeeTransaction, clock_invocation, fee_invocation},
@@ -1762,10 +1762,17 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         })
     }
 
-    /// Reads the current head state under the lock without cloning it, so callers
+    /// Reads the current state at `finality` under the lock without cloning it, so callers
     /// reuse `V03State`'s own API (accounts, nonces, proofs) with no whole-state copy.
-    pub async fn with_state<R>(&self, f: impl FnOnce(&lee::V03State) -> R) -> R {
-        f(self.chain.lock().await.head_state())
+    pub async fn with_state<R>(
+        &self,
+        f: impl FnOnce(&lee::V03State) -> R,
+        finality: Finality,
+    ) -> R {
+        match finality {
+            Finality::Tip => f(self.chain.lock().await.head_state()),
+            Finality::Finalized => f(self.chain.lock().await.final_state()),
+        }
     }
 
     /// Admission against the head state and the mempool's pending slots: the fee screen, then
@@ -1864,6 +1871,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             .lock()
             .await
             .head_tip()
+            .map_or(0, |tip| tip.block_id)
+    }
+
+    pub async fn chain_finalized_height(&self) -> u64 {
+        self.chain
+            .lock()
+            .await
+            .final_tip()
             .map_or(0, |tip| tip.block_id)
     }
 

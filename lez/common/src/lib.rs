@@ -1,6 +1,7 @@
 use std::{fmt::Display, str::FromStr};
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 pub mod block;
@@ -83,6 +84,14 @@ impl From<HashType> for Vec<u8> {
     fn from(hash: HashType) -> Self {
         hash.0.to_vec()
     }
+}
+
+#[derive(
+    Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, BorshSerialize, BorshDeserialize,
+)]
+pub enum Finality {
+    Finalized,
+    Tip,
 }
 
 #[cfg(test)]

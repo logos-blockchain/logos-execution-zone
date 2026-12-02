@@ -4,6 +4,7 @@
 )]
 
 use anyhow::Result;
+use common::Finality;
 use integration_tests::{
     config::{
         SequencerPartialConfig, default_private_accounts_for_wallet,
@@ -178,7 +179,7 @@ async fn assert_lez_stack_works(deployment: &DeployContext<AppHostEnv>) -> Resul
     assert_eq!(
         sequencer
             .client()
-            .get_account_balance(wallet_account)
+            .get_account_balance(wallet_account, Finality::Tip)
             .await?,
         expected_balance
     );

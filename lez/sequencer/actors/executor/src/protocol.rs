@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use common::{HashType, PageLimit, transaction::LeeTransaction};
+use common::{Finality, HashType, PageLimit, transaction::LeeTransaction};
 use kameo::Reply;
 use lee::PublicationsPage;
 use lee_core::{
@@ -29,7 +29,9 @@ pub struct Transaction {
     pub origin: TransactionOrigin,
 }
 
-pub struct GetFeeQuote;
+pub struct GetFeeQuote {
+    pub finality: Finality,
+}
 
 /// The fee market priced off the head state, for wallets sizing `max_fee`.
 #[derive(Reply)]
@@ -95,8 +97,11 @@ impl<const N: usize, T: Copy + num_traits::CheckedSub + TryInto<usize>> TryFrom<
 
 pub struct GetLastBlockId;
 
+pub struct GetLastFinalizedBlockId;
+
 pub struct GetAccountBalance {
     pub account_id: AccountId,
+    pub finality: Finality,
 }
 
 pub struct GetTransaction {
@@ -110,11 +115,13 @@ pub struct GetTransactionReceipt {
 
 pub struct GetAccountNonces {
     pub account_ids: Vec<AccountId>,
+    pub finality: Finality,
 }
 
 pub struct GetProofsAndRoot {
     pub commitments: Vec<Commitment>,
     pub message_positions: Vec<CommitmentPosition>,
+    pub finality: Finality,
 }
 
 #[derive(Reply)]
@@ -130,15 +137,18 @@ pub struct GetProofsAndRootReply {
 
 pub struct GetAccount {
     pub account_id: AccountId,
+    pub finality: Finality,
 }
 
 pub struct GetAccountView {
     pub actor_state_selector: Actor,
+    pub finality: Finality,
 }
 
 pub struct GetPublications {
     pub from_position: CommitmentPosition,
     pub limit: PageLimit,
+    pub finality: Finality,
 }
 
 #[derive(Reply)]
@@ -148,10 +158,12 @@ pub struct GetPublicationsReply {
 
 pub struct GetMessagePath {
     pub position: CommitmentPosition,
+    pub finality: Finality,
 }
 
 pub struct GetRecoveryBinding {
     pub address: AccountId,
+    pub finality: Finality,
 }
 
 pub struct GetChannelId;

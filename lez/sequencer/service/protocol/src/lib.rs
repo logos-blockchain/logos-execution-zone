@@ -3,7 +3,7 @@
 use std::{fmt::Display, str::FromStr};
 
 pub use common::{
-    HashType, PageLimit,
+    Finality, HashType, PageLimit,
     block::{Block, TransactionReceipt},
     transaction::{LeeTransaction, SubmittedTransaction},
 };

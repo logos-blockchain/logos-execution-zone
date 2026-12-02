@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use common::Finality;
 use common::transaction::LeeTransaction;
 use cucumber::{gherkin::Step, then};
 use lee_core::account::Nonce;
@@ -120,7 +121,7 @@ async fn assert_sender_balance_decreased_across_transfers(
     let observed_balance = world
         .lez()?
         .sequencer_client()
-        .get_account_balance(sender)
+        .get_account_balance(sender, Finality::Tip)
         .await
         .map_err(StepError::query_failed)?;
     assert_sender_paid_fee(
@@ -197,7 +198,7 @@ async fn assert_new_account_balance(
     let observed_balance = world
         .lez()?
         .sequencer_client()
-        .get_account_balance(account)
+        .get_account_balance(account, Finality::Tip)
         .await
         .map_err(StepError::query_failed)?;
     if observed_balance != expected_balance {
@@ -326,7 +327,7 @@ async fn assert_sender_balance_unchanged(world: &mut CucumberWorld, step: &Step)
     let observed_balance = world
         .lez()?
         .sequencer_client()
-        .get_account_balance(sender)
+        .get_account_balance(sender, Finality::Tip)
         .await
         .map_err(StepError::query_failed)?;
     if observed_balance != initial_balance {
@@ -351,7 +352,7 @@ async fn assert_sender_nonce_unchanged(world: &mut CucumberWorld, step: &Step) -
     let observed_nonce = world
         .lez()?
         .sequencer_client()
-        .get_accounts_nonces(vec![sender])
+        .get_accounts_nonces(vec![sender], Finality::Tip)
         .await
         .map_err(StepError::query_failed)?
         .into_iter()
@@ -376,7 +377,7 @@ async fn assert_receiver_balance_unchanged(world: &mut CucumberWorld, step: &Ste
     let observed_balance = world
         .lez()?
         .sequencer_client()
-        .get_account_balance(receiver)
+        .get_account_balance(receiver, Finality::Tip)
         .await
         .map_err(StepError::query_failed)?;
     if observed_balance != initial_balance {
@@ -494,7 +495,7 @@ async fn assert_sender_nonce_advances(
     let observed_nonce = world
         .lez()?
         .sequencer_client()
-        .get_accounts_nonces(vec![sender])
+        .get_accounts_nonces(vec![sender], Finality::Tip)
         .await
         .map_err(StepError::query_failed)?
         .into_iter()

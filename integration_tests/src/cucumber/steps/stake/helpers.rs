@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use common::Finality;
 use common::HashType;
 use futures::future::try_join_all;
 use lee::{Account, AccountId, test_utils::TestSigner};
@@ -34,7 +35,7 @@ pub(super) async fn get_account(
 ) -> Result<Account, StepError> {
     context
         .sequencer_client()
-        .get_account(account_id)
+        .get_account(account_id, Finality::Tip)
         .await
         .map(Option::unwrap_or_default)
         .map_err(StepError::query_failed)

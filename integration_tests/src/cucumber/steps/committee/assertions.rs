@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use common::Finality;
 use cucumber::{gherkin::Step, then};
 use indexer_service_rpc::RpcClient as IndexerRpcClient;
 use sequencer_service_rpc::RpcClient as SequencerRpcClient;
@@ -122,7 +123,7 @@ async fn sequencer_observes_receiver_balance_increase(
         loop {
             let observed = observer
                 .client()
-                .get_account_balance(receiver)
+                .get_account_balance(receiver, Finality::Tip)
                 .await
                 .map_err(StepError::query_failed)?;
             if observed == expected_balance {

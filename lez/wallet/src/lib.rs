@@ -20,7 +20,7 @@ pub use account_manager::{
 use anyhow::{Context as _, Result, ensure};
 use bip39::Mnemonic;
 use common::{
-    HashType, PageLimit,
+    Finality, HashType, PageLimit,
     block::{Block, TransactionReceipt},
     transaction::LeeTransaction,
 };
@@ -437,7 +437,7 @@ impl WalletSequencerClient for SequencerClient {
     }
 
     async fn get_account_balance(&self, account_id: AccountId) -> Result<u128, Self::Error> {
-        RpcClient::get_account_balance(self, account_id).await
+        RpcClient::get_account_balance(self, account_id, Finality::Tip).await
     }
 
     async fn get_transaction(
@@ -458,14 +458,14 @@ impl WalletSequencerClient for SequencerClient {
         &self,
         account_ids: Vec<AccountId>,
     ) -> Result<Vec<Nonce>, Self::Error> {
-        RpcClient::get_accounts_nonces(self, account_ids).await
+        RpcClient::get_accounts_nonces(self, account_ids, Finality::Tip).await
     }
 
     async fn get_account_view(
         &self,
         actor_state_selector: Actor,
     ) -> Result<Option<Account>, Self::Error> {
-        RpcClient::get_account_view(self, actor_state_selector).await
+        RpcClient::get_account_view(self, actor_state_selector, Finality::Tip).await
     }
 
     async fn get_proofs_and_root(
@@ -480,15 +480,15 @@ impl WalletSequencerClient for SequencerClient {
         ),
         Self::Error,
     > {
-        RpcClient::get_proofs_and_root(self, commitments, message_positions).await
+        RpcClient::get_proofs_and_root(self, commitments, message_positions, Finality::Tip).await
     }
 
     async fn get_fee_state(&self) -> Result<sequencer_service_rpc::FeeStateQuote, Self::Error> {
-        RpcClient::get_fee_state(self).await
+        RpcClient::get_fee_state(self, Finality::Tip).await
     }
 
     async fn get_account(&self, account_id: AccountId) -> Result<Option<Account>, Self::Error> {
-        RpcClient::get_account(self, account_id).await
+        RpcClient::get_account(self, account_id, Finality::Tip).await
     }
 
     async fn get_program_ids(&self) -> Result<BTreeMap<String, ProgramId>, Self::Error> {
@@ -500,14 +500,14 @@ impl WalletSequencerClient for SequencerClient {
         from_position: CommitmentPosition,
         limit: PageLimit,
     ) -> Result<PublicationsPage, Self::Error> {
-        RpcClient::get_publications(self, from_position, limit).await
+        RpcClient::get_publications(self, from_position, limit, Finality::Tip).await
     }
 
     async fn get_recovery_binding(
         &self,
         address: AccountId,
     ) -> Result<Option<EncryptedNote>, Self::Error> {
-        RpcClient::get_recovery_binding(self, address).await
+        RpcClient::get_recovery_binding(self, address, Finality::Tip).await
     }
 }
 

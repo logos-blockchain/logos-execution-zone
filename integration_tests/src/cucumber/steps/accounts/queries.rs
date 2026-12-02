@@ -1,5 +1,6 @@
 use cucumber::{gherkin::Step, when};
 use sequencer_service_rpc::RpcClient as _;
+use common::Finality;
 
 use super::super::log_step;
 use crate::{
@@ -24,7 +25,7 @@ async fn query_first_public_account_balance(world: &mut CucumberWorld, step: &St
 
     let observed_balance = context
         .sequencer_client()
-        .get_account_balance(account)
+        .get_account_balance(account, Finality::Tip)
         .await
         .map_err(StepError::query_failed)?;
 

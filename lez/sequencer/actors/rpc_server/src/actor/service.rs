@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use common::transaction::{LeeTransaction, SubmittedTransaction};
+use common::{
+    Finality,
+    transaction::{LeeTransaction, SubmittedTransaction},
+};
 use jsonrpsee::{
     core::async_trait,
     types::{ErrorCode, ErrorObjectOwned},
@@ -104,9 +107,9 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         Ok(tx_hash)
     }
 
-    async fn get_fee_state(&self) -> Result<FeeStateQuote, ErrorObjectOwned> {
+    async fn get_fee_state(&self, finality: Finality) -> Result<FeeStateQuote, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetFeeQuote)
+            .ask(sequencer_executor_actor::protocol::GetFeeQuote { finality })
             .await
             .map(map_fee_state_quote)
             .map_err(map_executor_error)
@@ -156,9 +159,23 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
-    async fn get_account_balance(&self, account_id: AccountId) -> Result<u128, ErrorObjectOwned> {
+    async fn get_last_final_block_id(&self) -> Result<BlockId, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetAccountBalance { account_id })
+            .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
+            .await
+            .map_err(map_executor_error)
+    }
+
+    async fn get_account_balance(
+        &self,
+        account_id: AccountId,
+        finality: Finality,
+    ) -> Result<u128, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountBalance {
+                account_id,
+                finality,
+            })
             .await
             .map_err(map_executor_error)
     }
@@ -186,9 +203,13 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_accounts_nonces(
         &self,
         account_ids: Vec<AccountId>,
+        finality: Finality,
     ) -> Result<Vec<Nonce>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetAccountNonces { account_ids })
+            .ask(sequencer_executor_actor::protocol::GetAccountNonces {
+                account_ids,
+                finality,
+            })
             .await
             .map_err(map_executor_error)
     }
@@ -196,10 +217,12 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_account_view(
         &self,
         actor_state_selector: Actor,
+        finality: Finality,
     ) -> Result<Option<Account>, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetAccountView {
                 actor_state_selector,
+                finality,
             })
             .await
             .map_err(map_executor_error)
@@ -209,11 +232,13 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         &self,
         from_position: CommitmentPosition,
         limit: PageLimit,
+        finality: Finality,
     ) -> Result<PublicationsPage, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetPublications {
                 from_position,
                 limit,
+                finality,
             })
             .await
             .map(|reply| reply.page)
@@ -223,9 +248,10 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_message_path(
         &self,
         position: CommitmentPosition,
+        finality: Finality,
     ) -> Result<Option<MembershipProof>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetMessagePath { position })
+            .ask(sequencer_executor_actor::protocol::GetMessagePath { position, finality })
             .await
             .map_err(map_executor_error)
     }
@@ -233,9 +259,10 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_recovery_binding(
         &self,
         address: AccountId,
+        finality: Finality,
     ) -> Result<Option<EncryptedNote>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetRecoveryBinding { address })
+            .ask(sequencer_executor_actor::protocol::GetRecoveryBinding { address, finality })
             .await
             .map_err(map_executor_error)
     }
@@ -244,6 +271,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         &self,
         commitments: Vec<Commitment>,
         message_positions: Vec<CommitmentPosition>,
+        finality: Finality,
     ) -> Result<
         (
             Vec<Option<MembershipProof>>,
@@ -256,6 +284,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .ask(sequencer_executor_actor::protocol::GetProofsAndRoot {
                 commitments,
                 message_positions,
+                finality,
             })
             .await
             .map(|reply| (reply.proofs, reply.message_paths, reply.root))
@@ -265,9 +294,13 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_account(
         &self,
         account_id: AccountId,
+        finality: Finality,
     ) -> Result<Option<Account>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetAccount { account_id })
+            .ask(sequencer_executor_actor::protocol::GetAccount {
+                account_id,
+                finality,
+            })
             .await
             .map_err(map_executor_error)
     }

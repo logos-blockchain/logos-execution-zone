@@ -3,6 +3,7 @@
     reason = "Cucumber step handlers use the framework's mutable-world signature"
 )]
 
+use common::Finality;
 use cucumber::{gherkin::Step, given};
 use sequencer_service_rpc::RpcClient as _;
 
@@ -71,7 +72,7 @@ async fn ownership_account_is_unclaimed(world: &mut CucumberWorld, step: &Step) 
     let ownership_id = context.new_public_account().await?;
     let account = context
         .sequencer_client()
-        .get_account(ownership_id)
+        .get_account(ownership_id, Finality::Tip)
         .await
         .map_err(StepError::query_failed)?;
     if account.is_some() {

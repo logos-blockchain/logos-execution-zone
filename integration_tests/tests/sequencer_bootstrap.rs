@@ -11,6 +11,7 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{Context as _, Result, bail};
+use common::Finality;
 use indexer_service_rpc::RpcClient as _;
 use lee::{AccountId, signature::PublicAccountSecret, test_utils::TestSigner};
 use sequencer_core::config::{DepositRecipient, GenesisAction};
@@ -158,7 +159,7 @@ async fn empty_local_and_empty_bedrock_bootstraps_from_genesis() -> Result<()> {
     // Fresh store + empty channel: startup bootstrapped genesis state directly.
     assert_eq!(
         client
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, Finality::Tip)
             .await
             .context("Failed to read the supplied account's balance")?,
         12_345,
@@ -254,7 +255,7 @@ async fn empty_local_reconstructs_from_populated_bedrock() -> Result<()> {
     // Genesis state was rebuilt as part of the reconstruction.
     assert_eq!(
         client_b
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, Finality::Tip)
             .await
             .context("Failed to read the supplied account's balance")?,
         7_777,
@@ -408,7 +409,7 @@ async fn local_ahead_of_channel_resumes() -> Result<()> {
     );
     assert_eq!(
         client_b
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, Finality::Tip)
             .await
             .context("Failed to read the supplied account's balance")?,
         4_242,
@@ -519,7 +520,7 @@ async fn local_behind_channel_reconstructs_forward() -> Result<()> {
     );
     assert_eq!(
         client
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, Finality::Tip)
             .await
             .context("Failed to read the supplied account's balance")?,
         5_005,

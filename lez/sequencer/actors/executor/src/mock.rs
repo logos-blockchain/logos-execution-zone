@@ -27,8 +27,8 @@ use crate::{
     protocol::{
         ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
         GetAccountView, GetBlock, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
-        GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
-        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
+        GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
         GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
         SubmitSystemApproval, Transaction,
     },
@@ -63,6 +63,12 @@ mockall::mock! {
         pub fn handle_get_last_block_id(
             &mut self,
             msg: GetLastBlockId,
+            ctx: &mut Context<Self, Result<BlockId>>
+        ) -> Result<BlockId>;
+
+        pub fn handle_get_last_finalized_block_id(
+            &mut self,
+            msg: GetLastFinalizedBlockId,
             ctx: &mut Context<Self, Result<BlockId>>
         ) -> Result<BlockId>;
 
@@ -253,6 +259,18 @@ impl Message<GetLastBlockId> for MockExecutorActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_last_block_id(msg, ctx)
+    }
+}
+
+impl Message<GetLastFinalizedBlockId> for MockExecutorActor {
+    type Reply = Result<BlockId>;
+
+    async fn handle(
+        &mut self,
+        msg: GetLastFinalizedBlockId,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_last_finalized_block_id(msg, ctx)
     }
 }
 

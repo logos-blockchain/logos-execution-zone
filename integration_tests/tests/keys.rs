@@ -7,6 +7,7 @@
 use std::{str::FromStr as _, time::Duration};
 
 use anyhow::{Context as _, Result};
+use common::Finality;
 use integration_tests::{
     TIME_TO_WAIT_FOR_BLOCK_SECONDS, TestContext, fetch_privacy_preserving_tx, private_mention,
     public_mention,
@@ -209,11 +210,11 @@ async fn restore_keys_from_seed() -> Result<()> {
     // Verify public account balances
     let acc3 = ctx
         .sequencer_client()
-        .get_account_balance(to_account_id3)
+        .get_account_balance(to_account_id3, Finality::Tip)
         .await?;
     let acc4 = ctx
         .sequencer_client()
-        .get_account_balance(to_account_id4)
+        .get_account_balance(to_account_id4, Finality::Tip)
         .await?;
 
     // The recipient gains exactly the transferred amount; the sender pays that

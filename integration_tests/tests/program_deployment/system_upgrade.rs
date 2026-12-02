@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use common::{HashType, transaction::LeeTransaction};
+use common::{Finality, HashType, transaction::LeeTransaction};
 use integration_tests::{
     TestContext, get_account, get_account_view, new_account, wait_for_indexer_to_catch_up,
     wait_until,
@@ -69,7 +69,10 @@ async fn committee_approvals(
 
 async fn image_id(sequencer: &SequencerClient, program: AccountId) -> Result<ProgramId> {
     let header = sequencer
-        .get_account_view(Actor::new(program, PROGRAM_LOADER_ACCOUNT_ID))
+        .get_account_view(
+            Actor::new(program, PROGRAM_LOADER_ACCOUNT_ID),
+            Finality::Tip,
+        )
         .await?
         .unwrap_or_default();
     let header =

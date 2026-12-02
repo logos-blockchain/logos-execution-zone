@@ -8,6 +8,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use common::Finality;
 use indexer_service_protocol::Account;
 use integration_tests::{
     L2_TO_L1_TIMEOUT, TIME_TO_WAIT_FOR_BLOCK_SECONDS, config::INITIAL_PUBLIC_BALANCES_FOR_WALLET,
@@ -61,12 +62,14 @@ fn indexer_ffi_state_consistency_with_labels() -> Result<()> {
         sequencer_service_rpc::RpcClient::get_account_balance(
             ctx.sequencer_client(),
             ctx.existing_public_accounts()[0],
+            Finality::Tip,
         )
     })?;
     let acc_2_balance = ctx.block_on(|ctx| {
         sequencer_service_rpc::RpcClient::get_account_balance(
             ctx.sequencer_client(),
             ctx.existing_public_accounts()[1],
+            Finality::Tip,
         )
     })?;
 
@@ -93,6 +96,7 @@ fn indexer_ffi_state_consistency_with_labels() -> Result<()> {
         sequencer_service_rpc::RpcClient::get_account(
             ctx.sequencer_client(),
             ctx.existing_public_accounts()[0],
+            Finality::Tip,
         )
     })?;
 
