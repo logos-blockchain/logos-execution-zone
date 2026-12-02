@@ -1138,112 +1138,79 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         summary: &mut fee_core::BlockFeeSummary,
     ) -> Option<TransactionReceipt> {
         let tx_hash = tx.hash();
-        let mut receipt = TransactionReceipt::EXEMPT;
-        match origin {
-            // Gossiped transactions arrive from untrusted peers, same as
-            // user-submitted ones, so they get the same full state validation.
-            TransactionOrigin::User | TransactionOrigin::Gossip => {
-                // Only the sequencer mints deposits, from their L1 events.
-                if extract_bridge_deposit_id(tx).is_some() {
-                    if matches!(origin, TransactionOrigin::Gossip) {
-                        debug!(%tx_hash, "Dropping gossiped bridge deposit");
-                    } else {
-                        warn!(%tx_hash, "Dropping user-submitted bridge deposit");
-                    }
-                    return None;
+        if !matches!(origin, TransactionOrigin::Sequencer) {
+            // Only the sequencer mints deposits, from their L1 events.
+            if extract_bridge_deposit_id(tx).is_some() {
+                if matches!(origin, TransactionOrigin::Gossip) {
+                    debug!(%tx_hash, "Dropping gossiped bridge deposit");
+                } else {
+                    warn!(%tx_hash, "Dropping user-submitted bridge deposit");
                 }
-
-                // The cheap admission screen first: an unfundable or fee-invalid
-                // candidate is dropped before paying for the scratch clone and
-                // the settlement's guest executions.
-                if let Err(rejection) = fees::screen(tx, state) {
-                    debug!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(rejection)),
-                        "Dropping candidate at the fee screen"
-                    );
-                    return None;
-                }
-
-                // Settle on a scratch clone: settlement is the single validation
-                // and charging pass, so a transaction that cannot pay or breaches
-                // a cap is dropped, never included. One whose action touches a
-                // restricted account is included as a paid revert.
-                let mut scratch = state.clone();
-                let mut scratch_summary = *summary;
-                match chain_state::apply::settle_transaction(
-                    tx,
-                    &mut scratch,
-                    opening,
-                    block_height,
-                    timestamp,
-                    tx_index,
-                    &mut scratch_summary,
-                ) {
-                    Ok((_events, tx_receipt)) => {
-                        if tx_receipt.success
-                            && let Some(withdraw_data) = extract_bridge_withdraw_data(tx)
-                        {
-                            withdrawals.push(withdraw_data);
-                        }
-                        *state = scratch;
-                        *summary = scratch_summary;
-                        receipt = tx_receipt;
-                    }
-                    Err(err) => {
-                        if matches!(origin, TransactionOrigin::Gossip) {
-                            // A gossiped tx the leader already included is expected to
-                            // fail here (e.g. on nonce) for every other node on its
-                            // turn; that is steady-state noise, not an error.
-                            debug!(
-                                %tx_hash,
-                                error = format_args!("{:#}", anyhow!(err)),
-                                "Transaction failed settlement, skipping it"
-                            );
-                        } else {
-                            // A user-submitted failure is the user's, not the node's,
-                            // so it is only a warning.
-                            warn!(
-                                %tx_hash,
-                                error = format_args!("{:#}", anyhow!(err)),
-                                "Transaction failed settlement, skipping it"
-                            );
-                        }
-                        return None;
-                    }
-                }
+                return None;
             }
-            TransactionOrigin::Sequencer => {
-                let LeeTransaction::Public(public_tx) = tx else {
-                    panic!("Sequencer may only generate Public transactions, found {tx:#?}");
-                };
 
-                // Bridge deposits are deduped by their receipt PDA in chain
-                // state (drained only when unminted, refused on replay), so no
-                // node-local guard is needed here.
-                //
-                // Skip-and-log rather than propagate: a drained deposit is
-                // re-fed from the store every turn and only finality removes it,
-                // so a `?` here would let a single unexecutable mint (e.g. a
-                // bridge escrow under-funded relative to the L1 deposit, which
-                // every sequencer hits identically) abort production on all of
-                // them forever. Skipping keeps the record queued for retry
-                // without halting the node.
-                if let Err(err) =
-                    state.transition_from_public_transaction(public_tx, block_height, timestamp)
-                {
-                    error!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(err)),
-                        "Sequencer-generated transaction failed execution, skipping it"
-                    );
-                    return None;
-                }
+            // The cheap admission screen first: an unfundable or fee-invalid
+            // candidate is dropped before paying for the scratch clone and
+            // the settlement's guest executions.
+            if let Err(rejection) = fees::screen(tx, state) {
+                debug!(
+                    %tx_hash,
+                    error = format_args!("{:#}", anyhow!(rejection)),
+                    "Dropping candidate at the fee screen"
+                );
+                return None;
             }
         }
 
-        debug!(%tx_hash, "Validated transaction, including it in block");
-        Some(receipt)
+        // Settle on a scratch clone, as every adopter does, so a block the
+        // builder emits is one adopters accept.
+        let mut scratch = state.clone();
+        let mut scratch_summary = *summary;
+        match chain_state::apply::settle_transaction(
+            tx,
+            &mut scratch,
+            opening,
+            block_height,
+            timestamp,
+            tx_index,
+            &mut scratch_summary,
+        ) {
+            Ok((_events, receipt)) => {
+                if receipt.success
+                    && let Some(withdraw_data) = extract_bridge_withdraw_data(tx)
+                {
+                    withdrawals.push(withdraw_data);
+                }
+                *state = scratch;
+                *summary = scratch_summary;
+                debug!(%tx_hash, "Validated transaction, including it in block");
+                Some(receipt)
+            }
+            Err(err) => {
+                let error = format_args!("{:#}", anyhow!(err));
+                match origin {
+                    // A gossiped tx the leader already included is expected to
+                    // fail here (e.g. on nonce) for every other node on its turn.
+                    TransactionOrigin::Gossip => {
+                        debug!(%tx_hash, error, "Transaction failed settlement, skipping it");
+                    }
+                    TransactionOrigin::User => {
+                        warn!(%tx_hash, error, "Transaction failed settlement, skipping it");
+                    }
+                    // Skipped, not propagated: a drained record is re-fed from
+                    // the store every turn, so a `?` would halt production on
+                    // every sequencer.
+                    TransactionOrigin::Sequencer => {
+                        error!(
+                            %tx_hash,
+                            error,
+                            "Sequencer-generated transaction failed settlement, skipping it"
+                        );
+                    }
+                }
+                None
+            }
+        }
     }
 
     async fn build_block_from_mempool(&mut self) -> Result<BlockWithMeta> {
