@@ -100,9 +100,9 @@ TOKENS[0]["scenarios"] = [
      "public": ["aliceA", "bobA"], "rows": [
         *_sign_and_run(False),
         {"from": "aliceA", "to": "bobA", "kind": "async", "label": "Credit(5)",
-         "what": "The handler tells the recipient with an AsyncMessage. Bob's actor is public, so "
-                 "the sequencer can run its handler and delivers the message inside the same "
-                 "transaction. `from_own_program()` is the only check: a credit is accepted "
+         "what": "The handler tells the recipient with an AsyncMessage. Bob's actor is public and "
+                 "the transaction declares it, so the sequencer runs its handler and delivers the "
+                 "message inside the same transaction. `from_own_program()` is the only check: a credit is accepted "
                  "because the token itself sent it.",
          "sees": "A credit of 5 from Alice's actor to Bob's.",
          "src": "lee/state_machine/core/src/program/mod.rs"},
@@ -151,9 +151,10 @@ TOKENS[0]["scenarios"] = [
          "what": "Alice's old version is spent and her new one, at 95, is committed.",
          "sees": "A nullifier and a commitment, unlinkable to Alice's earlier versions."},
         {"from": "aliceA", "to": "bobA", "kind": "async", "label": "Credit(5)",
-         "what": "The Credit was emitted inside the proof. Bob's actor is public, so the sequencer "
-                 "runs its handler in this transaction. Bob sees the sender as hidden, or as a "
-                 "stable pseudonym if Alice sent from a blinded address.",
+         "what": "The Credit was emitted inside the proof. Bob's actor is public and declared, so "
+                 "the sequencer runs its handler in this transaction. The reference wallet presents "
+                 "Alice's actor under a fresh blinded address, so Bob sees a one-time pseudonym.",
+         "src": "lez/wallet/src/account_manager.rs",
          "sees": "A credit of 5 to Bob. The sender is hidden or a pseudonym."},
         {"from": "bobA", "to": "bobA", "kind": "exec", "label": "balance 0 → 5", "fx": {"bobA": 5},
          "what": "Bob's handler adds the credit. Nothing waits.",
@@ -407,8 +408,9 @@ def _requests_refused():
          "sees": None},
         {"from": "mandate", "to": "aliceA", "kind": "refused", "label": "Transfer, balance unmarked",
          "what": "The mandate is marked, so its handler runs, but it attaches a grant over her "
-                 "balance that it does not hold. Execution fails with `UnheldGrant` on Alice's "
-                 "machine, so no proof is made and nothing is submitted.",
+                 "balance that it does not hold. Attaching it fails with `UnheldGrant` on Alice's "
+                 "machine, so the `Transfer` is never sent, no proof is made and nothing is "
+                 "submitted.",
          "sees": None, "src": "lee/state_machine/core/src/execution_state/tests.rs"},
     ]
 
@@ -445,9 +447,10 @@ REQUESTS = [
                     {"from": "aliceA", "to": "mail", "kind": "sealed", "label": "sealed Credit(10)",
                      "fx": {"mail": 1},
                      "what": "The native token sends `Credit` to Bob's balance as an async "
-                             "message. His account is private, so it is sealed to him, which "
-                             "needs his public keys: the ask names only his account id, so Alice's "
-                             "wallet must hold them already. It waits until he collects it.",
+                             "message. His account is private, so it is sealed to him. The ask "
+                             "names only his address, so Alice's wallet must get his keys, and "
+                             "the factor if the address is blinded, from him off chain. It waits "
+                             "until he collects it.",
                      "src": SEALING,
                      "sees": "A commitment and an encrypted note."},
                 ], "A proof, nullifiers, commitments, encrypted notes and a sealed message. "
@@ -704,8 +707,9 @@ def _delivered(seat, who, count, sees):
     """An Approved AsyncMessage delivered to the public vault and counted."""
     rows = [
         {"from": seat, "to": "vault", "kind": "async", "label": "Approved{to: Dave, 100}",
-         "what": "The seat sends an AsyncMessage to the vault actor. The vault is public, so the "
-                 "sequencer runs its handler in the same transaction. The vault checks "
+         "what": "The seat sends an AsyncMessage to the vault actor. The vault is public and the "
+                 "transaction declares it, so the sequencer runs its handler in the same "
+                 "transaction. The vault checks "
                  f"`from_own_program()` and that `from`, {who}, is in its seat list.",
          "sees": sees, "src": PROGRAM_MOD},
     ]
@@ -802,8 +806,9 @@ def _multisig_collect(seat_name, count, blinded=False):
             {"from": "vaultN", "to": "mail", "kind": "sealed", "label": "sealed Credit(100), Dave",
              "fx": {"mail": 1},
              "what": "Dave is private here, so the credit is stored, and the vault is private, so "
-                     "it is sealed. Sealing needs Dave's public keys, which the member must hold. "
-                     "It waits until Dave collects it.",
+                     "it is sealed. Sealing needs Dave's keys and the factor of his address, which "
+                     "the member's wallet must hold: `Approved` carries only the address. It waits "
+                     "until Dave collects it.",
              "sees": "A commitment and an encrypted note. Not the vault, Dave or the amount.",
              "src": SEALING},
         ]
@@ -926,7 +931,8 @@ def _stored_sealed(w, name, her):
          "what": f"{name}'s seat handler runs on {her} machine, authorized by {her} authorization "
                  "key. Its Approved message is sealed to the vault, which needs the vault's public "
                  f"keys: {name} derives them from the Group Master Secret. The sender is {her} seat's "
-                 "registered blinded address.",
+                 "registered blinded address, which needs a client that reuses that factor (the "
+                 "reference wallet picks a fresh one per message).",
          "sees": None, "src": SEALING},
         {"from": w, "to": "seq", "kind": "private", "label": "private transaction",
          "what": "One proof covers the seat's run and the sealed message.",
@@ -1204,8 +1210,8 @@ def _channel_open(sender, sender_text, refund_text):
 
 def _bob_checks():
     return {"from": "bob", "to": "bob", "kind": "local", "label": "check channel holds 100",
-            "what": "In this design the channel's handler never checks its own balance, which is "
-                    "another actor. So Bob reads the channel's public balance and expiry before "
+            "what": "In this design the channel's handler never reads its own balance (it could, "
+                    "with the native token's `ReadState`). So Bob reads the channel's public balance and expiry before "
                     "accepting any voucher.",
             "sees": None}
 
@@ -1875,7 +1881,8 @@ ESCROW_PRIVATE_PARTIES = {
              "label": "run seat, prove",
              "what": "Alice's witness authorizes her seat. The seat checks `is_authorized()` and "
                      "sends `Release` to the deal, presenting A', the address `Open` recorded. "
-                     "Her wallet must keep that factor until the deal ends.",
+                     "Her wallet must keep that factor until the deal ends, which the reference "
+                     "wallet does not do: it picks a fresh one per message.",
              "sees": None, "src": PROGRAM},
             {"from": "alice", "to": "seq", "kind": "private", "label": "private transaction",
              "what": "The seat's run is inside the proof. Its message to the deal is a boundary "
@@ -1958,7 +1965,8 @@ AUCTION_SEALED_BID = {
             {"phase": "Reveal, after the deadline", "from": "alice", "to": "alice",
              "kind": "local", "label": "run RevealBid, prove",
              "what": "The paddle reads (auction, 70) from its own state and sends `Reveal` with "
-                     "that amount, again from P. Alice cannot pick a different amount: the paddle's "
+                     "that amount, again from P, which needs a client that reuses P's factor (the "
+                     "reference wallet picks a fresh one per message). Alice cannot pick a different amount: the paddle's "
                      "code reads it inside the proof.",
              "sees": None},
             {"from": "alice", "to": "seq", "kind": "private", "label": "private transaction",
@@ -2071,7 +2079,8 @@ def _place(wallet, board, who):
         {"from": wallet, "to": wallet, "kind": "local", "label": "run Place{game, fleet}, prove",
          "what": f"{who}'s board checks that the owner commands it and that the fleet is legal, "
                  "writes the match and the fleet once, and sends `Joined` to the match from a "
-                 "blinded address. The wallet must keep that factor for the whole game.",
+                 "blinded address. The wallet must keep that factor for the whole game, which the "
+                 "reference wallet does not do: it picks a fresh one per message.",
          "sees": None, "src": PROGRAM},
         {"from": wallet, "to": "seq", "kind": "private", "label": "private transaction",
          "what": "The fleet stays in the board's private state.",

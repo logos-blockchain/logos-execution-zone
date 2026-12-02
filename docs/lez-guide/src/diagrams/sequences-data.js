@@ -502,7 +502,7 @@ window.LEZ_SEQUENCES = {
        "to": "mail",
        "kind": "sealed",
        "label": "sealed Credit(10)",
-       "what": "The native token sends <code>Credit</code> to Bob&#x27;s balance as an async message. His account is private, so it is sealed to him, which needs his public keys: the ask names only his account id, so Alice&#x27;s wallet must hold them already. It waits until he collects it.",
+       "what": "The native token sends <code>Credit</code> to Bob&#x27;s balance as an async message. His account is private, so it is sealed to him. The ask names only his address, so Alice&#x27;s wallet must get his keys, and the factor if the address is blinded, from him off chain. It waits until he collects it.",
        "sees": "A commitment and an encrypted note.",
        "src": "lee/state_machine/core/src/sealing.rs",
        "fx": {
@@ -544,7 +544,7 @@ window.LEZ_SEQUENCES = {
        "to": "aliceA",
        "kind": "refused",
        "label": "Transfer, balance unmarked",
-       "what": "The mandate is marked, so its handler runs, but it attaches a grant over her balance that it does not hold. Execution fails with <code>UnheldGrant</code> on Alice&#x27;s machine, so no proof is made and nothing is submitted.",
+       "what": "The mandate is marked, so its handler runs, but it attaches a grant over her balance that it does not hold. Attaching it fails with <code>UnheldGrant</code> on Alice&#x27;s machine, so the <code>Transfer</code> is never sent, no proof is made and nothing is submitted.",
        "src": "lee/state_machine/core/src/execution_state/tests.rs"
       }
      ]
@@ -872,7 +872,7 @@ window.LEZ_SEQUENCES = {
        "to": "vault",
        "kind": "async",
        "label": "Approved{to: Dave, 100}",
-       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, Alice&#x27;s seat, is in its seat list.",
+       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public and the transaction declares it, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, Alice&#x27;s seat, is in its seat list.",
        "sees": "An approval from Alice&#x27;s seat to the vault.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
@@ -914,7 +914,7 @@ window.LEZ_SEQUENCES = {
        "to": "vault",
        "kind": "async",
        "label": "Approved{to: Dave, 100}",
-       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, Bob&#x27;s seat, is in its seat list.",
+       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public and the transaction declares it, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, Bob&#x27;s seat, is in its seat list.",
        "sees": "An approval from Bob&#x27;s seat to the vault.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
@@ -1051,7 +1051,7 @@ window.LEZ_SEQUENCES = {
        "to": "vault",
        "kind": "async",
        "label": "Approved{to: Dave, 100}",
-       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, Alice&#x27;s seat, is in its seat list.",
+       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public and the transaction declares it, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, Alice&#x27;s seat, is in its seat list.",
        "sees": "An approval from Alice&#x27;s seat to the vault.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
@@ -1092,7 +1092,7 @@ window.LEZ_SEQUENCES = {
        "to": "vault",
        "kind": "async",
        "label": "Approved{to: Dave, 100}",
-       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, seat #3&#x27;s blinded address, is in its seat list.",
+       "what": "The seat sends an AsyncMessage to the vault actor. The vault is public and the transaction declares it, so the sequencer runs its handler in the same transaction. The vault checks <code>from_own_program()</code> and that <code>from</code>, seat #3&#x27;s blinded address, is in its seat list.",
        "sees": "Seat #3 approving. Nobody learns who holds seat #3.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
@@ -1374,7 +1374,7 @@ window.LEZ_SEQUENCES = {
        "to": "mail",
        "kind": "sealed",
        "label": "sealed Credit(100), Dave",
-       "what": "Dave is private here, so the credit is stored, and the vault is private, so it is sealed. Sealing needs Dave&#x27;s public keys, which the member must hold. It waits until Dave collects it.",
+       "what": "Dave is private here, so the credit is stored, and the vault is private, so it is sealed. Sealing needs Dave&#x27;s keys and the factor of his address, which the member&#x27;s wallet must hold: <code>Approved</code> carries only the address. It waits until Dave collects it.",
        "sees": "A commitment and an encrypted note. Not the vault, Dave or the amount.",
        "src": "lee/state_machine/core/src/sealing.rs",
        "fx": {
@@ -1464,7 +1464,7 @@ window.LEZ_SEQUENCES = {
        "kind": "local",
        "label": "run Approve, seal, prove",
        "phase": "Alice approves",
-       "what": "Alice&#x27;s seat handler runs on her machine, authorized by her authorization key. Its Approved message is sealed to the vault, which needs the vault&#x27;s public keys: Alice derives them from the Group Master Secret. The sender is her seat&#x27;s registered blinded address.",
+       "what": "Alice&#x27;s seat handler runs on her machine, authorized by her authorization key. Its Approved message is sealed to the vault, which needs the vault&#x27;s public keys: Alice derives them from the Group Master Secret. The sender is her seat&#x27;s registered blinded address, which needs a client that reuses that factor (the reference wallet picks a fresh one per message).",
        "src": "lee/state_machine/core/src/sealing.rs"
       },
       {
@@ -1492,7 +1492,7 @@ window.LEZ_SEQUENCES = {
        "kind": "local",
        "label": "run Approve, seal, prove",
        "phase": "Bob approves",
-       "what": "Bob&#x27;s seat handler runs on his machine, authorized by his authorization key. Its Approved message is sealed to the vault, which needs the vault&#x27;s public keys: Bob derives them from the Group Master Secret. The sender is his seat&#x27;s registered blinded address.",
+       "what": "Bob&#x27;s seat handler runs on his machine, authorized by his authorization key. Its Approved message is sealed to the vault, which needs the vault&#x27;s public keys: Bob derives them from the Group Master Secret. The sender is his seat&#x27;s registered blinded address, which needs a client that reuses that factor (the reference wallet picks a fresh one per message).",
        "src": "lee/state_machine/core/src/sealing.rs"
       },
       {
@@ -1609,7 +1609,7 @@ window.LEZ_SEQUENCES = {
        "to": "mail",
        "kind": "sealed",
        "label": "sealed Credit(100), Dave",
-       "what": "Dave is private here, so the credit is stored, and the vault is private, so it is sealed. Sealing needs Dave&#x27;s public keys, which the member must hold. It waits until Dave collects it.",
+       "what": "Dave is private here, so the credit is stored, and the vault is private, so it is sealed. Sealing needs Dave&#x27;s keys and the factor of his address, which the member&#x27;s wallet must hold: <code>Approved</code> carries only the address. It waits until Dave collects it.",
        "sees": "A commitment and an encrypted note. Not the vault, Dave or the amount.",
        "src": "lee/state_machine/core/src/sealing.rs",
        "fx": {
@@ -1712,7 +1712,7 @@ window.LEZ_SEQUENCES = {
        "to": "bobA",
        "kind": "async",
        "label": "Credit(5)",
-       "what": "The handler tells the recipient with an AsyncMessage. Bob&#x27;s actor is public, so the sequencer can run its handler and delivers the message inside the same transaction. <code>from_own_program()</code> is the only check: a credit is accepted because the token itself sent it.",
+       "what": "The handler tells the recipient with an AsyncMessage. Bob&#x27;s actor is public and the transaction declares it, so the sequencer runs its handler and delivers the message inside the same transaction. <code>from_own_program()</code> is the only check: a credit is accepted because the token itself sent it.",
        "sees": "A credit of 5 from Alice&#x27;s actor to Bob&#x27;s.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
@@ -1899,8 +1899,9 @@ window.LEZ_SEQUENCES = {
        "to": "bobA",
        "kind": "async",
        "label": "Credit(5)",
-       "what": "The Credit was emitted inside the proof. Bob&#x27;s actor is public, so the sequencer runs its handler in this transaction. Bob sees the sender as hidden, or as a stable pseudonym if Alice sent from a blinded address.",
-       "sees": "A credit of 5 to Bob. The sender is hidden or a pseudonym."
+       "what": "The Credit was emitted inside the proof. Bob&#x27;s actor is public and declared, so the sequencer runs its handler in this transaction. The reference wallet presents Alice&#x27;s actor under a fresh blinded address, so Bob sees a one-time pseudonym.",
+       "sees": "A credit of 5 to Bob. The sender is hidden or a pseudonym.",
+       "src": "lez/wallet/src/account_manager.rs"
       },
       {
        "from": "bobA",
@@ -2607,7 +2608,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "check channel holds 100",
-       "what": "In this design the channel&#x27;s handler never checks its own balance, which is another actor. So Bob reads the channel&#x27;s public balance and expiry before accepting any voucher."
+       "what": "In this design the channel&#x27;s handler never reads its own balance (it could, with the native token&#x27;s <code>ReadState</code>). So Bob reads the channel&#x27;s public balance and expiry before accepting any voucher."
       },
       {
        "from": "alice",
@@ -2874,7 +2875,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "check channel holds 100",
-       "what": "In this design the channel&#x27;s handler never checks its own balance, which is another actor. So Bob reads the channel&#x27;s public balance and expiry before accepting any voucher."
+       "what": "In this design the channel&#x27;s handler never reads its own balance (it could, with the native token&#x27;s <code>ReadState</code>). So Bob reads the channel&#x27;s public balance and expiry before accepting any voucher."
       },
       {
        "from": "alice",
@@ -4358,7 +4359,7 @@ window.LEZ_SEQUENCES = {
        "kind": "local",
        "label": "run seat, prove",
        "phase": "Release",
-       "what": "Alice&#x27;s witness authorizes her seat. The seat checks <code>is_authorized()</code> and sends <code>Release</code> to the deal, presenting A&#x27;, the address <code>Open</code> recorded. Her wallet must keep that factor until the deal ends.",
+       "what": "Alice&#x27;s witness authorizes her seat. The seat checks <code>is_authorized()</code> and sends <code>Release</code> to the deal, presenting A&#x27;, the address <code>Open</code> recorded. Her wallet must keep that factor until the deal ends, which the reference wallet does not do: it picks a fresh one per message.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
       {
@@ -4526,7 +4527,7 @@ window.LEZ_SEQUENCES = {
        "kind": "local",
        "label": "run RevealBid, prove",
        "phase": "Reveal, after the deadline",
-       "what": "The paddle reads (auction, 70) from its own state and sends <code>Reveal</code> with that amount, again from P. Alice cannot pick a different amount: the paddle&#x27;s code reads it inside the proof."
+       "what": "The paddle reads (auction, 70) from its own state and sends <code>Reveal</code> with that amount, again from P, which needs a client that reuses P&#x27;s factor (the reference wallet picks a fresh one per message). Alice cannot pick a different amount: the paddle&#x27;s code reads it inside the proof."
       },
       {
        "from": "alice",
@@ -4807,7 +4808,7 @@ window.LEZ_SEQUENCES = {
        "kind": "local",
        "label": "run Place{game, fleet}, prove",
        "phase": "Place",
-       "what": "Alice&#x27;s board checks that the owner commands it and that the fleet is legal, writes the match and the fleet once, and sends <code>Joined</code> to the match from a blinded address. The wallet must keep that factor for the whole game.",
+       "what": "Alice&#x27;s board checks that the owner commands it and that the fleet is legal, writes the match and the fleet once, and sends <code>Joined</code> to the match from a blinded address. The wallet must keep that factor for the whole game, which the reference wallet does not do: it picks a fresh one per message.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
       {
@@ -4831,7 +4832,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "run Place{game, fleet}, prove",
-       "what": "Bob&#x27;s board checks that the owner commands it and that the fleet is legal, writes the match and the fleet once, and sends <code>Joined</code> to the match from a blinded address. The wallet must keep that factor for the whole game.",
+       "what": "Bob&#x27;s board checks that the owner commands it and that the fleet is legal, writes the match and the fleet once, and sends <code>Joined</code> to the match from a blinded address. The wallet must keep that factor for the whole game, which the reference wallet does not do: it picks a fresh one per message.",
        "src": "lee/state_machine/core/src/program/mod.rs"
       },
       {
