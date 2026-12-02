@@ -1,6 +1,6 @@
 # The C ABI
 
-Everything in [Building on the wallet library](wallet-sdk.md) assumes you are writing Rust. If you are not, `lez/core_ffi` is the way in. It exposes both the wallet and a sequencer over a C ABI, with a generated header at `lez/core_ffi/core_ffi.h`.
+`lez/core_ffi` exposes the wallet and a sequencer over a C ABI for callers not writing Rust ([Building on the wallet library](wallet-sdk.md) is the Rust API), with a generated header at `lez/core_ffi/core_ffi.h`.
 
 The crate builds three ways, declared in `lez/core_ffi/Cargo.toml`:
 
@@ -8,15 +8,15 @@ The crate builds three ways, declared in `lez/core_ffi/Cargo.toml`:
 |---|---|
 | `cdylib` | a shared library to load at runtime |
 | `staticlib` | linking into a binary or an iOS or Android build |
-| `rlib` | depending on it from Rust, which you would not normally do, since the Rust API is better |
+| `rlib` | depending on it from Rust, though the Rust API is better |
 
-There are two halves, and they are independent. `sequencer_ffi_*` runs a node in your process. `wallet_ffi_*` drives a wallet. You can use either alone.
+It has two independent halves, each usable alone: `sequencer_ffi_*` runs a node in your process, and `wallet_ffi_*` drives a wallet.
 
 ## Building and linking it
 
-It is a large build. `cargo build --release -p core_ffi` compiles the L1 stack, risc0 and the zone SDK, and the sequencer along with them, because this crate exposes a node as well as a wallet. Expect tens of minutes cold, and a 568 MB `libcore_ffi.a` or a 94 MB `libcore_ffi.dylib` at the end. A caller that only wants to send a transaction still builds all of it.
+`cargo build --release -p core_ffi` compiles the L1 stack, risc0 and the zone SDK, and the sequencer along with them, because this crate exposes a node as well as a wallet. Expect tens of minutes cold, and a 568 MB `libcore_ffi.a` or a 94 MB `libcore_ffi.dylib` at the end. A caller that only wants to send a transaction still builds all of it.
 
-Linking on macOS needs more frameworks than you would guess, because the prover pulls in Metal:
+Linking on macOS needs extra frameworks, because the prover pulls in Metal:
 
 ```bash
 cc -o app app.c target/release/libcore_ffi.a \
@@ -24,18 +24,18 @@ cc -o app app.c target/release/libcore_ffi.a \
    -framework Metal -framework Foundation -lc++
 ```
 
-Leave out `Metal` and `Foundation` and the link fails on undefined `_MTLCreateSystemDefaultDevice`, which is an unhelpful error for someone who thinks they are only calling a wallet.
+Leave out `Metal` and `Foundation` and the link fails on undefined `_MTLCreateSystemDefaultDevice`.
 
 ## Which sequencer the wallet talks to
 
-This is the first decision and the one most likely to surprise you. Every wallet constructor takes a sequencer pointer, and that pointer decides where transactions go (`client_for`, `lez/core_ffi/src/wallet/lifecycle.rs`):
+Every wallet constructor takes a sequencer pointer, and that pointer decides where transactions go (`client_for`, `lez/core_ffi/src/wallet/lifecycle.rs`):
 
 | You pass | The wallet uses |
 |---|---|
 | a pointer from `sequencer_ffi_start_sequencer` | that in-process sequencer directly, with no network in between |
 | null | an HTTP client built from the sequencer address in the wallet's config file |
 
-So a null pointer is not an error. It is how you point an FFI wallet at a remote node, which is what most callers want. Passing a real pointer is for embedding a node and a wallet in one process, and the pointer must outlive every handle built from it.
+A null pointer is not an error: it points an FFI wallet at a remote node, which is what most callers want. Passing a real pointer is for embedding a node and a wallet in one process, and the pointer must outlive every handle built from it.
 
 ## The sequencer side
 
@@ -43,7 +43,7 @@ Seventeen functions. Lifecycle is `sequencer_ffi_setup`, then `sequencer_ffi_sta
 
 The rest are ten reads, which ask the in-process sequencer directly rather than the indexer: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account, events, executor status. Plus `sequencer_ffi_send_transaction`, and `sequencer_ffi_free_query_block_id_by_transaction` to free what one read returns.
 
-If you want history rather than current state, use the indexer instead. [Reading state from a client](reading-state.md) explains the split.
+For history rather than current state, use the indexer ([Reading state from a client](reading-state.md) explains the split).
 
 ## The wallet side
 
@@ -64,17 +64,17 @@ Sixty-five functions, in groups that match the CLI:
 | Labels | add, check availability, list for an account |
 | Bridge | withdraw to L1, which the bridge program rejects in this version |
 
-`wallet_ffi_create_new` starts a fresh wallet at the chain tip, the same as the CLI, and falls back to genesis when the node is unreachable. That matters for a first run: nothing before the tip is ever scanned.
+`wallet_ffi_create_new` starts a fresh wallet at the chain tip, the same as the CLI, and falls back to genesis when the node is unreachable. On a first run, nothing before the tip is ever scanned.
 
 The six transfer shapes exist because the public and private combinations have different arguments: you pass an account id for a recipient you can name, and key material for one you cannot. The `_owned` pair is for a private recipient this wallet owns, where the credit is applied in the transaction instead of waiting in the mailbox.
 
-`set_dry_run` is worth knowing before you ship anything. With it on, a send simulates and reports its cost instead of going out, which is how a non-Rust client prices a transaction. See [Accounts and transfers](../use/accounts-and-transfers.md) for what the numbers mean.
+With `set_dry_run` on, a send simulates and reports its cost instead of going out, which is how a non-Rust client prices a transaction. See [Accounts and transfers](../use/accounts-and-transfers.md) for what the numbers mean.
 
 ## Two conventions that will bite you
 
 Check the error before you dereference. Fallible calls return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`).
 
-Free what you are given. Twenty-one `*_free_*` functions are declared: eight `wallet_ffi_free_*` for account data, account identity, account lists, label lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and twelve for the shared types, strings and keys among them, eleven `primitives_ffi_free_*` plus `primitves_ffi_free_ffi_account_opt`, which the header misspells and a C caller must spell the same way. Note the prefix: a string is freed with `primitives_ffi_free_cstring`, not with a `wallet_ffi_` call, and some doc comments in the header still name `wallet_ffi_free_string`, which is not declared. Nothing is reference counted and nothing is freed for you.
+Free what you are given. Twenty-one `*_free_*` functions are declared: eight `wallet_ffi_free_*` for account data, account identity, account lists, label lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and twelve for the shared types, strings and keys among them, eleven `primitives_ffi_free_*` plus `primitves_ffi_free_ffi_account_opt`, which the header misspells and a C caller must spell the same way. A string is freed with `primitives_ffi_free_cstring`, not with a `wallet_ffi_` call, and some doc comments in the header name `wallet_ffi_free_string`, which is not declared. Nothing is reference counted and nothing is freed for you.
 
 ## What is verified here
 
@@ -82,6 +82,6 @@ The build and link recipe above, creating a wallet from C with a null sequencer 
 
 ## Getting the header
 
-`core_ffi.h` is generated with cbindgen and committed, so you can read it without building anything. It is the authoritative signature list; this chapter is a map, not a reference, and the header is 94 declarations long.
+`core_ffi.h` is generated with cbindgen and committed, so you can read it without building anything. It is the authoritative signature list, 94 declarations long.
 
-There is a second, separate header for the indexer at `lez/indexer/ffi/indexer_ffi.h`, which this chapter does not cover.
+The indexer has a separate header at `lez/indexer/ffi/indexer_ffi.h`, not covered here.

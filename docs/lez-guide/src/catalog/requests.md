@@ -85,9 +85,9 @@ The ask is removed from the mandate's state when paid, so it cannot be paid twic
 
 ## Why it works
 
-Three facts line up. A `Transfer` needs a grant over the balance actor it debits. Only Alice's own transaction can mint that grant, by marking the actor. And her mandate can pass the grant on, because the root call handed it one.
+A `Transfer` needs a grant over the balance actor it debits. Only Alice's own transaction can mint that grant, by marking the actor. And her mandate can pass the grant on, because the root call handed it one.
 
-So the authority to pay never exists until Alice makes it exist, and it reaches exactly one actor: her native balance. The mandate cannot touch her token holdings, her other programs or her other accounts, because she did not mark them.
+So the authority to pay exists only once Alice makes it, and it reaches one actor: her native balance. The mandate cannot touch her token holdings, her other programs or her other accounts, because she did not mark them.
 
 With the wallet CLI that is one command, and the `:sign` marks are the consent. Both actors need one: the mandate because its own handler checks `is_authorized()`, and the balance because that is the grant it passes on. An unmarked actor gets `Authority::None` and no grant.
 
@@ -95,8 +95,6 @@ With the wallet CLI that is one command, and the `:sign` marks are the consent. 
 wallet program call --program <mandate> --to alice@<mandate>:sign \
   --actor alice@native_token:sign --message-hex <Pay{index}>
 ```
-
-A stranger can put a request in front of you without your involvement, but answering it is an ordinary authorized call, so no wallet can pay a bill by collecting it.
 
 ## Public and private
 

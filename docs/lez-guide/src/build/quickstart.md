@@ -1,10 +1,8 @@
 # Quickstart: your first program on LEZ
 
-The shortest path from an empty shell to a program you wrote running on chain and changing an account. It takes about half an hour, most of it waiting for builds.
+From an empty shell to a program you wrote changing an account, all on a local sequencer with nothing on a public network. Expect about half an hour, most of it builds.
 
-Everything here runs against a local sequencer. Nothing touches a public network.
-
-> A program is a Rust program. It compiles to a RISC Zero guest, its entry point is the `actor_entrypoint!` macro, and its types come from the `lee_core` crate, so writing one means writing Rust. That is only true of programs: a client, a wallet or a service in any language talks to LEZ over JSON-RPC or the [C ABI](../integrate/core-ffi.md), and never compiles a guest.
+> A program is Rust: it compiles to a RISC Zero guest, its entry point is the `actor_entrypoint!` macro and its types come from the `lee_core` crate. Clients, wallets and services in any language talk to LEZ over JSON-RPC or the [C ABI](../integrate/core-ffi.md) and never compile a guest.
 
 ## What you need
 
@@ -26,7 +24,7 @@ The quickest node for writing programs is the sequencer alone, with no L1 and no
 just run-sequencer-standalone
 ```
 
-It produces blocks every 15 seconds and answers the wallet, which is everything this chapter needs. [Running a node](../integrate/running-a-node.md) has the full stack, with an L1 node and the indexer, and says what standalone leaves out.
+It produces a block every 15 seconds. [Running a node](../integrate/running-a-node.md) has the full stack, with an L1 node and the indexer, and says what standalone leaves out.
 
 ## Point the wallet at it
 
@@ -51,7 +49,7 @@ export EXAMPLES=$(pwd)/target/examples/program_deployment/methods/riscv32im-risc
 
 Both environment variables matter: the tag pins the builder image, which decides the image id, and the target directory is what makes the `EXAMPLES` path correct ([Building](toolchain.md#building)).
 
-Each program then lands at `$EXAMPLES/<name>.bin`. The rest of this chapter runs from `examples/program_deployment`.
+Each program lands at `$EXAMPLES/<name>.bin`. Run the rest from `examples/program_deployment`.
 
 ## What you are about to deploy
 
@@ -75,13 +73,13 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-Three things are worth seeing before you run it, because every program has the same shape.
+Every program has this shape.
 
-`actor_entrypoint!` is the whole of the plumbing. It writes a `main` that reads the input, decodes your message type, calls your function and writes the response back. You never write `main`.
+`actor_entrypoint!` writes a `main` that reads the input, decodes your message type, calls your function and writes the response back. You never write `main`.
 
 The handler takes a `&ReceiveInput` and your own message type, here `Vec<u8>`, decoded for you. `input.pre_state` is this program's state on the receiving account, and nothing else: not the balance, not another program's state.
 
-A `Response` is what you return rather than something you mutate. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. There is no way to write anywhere else, which is the model's one rule.
+A `Response` is returned, not mutated. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. There is no way to write anywhere else, which is the model's one rule.
 
 Its manifest needs three dependencies, `lee_core`, `borsh` and `risc0-zkvm`, and nothing else. [Toolchain](toolchain.md#a-program-crate) shows them for a crate outside this repository.
 
@@ -132,13 +130,13 @@ wallet account get --raw --scope all --account-id Public/<first account id>
 }
 ```
 
-`actor_states` maps a program account id to that program's state on this account. Note that the command prints a `Label:` line above the JSON when the account has one, so this is not pure JSON and will not pipe straight into `jq`. Decode the value:
+`actor_states` maps a program account id to that program's state on this account. The command prints a `Label:` line above the JSON when the account has one, so the output does not pipe straight into `jq`. Decode the value:
 
 ```bash
 echo 486f6c61206d756e646f21 | xxd -r -p
 ```
 
-`Hola mundo!`. You have deployed a program and changed an account with it.
+It prints `Hola mundo!`.
 
 Without `--raw` the wallet prints each actor state separately and decodes the state of programs it recognizes.
 
@@ -150,9 +148,9 @@ wallet auth-transfer send --from Public/<payer account id> --to first-private --
 cargo run --bin run_hello_world_private $EXAMPLES/hello_world.bin <private account id> <payer account id>
 ```
 
-The transfer is not optional. The payer account pays to deploy the program, but a private execution pays its fee from inside the proof, out of a private account, and the new one holds nothing: without it the runner fails with `Fee reserve of … fails`. The transfer itself is paid by the public sender, and one billion covers every private run in this guide's examples.
+The payer pays to deploy, but a private execution pays its fee from inside the proof, out of a private account, and the new one holds nothing: without the transfer the runner fails with `Fee reserve of … fails`. The public sender pays for the transfer, and one billion covers every private run in this guide's examples.
 
-This one takes minutes rather than seconds, ten on a laptop is not unusual: your machine is executing the program and proving it, rather than the sequencer executing it. Expect no change to the program. The bytecode is identical, and the only difference is the privacy of the account it was pointed at.
+This takes minutes rather than seconds (ten on a laptop is not unusual), because your machine executes and proves the program instead of the sequencer executing it. The bytecode is identical; only the account's privacy differs.
 
 Reading it back needs one extra step, because the chain holds only a commitment and an encrypted note:
 
@@ -179,13 +177,13 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-That is the whole programming model in one function, as [What you are about to deploy](#what-you-are-about-to-deploy) described. [Accounts, actors and state](actors.md) explains what an actor is, and [Handlers and messages](messages.md) explains what else a handler may return.
+[Accounts, actors and state](actors.md) explains what an actor is, and [Handlers and messages](messages.md) what else a handler may return.
 
-The same binary served both the public and the private run, because a program never learns whether its account is public or private. That property is the reason the privacy model works, and its limits are in [What a private transaction reveals](../privacy/what-leaks.md).
+The same binary served both runs, because a program never learns whether its account is public or private. The privacy model rests on that property; its limits are in [What a private transaction reveals](../privacy/what-leaks.md).
 
 ## Deploying without a runner
 
-The runners deploy for you by calling `deploy_program` (`examples/program_deployment/src/lib.rs`), which creates the header and segment accounts, chunks the ELF, and marks the program immutable. To do it yourself, create the accounts first and use the loader directly:
+The runners deploy by calling `deploy_program` (`examples/program_deployment/src/lib.rs`), which creates the header and segment accounts, chunks the ELF, and marks the program immutable. To do it yourself, create the accounts first and use the loader directly:
 
 ```bash
 wallet account new public --label my-header
@@ -202,4 +200,4 @@ Create one segment account per 96 KiB of the ELF, and name a funded `--payer`; [
 
 ## Next
 
-[The example programs](examples.md) walks the rest of the examples in the repository, each one adding a single idea: authorization, a message enum, sending to another actor, program-derived accounts, and gating on time.
+[The example programs](examples.md) walks the rest of the repository's examples, each adding one idea: authorization, a message enum, sending to another actor, program-derived accounts, and gating on time.

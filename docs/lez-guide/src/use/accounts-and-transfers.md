@@ -1,10 +1,8 @@
 # Accounts and transfers
 
-Moving native tokens between accounts, at every combination of public and private.
+The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and block heights will differ, and the heights here jump where the session paused. Two things are elided and nothing else is changed: every send prints a third line, `Transaction data is <the whole transaction, Debug-formatted>`, which runs to tens of thousands of characters and can be suppressed with `SUPPRESS_VERBOSE_PRINTS`; and viewing keys, which are 1184 bytes, are cut short with `…`.
 
-The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, recaptured later on a standalone sequencer when the wallet began printing its fee lines. Your ids and block heights will differ, and the heights here jump where the session paused. Two things are elided and nothing else is changed: every send prints a third line, `Transaction data is <the whole transaction, Debug-formatted>`, which runs to tens of thousands of characters and can be suppressed with `SUPPRESS_VERBOSE_PRINTS`; and viewing keys, which are 1184 bytes, are cut short with `…`.
-
-The flag table below is the surface of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
+The flags below are those of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
 
 ## Making accounts
 
@@ -17,7 +15,7 @@ New wallet starts synced at block 22
 Imported public account Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 ```
 
-That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports, and it changes with the devnet's genesis, so take it from the recipe rather than from here, and on a local devnet it is where your first tokens come from: a fresh account cannot fund its own first transaction. Starting at the tip means nothing before block 22 is ever scanned, and [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
+That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports. It changes with the devnet's genesis, so take it from the recipe rather than from here. On a local devnet it is where your first tokens come from: a fresh account cannot fund its own first transaction. Nothing before block 22 is scanned; [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
 
 ```
 $ wallet account new public --label alice
@@ -94,7 +92,7 @@ Alice's nonce stays 0 because only the accounts that signed advance it, and she 
 
 ## Shielding into a private account you own
 
-This is a privacy-preserving transaction, so it takes noticeably longer and costs more. Price it first, and name who pays:
+This is a privacy-preserving transaction, so it takes longer and costs more. Price it first, and name who pays:
 
 ```
 $ wallet --dry-run auth-transfer send --from Public/7VDm7YRP... --to bob-private --amount 20000000 --fee-payer Public/7VDm7YRP...
@@ -114,7 +112,7 @@ Dry run: nothing sent
 
 `Public/<id>` has the public signer declare and pay the fee. That is the easy case and usually what you want when shielding, because the private account you are paying into does not exist yet and so holds nothing.
 
-`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee, because a shield's public part can fail, and the fee fallback that pays for that failure has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception, and the next section shows why.
+`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee, because a shield's public part can fail, and the fee fallback that pays for that failure has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
 
 `fee at head` is the fee now; `reserve at head` is what gets held, with the `max fee` it is capped at after headroom. `--fee-headroom` moves that, `--max-fee` caps it, and `--tip` adds to it.
 
@@ -135,7 +133,7 @@ Balance 20000000, nonce 54714446476954508813235880172123505360
 
 The full 20,000,000 arrives, because the public signer paid the fee out of its own balance rather than out of the credit. Had a private account paid, the balance would be the amount less its reserve.
 
-The sync is not optional before reading a private account ([Reading the chain](reading-the-chain.md#a-private-account)), and `--yes` is there because it asks first when the scan is long. A script never blocks on that prompt: the confirmation returns true when it is not attached to a terminal.
+Sync before reading a private account ([Reading the chain](reading-the-chain.md#a-private-account)). `--yes` is there because the sync asks first when the scan is long. A script never blocks on that prompt: the confirmation returns true when it is not attached to a terminal.
 
 That nonce is a hash, not a counter, as [Reading the chain](reading-the-chain.md#a-private-account) explains.
 
@@ -185,9 +183,9 @@ Label: dave
 Balance 14829672, nonce 296197159399728484730127573470210145222
 ```
 
-Note what happened there. Dave's account held nothing, and it still paid its own fee: 20,000,000 less 5,170,328 is the 14,829,672 shown. A shield into an empty account cannot do that, and this can. The fee runs after the transaction's root, and here the root is the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is also there by then, but its public part can fail, so the wallet keeps the reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
+Dave's account held nothing, and it still paid its own fee: 20,000,000 less 5,170,328 is the 14,829,672 shown. A shield into an empty account cannot. The fee runs after the transaction's root, and here the root is the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is also there by then, but its public part can fail, so the wallet keeps the reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
 
-`--position` takes the number `pending list` prints, which is the message's leaf position in the commitment tree, which it shares with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours fails with `No pending message at this position`.
+`--position` takes the number `pending list` prints, the message's leaf position in the commitment tree, shared with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours fails with `No pending message at this position`.
 
 So a payment to a stranger costs two fees in total, one on each side, and the recipient's comes out of what they were sent.
 
@@ -199,8 +197,4 @@ wallet account sync-private --yes
 wallet account get --scope balance --account-id Private/<id>
 ```
 
-The sync must come first for a private account. [Reading the chain](reading-the-chain.md) covers the rest.
-
-## What is still missing here
-
-What a failed transfer looks like, and the private-to-private combination, where the sender pays proving time on both sides.
+[Reading the chain](reading-the-chain.md) covers the rest.

@@ -25,7 +25,7 @@ Is it in transit? Then it is a message. Value on its way to someone is a stored 
 
 ## Mixed placements in one program
 
-Most interesting programs use two placements and connect them with messages.
+Most programs use two placements and connect them with messages.
 
 - Public hub, private spokes. A public actor holds the shared state. Each participant holds a private actor of the same program. Spokes speak to the hub with proof-carrying messages (pattern 7). The hub speaks to spokes with AsyncMessages (pattern 9). Voting, credentials and the space game have this shape.
 - Private hub, any spokes. A group-owned private PDA holds the shared state. Participants send it AsyncMessages. One member at a time collects them. The hidden multisig has this shape.

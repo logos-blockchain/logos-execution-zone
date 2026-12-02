@@ -6,7 +6,7 @@ Shows: seed-authorized custody (13) · pseudonym (8) · async message for strang
 
 Many small payments between two parties with one transaction to start and one to finish, in the style of Bitcoin's Lightning. The payments in between are signed messages exchanged off chain. They are instant, free, and invisible to everyone else.
 
-This is the smallest version: a one-way channel from a payer to a recipient.
+One-way, from a payer to a recipient.
 
 ## Actors
 
@@ -62,9 +62,9 @@ Message::Close => {
 
 `Open` writes the settings once and checks that the seed is its own ([pattern 13](../patterns/index.md#13-seed-authorized-custody)): `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`.
 
-Funding is a plain transfer of `capacity` to the channel's account. This handler does not read that balance (it could, with the native token's `ReadState`), so the recipient checks off chain that the account really holds `capacity` before accepting vouchers.
+Funding is a plain transfer of `capacity` to the channel's account. This handler does not read that balance (it could, with the native token's `ReadState`), so the recipient checks off chain that the account holds `capacity` before accepting vouchers.
 
-Checking a signature inside a handler is ordinary code. The stake program already does it for its approvals (`lez/programs/sequencer_stake/src/main.rs`).
+Checking a signature inside a handler is ordinary code. The stake program does it for its approvals (`lez/programs/sequencer_stake/src/main.rs`).
 
 ## What to notice
 
@@ -116,5 +116,5 @@ Compare with a [payment stream](streams.md): a stream publishes every release. A
 
 - Two-way channels. Both parties sign each new pair of balances, with a counter. Closing starts a waiting period (a clock assertion) during which the other side can present a newer signed state.
 - A fully hidden channel. Put the channel on a private PDA owned by the two parties as a group (pattern 18). Either can operate it, the program still enforces the signatures, and even the capacity is hidden. The price is a race: every update to a private account replaces its commitment, so a payer who keeps touching the account can make the recipient's pending redemption stale, again and again, until the expiry. A public channel has no such race.
-- Routed payments. Lightning routes a payment across several channels with hashlocks. A channel here can hold a hashlocked amount the same way. The routing network is off-chain software that this book has not designed.
+- Routed payments. Lightning routes a payment across several channels with hashlocks. A channel here can hold a hashlocked amount the same way. The routing network is off-chain software that this guide has not designed.
 - What does not work: a voucher worth more than the channel. A voucher is only as good as the funds behind it. The recipient checks the capacity and the expiry before accepting, and redeems before the expiry.

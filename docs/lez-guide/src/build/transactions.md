@@ -19,9 +19,9 @@ The sequencer checks the signatures and nonces, reserves the fee, runs the root 
 
 ### Declaring actors
 
-The engine runs a public handler only for an actor the transaction declared. A SyncMessage to an undeclared actor fails the transaction. An AsyncMessage to an undeclared private address is stored for later. An AsyncMessage to an undeclared public account fails, since there is nowhere to store it.
+The engine runs a public handler only for an actor the transaction declared. A SyncMessage to an undeclared actor fails the transaction. An AsyncMessage to an undeclared actor is stored for later if the address is private, and fails if it is public, since there is nowhere to store it.
 
-This is why an AsyncMessage "just works" in both worlds: the builder of the transaction decides, by declaring or not, whether the destination is handled now.
+So the builder of the transaction decides, by declaring or not, whether the destination is handled now.
 
 ### Admission
 
@@ -36,7 +36,7 @@ Admission stops messages from creating state at ids nobody can ever control. Its
 
 ### Fees
 
-A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after. Exempt shapes: genesis transactions, sequencer injections with an empty witness set, which now means bridge deposits and system upgrades, and sequencer-stake operations. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
+A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after. Exempt shapes: genesis transactions, sequencer injections with an empty witness set, meaning bridge deposits and system upgrades, and sequencer-stake operations. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
 
 ## Private transactions
 
@@ -94,7 +94,7 @@ The user's machine produces one inner proof per message delivered to a private a
 
 So collecting a native credit is one proof. A token transfer between two of your own private accounts is three when the credit is delivered in the same transaction: two handler runs and the circuit.
 
-### Fees, today
+### Private fees
 
 A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded, and a smaller one is kept as tip (`lez/chain_state/src/apply.rs`). A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
 

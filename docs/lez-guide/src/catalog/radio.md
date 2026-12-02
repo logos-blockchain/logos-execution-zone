@@ -6,7 +6,7 @@ Shows: the owner check (4) · the proof-carrying message (7) · pseudonym (8) ·
 
 A space game. Every player commands a ship whose position and cargo are hidden from everyone else. Stations are public places. Players talk by radio, and radio can carry cargo.
 
-The game is in the catalog because each game mechanic is a protocol feature under another name:
+Each game mechanic is a protocol feature under another name:
 
 | In the game | In the protocol |
 |---|---|
@@ -117,7 +117,7 @@ Internal::Docking { at } => {
 
 The station is public. It learns that a real ship is at its dock, under a call sign. It does not learn which ship, where it came from, or what it carries. The ship cannot lie about its position: `at` is read from its state by the game's own code, inside the proof.
 
-Docking is the one moment a ship reveals where it is. That is the player's choice to make.
+Docking is the one moment a ship reveals where it is, and the player chooses it.
 
 ## What an observer sees
 

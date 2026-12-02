@@ -65,7 +65,7 @@ Internal::Incoming { at } => {
 
 ## The match's side
 
-The match is bookkeeping, with one rule that carries the whole design: it pins each board's address when the board joins, and afterwards accepts messages only from those two addresses.
+The match is bookkeeping, with one rule: it pins each board's address when the board joins, and afterwards accepts messages only from those two addresses.
 
 ```rust
 let board = input.from.filter(|_| input.from_own_program()).expect("not a board").account_id;

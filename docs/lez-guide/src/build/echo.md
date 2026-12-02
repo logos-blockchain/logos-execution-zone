@@ -2,7 +2,7 @@
 
 ## The problem
 
-A zero-knowledge receipt proves that some program ran and produced some output. By itself it says nothing about what the program was given. A handler proven on a made-up balance, a made-up sender or a made-up grant set produces a perfectly valid receipt.
+A zero-knowledge receipt proves that some program ran and produced some output. By itself it says nothing about what the program was given. A handler proven on a made-up balance, a made-up sender or a made-up grant set produces a valid receipt.
 
 In the public case this does not matter: the sequencer runs the handler itself and supplies the real input. In the private case the handler runs on the user's machine, and the user chooses the input.
 
@@ -39,7 +39,7 @@ env::verify(image_id, &lee_core::to_borsh_frame(&transition));
 
 A receipt made by running the handler on any other input committed different bytes, so it does not verify.
 
-So the proof of a private transaction says: this exact program, given this exact receiver, sender, grant set, starting state and message, produced this exact response.
+So the proof of a private transaction says: this program, given this receiver, sender, grant set, starting state and message, produced this response.
 
 ## What this buys
 
@@ -56,7 +56,7 @@ So the guarantee is conditional: for a program whose code echoes faithfully, a p
 
 A program that lies in its echo gains nothing beyond what any dishonest program already has.
 
-- In a public transaction it simply fails. The sequencer supplied the real input, the committed one differs, and the engine rejects the transition.
+- In a public transaction it fails. The sequencer supplied the real input, the committed one differs, and the engine rejects the transition.
 - In a private transaction it lets its own prover produce any response. That is the same as a program with an instruction "do whatever the caller says". The response can still only write the state of that program's own actor and send messages that carry that program's name as sender.
 
 The echo protects everyone who relies on an honest program from dishonest provers. It does not protect anyone from a dishonest program. Relying on a message from an actor means trusting that actor's program, and "it uses the standard entry point" is one line of that review.

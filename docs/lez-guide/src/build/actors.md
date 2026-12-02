@@ -63,11 +63,11 @@ An account id is 32 bytes. Where it comes from decides who controls the account.
 
 The exact derivations are in [Account-id derivations](../reference/derivations.md). PDAs are explained in [Authorization](authorization.md).
 
-A private account can also be named by a blinded address: a hash of the account id and a secret factor. Nobody without the factor can link the address to the account. Blinded addresses are how a private actor uses pseudonyms, and they are covered in [Private accounts](private-accounts.md).
+A private account can also be named by a blinded address: a hash of the account id and a secret factor. Nobody without the factor can link the address to the account. Blinded addresses are how a private actor uses pseudonyms; see [Private accounts](private-accounts.md).
 
 ## Public and private state
 
-The two kinds of account hold the same `Account` structure. They differ in where it is kept.
+The two kinds of account hold the same `Account` structure, kept in different places.
 
 - Public. The chain stores the account in the clear. Anyone can read every actor state on it.
 - Private. The chain stores only a commitment to the account. The owner keeps the contents. Each update publishes a nullifier for the old commitment and a new commitment, and nobody can link the two.

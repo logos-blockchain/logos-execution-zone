@@ -1,7 +1,5 @@
 # Reading the chain
 
-Writing is one command. Reading back is where public and private accounts stop looking alike.
-
 ## A public account
 
 ```bash
@@ -37,7 +35,7 @@ Without `--raw` the wallet prints each program's state separately and decodes th
 
 ## A private account
 
-Two commands, in this order, and the order is the whole point:
+Sync first, then read:
 
 ```bash
 wallet account sync-private
@@ -46,9 +44,9 @@ wallet account get --scope all --account-id Private/<id>
 
 Run the read first and the account says `Account is Uninitialized`, even though it has state. The chain holds a commitment and an encrypted note, not your data, so the wallet has to scan for notes it can decrypt and build a local picture. `sync-private` is that scan.
 
-This is not a cache you can skip. There is no query that returns a private account's contents, for you or anyone else, because the server does not have the keys.
+There is no query that returns a private account's contents, for you or anyone else, because the server does not have the keys.
 
-A private account's nonce also looks wrong at first glance: a large number rather than a small counter. It is a hash chain rather than a count, which is what lets two versions of the same account be ordered without being linkable, so it changes unpredictably with each update and says nothing about how often the account has been used.
+A private account's nonce is a large number rather than a small counter. It is a hash chain rather than a count, which is what lets two versions of the same account be ordered without being linkable, so it changes unpredictably with each update and says nothing about how often the account has been used.
 
 ## Scanning from genesis
 
@@ -68,7 +66,7 @@ wallet chain-info block --id <n>
 wallet chain-info transaction --hash <32-byte hex>
 ```
 
-`current-block-id` is the tip, which is not the same as the last finalized block. If you care whether something can still be undone, that distinction matters, and [Finality](../integrate/finality.md) explains it.
+`current-block-id` is the tip, not the last finalized block; [Finality](../integrate/finality.md) explains the difference.
 
 ## When something is missing
 

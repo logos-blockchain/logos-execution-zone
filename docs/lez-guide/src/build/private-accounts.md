@@ -54,7 +54,7 @@ Blinded addresses work in both directions:
 
 Use a fresh address per counterparty, per campaign or per conversation.
 
-Who a blinded address hides you from. It depends on who writes to it.
+Who a blinded address hides you from depends on who writes to it:
 
 - Observers and public senders see only the address. A public sender needs nothing else.
 - A private sender seals the message to you, and for that it needs your public keys and the factor (`seal_message`, `lee/state_machine/core/src/sealing.rs`). Those keys give your account id. So a private counterparty you hand an address to knows which account it is, and can link every address of yours it was given.
@@ -74,7 +74,7 @@ pub struct RecoveryBinding {
 
 The note is encrypted to the owner's viewing key. It tells the owner which of their accounts the address belongs to and with which factor. This is how a wallet restored from a seed finds the messages sent to its addresses.
 
-The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding published by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but that transaction has to be a privacy-preserving one: a plain public transaction cannot carry a binding, because `PublicExecution` is a root call and a fee, with nowhere to put it. That is why a wallet sending from a public account to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. An AsyncMessage from a public actor to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
+The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding published by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but that transaction has to be a privacy-preserving one: a plain public transaction cannot carry a binding, because `PublicExecution` is a root call and a fee, with nowhere to put it. So a wallet sending from a public account to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. An AsyncMessage from a public actor to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
 
 ## The mailbox
 
@@ -102,8 +102,6 @@ wallet pending receive --position <n>
 ```
 
 Collecting is a private transaction whose root is the stored message. The handler of the receiving actor runs with `from` set to the original sender. The proof publishes a nullifier for the message, so it cannot be collected twice.
-
-Things to know:
 
 - Collection is voluntary. A message that is never collected has no effect.
 - One message is the root. A transaction collects one message as its root and may claim others before it. The reference wallet sweeps up to four pending native credits into any private transaction it builds (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`).

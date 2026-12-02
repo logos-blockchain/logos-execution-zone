@@ -1,6 +1,6 @@
 # Setting up the wallet
 
-The wallet is the command-line client for LEZ. It holds your keys, builds and signs transactions, proves private ones, and reads state back. Everything in this part of the guide uses it.
+The wallet is the command-line client for LEZ. It holds your keys, builds and signs transactions, proves private ones, and reads state back.
 
 Install it from the repository root:
 

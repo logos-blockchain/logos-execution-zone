@@ -2,19 +2,17 @@
 
 The Logos Execution Zone is a programmable chain where an account can be public or private, and a program cannot tell the difference.
 
-That is the whole claim. Everything else in this guide is a consequence of it.
-
 ## The unusual part
 
 On most chains, privacy is a feature of a particular application: a mixer, a shielded pool, a dedicated private token. The application is built for it, and nothing else on the chain can use it.
 
-On LEZ, privacy is a property of the account and the transaction, not of the program. A program is a RISC Zero guest binary that receives a message, sees one account's state, and returns a new state. The same compiled binary runs on the sequencer when the account is public, and inside the owner's own prover when the account is private. The program is not compiled differently, configured differently, or even aware of which case it is in.
+On LEZ, privacy is a property of the account and the transaction, not of the program. A program is a RISC Zero guest binary that receives a message, sees one account's state, and returns a new state. The same compiled binary runs on the sequencer when the account is public, and inside the owner's own prover when the account is private.
 
-The practical consequence: you write one program and it serves both. A token that works for public balances works for private ones. A multisig whose members are public works with members who are hidden. The [catalog](../catalog/index.md) is mostly an exploration of that one property, including the places it runs out.
+You write one program and it serves both. A token that works for public balances works for private ones. A multisig whose members are public works with members who are hidden. The [catalog](../catalog/index.md) explores that property, including where it runs out.
 
 ## What it costs
 
-Private execution happens on your machine. Proving a transaction takes from about a minute to ten or more, depending on the machine and how many handlers run. You pay that in latency, and a private transaction also pays a fee: from a reserve proven inside it, or through a declaration by one of its public signers ([Fees, today](../build/transactions.md#fees-today)).
+Private execution happens on your machine. Proving a transaction takes from about a minute to ten or more, depending on the machine and how many handlers run. You pay that in latency, and a private transaction also pays a fee: from a reserve proven inside it, or through a declaration by one of its public signers ([Private fees](../build/transactions.md#private-fees)).
 
 Private state is also yours to find. The chain stores a commitment and an encrypted note rather than your data, so a private account reads as uninitialized until the wallet has scanned the chain for notes it can decrypt ([Reading the chain](../use/reading-the-chain.md#a-private-account)).
 
@@ -26,13 +24,13 @@ LEZ is a zone on the Logos blockchain. In the L1's own words, Logos is "a privac
 
 A zone is a channel on that chain. The LEZ sequencer produces zone blocks and inscribes them into its channel, and the zone inherits the L1's finality: a zone block is irreversible once the channel message carrying it is. Deposits cross through the same channel. Withdrawals are disabled in this version: the bridge program rejects them. [Finality](../integrate/finality.md) has the mechanism.
 
-Two names appear throughout and are worth separating now. LEE, the Logos Execution Environment, is the state machine, the program interface and the privacy circuit: the part that decides what a program is and what a proof must show. LEZ is the zone built on it: the sequencer, the wallet, the indexer, and most of the builtin programs. Two builtins sit in LEE instead, because the engine itself needs them: the native token (`lee/state_machine/core/src/native_token.rs`) and the program loader (`lee/program_loader`). Program authors work almost entirely with LEE types, from the `lee_core` crate.
+Two names appear throughout. LEE, the Logos Execution Environment, is the state machine, the program interface and the privacy circuit: the part that decides what a program is and what a proof must show. LEZ is the zone built on it: the sequencer, the wallet, the indexer, and most of the builtin programs. Two builtins sit in LEE instead, because the engine itself needs them: the native token (`lee/state_machine/core/src/native_token.rs`) and the program loader (`lee/program_loader`). Program authors work almost entirely with LEE types, from the `lee_core` crate.
 
 Proofs are generated with RISC Zero. A program is a RISC-V binary for the zkVM, identified by an image id that is a hash of its bytecode.
 
 ## What this guide will not tell you
 
-It is not a specification. Where this guide and the code disagree, the code is right, and Part VII names the file for every claim so you can check.
+Where this guide and the code disagree, the code is right, and Part VII names the file for every claim so you can check.
 
 It does not cover running validators, staking or the economics of the L1.
 

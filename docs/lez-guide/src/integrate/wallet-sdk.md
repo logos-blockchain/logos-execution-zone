@@ -1,6 +1,6 @@
 # Building on the wallet library
 
-`WalletCore` is the Rust client. It holds keys, builds and signs transactions, proves private ones, scans for notes a user can decrypt, and submits. Every runner under `examples/program_deployment/src/bin/` is a short client built on it, which makes those files the best available worked examples.
+`WalletCore` is the Rust client. It holds keys, builds and signs transactions, proves private ones, scans for notes a user can decrypt, and submits. Every runner under `examples/program_deployment/src/bin/` is a short client built on it, so those files are worked examples.
 
 Source: `lez/wallet/src/lib.rs`, with account handling in `lez/wallet/src/account_manager.rs`.
 
@@ -37,7 +37,7 @@ wallet_core.send_privacy_preserving_tx(accounts, root, message_bytes, &programs)
 
 ## Naming an account
 
-This is where most of the library's surface lives, because "which account, and what do we know about it" has nine answers (`AccountIdentity`):
+Most of the library's surface is here, because "which account, and what do we know about it" has nine answers (`AccountIdentity`):
 
 | Variant | Use |
 |---|---|
@@ -51,7 +51,7 @@ This is where most of the library's surface lives, because "which account, and w
 | `PrivateShared { .. }` | a shared regular private account with externally supplied keys, as from a group key |
 | `PrivatePdaShared { .. }` | a shared private PDA, likewise |
 
-The distinction that catches people: `PrivateForeign` is a send-only identity. You can address an async message to it, and you cannot produce a witness for it, because witnessing requires the authorization secret key. That asymmetry is the whole reason the mailbox exists ([Private accounts](../build/private-accounts.md)).
+The distinction that catches people: `PrivateForeign` is a send-only identity. You can address an async message to it, and you cannot produce a witness for it, because witnessing requires the authorization secret key. That asymmetry is why the mailbox exists ([Private accounts](../build/private-accounts.md)).
 
 Select a program's actor state on an identity before using it:
 
@@ -74,7 +74,7 @@ Proving happens in process ([how long it takes](../understand/what-lez-is.md#wha
 
 ## Deployment from Rust
 
-The examples' helper is the shortest correct deployment, and it differs from the CLI in one way worth knowing: it creates the accounts.
+The examples' helper is the shortest correct deployment, and unlike the CLI it creates the accounts.
 
 ```rust
 pub async fn deploy_program<C: WalletSequencerClient>(
@@ -98,4 +98,4 @@ A client either pins `zone_id` in its wallet configuration, and is then safe aga
 
 ## Where to start reading
 
-`run_hello_world.rs` is the minimal public client. `run_hello_world_private.rs` is the same thing privately, and the diff between them is the clearest statement of what changes on the client side when an account is private, which is: the account identity, and nothing else.
+`run_hello_world.rs` is the minimal public client. `run_hello_world_private.rs` is the same thing privately, and the diff between them shows what changes on the client side when an account is private: the account identity, and nothing else.

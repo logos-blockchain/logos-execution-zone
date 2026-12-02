@@ -70,7 +70,7 @@ A private party stays hidden. Their seat presents a blinded address, and that ad
 
 Payouts are AsyncMessages to those same addresses. The deal is public, so a payout to a private party is published in the clear and needs that address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, unless the paying transaction is a private one that introduces it.
 
-The arbiter is just another address. It can be a person, or a [multisig](multisig.md) with hidden members.
+The arbiter is another address. It can be a person, or a [multisig](multisig.md) with hidden members.
 
 ### How it runs
 
@@ -118,13 +118,13 @@ Message::RevealBid => {
 }
 ```
 
-The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program. It must also accept a `Reveal` only from an address that sent `Joined`, or a bidder could skip `Joined` and reveal an amount chosen after seeing the others. So a paddle must present the same blinded address for both messages, which the reference wallet does not do: it picks a fresh blinded address per message (`lez/wallet/src/account_manager.rs`, see [Multisig](multisig.md#handler)), so a private bidder's `Reveal` arrives from an address the auction never saw join. Like a private party to the escrow above, a bidder needs a client that reuses one factor for the whole auction.
+The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program. It must also accept a `Reveal` only from an address that sent `Joined`, or a bidder could skip `Joined` and reveal an amount chosen after seeing the others. So a paddle must present the same blinded address for both messages. The reference wallet picks a fresh blinded address per message (`lez/wallet/src/account_manager.rs`, see [Multisig](multisig.md#handler)), so a private bidder's `Reveal` arrives from an address the auction never saw join. Like a private party to the escrow above, a bidder needs a client that reuses one factor for the whole auction.
 
 ### What to notice
 
 There is no commitment to open. In the classic design a bidder publishes a hash and later reveals the amount and a salt, and the contract re-hashes. Here the bid sits in the paddle's private state, written once. The reveal is the paddle's own code reading that state inside a proof. The auction trusts the amount because of who sent it.
 
-A bidder who never reveals is simply not counted. That leaves a loophole: one person can run several paddles from several private accounts, place a different bid with each, and reveal only the one that suits them. A paddle cannot change its bid, but a person can choose among paddles. Closing it takes a deposit at `Joined`, forfeited without a reveal, and large enough to outweigh the gain.
+A bidder who never reveals is not counted. That leaves a loophole: one person can run several paddles from several private accounts, place a different bid with each, and reveal only the one that suits them. A paddle cannot change its bid, but a person can choose among paddles. Closing it takes a deposit at `Joined`, forfeited without a reveal, and large enough to outweigh the gain.
 
 ### What leaks
 

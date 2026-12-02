@@ -13,7 +13,7 @@ A salary paid by the second. The recipient can be private and offline. Nobody ru
 | `(stream, streams)` | recipient, rate, start time, amount released so far | public PDA |
 | `(stream, native)` | the money not yet released | same account |
 
-The stream is public on purpose. It must be something anyone can move forward, and only a public actor has that property.
+The stream is public: anyone must be able to move it forward, and only a public actor allows that.
 
 ## Messages
 

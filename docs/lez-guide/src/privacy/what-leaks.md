@@ -1,6 +1,6 @@
 # What a private transaction reveals
 
-A private transaction hides what happens inside private actors. It does not hide everything. This chapter goes through each published field and says what an observer learns from it. The fields are those of `ProvenExecution` in `lee/state_machine/core/src/circuit_io.rs`.
+A private transaction hides what happens inside private actors. It does not hide everything. Each section below is a published field of `ProvenExecution` (`lee/state_machine/core/src/circuit_io.rs`) and what an observer learns from it.
 
 ## The boundary
 
@@ -37,7 +37,7 @@ For each private account the transaction touched, one entry:
 
 None of the three can be linked to an account or to earlier entries.
 
-The wallet pads every private transaction to seven private actions and pads notes to a fixed size (`lez/wallet/src/account_manager.rs`). An observer cannot count how many private accounts really took part, up to seven: one and six are indistinguishable. Eight is the protocol's hard cap, rejected above it, so a count of eight is the only one that shows as itself. The count is not just the accounts touched: it also covers a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
+The wallet pads every private transaction to seven private actions and pads notes to a fixed size (`lez/wallet/src/account_manager.rs`). An observer cannot count how many private accounts really took part, up to seven: one and six are indistinguishable. Eight is the protocol's hard cap, rejected above it, so a count of eight is the only one that shows as itself. The count covers more than the accounts touched: a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
 
 ## Sealed async messages
 
@@ -79,7 +79,7 @@ If a public account in the transaction is authorized by signature, its id and no
 - Timing. When a transaction lands, and how it correlates with others.
 - Network. Who submitted it, unless the user takes care.
 - Patterns. A pseudonym used twice is linkable to itself.
-- Fees. A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee, since a surplus is refunded ([Fees, today](../build/transactions.md#fees-today)).
+- Fees. A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee, since a surplus is refunded ([Private fees](../build/transactions.md#private-fees)).
 
 ## Worked example: a private voter
 

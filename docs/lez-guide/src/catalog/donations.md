@@ -6,7 +6,7 @@ Shows: the mailbox · async message for strangers (9) · pseudonym (8)
 
 A cause publishes one address. Anyone can donate to it, from a public or a private account. Nobody can see who runs the cause, what it holds, or when it spends. Donors who give from a private account hide their gift as well.
 
-This needs no new program. It is the native token and the mailbox. It comes first in the catalog because every later design uses the same move.
+This needs no new program: only the native token and the mailbox.
 
 ## Actors
 
