@@ -57,7 +57,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ## What to notice
 
-The sender debits itself and tells the recipient. No handler ever touches two balances. Supply is conserved because the only way to send `Credit` is one of the two arms above.
+The sender debits itself and tells the recipient. No handler ever touches two balances. Outside `Mint`, supply is conserved, because the only way to send `Credit` is one of the two arms above.
 
 `Credit` trusts its sender, not a signature. `from_own_program()` is the entire mint protection.
 
@@ -65,7 +65,7 @@ The credit is an AsyncMessage. To a public recipient that the transaction declar
 
 Receiving needs no setup. An empty state reads as zero, so the first credit creates the balance.
 
-The sender's actor does not need the recipient to exist yet, to be public, or to be online.
+The sender's actor does not need the recipient to be public or online, and a private recipient need not exist yet; a public recipient must be admitted like any public actor.
 
 ## Public and private
 

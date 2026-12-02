@@ -4,7 +4,7 @@ Five programs, each adding one idea to the one before, each with its full source
 
 They live at `examples/program_deployment/methods/guest/src/bin/`, with a runner each under `src/bin/`. Run everything from `examples/program_deployment`, with `EXAMPLES` exported as in the [quickstart](quickstart.md).
 
-The runners of programs 1, 2 and 4 end with the same two arguments: the account to send to, and a funded public account to pay the fee. The runners of programs 3 and 5 differ, as their sections show. Each private run also pays its fee from a funded private account, so fund one first as in the [quickstart](quickstart.md#the-same-program-privately). Each runner returns once the sequencer accepts its transaction, so wait a block before the next command.
+The runners of programs 1 and 2 end with the same two arguments: the account to send to, and a funded public account to pay the fee. Program 4's runner takes the same two and an optional program id after them, and the runners of programs 3 and 5 differ, as their sections show. Each private run also pays its fee from a funded private account, so fund one first as in the [quickstart](quickstart.md#the-same-program-privately). Each runner returns once the sequencer accepts its transaction, so wait a block before the next command.
 
 ## 1. hello_world
 

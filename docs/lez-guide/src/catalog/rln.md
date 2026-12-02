@@ -11,7 +11,7 @@ It has two halves:
 - On chain: a membership registry. A member pays a fee and registers a commitment to a secret. The registry keeps the commitments in a Merkle tree and publishes the root.
 - Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
 
-What follows is a toy version of the registry. The real one, the Logos program in `logos-co/logos-lez-rln`, is written for the earlier plan/apply model; the toy moves that design to actors and cuts it down.
+What follows is a toy version of the registry. The real one, the Logos program in `logos-co/logos-lez-rln`, is an actor program pinned to `v0.4.0`; the toy cuts that design down.
 
 ## Off chain, in brief
 

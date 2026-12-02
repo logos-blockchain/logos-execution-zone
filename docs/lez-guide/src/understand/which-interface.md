@@ -60,6 +60,6 @@ The last three rows of the table close three correlation channels that plan/appl
 
 ## If you are on plan/apply
 
-The full manual for it is preserved at `docs/program-development-book/`, written against pull request 912 (merged as `e80e9fb96`). It documents the interface `v0.3.0` through `v0.3.2` run, which no live network runs; read it as history unless you are pinned to one of those. Neither book documents the whole-account interface that the legacy deployments still serve.
+The full manual for it is preserved at `docs/program-development-book/`, pinned to `v0.3.1`. It documents the interface `v0.3.0` through `v0.3.2` run, which no live network runs; read it as history unless you are pinned to one of those. Neither book documents the whole-account interface that the legacy deployments still serve.
 
 Use the table above when reading older material.

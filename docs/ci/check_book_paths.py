@@ -27,6 +27,12 @@ TOP = (
 KNOWN = {
     "lez/sequencer/service/sequencer_home": "runtime directory, created by setup",
     "lee/state_machine/core/src/validation.rs": "deleted by PR 912, cited as history",
+    "lez/programs/token": "plan/apply token, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
+    "lez/programs/amm": "plan/apply AMM, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
+    "lez/programs/amm/src/tests.rs": "plan/apply AMM tests, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
+    "lez/programs/associated_token_account": "plan/apply ATA, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
+    "lez/programs/associated_token_account/core": "plan/apply ATA core, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
+    "lez/programs/associated_token_account/src/create.rs": "plan/apply ATA create, cited at 2a0957050, removed by c16cf3000 before v0.3.1",
 }
 
 # Accepted limits: a second path after a gloss (`a.rs: see also b.rs`) is dropped,

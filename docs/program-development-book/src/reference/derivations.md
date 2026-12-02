@@ -56,6 +56,8 @@ Reserved: native token program `[0; 32]`, program loader `[0xFE; 32]`, clock acc
 
 ## Program-specific seeds shipped in the zone
 
+The ATA and AMM rows are from the plan/apply programs at `2a0957050`, removed before v0.3.1 ([Tokens](../catalog/tokens.md)).
+
 | Program | Seed |
 |---|---|
 | ATA | `SHA256(owner ‖ definition ‖ token_program)` |

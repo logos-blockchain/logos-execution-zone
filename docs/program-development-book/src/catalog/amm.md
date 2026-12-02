@@ -1,6 +1,6 @@
 # Automated market maker
 
-The shipped AMM (`logos-blockchain/lez-programs: programs/amm/`) is a constant-product pool over the token program. It settles fixed offers rather than quoting at execution, which keeps private transactions valid while public state moves.
+The plan/apply AMM (`lez/programs/amm/` at `2a0957050`, removed before v0.3.1; see [Tokens](tokens.md) for what is deployed instead) is a constant-product pool over the token program. After the incremental-updates change (PR 912, which carried the plan/apply rewrite `ee1ad8a39`; before it the pool quoted at execution through `SwapExactInput` and `SwapExactOutput`) it settles fixed offers rather than quoting at execution, which keeps private transactions valid while public state moves.
 
 ## Accounts
 
@@ -61,7 +61,7 @@ There is no way, in this design, to hide the trade itself: the pool is public st
 
 - Limit orders. A fixed offer with `plan.timestamp_window(..expiry)` is a good-till-time limit order that anyone can hold and submit when the price crosses. The AMM does not need an order book: the offers are the book, held off chain by their makers, and the sequencer's mempool is where they compete.
 - Private LP positions. LP holdings can be private today. LP *shares* of the pool are inferable from the public LP supply and the public adds and removes, so privacy of a position is only as good as the crowd of other LPs.
-- Fee switch and rewards. `fees` is a field the shipped pool does not use. A fee would be an extra `amount_in` fraction kept in the reserves; per-LP rewards would need the LP definition's supply and a rewards accumulator, both public.
+- Fee switch and rewards. `fees` is a field the pool does not use. A fee would be an extra `amount_in` fraction kept in the reserves; per-LP rewards would need the LP definition's supply and a rewards accumulator, both public.
 - Batch settlement to blunt front-running. Offers are visible in the mempool before inclusion and a sequencer can order them. A pool that instead settles all offers in a block at one clearing price cannot be written as an LEZ program: `apply` sees one shard at a time and one effect at a time, so "the set of offers this block" is not an input. Ordering fairness is a sequencer-level property.
 - Dark pool. Matching two private orders requires reading both, which is impossible unless one party holds both notes. A two-party swap between private accounts is possible only as an escrow with a public vault or a pairwise group key; see [Escrow, swaps, auctions](escrow-auctions.md).
 - Oracle-priced pools. No oracle exists. A price written into a public shard by a trusted account can be inspected; the trust is the program's.

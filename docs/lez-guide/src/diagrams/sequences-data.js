@@ -171,7 +171,7 @@ window.LEZ_SEQUENCES = {
        "to": "seq",
        "kind": "private",
        "label": "private transaction",
-       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root. It has no readable content.",
+       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root. Only its fee reserve&#x27;s amount is readable.",
        "sees": "A proof, a nullifier, a commitment and an encrypted note. Not which credit was collected."
       },
       {
@@ -229,7 +229,7 @@ window.LEZ_SEQUENCES = {
        "kind": "private",
        "label": "private transaction",
        "what": "One proof covers the debit and the sealed message.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. Nothing readable."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. The fee reserve&#x27;s amount is the only readable value."
       },
       {
        "from": "seq",
@@ -282,7 +282,7 @@ window.LEZ_SEQUENCES = {
        "to": "seq",
        "kind": "private",
        "label": "private transaction",
-       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root. It has no readable content.",
+       "what": "The collection is the cause&#x27;s own transaction, with the stored credit as its root. Only its fee reserve&#x27;s amount is readable.",
        "sees": "A proof, a nullifier, a commitment and an encrypted note. Not which credit was collected."
       },
       {
@@ -471,7 +471,7 @@ window.LEZ_SEQUENCES = {
        "label": "private transaction",
        "phase": "One transaction",
        "what": "The root is <code>Pay</code> to her mandate, a private actor, so the root is not published.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. Nothing readable."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. The fee reserve&#x27;s amount is the only readable value."
       },
       {
        "from": "mandate",
@@ -1473,7 +1473,7 @@ window.LEZ_SEQUENCES = {
        "kind": "private",
        "label": "private transaction",
        "what": "One proof covers the seat&#x27;s run and the sealed message.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. Nothing readable."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. The fee reserve&#x27;s amount is the only readable value."
       },
       {
        "from": "aliceS",
@@ -1501,7 +1501,7 @@ window.LEZ_SEQUENCES = {
        "kind": "private",
        "label": "private transaction",
        "what": "One proof covers the seat&#x27;s run and the sealed message.",
-       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. Nothing readable."
+       "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. The fee reserve&#x27;s amount is the only readable value."
       },
       {
        "from": "bobS",
@@ -1948,7 +1948,7 @@ window.LEZ_SEQUENCES = {
        "label": "private transaction",
        "phase": "One transaction",
        "what": "One proof covers the debit and the sealed message.",
-       "sees": "A proof, a nullifier, commitments and encrypted notes. Nothing readable."
+       "sees": "A proof, a nullifier, commitments and encrypted notes. The fee reserve&#x27;s amount is the only readable value."
       },
       {
        "from": "seq",
@@ -4400,7 +4400,7 @@ window.LEZ_SEQUENCES = {
        "sees": "The deal&#x27;s balance actor, the amount 50 and the address B&#x27;.",
        "src": "lee/state_machine/src/validated_state_diff/mod.rs",
        "fx": {
-        "mail": 1
+        "mail": 50
        }
       },
       {
@@ -4427,7 +4427,7 @@ window.LEZ_SEQUENCES = {
        "what": "The message&#x27;s nullifier is recorded, so it cannot be collected twice.",
        "sees": "A nullifier, unlinkable to the publication.",
        "fx": {
-        "mail": -1
+        "mail": -50
        }
       },
       {
@@ -4542,7 +4542,7 @@ window.LEZ_SEQUENCES = {
        "to": "auction",
        "kind": "call",
        "label": "Reveal{amount: 70}",
-       "what": "The auction accepts <code>Reveal</code> after the deadline, from its own program, and records 70 under the pseudonym P. A paddle that never reveals is not counted.",
+       "what": "The auction accepts <code>Reveal</code> after the deadline, from its own program, and records 70 under the pseudonym P, provided <code>Reveal</code> comes from the address that sent <code>Joined</code>, which needs a client that reuses one blinding factor. A paddle that never reveals is not counted.",
        "sees": "That paddle bid 70."
       },
       {

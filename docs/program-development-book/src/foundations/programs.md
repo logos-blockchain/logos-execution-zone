@@ -46,7 +46,7 @@ Immutability buys one more thing. When a header becomes immutable, the loader em
 
 ## Builtin programs
 
-Genesis seeds these programs (`lez/testnet_initial_state/src/lib.rs`), each with an immutable header; the six cross-zone programs only on a zone whose sequencer config enables `cross_zone`, which the shipped devnet config leaves off. The token, associated-token-account and AMM programs are in `logos-blockchain/lez-programs` and are deployed, not genesis-seeded:
+Genesis seeds these programs (`lez/testnet_initial_state/src/lib.rs`), each with an immutable header; the six cross-zone programs only on a zone whose sequencer config enables `cross_zone`, which the shipped devnet config leaves off. The plan/apply token, associated-token-account and AMM programs were seeded here too until they were removed before v0.3.1 ([Tokens](../catalog/tokens.md)):
 
 | Program | Role |
 |---|---|
@@ -62,7 +62,7 @@ Two more are native, not guests: the native token program at `[0; 32]` and the p
 
 ## Anatomy of a program crate
 
-The `lez-programs` crates use this layout (see `logos-blockchain/lez-programs: programs/token/`):
+The plan/apply token program used this layout (`lez/programs/token/` at `2a0957050`):
 
 - `core/` holds the `Instruction` enum, the on-chain data types with their `ShardData` conversions, and the PDA derivations. It compiles for both the guest and the host, so wallets and tests can build instructions and decode shards.
 - `src/lib.rs` holds `plan`, `apply` and the `Effect` enum. It is also host-compilable, which is what makes unit-testing `plan` and `apply` as plain Rust functions possible.

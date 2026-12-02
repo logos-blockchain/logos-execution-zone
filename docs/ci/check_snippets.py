@@ -14,6 +14,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BOOKS = ("docs/lez-guide", "docs/program-development-book")
 MARKER = re.compile(r"<!--\s*verbatim:\s*(\S+?)\s*-->")
+# Anything that looks like a marker but does not parse is an error, not an unchecked snippet.
+LOOSE = re.compile(r"<!--\s*verbatim", re.IGNORECASE)
 
 
 def snippets(path):
@@ -24,6 +26,8 @@ def snippets(path):
     while index < len(lines):
         found = MARKER.search(lines[index])
         if not found:
+            if LOOSE.search(lines[index]):
+                yield index + 1, lines[index].strip(), "that does not parse"
             index += 1
             continue
         if lines[index].strip() != found.group(0):

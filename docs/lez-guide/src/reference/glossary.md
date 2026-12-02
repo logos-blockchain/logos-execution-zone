@@ -1,6 +1,6 @@
 # Glossary
 
-Account. A nonce and a map from program ids to actor states.
+Account. A nonce and a map from program account ids to actor states.
 
 Actor. One program's state on one account: the pair `(account_id, program_account_id)`. Every message is addressed to an actor.
 

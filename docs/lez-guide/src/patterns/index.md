@@ -22,9 +22,9 @@ A message that only the program's own actors may send is guarded with `input.fro
 
 ## 4. Know who is speaking: the owner, or a seat
 
-The owner. An operation that only the account's owner may start checks two things: `input.is_authorized()` and `input.from.is_none()`. The flag alone says the owner's credential is in the transaction. It does not say the owner sent this message. See [Authorization](../build/authorization.md).
+The owner: an operation that only the account's owner may start checks two things: `input.is_authorized()` and `input.from.is_none()`. The flag alone says the owner's credential is in the transaction. It does not say the owner sent this message. See [Authorization](../build/authorization.md).
 
-A seat. When a shared actor needs to know *which participant* is speaking, each participant gets an actor of the same program on their own account. The participant talks to their seat, which does the owner check above. The seat talks to the shared actor, which checks `input.from_own_program()` and the seat's account id.
+A seat: when a shared actor needs to know *which participant* is speaking, each participant gets an actor of the same program on their own account. The participant talks to their seat, which does the owner check above. The seat talks to the shared actor, which checks `input.from_own_program()` and the seat's account id.
 
 *Why a seat.* A sender's account id proves nothing by itself: any program can be run on any public account without its owner. A seat is a sender whose code you wrote.
 

@@ -1,8 +1,8 @@
 # Tokens, NFTs and associated accounts
 
-The token program and the associated-token-account program are not genesis builtins; they live in `logos-blockchain/lez-programs`. This entry reads them as case studies: what they do, how their design follows the pattern language, and what each public/private placement of their accounts means.
+The token program and the associated-token-account program were genesis builtins written against plan/apply until `c16cf3000` removed them, with the plan/apply AMM, before v0.3.1. This entry reads those versions as case studies: what they do, how their design follows the pattern language, and what each public/private placement of their accounts means.
 
-Sources: `logos-blockchain/lez-programs: programs/token/`, `logos-blockchain/lez-programs: programs/ata/`.
+Sources: `lez/programs/token/` and `lez/programs/associated_token_account/` at `2a0957050` (the parent of `c16cf3000`), seeded at genesis by `lez/testnet_initial_state/src/lib.rs` there. v0.3.1 has no token, ATA or AMM program. The versions deployed from `logos-blockchain/lez-programs` are different code: whole-account programs pinned to an older `lee_core`, with no `plan`, `apply` or `run_program`. The token program is deployed from there on the legacy testnet; the ATA program is not in that deployment record. Every claim in this entry and in [Automated market maker](amm.md) is about the plan/apply code at `2a0957050`.
 
 ## The token program
 
@@ -22,9 +22,9 @@ A definition *is* its account id. There is no registry; a token is identified by
 |---|---|---|---|
 | `NewFungibleDefinition` / `NewDefinitionWithMetadata` | definition (empty), holding (empty), [metadata] | none: creating into empty shards | `Create(bytes)` on each; apply refuses non-empty |
 | `InitializeAccount { kind }` | definition, holding | holding must be authorized if non-empty | `CheckHoldingKind(kind)` guard on definition; `InitializeHolding` on holding |
-| `Transfer { amount, descriptor }` | sender (authorized), recipient | sender | `Withdraw` on sender, `Deposit` on recipient; a recipient with an empty shard is created |
-| `Mint { amount }` | definition (authorized), holding | definition | `MintSupply` on definition, `Deposit` on holding |
-| `Burn { amount, kind }` | definition, holding (authorized) | holder | `BurnSupply` on definition, `BurnHolding` on holding |
+| `Transfer { amount_to_transfer, descriptor }` | sender (authorized), recipient | sender | `Withdraw` on sender, `Deposit` on recipient; a recipient with an empty shard is created |
+| `Mint { amount_to_mint }` | definition (authorized), holding | definition | `MintSupply` on definition, `Deposit` on holding |
+| `Burn { amount_to_burn, kind }` | definition, holding (authorized) | holder | `BurnSupply` on definition, `BurnHolding` on holding |
 | `PrintNft { definition_id }` | master (authorized), printed (empty) | master holder | `PrintCopy` on master, `Create` on printed |
 
 Every instruction is a two-sided binding: the descriptor or kind crosses from one effect to the other and both applies check it against their own bytes. `Transfer` is the canonical example: the recipient's `Deposit` never sees the sender, so the sender's `Withdraw` is what ties the amount to a real balance.
@@ -46,7 +46,7 @@ A subtle point in the Priv-definition rows: `Burn` names the definition, so a ho
 
 ### Creating a token into a private supply account
 
-`NewFungibleDefinition` with a public definition and a private supply account runs as a private transaction (the `v0.3.1` wallet has no `token` command, so a client built on the token program's core crate sends it): `Create` on the public definition is a deferred effect (the name and supply are public), `Create` on the private holding is applied in the proof. The chain learns a token was created with supply S and that some note received it.
+`NewFungibleDefinition` with a public definition and a private supply account runs as a private transaction (the wallet at `2a0957050` has no `token` command, so a client built on `token_core` sends it; v0.3.1 has no token program to send it to): `Create` on the public definition is a deferred effect (the name and supply are public), `Create` on the private holding is applied in the proof. The chain learns a token was created with supply S and that some note received it.
 
 ### NFTs
 
@@ -63,13 +63,13 @@ ata  = AccountId::for_public_pda(&ata_program_id, &seed)
 
 It owns no shard. Every effect it emits is an inspect on the token program's shards (`AtaContents`, `DefinitionKind`), and every write happens in a chained call into `token` with the ATA's seed delegated.
 
-`Create` takes the claimed contents of the ATA (`Empty`, `Intended`, `Squatted`) as a proposal and pins it with an inspect; the comment in `create.rs` explains why taking it on faith would let anyone zeroize a funded ATA. It is the proposal-and-guard discipline ([pattern 1](../patterns/index.md#1-proposal-and-guard)) stated as an attack.
+`Create` takes the claimed contents of the ATA (`Empty`, `Intended`, `Squatted`) as a proposal and pins it with an inspect; the comment in `lez/programs/associated_token_account/src/create.rs` at `2a0957050` explains why taking it on faith would let anyone zeroize a funded ATA. It is the proposal-and-guard discipline ([pattern 1](../patterns/index.md#1-proposal-and-guard)) stated as an attack.
 
 ### Private owners
 
 An ATA with a private owner uses the owner's private account id in the seed. The ATA is still a *public* PDA (the holding is visible), and its seed contains the owner's private id. Anyone who knows or guesses that id can confirm the ATA is theirs; the id itself is not recoverable from the address. The owner spends by a private transaction that authorizes their private account (with `ask`), and the ATA program delegates the seed. What the chain sees: a public holding moving, authorized by a program, with no signature. The owner's identity is a hash preimage away from public.
 
-A fully private variant would use a private PDA family: `for_private_pda(ata_program, H(definition), owner_npk, owner_vpk, Identifier::ZERO)`. The wallet can derive and discover it, the program authorizes it by seed, and nothing about it is public. The shipped ATA does not do this, but nothing in the model prevents it.
+A fully private variant would use a private PDA family: `for_private_pda(ata_program, H(definition), owner_npk, owner_vpk, Identifier::ZERO)`. The wallet can derive and discover it, the program authorizes it by seed, and nothing about it is public. The ATA at `2a0957050` does not do this, but nothing in the model prevents it.
 
 ## Leaks in token flows
 

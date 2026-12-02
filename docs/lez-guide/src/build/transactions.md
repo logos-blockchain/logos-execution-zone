@@ -68,7 +68,7 @@ The two halves check each other:
 - A message from private to public is a demand. The proof says "my handler sent exactly this", and the sequencer carries it out.
 - A message from public to private is an assumption. The proof says "I assumed the public side would send exactly this", and the sequencer confirms it did.
 
-A demand is carried out against live state, so transactions prepared against the same public balance compose at settlement: `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` prepares two against a recipient balance of 400 and settles them against 437 and 448.
+A demand is carried out against live state, so transactions prepared against the same public balance compose at settlement: `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` prepares two against a recipient balance of 400 and settles the first against 400 and the second against 437.
 
 ### An example
 

@@ -30,7 +30,7 @@ pub enum RegularKey {
 }
 ```
 
-Only `Authorized` lets the witness mark actors, which then hold grants at the sync root. `Nullifying` can update the account and collect messages but authorizes nothing. Receiving needs only the weaker form.
+Only `Authorized` lets the witness mark actors, which then hold grants at the sync root. `Nullifying` can update the account and collect messages but authorizes nothing. Receiving needs only `Nullifying`.
 
 ## Kinds of private account
 
@@ -74,7 +74,7 @@ pub struct RecoveryBinding {
 
 The note is encrypted to the owner's viewing key. It tells the owner which of their accounts the address belongs to and with which factor. This is how a wallet restored from a seed finds the messages sent to its addresses.
 
-The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding published by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but that transaction has to be a privacy-preserving one: a plain public transaction cannot carry a binding, because `PublicExecution` is a root call and a fee, with nowhere to put it. So a wallet sending from a public account to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. An AsyncMessage from a public actor to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
+The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding published by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but that transaction has to be a privacy-preserving one: a plain public transaction cannot carry a binding, because `PublicExecution` holds only the root call, with nowhere to put it. So a wallet sending from a public account to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. An AsyncMessage from a public actor to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
 
 ## The mailbox
 

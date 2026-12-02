@@ -114,7 +114,7 @@ Because no address is derived, the same program serves a stream whose record is 
 
 The clock guard is `>=` on purpose. In a private transaction it runs at settlement; a recipient who proves at `now_ms` and lands a block later still passes, and the stream's own accounting uses the *proposed* `now_ms`, which is at most the real time, so the recipient can never withdraw more than has actually vested. An exact `TimestampIs` would rarely settle ([pattern 14](../patterns/index.md#14-clock-proposal)).
 
-`Cancel` mirrors it with `TimestampAtLeast` and a refund guard `refund == total - vested(now) - withdrawn`; the payer signs. Note a cancel and a withdraw prepared against the same stream cannot both settle: each re-checks the live record, so whichever lands second is refused (after a withdraw, the cancel's refund guard no longer matches `withdrawn`) and has to be prepared again. A recipient cannot be cheated by a race, only preempted.
+`Cancel` mirrors it with `TimestampAtLeast` and a refund guard `refund == total - vested(now) - withdrawn`; the payer signs. A cancel prepared before a withdraw on the same stream settles is refused if the withdraw lands first: the cancel's refund guard no longer matches the live `withdrawn`, and the cancel has to be prepared again. The reverse order depends on what `Cancel`'s apply writes to the record, which the sketch leaves out (`todo!()`).
 
 {{#include ../diagrams/streams-public-stream-private-recipient.svg}}
 
