@@ -2,13 +2,20 @@ use std::{ops::Range, path::Path};
 
 use borsh::{BorshDeserialize, BorshSerialize};
 
+pub use self::migration::MigrationStep;
 use crate::{
-    Result, Storable,
+    ReadStore, Result, Schema, Storable,
     error::Error,
+    keys::{
+        decode_entry, encode_key, key_range, range_bounds, split_prefix, start_key, version_end,
+    },
     protocol::RangeStart,
-    storable::{ColumnFamily, decode_key, encode_key, key_range, range_bounds, start_key},
-    writes::{StagedWrite, StagedWrites, Writes},
+    schema::StoredType,
+    storable::ColumnFamily,
+    writes::{StagedWrite, StagedWrites},
 };
+
+mod migration;
 
 /// Memtable size for the families holding small records, well above
 /// what they take between flushes.
@@ -71,55 +78,21 @@ impl Database {
         Ok(())
     }
 
-    /// Commits every write of `writes` together, in order, encoding their values.
-    pub fn write(&self, writes: &dyn Writes) -> Result<()> {
-        let mut staged = StagedWrites::new();
-        writes.write_to(&mut staged)?;
+    /// Commits every write of `staged` together, in order.
+    pub fn write(&self, staged: StagedWrites) -> Result<()> {
         if staged.writes.is_empty() {
             return Ok(());
         }
 
         let mut batch = rocksdb::WriteBatch::default();
-        for StagedWrite {
-            column_family,
-            key,
-            value,
-        } in staged.writes
-        {
-            let cf = self.column_family(column_family);
-            match value {
-                Some(value) => batch.put_cf(cf, key, value),
-                None => batch.delete_cf(cf, key),
-            }
-        }
+        self.add_writes(&mut batch, staged);
         self.db.write(batch)?;
         Ok(())
-    }
-
-    pub fn get<T: Storable>(&self, key: &T::Key) -> Result<Option<T>> {
-        let Some(bytes) = self.get_bytes::<T>(key)? else {
-            return Ok(None);
-        };
-
-        let value = T::try_from_slice(&bytes)?;
-        Ok(Some(value))
     }
 
     /// The stored bytes for `key`, undecoded.
     pub fn get_bytes<T: Storable>(&self, key: &T::Key) -> Result<Option<Vec<u8>>> {
         self.get_raw(T::COLUMN_FAMILY, &encode_key::<T>(key))
-    }
-
-    /// Get an iterator over all items of the given type.
-    ///
-    /// Order of items is determined by lexicographic order of their encoded keys, see
-    /// [`Storable::Key`] for more details.
-    #[must_use]
-    pub fn iter<T: Storable>(&self) -> Iter<'_, T> {
-        Iter {
-            values: self.values(T::COLUMN_FAMILY, key_range::<T>()),
-            _phantom: std::marker::PhantomData,
-        }
     }
 
     /// Iterator over the items of the given type from `start` to `end`, with their keys.
@@ -162,6 +135,44 @@ impl Database {
         Ok(())
     }
 
+    /// Runs the `steps` not applied yet, in order.
+    pub fn migrate(&self, steps: &[MigrationStep]) -> Result<()> {
+        migration::run(self, steps)
+    }
+
+    /// Fails if an entry is not of a type of `schema`.
+    pub fn check_schema(&self, schema: Schema) -> Result<()> {
+        let applied_migrations = StoredType::of::<migration::AppliedMigrations>();
+        let mut types = schema.types();
+        types.push(applied_migrations);
+
+        for column_family in ColumnFamily::ALL {
+            let mut iter = self.db.raw_iterator_cf(self.column_family(column_family));
+            iter.seek_to_first();
+            while let Some(key) = iter.key() {
+                let (data_name, version) = split_prefix(key);
+                let stored = types.iter().find(|stored| {
+                    stored.column_family == column_family
+                        && stored.data_name.as_bytes() == data_name
+                        && Some(stored.version) == version
+                });
+                let Some(stored) = stored else {
+                    return Err(Error::UnknownData {
+                        data_name: String::from_utf8_lossy(data_name).into_owned(),
+                        version,
+                        column_family: column_family.name(),
+                    });
+                };
+                // Entries of a type are next to each other.
+                iter.seek(version_end(stored.data_name, stored.version));
+            }
+            // An iterator stops at an error as it does at the last entry.
+            iter.status()?;
+        }
+
+        Ok(())
+    }
+
     /// Every entry of every column family, as the bytes they are stored as.
     pub fn dump(&self) -> Result<Dump> {
         let mut entries = Vec::new();
@@ -180,6 +191,22 @@ impl Database {
         }
 
         Ok(Dump { entries })
+    }
+
+    fn add_writes(&self, batch: &mut rocksdb::WriteBatch, staged: StagedWrites) {
+        for StagedWrite {
+            column_family,
+            key,
+            value,
+            ..
+        } in staged.writes
+        {
+            let cf = self.column_family(column_family);
+            match value {
+                Some(value) => batch.put_cf(cf, key, value),
+                None => batch.delete_cf(cf, key),
+            }
+        }
     }
 
     fn get_raw(&self, column_family: ColumnFamily, key: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -211,6 +238,26 @@ impl Database {
         self.db
             .cf_handle(name)
             .unwrap_or_else(|| panic!("Column family {name:?} must be present"))
+    }
+}
+
+impl ReadStore for Database {
+    fn get<T: Storable>(&self, key: &T::Key) -> Result<Option<T>> {
+        let Some(bytes) = self.get_bytes::<T>(key)? else {
+            return Ok(None);
+        };
+
+        let value = T::try_from_slice(&bytes)?;
+        Ok(Some(value))
+    }
+
+    /// Order of items is determined by lexicographic order of their encoded keys, see
+    /// [`Storable::Key`] for more details.
+    fn iter<T: Storable>(&self) -> impl DoubleEndedIterator<Item = Result<(T::Key, T)>> + '_ {
+        Iter::<T> {
+            values: self.values(T::COLUMN_FAMILY, key_range::<T>()),
+            _phantom: std::marker::PhantomData,
+        }
     }
 }
 
@@ -375,19 +422,10 @@ fn iterate_opts(keys: Range<Vec<u8>>) -> rocksdb::ReadOptions {
     read_opts
 }
 
-/// The key and the value of a `T` stored as `encoded_key` and `value`.
-fn decode_entry<T: Storable>(encoded_key: &[u8], value: &[u8]) -> Result<(T::Key, T)> {
-    let key = decode_key::<T>(encoded_key).ok_or(Error::KeyDecoding(T::TYPE_NAME))?;
-    Ok((key, T::try_from_slice(value)?))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        encoding::{BigEndian, SingletonKey},
-        full_type_name,
-    };
+    use crate::encoding::{BigEndian, SingletonKey};
 
     #[derive(Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
     struct Number {
@@ -398,7 +436,8 @@ mod tests {
         type Key = BigEndian<u64>;
 
         const COLUMN_FAMILY: ColumnFamily = ColumnFamily::LongLived;
-        const TYPE_NAME: &'static str = full_type_name!(Number);
+        const DATA_NAME: &'static str = "number";
+        const VERSION: u8 = 1;
     }
 
     /// Shares the column family with [`Number`], under a name [`Number`]'s is a
@@ -412,7 +451,8 @@ mod tests {
         type Key = BigEndian<u64>;
 
         const COLUMN_FAMILY: ColumnFamily = ColumnFamily::LongLived;
-        const TYPE_NAME: &'static str = full_type_name!(NumberPair);
+        const DATA_NAME: &'static str = "number_pair";
+        const VERSION: u8 = 1;
     }
 
     /// Shares the column family with [`Number`], keyed by nothing at all.
@@ -425,7 +465,8 @@ mod tests {
         type Key = SingletonKey;
 
         const COLUMN_FAMILY: ColumnFamily = ColumnFamily::LongLived;
-        const TYPE_NAME: &'static str = full_type_name!(NumberCount);
+        const DATA_NAME: &'static str = "number_count";
+        const VERSION: u8 = 1;
     }
 
     /// Opens a database at `dir` holding a [`Number`] per id in `ids`.

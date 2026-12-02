@@ -11,6 +11,7 @@ use kameo::actor::Spawn as _;
 use logos_blockchain_zone_sdk::key_management_system_service::keys::UnsecuredEd25519Key;
 use sequencer_bedrock_actor::storage::ZoneCheckpoint;
 use sequencer_core::storage::{FinalSnapshotRecord, HeadStateRecord, blocks::BlockRecord};
+use sequencer_service::storage::{MIGRATIONS, SCHEMA};
 use sequencer_storage_actor::{
     StorageActor,
     protocol::{Delete, DumpDb, Get, GetRange, Store, WriteBatch},
@@ -91,8 +92,8 @@ async fn generate_prebuilt_fixture(dest: &Path) -> Result<()> {
     let db_path = temp_sequencer_dir
         .path()
         .join(format!("rocksdb-{}", config::bedrock_channel_id()));
-    let storage =
-        StorageActor::new(&db_path).context("Failed to reopen sequencer storage after shutdown")?;
+    let storage = StorageActor::new(&db_path, SCHEMA, MIGRATIONS)
+        .context("Failed to reopen sequencer storage after shutdown")?;
     let storage_ref = StorageActor::spawn(storage);
     storage_ref
         .ask(Delete::<ZoneCheckpoint>::default())

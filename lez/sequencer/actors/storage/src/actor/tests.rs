@@ -1,16 +1,25 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use kameo::{
     actor::{ActorRef, Spawn as _},
+    error::SendError,
     message::Message,
 };
 
 use crate::{
-    ColumnFamily, Result, Storable, StorageActor, Stores, Writes,
+    ColumnFamily, Migration, MigrationStep, Result, Schema, Storable, StorageActor, StoredType,
+    Stores, Writes,
     encoding::{BigEndian, SingletonKey},
-    full_type_name,
+    error::Error,
     protocol::{Count, Delete, Get, GetFirst, GetLast, GetRange, Store, WriteBatch},
     utils::Pages,
 };
+
+const SCHEMA: Schema = Schema::new(&[
+    StoredType::of::<Note>(),
+    StoredType::of::<NextNoteId>(),
+    StoredType::of::<Unencodable>(),
+]);
+const OLD_SCHEMA: Schema = Schema::new(&[StoredType::of::<OldNote>()]);
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 struct Note {
@@ -21,7 +30,8 @@ impl Storable for Note {
     type Key = BigEndian<u64>;
 
     const COLUMN_FAMILY: ColumnFamily = ColumnFamily::LongLived;
-    const TYPE_NAME: &'static str = full_type_name!(Note);
+    const DATA_NAME: &'static str = "note";
+    const VERSION: u8 = 1;
 }
 
 /// Id the next [`Note`] is stored under.
@@ -34,7 +44,8 @@ impl Storable for NextNoteId {
     type Key = SingletonKey;
 
     const COLUMN_FAMILY: ColumnFamily = ColumnFamily::LongLived;
-    const TYPE_NAME: &'static str = full_type_name!(NextNoteId);
+    const DATA_NAME: &'static str = "next_note_id";
+    const VERSION: u8 = 1;
 }
 
 /// A value that always fails to encode.
@@ -51,7 +62,32 @@ impl Storable for Unencodable {
     type Key = SingletonKey;
 
     const COLUMN_FAMILY: ColumnFamily = ColumnFamily::LongLived;
-    const TYPE_NAME: &'static str = full_type_name!(Unencodable);
+    const DATA_NAME: &'static str = "unencodable";
+    const VERSION: u8 = 1;
+}
+
+/// [`Note`] before it was kept as text.
+#[derive(BorshSerialize, BorshDeserialize)]
+struct OldNote {
+    bytes: Vec<u8>,
+}
+
+impl Storable for OldNote {
+    type Key = BigEndian<u64>;
+
+    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::Appended;
+    const DATA_NAME: &'static str = "old_note";
+    const VERSION: u8 = 1;
+}
+
+impl Migration for Note {
+    type From = OldNote;
+    type To = Store<Self>;
+
+    fn migrate(key: BigEndian<u64>, OldNote { bytes }: OldNote) -> Store<Self> {
+        let text = String::from_utf8(bytes).expect("Old notes are text");
+        Store::new(key, Self { text })
+    }
 }
 
 /// Holding the task's output keeps the stopped actor's state alive, which is exactly the
@@ -69,7 +105,7 @@ async fn stopped_actor_releases_the_database_lock() {
     let dir = tempfile::tempdir().expect("Failed to create temp dir");
     let prepared = StorageActor::prepare();
     let actor_ref = prepared.actor_ref().clone();
-    let join_handle = prepared.spawn(StorageActor::new(dir.path()).expect("Failed to open db"));
+    let join_handle = prepared.spawn(new_actor(dir.path()).expect("Failed to open db"));
 
     actor_ref
         .stop_gracefully()
@@ -77,7 +113,7 @@ async fn stopped_actor_releases_the_database_lock() {
         .expect("Failed to stop the actor");
     actor_ref.wait_for_shutdown_with_result(|_| ()).await;
 
-    StorageActor::new(dir.path()).expect("Database lock must be released once the actor stops");
+    new_actor(dir.path()).expect("Database lock must be released once the actor stops");
 
     drop(join_handle);
 }
@@ -89,7 +125,7 @@ fn opening_fails_when_the_db_path_is_a_file() {
     // Force RocksDB open to fail with an IO error by placing a file at DB path.
     std::fs::write(&db_path, b"not-a-directory").unwrap();
 
-    assert!(StorageActor::new(&db_path).is_err());
+    assert!(new_actor(&db_path).is_err());
 }
 
 fn note(text: &str) -> Note {
@@ -98,8 +134,20 @@ fn note(text: &str) -> Note {
     }
 }
 
+fn new_actor(path: &std::path::Path) -> Result<StorageActor> {
+    StorageActor::new(path, SCHEMA, &[])
+}
+
 fn spawn(dir: &tempfile::TempDir) -> ActorRef<StorageActor> {
-    StorageActor::spawn(StorageActor::new(dir.path()).expect("Failed to open db"))
+    StorageActor::spawn(new_actor(dir.path()).expect("Failed to open db"))
+}
+
+async fn stop(storage_ref: ActorRef<StorageActor>) {
+    storage_ref
+        .stop_gracefully()
+        .await
+        .expect("Failed to stop the actor");
+    storage_ref.wait_for_shutdown_with_result(|_| ()).await;
 }
 
 async fn store_note(storage_ref: &ActorRef<StorageActor>, id: u64, text: &str) {
@@ -505,4 +553,124 @@ async fn a_batch_with_a_value_failing_to_encode_writes_nothing() {
 
     assert!(result.is_err(), "Writing an unencodable value must fail");
     assert_eq!(all_notes(&storage_ref).await, Vec::new());
+}
+
+#[tokio::test]
+async fn a_type_not_in_the_schema_is_refused() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let storage_ref = spawn(&dir);
+
+    let got = storage_ref
+        .ask(Get::<OldNote>::new(BigEndian::new(&1)))
+        .await;
+    let stored = storage_ref
+        .ask(Store::new(
+            BigEndian::new(&1),
+            OldNote { bytes: Vec::new() },
+        ))
+        .await;
+    let counted = storage_ref.ask(Count::<OldNote>::new()).await;
+
+    assert!(matches!(
+        got,
+        Err(SendError::HandlerError(Error::NotInSchema(
+            OldNote::DATA_NAME
+        )))
+    ));
+    assert!(matches!(
+        stored,
+        Err(SendError::HandlerError(Error::NotInSchema(
+            OldNote::DATA_NAME
+        )))
+    ));
+    assert!(matches!(
+        counted,
+        Err(SendError::HandlerError(Error::NotInSchema(
+            OldNote::DATA_NAME
+        )))
+    ));
+}
+
+#[tokio::test]
+async fn a_batch_with_a_type_not_in_the_schema_writes_nothing() {
+    #[derive(Writes)]
+    struct MixedWrites {
+        note: Store<Note>,
+        old_note: Store<OldNote>,
+    }
+
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let storage_ref = spawn(&dir);
+
+    let written = storage_ref
+        .ask(WriteBatch(MixedWrites {
+            note: Store::new(BigEndian::new(&1), note("not written")),
+            old_note: Store::new(BigEndian::new(&2), OldNote { bytes: Vec::new() }),
+        }))
+        .await;
+
+    assert!(matches!(
+        written,
+        Err(SendError::HandlerError(Error::NotInSchema(
+            OldNote::DATA_NAME
+        )))
+    ));
+    assert_eq!(all_notes(&storage_ref).await, Vec::new());
+}
+
+#[tokio::test]
+async fn opening_migrates_what_an_older_build_stored() {
+    const MIGRATIONS: &[MigrationStep] = &[MigrationStep::each::<Note>("note_text")];
+
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let old_ref = StorageActor::spawn(
+        StorageActor::new(dir.path(), OLD_SCHEMA, &[]).expect("Failed to open db"),
+    );
+    old_ref
+        .ask(Store::new(
+            BigEndian::new(&1),
+            OldNote {
+                bytes: b"one".to_vec(),
+            },
+        ))
+        .await
+        .expect("Failed to store an old note");
+    stop(old_ref).await;
+
+    for _ in 0..2 {
+        let storage_ref = StorageActor::spawn(
+            StorageActor::new(dir.path(), SCHEMA, MIGRATIONS).expect("Failed to migrate"),
+        );
+        assert_eq!(all_notes(&storage_ref).await, vec![note("one")]);
+        stop(storage_ref).await;
+    }
+
+    assert!(
+        matches!(
+            StorageActor::new(dir.path(), OLD_SCHEMA, &[]),
+            Err(Error::UnknownMigration { .. })
+        ),
+        "An older build must refuse a migrated database"
+    );
+}
+
+#[tokio::test]
+async fn opening_fails_when_a_migration_is_missing() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let old_ref = StorageActor::spawn(
+        StorageActor::new(dir.path(), OLD_SCHEMA, &[]).expect("Failed to open db"),
+    );
+    old_ref
+        .ask(Store::new(
+            BigEndian::new(&1),
+            OldNote { bytes: Vec::new() },
+        ))
+        .await
+        .expect("Failed to store an old note");
+    stop(old_ref).await;
+
+    assert!(matches!(
+        new_actor(dir.path()),
+        Err(Error::UnknownData { .. })
+    ));
 }

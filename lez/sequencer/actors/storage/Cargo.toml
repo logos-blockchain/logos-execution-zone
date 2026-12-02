@@ -9,7 +9,7 @@ workspace = true
 
 [features]
 # Adds actor implementation.
-actor = ["dep:rocksdb", "dep:zstd"]
+actor = ["dep:rocksdb", "dep:tracing", "dep:zstd"]
 # Adds mock actor implementation.
 mock = ["sequencer_actors_common/mock", "dep:mockall"]
 
@@ -23,6 +23,7 @@ borsh = { workspace = true, features = ["derive"] }
 num-traits.workspace = true
 trait-set.workspace = true
 rocksdb = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 zstd = { workspace = true, optional = true }
 mockall = { workspace = true, optional = true }
 
