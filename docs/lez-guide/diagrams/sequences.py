@@ -170,7 +170,7 @@ TOKENS[0]["scenarios"] = [
         {"phase": "One transaction", "from": "alice", "to": "seq", "kind": "private",
          "label": "private transaction",
          "what": "One proof covers the debit and the sealed message.",
-         "sees": "A proof, a nullifier, commitments and encrypted notes. Nothing readable."},
+         "sees": "A proof, a nullifier, commitments and encrypted notes. The fee reserve's amount is the only readable value."},
         {"from": "seq", "to": "seq", "kind": "exec", "label": "verify proof",
          "what": "The sequencer checks the proof against the token program.", "sees": None},
         {"from": "seq", "to": "aliceA", "kind": "private", "label": "nullifier + commitment",
@@ -220,7 +220,7 @@ def _cause_collects(sealed):
          "sees": None, "src": NATIVE},
         {"from": "cause", "to": "seq", "kind": "private", "label": "private transaction",
          "what": "The collection is the cause's own transaction, with the stored credit as its "
-                 "root. It has no readable content.",
+                 "root. Only its fee reserve's amount is readable.",
          "sees": "A proof, a nullifier, a commitment and an encrypted note. Not which credit "
                  "was collected."},
         {"from": "seq", "to": "mail", "kind": "private", "label": "nullify the credit",
@@ -299,7 +299,7 @@ DONATIONS = [
                 {"from": "donor", "to": "seq", "kind": "private", "label": "private transaction",
                  "what": "One proof covers the debit and the sealed message.",
                  "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed message. "
-                         "Nothing readable."},
+                         "The fee reserve's amount is the only readable value."},
                 {"from": "seq", "to": "seq", "kind": "exec", "label": "verify proof",
                  "what": "The sequencer checks the proof against the native token program. It "
                          "never sees the donor's balance.",
@@ -454,7 +454,7 @@ REQUESTS = [
                      "src": SEALING,
                      "sees": "A commitment and an encrypted note."},
                 ], "A proof, nullifiers, commitments, encrypted notes and a sealed message. "
-                   "Nothing readable."),
+                   "The fee reserve's amount is the only readable value."),
             ]},
             {"name": "Alice declines or marks too little",
              "actors": ["mandate", "aliceA", "alice"],
@@ -937,7 +937,7 @@ def _stored_sealed(w, name, her):
         {"from": w, "to": "seq", "kind": "private", "label": "private transaction",
          "what": "One proof covers the seat's run and the sealed message.",
          "sees": "A proof, nullifiers, commitments, encrypted notes and a sealed publication. "
-                 "Nothing readable."},
+                 "The fee reserve's amount is the only readable value."},
         {"from": w + "S", "to": "mail", "kind": "sealed", "label": "sealed Approved",
          "fx": {"mail": 1},
          "what": "Stored as a sealed publication: a commitment and a note only holders of the "
@@ -1898,7 +1898,7 @@ ESCROW_PRIVATE_PARTIES = {
              "what": "`custody_transfer` again: the seed authorizes the debit of the deal's balance.",
              "sees": "The deal's balance going from 50 to 0.", "src": ENGINE},
             {"from": "dealN", "to": "mail", "kind": "store", "label": "Credit(50) to B', stored",
-             "fx": {"mail": 1},
+             "fx": {"mail": 50},
              "what": "B' is a private address, so the credit becomes a clear publication with the "
                      "recovery note from the binding for B'. With no binding on chain or in this "
                      "transaction, it fails with `UnboundAsyncDestination`.",
@@ -1914,7 +1914,7 @@ ESCROW_PRIVATE_PARTIES = {
              "sees": "A proof, a nullifier for the message, a commitment and a note. Not which "
                      "account collected."},
             {"from": "seq", "to": "mail", "kind": "private", "label": "nullify the message",
-             "fx": {"mail": -1},
+             "fx": {"mail": -50},
              "what": "The message's nullifier is recorded, so it cannot be collected twice.",
              "sees": "A nullifier, unlinkable to the publication."},
             {"from": "seq", "to": "bobN", "kind": "private", "label": "new commitment",
@@ -1975,7 +1975,9 @@ AUCTION_SEALED_BID = {
              "sees": "A proof and `Reveal{amount: 70}` from P."},
             {"from": "paddle", "to": "auction", "kind": "call", "label": "Reveal{amount: 70}",
              "what": "The auction accepts `Reveal` after the deadline, from its own program, and "
-                     "records 70 under the pseudonym P. A paddle that never reveals is not counted.",
+                     "records 70 under the pseudonym P, provided `Reveal` comes from the address that "
+                     "sent `Joined`, which needs a client that reuses one blinding factor. A paddle "
+                     "that never reveals is not counted.",
              "sees": "That paddle bid 70."},
             {"phase": "Settle", "from": "carol", "to": "seq", "kind": "public", "label": "Settle",
              "what": "Anyone pokes the auction with a signed transaction.",

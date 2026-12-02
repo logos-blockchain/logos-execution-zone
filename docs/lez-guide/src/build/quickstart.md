@@ -1,6 +1,6 @@
 # Quickstart: your first program on LEZ
 
-From an empty shell to a program you wrote changing an account, all on a local sequencer with nothing on a public network. Expect about half an hour, most of it builds.
+From an empty shell to a program you wrote changing an account, all on a local sequencer with nothing on a public network. Expect about half an hour, most of it spent building.
 
 > A program is Rust: it compiles to a RISC Zero guest, its entry point is the `actor_entrypoint!` macro and its types come from the `lee_core` crate. Clients, wallets and services in any language talk to LEZ over JSON-RPC or the [C ABI](../integrate/core-ffi.md) and never compile a guest.
 
@@ -196,7 +196,7 @@ wallet program-loader deploy \
   --payer Public/<payer account id>
 ```
 
-Create one segment account per 96 KiB of the ELF, and name a funded `--payer`; [Deploying](toolchain.md#deploying) has the rules and the errors.
+Create one segment account per 96 KiB of the program's bytecode (the loader counts the guest ELF, not the `.bin` wrapper), and name a funded `--payer`; [Deploying](toolchain.md#deploying) has the rules and the errors.
 
 ## Next
 

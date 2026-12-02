@@ -28,7 +28,7 @@ Every entry is the smallest program that shows its idea. A real token has freezi
 | Entry | The one idea |
 |---|---|
 | [Private donations](donations.md) | paying someone who is offline and unknown |
-| [Payment requests](requests.md) | accepting a message by collecting it |
+| [Payment requests](requests.md) | why collecting a message is not consent, and what is |
 | [A minimal token](tokens.md) | each actor changes only itself |
 | [Multisig](multisig.md) | one program in every public/private combination |
 | [Payment streams](streams.md) | a public actor that anyone can move forward |

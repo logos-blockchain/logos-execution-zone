@@ -80,7 +80,7 @@ Reading state: `wallet account get --scope <balance|all|<program account id>> --
 
 ## Testing
 
-Unit tests, no zkVM. `plan` and `apply` are ordinary functions. Build a `PlanInput` with `AccountMeta`s, call `plan`, and assert on `plan.output().effects` and `.chained_calls`; call `apply` on hand-made shard bytes and use `#[should_panic(expected = "...")]` for guards. Every builtin has such tests next to its code (the `mod tests` blocks in each `main.rs`; `logos-blockchain/lez-programs: programs/amm/src/tests.rs` is a larger worked set). This is where most of your coverage should live.
+Unit tests, no zkVM. `plan` and `apply` are ordinary functions. Build a `PlanInput` with `AccountMeta`s, call `plan`, and assert on `plan.output().effects` and `.chained_calls`; call `apply` on hand-made shard bytes and use `#[should_panic(expected = "...")]` for guards. Every builtin has such tests next to its code (the `mod tests` blocks in each `main.rs`; `lez/programs/amm/src/tests.rs` at `2a0957050`, removed before v0.3.1, is a larger worked set). This is where most of your coverage should live.
 
 State tests, executor only. `V03State::new().with_named_programs([(program_account_id, program)]).with_public_account_balances(..)` (or `with_programs([program])`, which seeds at the test-only `from_builtin_program` address) then `transition_from_public_transaction(&tx, block_id, timestamp)` runs the real dispatch loop with the RISC Zero executor (no proof). Tests in `lee/state_machine/src/state/tests/` cover chained calls, PDAs, validity windows, flash swaps and the error paths, and are a good template.
 

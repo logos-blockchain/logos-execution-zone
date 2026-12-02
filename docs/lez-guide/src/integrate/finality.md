@@ -56,7 +56,7 @@ For a transaction with no value attached, inclusion is usually enough.
 
 Nothing in a handler can observe finality. A handler sees one message and one actor's state, and it runs either on the sequencer or in a proof; in neither case does it know how deep its block is. Time is available only by asserting against the clock, which is itself zone state ([System programs](../build/system-programs.md)).
 
-So finality is a client concern, not a program concern. The one place it reaches into program semantics is the bridge: a deposit observed in a finalized block is permanently minted, because its receipt is then in the irreversible tier, and the sequencer drops the pending record that was tracking it. Until then the mint is reversible along with its block.
+So finality is a client concern, not a program concern. The one place it reaches into program semantics is the bridge: a deposit observed in a finalized block is paid out of custody permanently, because its receipt is then in the irreversible tier, and the sequencer drops the pending record that was tracking it. Until then the payout is reversible along with its block.
 
 ## Settlement is not finality
 

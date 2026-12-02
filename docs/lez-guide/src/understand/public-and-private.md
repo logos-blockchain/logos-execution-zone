@@ -35,7 +35,7 @@ Transactions touching a private account are executed on your own machine and pro
 |---|---|
 | the contents of a private account | that a transaction happened, and when |
 | the ids of private accounts, unless a sender presents canonically or a payer is handed a canonical address | every effect on a public account, in full: amounts, recipients, the lot |
-| which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for each stored message collected or claimed, padded to seven ([Private actions](../privacy/what-leaks.md#private-actions)) |
+| which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for each stored message collected or claimed and one for a fee payer brought in from outside, padded to seven ([Private actions](../privacy/what-leaks.md#private-actions)) |
 | the inputs and responses of private handlers | which programs ran, unless proven [undisclosed](../build/programs.md#program-identity-in-a-private-transaction), which is not the default |
 | messages between private actors delivered inside the transaction | the validity window the handler set |
 | events emitted by private handlers, which are dropped entirely | a stored message's destination binding, so it can be collected |
