@@ -148,6 +148,20 @@ typedef struct FfiProvenFee {
   FfiBoundaryStepList fallback_boundary;
 } FfiProvenFee;
 
+typedef struct FfiPdaBinding {
+  FfiAccountId program_account_id;
+  FfiBytes32 seed;
+  FfiAccountId account_id;
+} FfiPdaBinding;
+
+typedef struct FfiVec_FfiPdaBinding {
+  struct FfiPdaBinding *entries;
+  uintptr_t len;
+  uintptr_t capacity;
+} FfiVec_FfiPdaBinding;
+
+typedef struct FfiVec_FfiPdaBinding FfiPdaBindingList;
+
 typedef struct FfiPrivacyPreservingMessage {
   FfiPublicExecutionContext public_context;
   FfiBoundaryStepList boundary;
@@ -167,6 +181,7 @@ typedef struct FfiPrivacyPreservingMessage {
    */
   bool has_fee;
   FfiFeeDeclaration fee;
+  FfiPdaBindingList pda_bindings;
 } FfiPrivacyPreservingMessage;
 
 typedef FfiVecU8 FfiProof;

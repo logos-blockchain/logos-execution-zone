@@ -1,6 +1,6 @@
 use lee_core::{
     EncryptionScheme, ProgramImageClaim, SharedSecretKey,
-    execution_state::{Authority, BoundaryStep, Delivery},
+    execution_state::{Authority, BoundaryStep, Delivery, PdaBinding},
     program::{PrivateAccountKind, ProgramHeader, immutable_mirror_commitment},
 };
 use program_loader_core::Message as LoaderMessage;
@@ -225,6 +225,57 @@ fn private_pda_npk_mismatch_fails() {
         execution_error(result),
         ExecutionError::UndeclaredActor { actor } if actor.account_id == account_id
     ));
+}
+
+// The PDA first presents its blinded address when it calls the issuer.
+#[test]
+fn a_public_program_issues_a_grant_over_its_private_pda_through_a_proof() {
+    const OPENING: [u8; 32] = [42; 32];
+
+    let keys = test_private_account_keys_1();
+    let seed = PdaSeed::new([42; 32]);
+    let pda = AccountId::for_private_pda(&scripted_id(), &seed, &keys.npk(), &keys.vpk());
+    let issuer = Actor::new(AccountId::new([1; 32]), scripted_id());
+    let router = Actor::new(AccountId::new([3; 32]), TWIN);
+    let target = Actor::new(pda.blinded(&OPENING), TWIN);
+    let call = SyncMessage::new(
+        router,
+        &Script::default().send(SyncMessage::new(target, &authorized()).with_grants([target])),
+    )
+    .with_grants([target])
+    .with_pda_seeds([seed]);
+
+    let proven = execute_and_prove(
+        ProvingInput {
+            public_context: PublicExecutionContext::new(signed_by(vec![issuer, router], []), []),
+            private_witnesses: vec![init_pda_witness(&keys, (scripted_id(), seed))],
+            ..proving_input(root(
+                Actor::new(pda, scripted_id()),
+                &Script::default().send(SyncMessage::new(issuer, &Script::default().send(call))),
+            ))
+        },
+        &Simulation::default(),
+        &scripted_programs(),
+        |_| SenderPresentation::Blinded(OPENING),
+        |_, _| false,
+        no_seal,
+    )
+    .unwrap();
+
+    assert_eq!(
+        proven.0.execution.pda_bindings,
+        BTreeSet::from([PdaBinding {
+            program_account_id: scripted_id(),
+            seed,
+            account_id: target.account_id,
+        }])
+    );
+    let mut state = V03State::new()
+        .with_public_account_balances([(issuer.account_id, 0), (router.account_id, 0)])
+        .with_test_programs();
+    state
+        .transition_from_privacy_preserving_transaction(&private_tx(proven, vec![], &[]), 1, 0)
+        .unwrap();
 }
 
 // The delegated PDA's actor under `program`.

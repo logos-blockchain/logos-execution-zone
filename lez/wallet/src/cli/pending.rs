@@ -1,9 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, Subcommand};
 use lee::{
-    AccountId, PredictedCrossMessages,
+    AccountId, Predictions,
     privacy_preserving_transaction::circuit::{Dependency, ProgramCatalog, ProgramKind},
     program::Program,
 };
@@ -71,6 +71,9 @@ pub struct ReceiptInputs {
     /// A JSON file of the deliveries public execution is predicted to send private execution.
     #[arg(long)]
     pub cross_messages: Option<PathBuf>,
+    /// JSON file of predicted bindings for public programs issuing grants over private PDAs.
+    #[arg(long, requires = "cross_messages")]
+    pub pda_bindings: Option<PathBuf>,
 }
 
 impl WalletSubcommand for PendingSubcommand {
@@ -106,6 +109,7 @@ impl WalletSubcommand for PendingSubcommand {
                     promote_private,
                     listed_only,
                     cross_messages,
+                    pda_bindings,
                 } = *inputs;
                 let pending = wallet_core
                     .find_pending_message(position)
@@ -156,12 +160,16 @@ impl WalletSubcommand for PendingSubcommand {
                         })
                         .collect::<Result<_>>()?,
                 };
-                let cross_messages = cross_messages
-                    .map(|path| -> Result<PredictedCrossMessages> {
-                        Ok(serde_json::from_slice(
-                            &std::fs::read(&path)
-                                .with_context(|| format!("failed to read {}", path.display()))?,
-                        )?)
+                let predictions = cross_messages
+                    .map(|path| -> Result<Predictions> {
+                        Ok(Predictions {
+                            cross_messages: read_json(&path)?,
+                            pda_bindings: pda_bindings
+                                .as_deref()
+                                .map(read_json)
+                                .transpose()?
+                                .unwrap_or_default(),
+                        })
                     })
                     .transpose()?;
                 let (tx_hash, _) = wallet_core
@@ -169,7 +177,7 @@ impl WalletSubcommand for PendingSubcommand {
                         pending,
                         accounts,
                         &programs,
-                        cross_messages,
+                        predictions,
                         AsyncDelivery {
                             promotions: Promotions {
                                 public: promote_public.into_iter().collect(),
@@ -212,6 +220,12 @@ fn actors(
             })
         })
         .collect()
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    Ok(serde_json::from_slice(&std::fs::read(path).with_context(
+        || format!("failed to read {}", path.display()),
+    )?)?)
 }
 
 // The private account and opening of each ACCOUNT OPENING pair.

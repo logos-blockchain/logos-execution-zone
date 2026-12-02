@@ -1,6 +1,6 @@
 use common::transaction::LeeTransaction;
 use lee::{
-    BoundaryStep, FeeDeclaration, PrivacyPreservingTransaction, PublicAccountEvidence,
+    BoundaryStep, FeeDeclaration, PdaBinding, PrivacyPreservingTransaction, PublicAccountEvidence,
     PublicExecutionContext, PublicTransaction, RootCall, error::LeeError,
     privacy_preserving_transaction::circuit::Proof, public_transaction::WitnessEntry,
 };
@@ -22,7 +22,7 @@ use crate::primitives::{
             empty_root_call, nonces_from_ffi,
         },
         vectors::{
-            FfiBoundaryStepList, FfiNonceList, FfiPrivateActionList, FfiProof,
+            FfiBoundaryStepList, FfiNonceList, FfiPdaBindingList, FfiPrivateActionList, FfiProof,
             FfiPublicAccountEvidenceList, FfiPublicationList, FfiRecoveryBindingList, FfiVecU8,
             FfiWitnessEntryList,
         },
@@ -265,6 +265,7 @@ struct OwnedPrivateBody {
     timestamp_validity_window: [u64; 2],
     program_image_claims: Vec<Result<ProgramImageClaim, PrimitiveOperationStatus>>,
     proven_fee: Option<ProvenFee>,
+    pda_bindings: Vec<PdaBinding>,
     fee: Option<FeeDeclaration>,
     nonces: Vec<FfiNonceEntry>,
     admission_evidence: Vec<FfiPublicAccountEvidence>,
@@ -295,6 +296,7 @@ impl From<Box<FfiPrivateTransactionBody>> for OwnedPrivateBody {
                 .map(ProgramImageClaim::try_from)
                 .collect(),
             proven_fee: proven_fee_from_ffi(message.has_proven_fee, message.proven_fee),
+            pda_bindings: owned(message.pda_bindings),
             fee: message.has_fee.then(|| message.fee.into()),
             nonces: message.nonces.into(),
             admission_evidence: message.admission_evidence.into(),
@@ -320,6 +322,7 @@ impl TryFrom<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
             timestamp_validity_window,
             program_image_claims,
             proven_fee,
+            pda_bindings,
             fee,
             nonces,
             admission_evidence,
@@ -343,6 +346,7 @@ impl TryFrom<Box<FfiPrivateTransactionBody>> for PrivacyPreservingTransaction {
                         .into_iter()
                         .collect::<Result<_, _>>()?,
                     proven_fee,
+                    pda_bindings: pda_bindings.into_iter().collect(),
                 },
                 nonces: nonces_from_ffi(nonces).map_err(cast_error)?,
                 fee,
@@ -375,6 +379,7 @@ pub struct FfiPrivacyPreservingMessage {
     /// The fee declaration, paid by a public signer instead of inside the proof.
     pub has_fee: bool,
     pub fee: FfiFeeDeclaration,
+    pub pda_bindings: FfiPdaBindingList,
 }
 
 /// What a proof commits about its in-proof fee. The `has_*` flags mark which parts are present;
@@ -442,6 +447,7 @@ impl From<lee::privacy_preserving_transaction::Message> for FfiPrivacyPreserving
                     validity,
                     program_image_claims,
                     proven_fee,
+                    pda_bindings,
                 },
             nonces,
             fee,
@@ -451,6 +457,11 @@ impl From<lee::privacy_preserving_transaction::Message> for FfiPrivacyPreserving
         Self {
             has_proven_fee: proven_fee.is_some(),
             proven_fee: proven_fee.into(),
+            pda_bindings: pda_bindings
+                .into_iter()
+                .map(Into::into)
+                .collect::<Vec<_>>()
+                .into(),
             has_fee: fee.is_some(),
             fee: fee.map(Into::into).unwrap_or_default(),
             public_context: public_context.into(),
@@ -934,6 +945,11 @@ mod tests {
                         ProgramImageClaim::Undisclosed { root: [32; 32] },
                     ],
                     proven_fee: None,
+                    pda_bindings: BTreeSet::from([PdaBinding {
+                        program_account_id: account_id(33),
+                        seed: PdaSeed::new([34; 32]),
+                        account_id: account_id(35),
+                    }]),
                 },
                 nonces: BTreeMap::from([(account_id(28), Nonce(29))]),
                 fee: Some(FeeDeclaration::new(account_id(30), 500_000, 3, 9_000_000)),

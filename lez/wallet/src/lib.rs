@@ -29,7 +29,7 @@ pub use fees::{DeclaredFee, DryRunReport, FeeParams, PrivateFee};
 use futures::TryFutureExt as _;
 use key_protocol::key_management::key_tree::chain_index::ChainIndex;
 use lee::{
-    Account, AccountId, EncryptedNote, PredictedCrossMessages, Presenter, Presenting,
+    Account, AccountId, EncryptedNote, Predictions, Presenter, Presenting,
     PrivacyPreservingTransaction, ProgramId, ProvingInput, PublicExecutionContext, PublicationMode,
     PublicationsPage, Recipient, RecipientEncryption, SenderPresentation, Simulation,
     privacy_preserving_transaction::{
@@ -1463,7 +1463,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         root: usize,
         message: MessageData,
         programs: &ProgramCatalog,
-        cross_messages: Option<PredictedCrossMessages>,
+        predictions: Option<Predictions>,
         async_delivery: AsyncDelivery,
     ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
         self.send_tx_with_pre_check(
@@ -1471,7 +1471,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             root,
             message,
             programs,
-            cross_messages,
+            predictions,
             async_delivery,
             None,
             |_| Ok(()),
@@ -1481,8 +1481,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
     // Public when every account is, no recovery binding is new and no candidate is selected,
     // privacy-preserving otherwise. A public transaction refuses a requested clear message, which
-    // only private execution sends. A proof derives its boundary from current public state unless
-    // `cross_messages` gives a conditional promise that settlement checks against live execution.
+    // only private execution sends. The wallet derives predictions from public state unless the
+    // caller supplies them. Settlement checks the predictions during public replay.
     // A proof pays its fee from `fee_payer` if given, see
     // [`Self::send_privacy_preserving_tx_with_pre_check`].
     #[expect(
@@ -1495,7 +1495,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         root: usize,
         message: MessageData,
         programs: &ProgramCatalog,
-        cross_messages: Option<PredictedCrossMessages>,
+        predictions: Option<Predictions>,
         async_delivery: AsyncDelivery,
         fee_payer: Option<AccountId>,
         tx_pre_check: impl FnOnce(&[SelectedActorState]) -> Result<(), ExecutionFailureKind>,
@@ -1526,7 +1526,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 TransactionEntry::Sync(RootCall { to, message }),
                 async_delivery,
                 programs,
-                cross_messages,
+                predictions,
                 fee_payer,
                 tx_pre_check,
             )
@@ -1725,7 +1725,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         root: TransactionEntry<Receipt>,
         async_delivery: AsyncDelivery,
         programs: &ProgramCatalog,
-        cross_messages: Option<PredictedCrossMessages>,
+        predictions: Option<Predictions>,
         fee_payer: Option<AccountId>,
         tx_pre_check: impl FnOnce(&[SelectedActorState]) -> Result<(), ExecutionFailureKind>,
     ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
@@ -1912,7 +1912,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         if let Some(admitted) = &mut simulation.admitted_accounts {
             admitted.insert(fee_inbox);
         }
-        let (mut input, simulation, programs, cycles) = match cross_messages {
+        let (mut input, simulation, programs, cycles) = match predictions {
             None => {
                 let (present, mut select) = (acc_manager.presenter(None), select.clone());
                 tokio::task::spawn_blocking(move || {
@@ -1934,9 +1934,9 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             let (present, choose_publications) =
                 present_and_publish(present, seals.clone(), clear_messages.clone());
             let select = select.clone();
-            let (programs, simulation, cross_messages) =
-                (programs.clone(), simulation.clone(), cross_messages.clone());
-            tokio::task::spawn_blocking(move || match cross_messages {
+            let (programs, simulation, predictions) =
+                (programs.clone(), simulation.clone(), predictions.clone());
+            tokio::task::spawn_blocking(move || match predictions {
                 None => lee::execute_unproven(
                     input,
                     &simulation,
@@ -1945,9 +1945,9 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     select,
                     choose_publications,
                 ),
-                Some(cross_messages) => lee::execute_unproven_with_cross_messages(
+                Some(predictions) => lee::execute_unproven_with_cross_messages(
                     input,
-                    cross_messages,
+                    predictions,
                     &programs,
                     present,
                     select,
@@ -1960,9 +1960,9 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             let (present, choose_publications) =
                 present_and_publish(present, seals.clone(), clear_messages.clone());
             let select = select.clone();
-            let (programs, simulation, cross_messages) =
-                (programs.clone(), simulation.clone(), cross_messages.clone());
-            tokio::task::spawn_blocking(move || match cross_messages {
+            let (programs, simulation, predictions) =
+                (programs.clone(), simulation.clone(), predictions.clone());
+            tokio::task::spawn_blocking(move || match predictions {
                 None => lee::execute_and_prove(
                     input,
                     &simulation,
@@ -1971,9 +1971,9 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     select,
                     choose_publications,
                 ),
-                Some(cross_messages) => lee::execute_and_prove_with_cross_messages(
+                Some(predictions) => lee::execute_and_prove_with_cross_messages(
                     input,
-                    cross_messages,
+                    predictions,
                     &programs,
                     present,
                     select,
@@ -2012,7 +2012,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             let (exec_ceiling, stor_ceiling) = self.base_fee_ceilings(&quote);
             // Given cross messages the public part is unmeasured, so it gets what an in-proof
             // payer's reserve buys at head: the headroom past the verification and storage.
-            let gas_limit = match (gas_limit, &cross_messages) {
+            let gas_limit = match (gas_limit, &predictions) {
                 (Some(gas_limit), _) => gas_limit,
                 (None, Some(_)) => fee_core::assess::private_cycles_affordable(
                     fee_core::assess::private_fee_required(
@@ -2048,7 +2048,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             let mut revert_reason = None;
             let reserve = at_head(gas_limit);
             let payer_actor = Actor::native_balance(payer);
-            if cross_messages.is_none()
+            if predictions.is_none()
                 && let Some(Ok(balance)) = simulation
                     .public_actor_states
                     .get(&payer_actor)
@@ -2319,7 +2319,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 .await?
                 .map_err(|error| {
                     // The transaction simulated without its fee, so the reserve is what broke it.
-                    if cross_messages.is_none()
+                    if predictions.is_none()
                         && let lee::error::LeeError::InvalidProgramBehavior(cause) = error
                     {
                         lee::error::LeeError::InvalidInput(format!(
@@ -2883,7 +2883,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         }: PendingMessage,
         mut accounts: Vec<AccountMention>,
         programs: &ProgramCatalog,
-        cross_messages: Option<PredictedCrossMessages>,
+        predictions: Option<Predictions>,
         async_delivery: AsyncDelivery,
     ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
         let recovery = match &publication {
@@ -2984,7 +2984,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             TransactionEntry::Async(receipt),
             async_delivery,
             &programs,
-            cross_messages,
+            predictions,
             None,
             |_| Ok(()),
         )

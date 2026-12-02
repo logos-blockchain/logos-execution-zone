@@ -3,9 +3,8 @@
     reason = "We don't care about these in tests"
 )]
 
-//! A private actor's grant used by public programs end to end: handed to them mid execution, and
-//! held by a public root through `private_signers`. The public programs (`grant_relay`) never name
-//! whose grant they hold, as a privacy-agnostic program wouldn't.
+//! The public relay takes the actor to debit from its grants. A private caller, a root
+//! `private_signers` entry, or a PDA's owning program can supply the grant.
 
 use std::collections::BTreeSet;
 
@@ -13,23 +12,28 @@ use anyhow::{Context as _, Result};
 use common::transaction::LeeTransaction;
 use integration_tests::{
     TestContext, account_balance, funded_private_account, new_account, private_balance,
-    sync_private, wait_for_inclusion,
+    restored_private_account, sync_private, wait_for_inclusion,
 };
 use lee::{
     AccountId, Actor, privacy_preserving_transaction::circuit::ProgramCatalog, program::Program,
 };
-use lee_core::program::SyncMessage;
+use lee_core::{
+    PrivateAccountKind,
+    native_token::Message as NativeMessage,
+    program::{PdaSeed, SyncMessage},
+};
 use logos_blockchain_zone_sdk::key_management_system_service::keys::Ed25519Key;
 use sequencer_service_rpc::RpcClient as _;
 use test_guest_core::{Relay, Script};
 use tokio::test;
 use wallet::{
-    AccountIdentity, AccountMention,
+    AccountIdentity, AccountMention, AsyncDelivery,
     program_facades::{program_loader::ProgramLoader, sequencer_stake::SequencerStake},
 };
 
 const AMOUNT: u128 = 7;
 const FUNDING: u128 = 10_000_000;
+const VAULT_FUNDING: u128 = 100;
 const OPENING: [u8; 32] = [42; 32];
 
 // A funded private `alice`, and public `router` and `pool` actors running `grant_relay`; the pool
@@ -223,6 +227,104 @@ async fn a_private_signer_declared_for_a_public_root_is_used_by_public_programs(
         );
         assert_eq!(received, if opened { AMOUNT } else { 0 }, "opened {opened}");
         assert!(spent >= received, "opened {opened}: alice spent {spent}");
+    }
+    Ok(())
+}
+
+// The vault mention supplies an opening. Its owning program supplies the balance grant.
+#[test]
+async fn a_public_program_issues_public_programs_a_grant_over_its_blinded_private_pda() -> Result<()>
+{
+    let mut ctx = TestContext::new().await?;
+    let setup = Setup::new(&mut ctx).await?;
+    let seed = PdaSeed::new([42; 32]);
+    let (nsk, vpk) = {
+        let keys = restored_private_account(&ctx, setup.alice, "alice").key_chain;
+        (
+            keys.private_key_holder.nullifier_secret_key(),
+            keys.viewing_public_key.clone(),
+        )
+    };
+    let vault = AccountIdentity::PrivatePdaShared {
+        authority: setup.scripted,
+        seed,
+        nsk,
+        vpk,
+    };
+    let vault_id = vault.account_id();
+    // Register the PDA before funding so the wallet can track its first nullifier.
+    ctx.wallet_mut()
+        .storage_mut()
+        .key_chain_mut()
+        .insert_private_account(
+            vault_id,
+            PrivateAccountKind::Pda {
+                account_id: setup.scripted,
+                seed,
+            },
+            lee::Account::default(),
+        )?;
+    let (funding, _) = ctx
+        .wallet()
+        .send_tx(
+            vec![
+                AccountIdentity::Public(setup.router.account_id).balance(),
+                vault.balance().without_authorization(),
+            ],
+            0,
+            Program::serialize_message(NativeMessage::Transfer {
+                to: vault_id,
+                amount: VAULT_FUNDING,
+            })
+            .expect("a native transfer should serialize"),
+            &ProgramCatalog::default(),
+            None,
+            AsyncDelivery::default(),
+        )
+        .await
+        .context("the vault should be funded")?;
+    wait_for_inclusion(&ctx, funding).await?;
+    sync_private(&mut ctx).await?;
+
+    let balance = Actor::native_balance(vault_id.blinded(&OPENING));
+    for issues in [true, false] {
+        let call = SyncMessage::new(setup.router, &setup.relay());
+        let script = Script::default().send(if issues {
+            call.with_grants([balance]).with_pda_seeds([seed])
+        } else {
+            call
+        });
+        let accounts = [
+            vec![
+                AccountIdentity::Public(setup.router.account_id)
+                    .select_program_actor_state(setup.scripted)
+                    .without_authorization(),
+            ],
+            setup.public_mentions(),
+            vec![AccountMention {
+                address_openings: BTreeSet::from([OPENING]),
+                ..AccountIdentity::PrivateOwned(vault_id)
+                    .balance()
+                    .without_authorization()
+            }],
+        ]
+        .concat();
+        let vault_before = private_balance(&ctx, vault_id)?;
+
+        let (received, _, _) = setup
+            .run(
+                &mut ctx,
+                accounts,
+                0,
+                Program::serialize_message(script).expect("Script should serialize"),
+            )
+            .await?;
+
+        let paid = vault_before
+            .checked_sub(private_balance(&ctx, vault_id)?)
+            .context("the vault's balance should not grow")?;
+        let expected = if issues { AMOUNT } else { 0 };
+        assert_eq!((received, paid), (expected, expected), "issues {issues}");
     }
     Ok(())
 }

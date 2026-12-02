@@ -9,7 +9,9 @@ use crate::{
     account::{Account, AccountId, Actor, Balance, Fee, Nonce},
     compute_digest_for_path,
     encryption::{Ciphertext, EncryptedNote, ViewingPublicKey},
-    execution_state::{Boundary, PredictedCrossMessages, PublicExecutionContext, TransactionEntry},
+    execution_state::{
+        Boundary, PdaBinding, Predictions, PublicExecutionContext, TransactionEntry,
+    },
     program::{
         MessageBody, MessageData, PdaSeed, PrivateAccountKind, ProgramHeader, ProgramId,
         Publication, Response, ValidityWindows, immutable_mirror_commitment,
@@ -294,8 +296,8 @@ pub struct PrivacyPreservingCircuitInput {
     pub sender_presentations: Vec<SenderPresentation>,
     /// One per durable async message of private execution, in the order it publishes them.
     pub publication_modes: Vec<PublicationMode>,
-    /// Predicted messages sent between public and private actors.
-    pub predicted_cross_messages: PredictedCrossMessages,
+    /// What the proof assumes of public execution.
+    pub predictions: Predictions,
 }
 
 /// Witness data for consuming a private account.
@@ -557,6 +559,8 @@ pub struct ProvenExecution {
     pub program_image_claims: Vec<ProgramImageClaim>,
     /// The fee transfer's refund target and fallback, when the proof runs one.
     pub proven_fee: Option<ProvenFee>,
+    /// Public replay must use each binding to issue a grant over a private PDA.
+    pub pda_bindings: BTreeSet<PdaBinding>,
 }
 
 #[cfg(any(feature = "host", test))]
@@ -742,12 +746,17 @@ mod tests {
                     ProgramImageClaim::Undisclosed { root: [26; 32] },
                 ],
                 proven_fee: None,
+                pda_bindings: BTreeSet::from([PdaBinding {
+                    program_account_id: AccountId::new([30; 32]),
+                    seed: PdaSeed::new([31; 32]),
+                    account_id: AccountId::new([32; 32]),
+                }]),
             },
         };
 
         let expected: Vec<u8> = [
-            &[87, 4, 0, 0][..], // frame length: the 1111 bytes below
-            &[1, 0, 0, 0],      // public_context.actors: one actor
+            &[187, 4, 0, 0][..], // frame length: the 1211 bytes below
+            &[1, 0, 0, 0],       // public_context.actors: one actor
             &[0; 32],
             &[1; 32],
             &[0],          // Authority::None
@@ -828,6 +837,10 @@ mod tests {
             &[1],                     // ProgramImageClaim::Undisclosed
             &[26; 32],                // root
             &[0],                     // proven_fee: None
+            &[1, 0, 0, 0],            // pda_bindings: one binding
+            &[30; 32],                // program_account_id
+            &[31; 32],                // seed
+            &[32; 32],                // account_id
         ]
         .concat();
 

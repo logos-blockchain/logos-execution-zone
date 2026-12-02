@@ -11,8 +11,8 @@ pub use lee_core::{
     account::{Account, AccountData, AccountId, Actor, ActorState, Balance, Cycles, Fee, Gas},
     encryption::EphemeralPublicKey,
     execution_state::{
-        Authority, Boundary, BoundaryStep, Delivery, Placement, PredictedCrossMessages,
-        PublicExecutionContext, TransactionEntry,
+        Authority, Boundary, BoundaryStep, Delivery, PdaBinding, Placement, PredictedCrossMessages,
+        Predictions, PublicExecutionContext, TransactionEntry,
     },
     native_token,
     program::{

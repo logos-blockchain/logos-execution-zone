@@ -1,8 +1,9 @@
 use crate::primitives::types::{
     FfiAccountId, FfiBytes32, FfiVec,
     actor::{
-        FfiActor, FfiBoundaryStep, FfiDeclaredActor, FfiNonceEntry, FfiPrivateAction,
-        FfiPublicAccountEvidence, FfiPublication, FfiRecoveryBinding, FfiWitnessEntry,
+        FfiActor, FfiBoundaryStep, FfiDeclaredActor, FfiNonceEntry, FfiPdaBinding,
+        FfiPrivateAction, FfiPublicAccountEvidence, FfiPublication, FfiRecoveryBinding,
+        FfiWitnessEntry,
     },
     transaction::FfiTransaction,
 };
@@ -36,6 +37,8 @@ pub type FfiPublicAccountEvidenceList = FfiVec<FfiPublicAccountEvidence>;
 pub type FfiPrivateActionList = FfiVec<FfiPrivateAction>;
 
 pub type FfiRecoveryBindingList = FfiVec<FfiRecoveryBinding>;
+
+pub type FfiPdaBindingList = FfiVec<FfiPdaBinding>;
 
 pub type FfiPdaSeedList = FfiVec<FfiBytes32>;
 

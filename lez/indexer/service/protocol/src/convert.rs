@@ -9,11 +9,11 @@ use crate::{
     BlockHeader, BlockId, BlockIngestError, BoundaryStep, Ciphertext, Commitment,
     CommitmentSetDigest, DeclaredActor, Delivery, EncryptedNote, EphemeralPublicKey, EventRecord,
     FeeDeclaration, FeeFallback, FeeReceipt, HashType, IndexerStatus, IndexerSyncState, KeyType,
-    MessageEnvelope, Nullifier, PdaSeed, PrivacyPreservingMessage, PrivacyPreservingTransaction,
-    PrivateAction, Proof, ProvenFee, PublicAccountEvidence, PublicExecutionContext, PublicKey,
-    PublicMessage, PublicTransaction, Publication, RecoveryBinding, RootCall, SealedMessage,
-    Selector, Signature, SigningKeyState, StallReason, Transaction, TransactionReceipt,
-    ValidityWindow, WitnessEntry, WitnessSet,
+    MessageEnvelope, Nullifier, PdaBinding, PdaSeed, PrivacyPreservingMessage,
+    PrivacyPreservingTransaction, PrivateAction, Proof, ProvenFee, PublicAccountEvidence,
+    PublicExecutionContext, PublicKey, PublicMessage, PublicTransaction, Publication,
+    RecoveryBinding, RootCall, SealedMessage, Selector, Signature, SigningKeyState, StallReason,
+    Transaction, TransactionReceipt, ValidityWindow, WitnessEntry, WitnessSet,
 };
 
 // ============================================================================
@@ -570,6 +570,36 @@ impl From<RecoveryBinding> for lee_core::RecoveryBinding {
     }
 }
 
+impl From<lee_core::execution_state::PdaBinding> for PdaBinding {
+    fn from(value: lee_core::execution_state::PdaBinding) -> Self {
+        let lee_core::execution_state::PdaBinding {
+            program_account_id,
+            seed,
+            account_id,
+        } = value;
+        Self {
+            program_account_id: program_account_id.into(),
+            seed: seed.into(),
+            account_id: account_id.into(),
+        }
+    }
+}
+
+impl From<PdaBinding> for lee_core::execution_state::PdaBinding {
+    fn from(value: PdaBinding) -> Self {
+        let PdaBinding {
+            program_account_id,
+            seed,
+            account_id,
+        } = value;
+        Self {
+            program_account_id: program_account_id.into(),
+            seed: seed.into(),
+            account_id: account_id.into(),
+        }
+    }
+}
+
 impl From<lee_core::SealedMessage> for SealedMessage {
     fn from(value: lee_core::SealedMessage) -> Self {
         let lee_core::SealedMessage { commitment, note } = value;
@@ -625,12 +655,14 @@ impl From<lee::privacy_preserving_transaction::message::Message> for PrivacyPres
                     // program dispatch is tracked separately.
                     program_image_claims: _,
                     proven_fee,
+                    pda_bindings,
                 },
             nonces,
             fee,
             admission_evidence,
         } = value;
         Self {
+            pda_bindings: pda_bindings.into_iter().map(Into::into).collect(),
             public_context: public_context.into(),
             boundary: boundary.into_iter().map(Into::into).collect(),
             async_messages: async_messages.into_iter().map(Into::into).collect(),
@@ -716,6 +748,7 @@ impl TryFrom<PrivacyPreservingMessage> for lee::privacy_preserving_transaction::
             timestamp_validity_window,
             admission_evidence,
             proven_fee,
+            pda_bindings,
             fee,
         } = value;
 
@@ -742,6 +775,7 @@ impl TryFrom<PrivacyPreservingMessage> for lee::privacy_preserving_transaction::
                 // verification for any program not at its bijection address until this is wired.
                 program_image_claims: Vec::new(),
                 proven_fee: proven_fee.map(Into::into),
+                pda_bindings: pda_bindings.into_iter().map(Into::into).collect(),
             },
             nonces: nonce_map(nonces)?,
             fee: fee.map(Into::into),
@@ -1648,6 +1682,11 @@ mod tests {
                 private_actions: vec![],
                 validity: lee_core::program::ValidityWindows::new_unbounded(),
                 program_image_claims: vec![],
+                pda_bindings: BTreeSet::from([lee_core::execution_state::PdaBinding {
+                    program_account_id: account_id(72),
+                    seed: lee_core::program::PdaSeed::new([73; 32]),
+                    account_id: account_id(74),
+                }]),
             },
             nonces: BTreeMap::new(),
             fee: Some(lee::FeeDeclaration::new(

@@ -606,6 +606,7 @@ fn mock_privacy_preserving_tx(
             timestamp_validity_window: ValidityWindow((None, None)),
             admission_evidence: vec![],
             proven_fee: None,
+            pda_bindings: vec![],
             fee: None,
         },
         witness_set: WitnessSet {

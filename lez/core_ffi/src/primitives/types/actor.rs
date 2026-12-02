@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lee::{
     AccountId, Actor, Authority, BoundaryStep, Delivery, EncryptedNote, EphemeralPublicKey,
-    MessageBody, MessageEnvelope, PublicAccountEvidence, PublicExecutionContext, Publication,
-    RecoveryBinding, RootCall, SealedMessage, error::LeeError, public_transaction::WitnessEntry,
+    MessageBody, MessageEnvelope, PdaBinding, PublicAccountEvidence, PublicExecutionContext,
+    Publication, RecoveryBinding, RootCall, SealedMessage, error::LeeError,
+    public_transaction::WitnessEntry,
 };
 use lee_core::{
     Commitment, Nullifier, PrivateAction, account::Nonce, encryption::Ciphertext, program::PdaSeed,
@@ -493,6 +494,39 @@ impl From<FfiRecoveryBinding> for RecoveryBinding {
                 epk: EphemeralPublicKey(value.epk.into()),
                 ciphertext: Ciphertext::from_inner(value.ciphertext.into()),
             },
+        }
+    }
+}
+
+#[repr(C)]
+pub struct FfiPdaBinding {
+    pub program_account_id: FfiAccountId,
+    pub seed: FfiBytes32,
+    pub account_id: FfiAccountId,
+}
+
+impl From<PdaBinding> for FfiPdaBinding {
+    fn from(value: PdaBinding) -> Self {
+        let PdaBinding {
+            program_account_id,
+            seed,
+            account_id,
+        } = value;
+
+        Self {
+            program_account_id: program_account_id.into(),
+            seed: pda_seed_to_ffi(seed),
+            account_id: account_id.into(),
+        }
+    }
+}
+
+impl From<FfiPdaBinding> for PdaBinding {
+    fn from(value: FfiPdaBinding) -> Self {
+        Self {
+            program_account_id: value.program_account_id.into(),
+            seed: ffi_to_pda_seed(value.seed),
+            account_id: value.account_id.into(),
         }
     }
 }

@@ -112,8 +112,8 @@ pub struct PublicOutcome {
 /// Outcome for proving a private or hybrid transaction.
 pub struct WholeExecutionOutcome {
     pub public: PublicOutcome,
-    /// Predicted messages between private and public actors.
-    pub predicted_cross_messages: PredictedCrossMessages,
+    /// Predictions recorded during simulation for the prover.
+    pub predictions: Predictions,
 }
 
 /// Outcomes of private message-passing.
@@ -125,6 +125,8 @@ pub struct PrivatePartOutcome {
     pub boundary: Boundary,
     /// Emitted async messages in the course of execution.
     pub async_messages: Vec<MessageBody>,
+    /// Private PDA bindings verified against the witnesses.
+    pub pda_bindings: BTreeSet<PdaBinding>,
 }
 
 /// A message envelope with an authorization context.
@@ -147,6 +149,46 @@ pub enum BoundaryStep {
 pub type Boundary = Vec<BoundaryStep>;
 
 pub type PredictedCrossMessages = Vec<Vec<Delivery<Actor>>>;
+
+/// The proof binds a private PDA's presented address to its program and seed.
+///
+/// The program selects the actor when it issues a grant.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
+)]
+pub struct PdaBinding {
+    pub program_account_id: AccountId,
+    pub seed: PdaSeed,
+    pub account_id: AccountId,
+}
+
+/// Inputs to private execution that settlement checks during public replay.
+#[derive(Clone, Default, BorshSerialize, BorshDeserialize)]
+pub struct Predictions {
+    /// Messages from public to private actors, grouped by public segment.
+    pub cross_messages: PredictedCrossMessages,
+    /// Private PDA bindings that public programs use to issue grants.
+    pub pda_bindings: BTreeSet<PdaBinding>,
+}
+
+impl From<PredictedCrossMessages> for Predictions {
+    fn from(cross_messages: PredictedCrossMessages) -> Self {
+        Self {
+            cross_messages,
+            pda_bindings: BTreeSet::new(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
@@ -283,6 +325,12 @@ pub enum ExecutionError {
 
     #[error("A sync message attaches a grant over {actor:?} that its sender does not hold")]
     UnheldGrant { actor: Actor },
+
+    #[error("{binding:?} does not bind a witnessed private PDA")]
+    UnwitnessedPdaBinding { binding: PdaBinding },
+
+    #[error("{binding:?} was attested, but no public transition issued a grant under it")]
+    UnusedPdaBinding { binding: PdaBinding },
 
     #[error(
         "Predicted cross messages were supplied for public segments the execution never entered"
@@ -437,6 +485,10 @@ struct Executor<'witnesses, M: Mode> {
     candidates: PromotionCounters,
     /// Public accounts admitted so far in this transaction.
     admitted_public_accounts: HashSet<AccountId>,
+    /// Supplied PDA bindings, checked against witnesses during private execution.
+    pda_bindings: BTreeSet<PdaBinding>,
+    /// Bindings used by public issuers.
+    used_pda_bindings: BTreeSet<PdaBinding>,
 }
 
 /// Per sender placement, numbers every async message whose destination is not declared in the
@@ -570,6 +622,7 @@ impl<'witnesses> WholeExecution<'witnesses> {
             Some(root),
             claims,
             fee,
+            BTreeSet::new(),
             &mut mode,
         )?;
         Ok(Self { executor, mode })
@@ -590,8 +643,12 @@ impl<'witnesses> PrivatePart<'witnesses> {
         claims: Vec<MessageBody>,
         fee: Option<FeeTransfer>,
         witnesses: &'witnesses [PrivateWitness],
-        predicted_cross_messages: PredictedCrossMessages,
+        predictions: impl Into<Predictions>,
     ) -> Result<Self, ExecutionError> {
+        let Predictions {
+            cross_messages: predicted_cross_messages,
+            pda_bindings,
+        } = predictions.into();
         let mut mode = PrivateMode {
             predicted_cross_messages,
             next_public_segment: 0,
@@ -603,6 +660,7 @@ impl<'witnesses> PrivatePart<'witnesses> {
             Some(root),
             claims,
             fee,
+            pda_bindings,
             &mut mode,
         )?;
         Ok(Self { executor, mode })
@@ -621,6 +679,7 @@ impl PublicPart {
         public_context: PublicExecutionContext,
         root: Option<RootCall>,
         boundary: Boundary,
+        pda_bindings: BTreeSet<PdaBinding>,
     ) -> Result<Self, ExecutionError> {
         let mut mode = PublicMode {
             boundary,
@@ -632,6 +691,7 @@ impl PublicPart {
             root.map(TransactionEntry::Sync),
             Vec::new(),
             None,
+            pda_bindings,
             &mut mode,
         )?;
         Ok(Self { executor, mode })
@@ -718,8 +778,11 @@ impl Mode for WholeMode {
 
     fn finish(self, executor: Executor<'_, Self>) -> Result<WholeExecutionOutcome, ExecutionError> {
         Ok(WholeExecutionOutcome {
+            predictions: Predictions {
+                cross_messages: self.predicted_cross_messages,
+                pda_bindings: executor.used_pda_bindings.clone(),
+            },
             public: executor.public(),
-            predicted_cross_messages: self.predicted_cross_messages,
         })
     }
 }
@@ -826,6 +889,14 @@ impl Mode for PrivateMode {
     fn finish(self, executor: Executor<'_, Self>) -> Result<PrivatePartOutcome, ExecutionError> {
         if self.predicted_cross_messages.len() > self.next_public_segment {
             return Err(ExecutionError::UnusedPredictedCrossMessages);
+        }
+        // A private account may first present the bound address during execution.
+        if let Some(&binding) = executor
+            .pda_bindings
+            .iter()
+            .find(|binding| !executor.witnesses_pda(binding))
+        {
+            return Err(ExecutionError::UnwitnessedPdaBinding { binding });
         }
         Ok(executor.private_part(self.boundary))
     }
@@ -974,6 +1045,13 @@ impl Mode for PublicMode {
         if self.cursor != self.boundary.len() {
             return Err(ExecutionError::IncompleteBoundary);
         }
+        if let Some(&binding) = executor
+            .pda_bindings
+            .difference(&executor.used_pda_bindings)
+            .next()
+        {
+            return Err(ExecutionError::UnusedPdaBinding { binding });
+        }
         Ok(executor.public())
     }
 }
@@ -985,6 +1063,7 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         root: Option<TransactionEntry<MessageBody>>,
         claims: Vec<MessageBody>,
         fee: Option<FeeTransfer>,
+        pda_bindings: BTreeSet<PdaBinding>,
         mode: &mut M,
     ) -> Result<Self, ExecutionError> {
         let mut witness_index = HashMap::with_capacity(witnesses.len());
@@ -1059,6 +1138,8 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
             async_messages: Vec::new(),
             candidates: PromotionCounters::default(),
             admitted_public_accounts: HashSet::new(),
+            pda_bindings,
+            used_pda_bindings: BTreeSet::new(),
         };
         for (alias, account_id) in openings {
             executor.register_alias(alias, account_id)?;
@@ -1313,27 +1394,84 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         }
     }
 
-    // A sync message carries exactly the grants its sender attaches, each of which it must hold. A
-    // private sender may name a grant it holds under any address of its account.
     fn attach(
-        &self,
+        &mut self,
         sender: Actor,
         held: &BTreeSet<Actor>,
         attached: BTreeSet<Actor>,
+        pda_seeds: &mut BTreeSet<PdaSeed>,
     ) -> Result<BTreeSet<Actor>, ExecutionError> {
         let private_sender = self.is_private(&sender.account_id);
-        attached
-            .into_iter()
-            .map(|actor| {
-                let target = self.resolve(actor);
-                held.iter()
-                    .copied()
-                    .find(|&grant| {
-                        grant == actor || (private_sender && self.resolve(grant) == target)
-                    })
-                    .ok_or(ExecutionError::UnheldGrant { actor })
+        let mut issues = false;
+        let mut carried = BTreeSet::new();
+        for actor in attached {
+            // A private sender may name a held grant through another address of the same account.
+            let target = self.resolve(actor);
+            let grant = held
+                .iter()
+                .copied()
+                .find(|&grant| grant == actor || (private_sender && self.resolve(grant) == target));
+            if grant.is_none() {
+                self.issue(sender, actor, pda_seeds)?;
+                issues = true;
+            }
+            carried.insert(grant.unwrap_or(actor));
+        }
+
+        // Issuance consumes all seeds so none can also authorize the destination.
+        if issues {
+            pda_seeds.clear();
+        }
+        Ok(carried)
+    }
+
+    fn issue(
+        &mut self,
+        issuer: Actor,
+        target: Actor,
+        pda_seeds: &BTreeSet<PdaSeed>,
+    ) -> Result<(), ExecutionError> {
+        let program = issuer.program_account_id;
+        let unheld = ExecutionError::UnheldGrant { actor: target };
+        if self.public_context.runs_publicly(target) {
+            return pda_seeds
+                .iter()
+                .any(|seed| AccountId::for_public_pda(&program, seed) == target.account_id)
+                .then_some(())
+                .ok_or(unheld);
+        }
+
+        // Simulation checks the private witness and records the binding for a public issuer.
+        // Public replay uses the binding attested by the proof.
+        let binding = pda_seeds
+            .iter()
+            .map(|&seed| PdaBinding {
+                program_account_id: program,
+                seed,
+                account_id: target.account_id,
             })
-            .collect()
+            .find(|binding| self.pda_bindings.contains(binding) || self.witnesses_pda(binding))
+            .ok_or(unheld)?;
+        if !self.is_private(&issuer.account_id) {
+            self.used_pda_bindings.insert(binding);
+        }
+        Ok(())
+    }
+
+    fn witnesses_pda(&self, binding: &PdaBinding) -> bool {
+        let PdaBinding {
+            program_account_id,
+            seed,
+            account_id,
+        } = *binding;
+        let account_id = self
+            .resolve(Actor::new(account_id, program_account_id))
+            .account_id;
+        matches!(
+            self.accounts.get(&account_id),
+            Some(AccountEntry::Private { witness_index, .. })
+                if self.witnesses[*witness_index].pda_binding() == Some((program_account_id, seed))
+        )
     }
 
     // A private sender's grant over its own account carries the address it sends from; one over
@@ -1477,11 +1615,11 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         for SyncMessage {
             to,
             message,
-            pda_seeds,
+            mut pda_seeds,
             grants: attached,
         } in transition.response.sync_messages
         {
-            let attached = self.attach(actor, &grants, attached)?;
+            let attached = self.attach(actor, &grants, attached, &mut pda_seeds)?;
             // A private call to another actor of its own account names the account as is: the call
             // stays in the proof, and the receiver holds the caller's grant under the account.
             let within_account = private_sender
@@ -1632,6 +1770,7 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
                 .collect(),
             boundary,
             async_messages: self.async_messages,
+            pda_bindings: self.pda_bindings,
         }
     }
 }

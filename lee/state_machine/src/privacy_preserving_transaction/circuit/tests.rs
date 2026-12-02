@@ -733,7 +733,7 @@ fn direct_input(
         responses,
         sender_presentations: Vec::new(),
         publication_modes: Vec::new(),
-        predicted_cross_messages: Vec::new(),
+        predictions: Predictions::default(),
     }
 }
 

@@ -6,8 +6,8 @@ use common::HashType;
 use indexer_service_protocol as protocol;
 use lee::{
     AccountId, Actor, Authority, BoundaryStep, Delivery, EphemeralPublicKey, FeeDeclaration,
-    MessageBody, MessageEnvelope, PublicAccountEvidence, PublicExecutionContext, PublicKey,
-    Publication, RootCall, Signature, error::LeeError,
+    MessageBody, MessageEnvelope, PdaBinding, PublicAccountEvidence, PublicExecutionContext,
+    PublicKey, Publication, RootCall, Signature, error::LeeError,
 };
 use lee_core::{
     Commitment, EncryptedNote, FeeFallback, Nullifier, PrivateAction, ProvenFee, RecoveryBinding,
@@ -226,6 +226,8 @@ pub type FfiPublicAccountEvidenceList = FfiVec<FfiPublicAccountEvidence>;
 pub type FfiPrivateActionList = FfiVec<FfiPrivateAction>;
 
 pub type FfiRecoveryBindingList = FfiVec<FfiRecoveryBinding>;
+
+pub type FfiPdaBindingList = FfiVec<FfiPdaBinding>;
 
 pub type FfiPdaSeedList = FfiVec<FfiBytes32>;
 
@@ -819,6 +821,39 @@ impl From<FfiRecoveryBinding> for RecoveryBinding {
                 epk: EphemeralPublicKey(value.epk.into()),
                 ciphertext: Ciphertext::from_inner(value.ciphertext.into()),
             },
+        }
+    }
+}
+
+#[repr(C)]
+pub struct FfiPdaBinding {
+    pub program_account_id: FfiAccountId,
+    pub seed: FfiBytes32,
+    pub account_id: FfiAccountId,
+}
+
+impl From<PdaBinding> for FfiPdaBinding {
+    fn from(value: PdaBinding) -> Self {
+        let PdaBinding {
+            program_account_id,
+            seed,
+            account_id,
+        } = value;
+
+        Self {
+            program_account_id: program_account_id.into(),
+            seed: pda_seed_to_ffi(seed),
+            account_id: account_id.into(),
+        }
+    }
+}
+
+impl From<FfiPdaBinding> for PdaBinding {
+    fn from(value: FfiPdaBinding) -> Self {
+        Self {
+            program_account_id: value.program_account_id.into(),
+            seed: ffi_to_pda_seed(value.seed),
+            account_id: value.account_id.into(),
         }
     }
 }

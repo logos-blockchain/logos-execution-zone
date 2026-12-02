@@ -48,7 +48,7 @@ impl MessageDomain for ProvenExecution {
 
 #[cfg(test)]
 pub mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use hex_literal::hex;
     use lee_core::{
@@ -126,6 +126,7 @@ pub mod tests {
                 validity: ValidityWindows::new_unbounded(),
                 program_image_claims: vec![],
                 proven_fee: None,
+                pda_bindings: BTreeSet::new(),
             },
             nonces,
             fee: None,
@@ -158,6 +159,7 @@ pub mod tests {
             &[0, 0],           // execution.validity.timestamps: from None, to None
             &[0, 0, 0, 0],     // execution.program_image_claims: none
             &[0],              // execution.proven_fee: None
+            &[0, 0, 0, 0],     // execution.pda_bindings: none
             &[1, 0, 0, 0],     // nonces: one account's nonce, a little-endian u128
             &[2; 32],
             &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -179,11 +181,11 @@ pub mod tests {
         let message = pinned_message();
         assert_eq!(
             message.message_with_keys(&[0; 32], &[key(7)]),
-            hex!("fc5cbf1fbd6d80fd98546fe2f842c5a4b643faa8866a948c96b3c80e20e5e9f9")
+            hex!("fd44bd2999f55a4ae9187dc79630f5be7def9831c8914d44a7835cc0a4af5a55")
         );
         assert_eq!(
             message.message_with_keys(&[0; 32], &[key(1), key(2), key(3)]),
-            hex!("64e0037b5c9925d326e5247ad4ded68fcbdd5114701dc3fb84672b3eb770d0e7")
+            hex!("4654943170501fe37279d0e53e326dc226cb0413c4dffb787a33ef557c38201d")
         );
     }
 

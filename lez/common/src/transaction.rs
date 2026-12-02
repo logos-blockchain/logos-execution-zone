@@ -754,7 +754,7 @@ fn native_balance_only_increased(pre: &lee::Account, post: &lee::Account) -> boo
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use lee::{
         Account, AccountId, Authority, V03State,
@@ -1122,6 +1122,7 @@ mod tests {
                     validity: lee_core::program::ValidityWindows::new_unbounded(),
                     program_image_claims: Vec::new(),
                     proven_fee: None,
+                    pda_bindings: BTreeSet::new(),
                 },
                 nonces: BTreeMap::new(),
                 fee: None,

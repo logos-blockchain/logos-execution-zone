@@ -592,6 +592,20 @@ typedef struct FfiProvenFee {
   FfiBoundaryStepList fallback_boundary;
 } FfiProvenFee;
 
+typedef struct FfiPdaBinding {
+  FfiAccountId program_account_id;
+  struct FfiBytes32 seed;
+  FfiAccountId account_id;
+} FfiPdaBinding;
+
+typedef struct FfiVec_FfiPdaBinding {
+  struct FfiPdaBinding *entries;
+  uintptr_t len;
+  uintptr_t capacity;
+} FfiVec_FfiPdaBinding;
+
+typedef struct FfiVec_FfiPdaBinding FfiPdaBindingList;
+
 typedef struct FfiPrivacyPreservingMessage {
   struct FfiPublicExecutionContext public_context;
   FfiBoundaryStepList boundary;
@@ -612,6 +626,7 @@ typedef struct FfiPrivacyPreservingMessage {
    */
   bool has_fee;
   struct FfiFeeDeclaration fee;
+  FfiPdaBindingList pda_bindings;
 } FfiPrivacyPreservingMessage;
 
 typedef FfiVecU8 FfiProof;
@@ -2870,6 +2885,26 @@ enum FfiOperationError wallet_ffi_receive_pending_message_with(struct WalletHand
                                                                const struct FfiAsyncDelivery *async_delivery,
                                                                const char *cross_messages_json,
                                                                struct FfiTransferResult *out_result);
+
+/**
+ * Like `wallet_ffi_receive_pending_message_with`, with optional predicted private PDA bindings.
+ *
+ * To supply bindings, pass a JSON array in `pda_bindings_json` and provide `cross_messages_json`.
+ * Free the result with `wallet_ffi_free_transfer_result()`.
+ *
+ * # Safety
+ * The pointer requirements of `wallet_ffi_receive_pending_message_with` apply.
+ * `pda_bindings_json` must be null or point to a valid NUL-terminated C string.
+ */
+enum FfiOperationError wallet_ffi_receive_pending_message_with_predictions(struct WalletHandle *handle,
+                                                                           uint64_t position,
+                                                                           const struct FfiAccountMention *account_mentions,
+                                                                           uintptr_t account_mentions_size,
+                                                                           const struct FfiProgramCatalog *programs,
+                                                                           const struct FfiAsyncDelivery *async_delivery,
+                                                                           const char *cross_messages_json,
+                                                                           const char *pda_bindings_json,
+                                                                           struct FfiTransferResult *out_result);
 
 /**
  * Writes one `program_loader` bytecode segment.

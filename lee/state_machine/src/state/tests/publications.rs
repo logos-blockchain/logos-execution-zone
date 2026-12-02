@@ -1,11 +1,12 @@
 use lee_core::{
     EncryptedNote, EphemeralSecretKey, FeeTransfer, MessageWitness, PrivateAccountKind,
     PublicationMode, Recipient, RecipientEncryption, RecoveryBinding,
+    execution_state::PdaBinding,
     program::{MessageBody, Publication},
 };
 
 use super::*;
-use crate::ValidatedStateDiff;
+use crate::{Predictions, ValidatedStateDiff};
 
 const OPENING: [u8; 32] = [9; 32];
 const INBOX: AccountId = AccountId::new([4; 32]);
@@ -528,5 +529,108 @@ fn a_proofs_public_root_publishing_to_an_unbound_address_is_charged_the_cycles_i
     assert_eq!(
         unbound.get_account_by_id(INBOX).data.native_balance(),
         Ok(FEE)
+    );
+}
+
+// Both roots write the same state. Only one uses the attested binding.
+#[test]
+fn a_binding_nothing_issues_under_reverts_its_transaction_to_the_fee_fallback() {
+    let keys = test_private_account_keys_1();
+    let seed = PdaSeed::new([42; 32]);
+    let binding = PdaBinding {
+        program_account_id: scripted_id(),
+        seed,
+        account_id: AccountId::for_private_pda(&scripted_id(), &seed, &keys.npk(), &keys.vpk()),
+    };
+    let router = Actor::new(sender().account_id, TWIN);
+    let mut state = funded_state()
+        .with_test_programs()
+        .with_empty_public_accounts([sender().account_id]);
+    let funded = Account::funded(FUNDS);
+    let settled = |script: &Script| {
+        let proven = execute_and_prove_with_cross_messages(
+            ProvingInput {
+                public_context: PublicExecutionContext::new(
+                    signed_by(vec![sender(), router, Actor::native_balance(INBOX)], []),
+                    [],
+                ),
+                private_witnesses: vec![
+                    update_witness(
+                        &test_private_account_keys_2(),
+                        funded.clone(),
+                        state
+                            .get_proof_for_commitment(&Commitment::new(&alice(), &funded))
+                            .expect("Alice's note must be in state"),
+                    ),
+                    init_pda_witness(&keys, (scripted_id(), seed)),
+                ],
+                fee: Some(FeeTransfer {
+                    payer: alice(),
+                    recipient: INBOX,
+                    amount: FEE,
+                    refund_to: None,
+                    tip: 0,
+                }),
+                ..proving_input(root(sender(), script))
+            },
+            Predictions {
+                cross_messages: vec![Vec::new()],
+                pda_bindings: BTreeSet::from([binding]),
+            },
+            &scripted_programs(),
+            |_| SenderPresentation::Canonical,
+            |_, _| false,
+            no_seal,
+        )
+        .unwrap();
+        ValidatedStateDiff::from_privacy_preserving_transaction_metered(
+            &private_tx(proven, vec![], &[]),
+            &state,
+            1,
+            0,
+            crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        )
+        .unwrap()
+    };
+    let issuing = Script::write(vec![7]).send(
+        SyncMessage::new(router, &Script::default())
+            .with_grants([Actor::new(binding.account_id, TWIN)])
+            .with_pda_seeds([seed]),
+    );
+
+    let (issued, issued_charge) = settled(&issuing);
+    let (diff, charge) = settled(&Script::write(vec![7]));
+
+    assert_eq!(issued_charge.revert, None);
+    let mut issued_state = state.clone();
+    issued_state.apply_state_diff(issued).unwrap();
+    assert_eq!(
+        issued_state.get_account_by_id(sender().account_id),
+        Account::default().with_actor_state(scripted_id(), vec![7].into())
+    );
+    assert_eq!(
+        charge.revert,
+        Some(LeeError::from(ExecutionError::UnusedPdaBinding { binding }).to_string())
+    );
+    state.apply_state_diff(diff).unwrap();
+    assert_eq!(
+        state.get_account_by_id(sender().account_id),
+        Account::default()
+    );
+    assert_eq!(
+        state.get_account_by_id(INBOX).data.native_balance(),
+        Ok(FEE)
+    );
+    assert!(
+        state
+            .get_proof_for_commitment(&Commitment::new(
+                &alice(),
+                &Account {
+                    nonce: Nonce::default()
+                        .private_account_nonce_increment(&test_private_account_keys_2().nsk()),
+                    ..Account::funded(FUNDS - FEE)
+                },
+            ))
+            .is_some()
     );
 }

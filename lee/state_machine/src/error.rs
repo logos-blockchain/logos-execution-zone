@@ -144,6 +144,8 @@ impl From<ExecutionError> for LeeError {
             | ExecutionError::MissingPredictedCrossMessages { .. }
             | ExecutionError::UnmarkedPrivateSigner { .. }
             | ExecutionError::UnheldGrant { .. }
+            | ExecutionError::UnwitnessedPdaBinding { .. }
+            | ExecutionError::UnusedPdaBinding { .. }
             | ExecutionError::UnusedPredictedCrossMessages
             | ExecutionError::UnwitnessedFeePayer { .. }
             | ExecutionError::FeePayerWithoutAuthorization { .. }

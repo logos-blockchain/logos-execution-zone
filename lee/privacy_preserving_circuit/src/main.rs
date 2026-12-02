@@ -21,7 +21,7 @@ fn main() {
         responses,
         sender_presentations,
         publication_modes,
-        predicted_cross_messages,
+        predictions,
     } = borsh::from_slice(&read_input_frame()).expect("circuit input must be valid borsh");
     let public_root = input.public_root();
     let ProvingInput {
@@ -95,8 +95,8 @@ fn main() {
         fee,
         // All the private actor witnesses.
         &private_witnesses,
-        // Assumed messages between private and public actors.
-        predicted_cross_messages,
+        // What the proof assumes of public execution.
+        predictions,
     )
     .unwrap_or_else(|e| panic!("{e}"));
 

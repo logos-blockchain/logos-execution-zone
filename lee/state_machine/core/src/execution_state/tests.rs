@@ -279,6 +279,7 @@ struct Pipeline {
     private: Script,
     boundary: Boundary,
     public: Script,
+    pda_bindings: BTreeSet<PdaBinding>,
 }
 
 fn id(tag: u8) -> AccountId {
@@ -414,7 +415,7 @@ fn public_part(
     boundary: Boundary,
     script: &mut Script,
 ) -> Result<PublicOutcome, ExecutionError> {
-    PublicPart::new(public_context, Some(root), boundary)?.execute(script)
+    PublicPart::new(public_context, Some(root), boundary, BTreeSet::new())?.execute(script)
 }
 
 fn pipeline(
@@ -433,33 +434,42 @@ fn pipeline_in(
     scripted: impl Fn() -> Script,
 ) -> Pipeline {
     let mut whole_script = scripted();
-    let predicted_cross_messages = whole(context.clone(), witnesses, root(to), &mut whole_script)
+    let predictions = whole(context.clone(), witnesses, root(to), &mut whole_script)
         .unwrap()
-        .predicted_cross_messages;
+        .predictions;
     let mut private_script = scripted();
-    let boundary = private_part(
+    let PrivatePartOutcome {
+        boundary,
+        pda_bindings,
+        ..
+    } = PrivatePart::new(
         context.clone(),
-        witnesses,
         root(to),
-        predicted_cross_messages.clone(),
-        &mut private_script,
+        Vec::new(),
+        None,
+        witnesses,
+        predictions.clone(),
     )
     .unwrap()
-    .boundary;
+    .execute(&mut private_script)
+    .unwrap();
     let mut public_script = scripted();
-    public_part(
+    PublicPart::new(
         context.clone(),
-        root_call(to),
+        Some(root_call(to)),
         boundary.clone(),
-        &mut public_script,
+        pda_bindings.clone(),
     )
+    .unwrap()
+    .execute(&mut public_script)
     .unwrap();
     Pipeline {
         whole: whole_script,
-        predicted_cross_messages,
+        predicted_cross_messages: predictions.cross_messages,
         private: private_script,
         boundary,
         public: public_script,
+        pda_bindings,
     }
 }
 fn order(script: &Script) -> Vec<(Actor, Option<Actor>)> {
@@ -1306,6 +1316,443 @@ fn a_program_seeds_each_actor_of_its_pda_it_needs() {
         authorized(&script),
         vec![(pool, false), (holding_a, true), (holding_b, true)]
     );
+}
+
+fn held(script: &Script) -> Vec<(Actor, BTreeSet<Actor>)> {
+    script
+        .log
+        .iter()
+        .map(|input| (input.receiver, input.grants.clone()))
+        .collect()
+}
+
+#[test]
+fn a_seeded_message_authorizes_its_destination_unless_it_issues() {
+    let pool = actor(1, 9);
+    let (s1, s2) = (PdaSeed::new([4; 32]), PdaSeed::new([5; 32]));
+    let pda = |seed: &PdaSeed| AccountId::for_public_pda(&pool.program_account_id, seed);
+    let (other, native, router) = (
+        Actor::new(pda(&s1), id(6)),
+        Actor::new(pda(&s2), id(6)),
+        Actor::new(pda(&s2), id(7)),
+    );
+    let seeded = move |to: Actor| send_to(to).with_pda_seeds([s1, s2]);
+    let delivered = |holds: bool, listed: &[Actor]| {
+        let call = seeded(router).with_grants(listed.iter().copied());
+        let mut script = Script::default()
+            .on(pool, move |input: &ReceiveInput| {
+                let fetches = holds && input.from.is_none();
+                sending(vec![if fetches {
+                    seeded(native)
+                } else {
+                    call.clone()
+                }])(input)
+            })
+            .on(native, sending(vec![send_to(pool).with_grants([native])]))
+            .on(router, sending(Vec::new()));
+        public_transaction(
+            public_context(vec![pool, other, native, router]),
+            pool,
+            &mut script,
+        )
+        .unwrap();
+        script.log.pop().unwrap().grants
+    };
+
+    for holds in [false, true] {
+        assert_eq!(delivered(holds, &[]), BTreeSet::from([router]));
+        assert_eq!(
+            delivered(holds, &[native, router]),
+            BTreeSet::from([native, router])
+        );
+    }
+    assert_eq!(delivered(true, &[native]), BTreeSet::from([native, router]));
+    // A leftover `s2` would also authorize `router`.
+    assert_eq!(delivered(false, &[other]), BTreeSet::from([other]));
+    assert_eq!(delivered(false, &[native]), BTreeSet::from([native]));
+}
+
+#[test]
+fn an_issued_grant_reaches_only_the_message_it_is_issued_on() {
+    let (pool, router, peer) = (actor(1, 9), actor(2, 8), actor(3, 8));
+    let seed = PdaSeed::new([5; 32]);
+    let balance = Actor::new(
+        AccountId::for_public_pda(&pool.program_account_id, &seed),
+        id(7),
+    );
+    let mut script = Script::default()
+        .on(
+            pool,
+            sending(vec![
+                seeded_to(router, seed).with_grants([balance]),
+                send_to(peer),
+                send_to(router),
+            ]),
+        )
+        .on(router, sending(Vec::new()))
+        .on(peer, sending(Vec::new()));
+
+    public_transaction(
+        public_context(vec![pool, router, peer, balance]),
+        pool,
+        &mut script,
+    )
+    .unwrap();
+
+    assert_eq!(
+        held(&script),
+        vec![
+            (pool, BTreeSet::new()),
+            (router, BTreeSet::from([balance])),
+            (peer, BTreeSet::new()),
+            (router, BTreeSet::new()),
+        ]
+    );
+}
+
+#[test]
+fn a_program_issues_a_grant_only_over_a_declared_actor_of_its_own_pda() {
+    let (pool, stranger, router) = (actor(1, 9), actor(2, 8), actor(3, 8));
+    let seed = PdaSeed::new([5; 32]);
+    let vault = AccountId::for_public_pda(&pool.program_account_id, &seed);
+    let (balance, sibling) = (Actor::new(vault, id(7)), Actor::new(vault, id(6)));
+    let run = |issuer: Actor, under: PdaSeed, declared: Vec<Actor>| {
+        let mut script = Script::default()
+            .on(
+                issuer,
+                sending(vec![seeded_to(router, under).with_grants([balance])]),
+            )
+            .on(router, sending(Vec::new()));
+        let actors = [vec![pool, stranger, router], declared].concat();
+        public_transaction(public_context(actors), issuer, &mut script)
+            .map(|outcome| (held(&script), outcome.accounts))
+    };
+
+    for (issuer, under, declared) in [
+        (stranger, seed, vec![balance]),
+        (pool, PdaSeed::new([6; 32]), vec![balance]),
+        (pool, seed, vec![]),
+        (pool, seed, vec![sibling]),
+    ] {
+        assert!(matches!(
+            run(issuer, under, declared),
+            Err(ExecutionError::UnheldGrant { actor }) if actor == balance
+        ));
+    }
+    let (seen, accounts) = run(pool, seed, vec![balance]).unwrap();
+    assert_eq!(seen[1], (router, BTreeSet::from([balance])));
+    assert!(accounts[&vault].actor_states.is_empty());
+}
+
+#[test]
+fn a_private_program_issues_a_public_holder_a_grant_over_its_private_pda() {
+    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let owner = holder(&keys);
+    let seed = PdaSeed::new([5; 32]);
+    let balance = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(7));
+    let router = actor(2, 9);
+    let scripted = || {
+        Script::default()
+            .presenting([
+                SenderPresentation::Canonical,
+                SenderPresentation::Blinded(OPENING),
+            ])
+            .on(
+                owner,
+                sending(vec![
+                    send_to(router)
+                        .with_pda_seeds([seed, PdaSeed::new([6; 32])])
+                        .with_grants([balance]),
+                ]),
+            )
+            .on(router, debiting)
+            .on(balance, sending(Vec::new()))
+    };
+
+    let Pipeline {
+        whole,
+        private,
+        boundary,
+        ..
+    } = pipeline(
+        &[router],
+        &[
+            keys.regular(false),
+            pda_keys.pda(owner.program_account_id, seed),
+        ],
+        owner,
+        scripted,
+    );
+
+    assert_eq!(
+        held(&whole),
+        vec![
+            (owner, BTreeSet::new()),
+            (router, BTreeSet::from([blinded(balance)])),
+            (balance, BTreeSet::from([balance])),
+        ]
+    );
+    assert_eq!(
+        held(&private),
+        vec![
+            (owner, BTreeSet::new()),
+            (balance, BTreeSet::from([balance])),
+        ]
+    );
+    assert_eq!(
+        public_calls(&boundary)[0].grants,
+        BTreeSet::from([blinded(balance)])
+    );
+    assert!(public_calls(&boundary)[0].pda_seeds.is_empty());
+}
+
+#[test]
+fn a_private_program_issues_no_grant_over_a_private_account_it_does_not_derive() {
+    let (keys, pda_keys, foreign_keys, regular_keys) =
+        (Keys::new(1), Keys::new(2), Keys::new(3), Keys::new(4));
+    let owner = holder(&keys);
+    let program = owner.program_account_id;
+    let seed = PdaSeed::new([5; 32]);
+    let custody = Actor::new(pda_keys.pda_id(program, seed), id(7));
+    let foreign = Actor::new(foreign_keys.pda_id(id(6), seed), id(7));
+    let regular = Actor::new(regular_keys.regular_id(), id(7));
+    let refused = |target: Actor, under: PdaSeed| {
+        let mut script = Script::default().on(
+            owner,
+            sending(vec![seeded_to(custody, under).with_grants([target])]),
+        );
+        let result = private_part(
+            PublicExecutionContext::default(),
+            &[
+                keys.regular(false),
+                pda_keys.pda(program, seed),
+                foreign_keys.pda(id(6), seed),
+                regular_keys.regular(true),
+            ],
+            root(owner),
+            Vec::new(),
+            &mut script,
+        );
+        matches!(
+            result,
+            Err(ExecutionError::UnheldGrant { actor }) if actor == target
+        )
+    };
+
+    assert!(refused(custody, PdaSeed::new([6; 32])));
+    assert!(refused(foreign, seed));
+    assert!(refused(regular, seed));
+}
+
+// The pool learns the PDA's blinded address from the incoming call.
+#[test]
+fn a_public_program_issues_a_grant_over_a_private_pda_its_proof_attests() {
+    let pda_keys = Keys::new(2);
+    let (pool, router) = (actor(1, 8), actor(2, 9));
+    let seed = PdaSeed::new([5; 32]);
+    let balance = Actor::new(pda_keys.pda_id(pool.program_account_id, seed), id(7));
+    let scripted = || {
+        Script::default()
+            .presenting([SenderPresentation::Blinded(OPENING)])
+            .on(balance, sending_when(None, vec![send_to(pool)]))
+            .on(pool, move |input: &ReceiveInput| {
+                let caller = input.from.unwrap();
+                sending(vec![seeded_to(router, seed).with_grants([caller])])(input)
+            })
+            .on(router, debiting)
+    };
+
+    let Pipeline {
+        whole,
+        private,
+        public,
+        pda_bindings,
+        ..
+    } = pipeline(
+        &[pool, router],
+        &[pda_keys.pda(pool.program_account_id, seed)],
+        balance,
+        scripted,
+    );
+
+    let called = vec![(balance, BTreeSet::new())];
+    let issued = vec![
+        (pool, BTreeSet::new()),
+        (router, BTreeSet::from([blinded(balance)])),
+    ];
+    let debited = vec![(balance, BTreeSet::from([balance]))];
+    assert_eq!(held(&public), issued);
+    assert_eq!(held(&private), [called.clone(), debited.clone()].concat());
+    assert_eq!(held(&whole), [called, issued, debited].concat());
+    assert_eq!(
+        pda_bindings,
+        BTreeSet::from([PdaBinding {
+            program_account_id: pool.program_account_id,
+            seed,
+            account_id: blinded(balance).account_id,
+        }])
+    );
+}
+
+// One binding can back separate actor grants at the same presented address.
+#[test]
+fn a_private_pda_is_attested_once_at_each_address_a_public_program_names() {
+    const OTHER_OPENING: [u8; 32] = [43; 32];
+
+    let pda_keys = Keys::new(2);
+    let (pool, router, peer, third) = (actor(1, 8), actor(2, 9), actor(3, 9), actor(4, 9));
+    let seed = PdaSeed::new([5; 32]);
+    let account = pda_keys.pda_id(pool.program_account_id, seed);
+    let (holding, balance) = (Actor::new(account, id(6)), Actor::new(account, id(7)));
+    let (first, second) = (blinded(balance), alias(balance, OTHER_OPENING));
+    let scripted = || {
+        Script::default()
+            .on(
+                pool,
+                sending(vec![
+                    seeded_to(router, seed).with_grants([blinded(holding)]),
+                    seeded_to(peer, seed).with_grants([first]),
+                    seeded_to(third, seed).with_grants([second]),
+                ]),
+            )
+            .on(router, sending(Vec::new()))
+            .on(peer, sending(Vec::new()))
+            .on(third, sending(Vec::new()))
+    };
+
+    let Pipeline {
+        public,
+        pda_bindings,
+        ..
+    } = pipeline(
+        &[pool, router, peer, third],
+        &[opened(
+            pda_keys.pda(pool.program_account_id, seed),
+            &[OPENING, OTHER_OPENING],
+        )],
+        pool,
+        scripted,
+    );
+
+    assert_eq!(
+        held(&public),
+        vec![
+            (pool, BTreeSet::new()),
+            (router, BTreeSet::from([blinded(holding)])),
+            (peer, BTreeSet::from([first])),
+            (third, BTreeSet::from([second])),
+        ]
+    );
+    assert_eq!(
+        pda_bindings,
+        BTreeSet::from([OPENING, OTHER_OPENING].map(|factor| PdaBinding {
+            program_account_id: pool.program_account_id,
+            seed,
+            account_id: account.blinded(&factor),
+        }))
+    );
+}
+
+// An empty boundary isolates the proof's bindings during public replay.
+#[test]
+fn settlement_issues_under_exactly_the_bindings_the_proof_attests() {
+    let (pool, router, balance) = (actor(1, 8), actor(2, 9), actor(4, 7));
+    let seed = PdaSeed::new([5; 32]);
+    let binding_at = |under: PdaSeed, account_id: AccountId| PdaBinding {
+        program_account_id: pool.program_account_id,
+        seed: under,
+        account_id,
+    };
+    let binding = |under: PdaSeed| binding_at(under, balance.account_id);
+    let run = |issued: bool, attested: BTreeSet<PdaBinding>| {
+        let call = seeded_to(router, seed);
+        let mut script = Script::default()
+            .on(
+                pool,
+                sending(vec![if issued {
+                    call.with_grants([balance])
+                } else {
+                    call
+                }]),
+            )
+            .on(router, sending(Vec::new()));
+        PublicPart::new(
+            public_context(vec![pool, router]),
+            Some(root_call(pool)),
+            Boundary::new(),
+            attested,
+        )
+        .unwrap()
+        .execute(&mut script)
+        .map(|_| held(&script))
+    };
+
+    assert_eq!(
+        run(true, BTreeSet::from([binding(seed)])).unwrap(),
+        vec![(pool, BTreeSet::new()), (router, BTreeSet::from([balance])),]
+    );
+    for unattested in [
+        BTreeSet::new(),
+        BTreeSet::from([binding(PdaSeed::new([6; 32]))]),
+        BTreeSet::from([binding_at(seed, id(5))]),
+        BTreeSet::from([PdaBinding {
+            program_account_id: router.program_account_id,
+            ..binding(seed)
+        }]),
+    ] {
+        assert!(matches!(
+            run(true, unattested),
+            Err(ExecutionError::UnheldGrant { actor }) if actor == balance
+        ));
+    }
+    assert!(matches!(
+        run(false, BTreeSet::from([binding(seed)])),
+        Err(ExecutionError::UnusedPdaBinding { binding: unused }) if unused == binding(seed)
+    ));
+}
+
+#[test]
+fn the_private_part_attests_only_a_binding_a_witness_backs() {
+    let (pda_keys, regular_keys) = (Keys::new(2), Keys::new(3));
+    let pool = actor(1, 8);
+    let seed = PdaSeed::new([5; 32]);
+    let custody = pda_keys.pda_id(pool.program_account_id, seed);
+    let attest = |under: PdaSeed, account_id: AccountId| {
+        PrivatePart::new(
+            public_context(vec![pool]),
+            root(pool),
+            Vec::new(),
+            None,
+            &[
+                opened(pda_keys.pda(pool.program_account_id, seed), &[OPENING]),
+                regular_keys.regular(true),
+            ],
+            Predictions {
+                cross_messages: vec![Vec::new()],
+                pda_bindings: BTreeSet::from([PdaBinding {
+                    program_account_id: pool.program_account_id,
+                    seed: under,
+                    account_id,
+                }]),
+            },
+        )
+        .and_then(|part| part.execute(&mut Script::default()))
+        .map(drop)
+    };
+
+    assert!(attest(seed, custody).is_ok());
+    assert!(attest(seed, custody.blinded(&OPENING)).is_ok());
+    for (under, account_id) in [
+        (PdaSeed::new([6; 32]), custody),
+        (seed, custody.blinded(&[43; 32])),
+        (seed, regular_keys.regular_id()),
+    ] {
+        assert!(matches!(
+            attest(under, account_id),
+            Err(ExecutionError::UnwitnessedPdaBinding { binding })
+                if binding.seed == under && binding.account_id == account_id
+        ));
+    }
 }
 
 #[test]
@@ -2294,7 +2741,8 @@ fn claims_run_before_the_root_and_only_privately() {
     .unwrap()
     .execute(&mut whole_script)
     .unwrap()
-    .predicted_cross_messages;
+    .predictions
+    .cross_messages;
     assert_eq!(
         order(&whole_script),
         vec![(claimant, Some(sender)), (ENTRY, None)]
@@ -2371,7 +2819,8 @@ fn a_fee_transfer_runs_after_the_root_in_every_mode() {
     .unwrap()
     .execute(&mut whole_script)
     .unwrap()
-    .predicted_cross_messages;
+    .predictions
+    .cross_messages;
     assert_eq!(predicted, vec![Vec::new(), Vec::new()]);
     assert_eq!(
         order(&whole_script),
@@ -3466,7 +3915,8 @@ fn custody_callbacks(
         &mut whole_script,
     )
     .unwrap()
-    .predicted_cross_messages;
+    .predictions
+    .cross_messages;
     if forge {
         let forged = predicted_cross_messages[0]
             .last_mut()
@@ -4319,7 +4769,7 @@ fn a_generated_call_graph_runs_the_same_whole_and_split() {
             public_context(graph.public.clone()),
             &witnesses,
             TransactionEntry::Sync(entry.clone()),
-            whole_outcome.predicted_cross_messages,
+            whole_outcome.predictions.cross_messages,
             &mut private_script,
         )
         .unwrap_or_else(|error| panic!("seed {seed}: the private part failed: {error:?}"));

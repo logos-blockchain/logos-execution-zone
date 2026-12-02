@@ -104,6 +104,7 @@ pub fn PrivacyPreservingTxDetails(
         timestamp_validity_window,
         admission_evidence: _,
         proven_fee,
+        pda_bindings: _,
         fee,
     } = message;
     // Without a declaration, a charged receipt means the proof paid; the payer stays private.
