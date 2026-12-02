@@ -164,6 +164,8 @@ pub enum AdmissionError {
     Pending(#[from] pending::PendingRefusal),
     #[error("Invalid privacy-preserving proof")]
     InvalidProof,
+    #[error(transparent)]
+    AtHead(lee::error::LeeError),
 }
 
 pub struct SequencerCore<S: StorageActorTrait, B: BedrockActorTrait> {
@@ -1786,8 +1788,9 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
     }
 
     /// Admission against the head state and the mempool's pending slots: the fee screen, then
-    /// the signers' authentication (against pending keys ahead of the head), then the slots, and
-    /// a new privacy-preserving transaction's proof, which its signatures do not cover.
+    /// the signers' authentication (against pending keys ahead of the head) and a
+    /// privacy-preserving transaction's unspent check, then the slots, and a new one's proof,
+    /// which its signatures do not cover.
     /// Admits nothing: [`Self::record_pending`] does, once the transaction is in the mempool.
     pub async fn admit(
         &mut self,
@@ -1800,6 +1803,9 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             self.pending.prune_signers(tx, state);
             let pending = &self.pending;
             tx.authenticate_at_head(state, |account, nonce| pending.key_at(account, nonce))?;
+            if let LeeTransaction::PrivacyPreserving(tx) = tx {
+                tx.check_unspent(state).map_err(AdmissionError::AtHead)?;
+            }
         }
         let admission = self.pending.check(tx)?;
         if admission == pending::Admission::New

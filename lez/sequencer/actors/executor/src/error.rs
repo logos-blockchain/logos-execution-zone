@@ -85,8 +85,9 @@ pub enum Error {
     #[error("Invalid transaction")]
     InvalidTransaction(#[source] lee::error::LeeError),
 
-    /// Against this node's head, a signer's nonce is below its account's, or a signer at its
-    /// account's nonce fails authentication.
+    /// Against this node's head, a signer's nonce is below its account's, a signer at its
+    /// account's nonce fails authentication, or a private transaction is already spent or names
+    /// an unknown commitment root.
     #[error("Refused against the head state")]
     RefusedAtHead(#[source] lee::error::LeeError),
 
