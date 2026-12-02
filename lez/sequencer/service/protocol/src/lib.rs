@@ -5,7 +5,7 @@ use std::{fmt::Display, str::FromStr};
 pub use common::{
     HashType, PageLimit,
     block::{Block, TransactionReceipt},
-    transaction::LeeTransaction,
+    transaction::{LeeTransaction, SubmittedTransaction},
 };
 pub use lee::{
     Account, AccountData, AccountId, Actor, EncryptedNote, ProgramId, Publication, PublicationsPage,

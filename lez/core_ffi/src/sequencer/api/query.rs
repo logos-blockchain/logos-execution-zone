@@ -3,7 +3,9 @@ use sequencer_executor_actor::protocol::{
 };
 use sequencer_storage_actor::{
     actor::event_filter::{EventRecord, MAX_EVENT_QUERY_RESPONSE_BYTES, Selector, record_charge},
-    protocol::{GetBlockEvents, GetEventFilter, GetTxHashToBlockIdMapItem},
+    protocol::{
+        GetBlockEvents, GetEventFilter, GetTxHashToBlockIdMapItem, MAX_ACCOUNT_TRANSACTIONS_PAGE,
+    },
 };
 use wallet::WalletSequencerClient as _;
 
@@ -566,7 +568,8 @@ pub unsafe extern "C" fn sequencer_ffi_query_block_vec(
 /// - `sequencer`: A pointer to the [`SequencerServiceFFI`] instance to be queried.
 /// - `account_id`: `FfiAccountId` - id of queried account
 /// - `offset`: `u64` - first tx id of query
-/// - `limit`: `u64` - number of tx ids to query after `offset`
+/// - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
+///   `InvalidArgument`
 ///
 /// # Returns
 ///
@@ -583,6 +586,13 @@ pub unsafe extern "C" fn sequencer_ffi_query_transactions_by_account(
     offset: u64,
     limit: u64,
 ) -> PointerResult<FfiVec<FfiTransaction>, FfiOperationError> {
+    if limit > MAX_ACCOUNT_TRANSACTIONS_PAGE {
+        tracing::error!(
+            limit,
+            "sequencer_ffi_query_transactions_by_account: limit exceeds {MAX_ACCOUNT_TRANSACTIONS_PAGE}"
+        );
+        return PointerResult::from_error(FfiOperationError::InvalidArgument);
+    }
     if sequencer.is_null() {
         tracing::error!("Attempted to query a null sequencer pointer. This is a bug. Aborting.");
         return PointerResult::from_error(FfiOperationError::NullPointer);

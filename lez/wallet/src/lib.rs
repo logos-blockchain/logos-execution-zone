@@ -417,7 +417,7 @@ impl WalletSequencerClient for SequencerClient {
     }
 
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error> {
-        RpcClient::send_transaction(self, tx).await
+        RpcClient::send_transaction(self, tx.into()).await
     }
 
     async fn get_block(&self, block_id: BlockId) -> Result<Option<Block>, Self::Error> {
