@@ -1973,6 +1973,7 @@ dependencies = [
  "bip39",
  "cbindgen",
  "common",
+ "hex",
  "kameo",
  "key_protocol",
  "lee",

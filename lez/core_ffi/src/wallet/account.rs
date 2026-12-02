@@ -163,7 +163,7 @@ pub unsafe extern "C" fn wallet_ffi_create_private_accounts_key(
         .expect("Node was just inserted");
 
     let npk_bytes = key_chain.nullifier_public_key.0;
-    let vpk_ffi_vec = key_chain.viewing_public_key.to_bytes().to_vec().into();
+    let vpk_ffi_vec = key_chain.viewing_public_key.to_bytes().into();
 
     unsafe {
         (*out_keys).nullifier_public_key.data = npk_bytes;

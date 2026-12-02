@@ -1,25 +1,131 @@
+use std::fmt;
+
 use borsh::{BorshDeserialize, BorshSerialize};
 #[cfg(feature = "host")]
 use ml_kem::Encapsulate as _;
 use ml_kem::{Decapsulate as _, KeyExport as _, Seed};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Serialize,
+    de::{self, Deserialize, Deserializer, SeqAccess, Visitor},
+};
 
 use crate::{EphemeralPublicKey, SharedSecretKey};
 
 /// ML-KEM-768 encapsulation key bytes (1184 bytes, opaque to this crate).
-#[derive(
-    Serialize,
-    Deserialize,
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    BorshSerialize,
-    BorshDeserialize,
-)]
-pub struct MlKem768EncapsulationKey(Vec<u8>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MlKem768EncapsulationKey(ml_kem::EncapsulationKey768);
+
+impl PartialOrd for MlKem768EncapsulationKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MlKem768EncapsulationKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let self_raw = self.to_bytes();
+        let other_raw = other.to_bytes();
+
+        self_raw.cmp(&other_raw)
+    }
+}
+
+impl BorshSerialize for MlKem768EncapsulationKey {
+    fn serialize<W: std::io::prelude::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        let raw_bytes = self.to_bytes();
+        writer.write_all(&raw_bytes)
+    }
+}
+
+impl Serialize for MlKem768EncapsulationKey {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let raw_bytes = self.to_bytes();
+        serializer.serialize_bytes(&raw_bytes)
+    }
+}
+
+impl BorshDeserialize for MlKem768EncapsulationKey {
+    fn deserialize_reader<R: std::io::prelude::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let mut buff = [0_u8; Self::LEN];
+        reader.read_exact(&mut buff)?;
+
+        let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> =
+            buff.as_slice().try_into().map_err(|_e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("MlKem768EncapsulationKey must be {} bytes", Self::LEN),
+                )
+            })?;
+
+        let ek = ml_kem::EncapsulationKey768::new(&ek_bytes).map_err(|_e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "MlKem768EncapsulationKey failed validation",
+            )
+        })?;
+
+        Ok(Self(ek))
+    }
+}
+
+impl<'de> Deserialize<'de> for MlKem768EncapsulationKey {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct KeyVisitor;
+
+        impl KeyVisitor {
+            fn build<E: de::Error>(bytes: &[u8]) -> Result<MlKem768EncapsulationKey, E> {
+                let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> = bytes
+                    .try_into()
+                    .map_err(|_e| E::invalid_length(bytes.len(), &"1184 bytes"))?;
+
+                let ek = ml_kem::EncapsulationKey768::new(&ek_bytes)
+                    .map_err(|_e| E::custom("MlKem768EncapsulationKey failed validation"))?;
+
+                Ok(MlKem768EncapsulationKey(ek))
+            }
+        }
+
+        impl<'de> Visitor<'de> for KeyVisitor {
+            type Value = MlKem768EncapsulationKey;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(
+                    formatter,
+                    "{} bytes of an ML-KEM-768 encapsulation key",
+                    MlKem768EncapsulationKey::LEN
+                )
+            }
+
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
+                Self::build(v)
+            }
+
+            // Formats like JSON represent bytes as a sequence of integers.
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                const LEN: usize = MlKem768EncapsulationKey::LEN;
+                let mut buf = Vec::with_capacity(LEN);
+
+                while let Some(b) = seq.next_element::<u8>()? {
+                    if buf.len() == LEN {
+                        // More elements than expected.
+                        return Err(de::Error::invalid_length(LEN + 1, &self));
+                    }
+                    buf.push(b);
+                }
+
+                Self::build(&buf)
+            }
+        }
+
+        deserializer.deserialize_bytes(KeyVisitor)
+    }
+}
 
 pub type ViewingPublicKey = MlKem768EncapsulationKey;
 
@@ -27,22 +133,29 @@ impl MlKem768EncapsulationKey {
     /// Expected byte length of an ML-KEM-768 encapsulation key.
     pub const LEN: usize = 1184;
 
-    /// Construct from raw bytes, returning an error if the length is not [`Self::LEN`].
+    /// Construct from raw bytes, returning an error if the length is not [`Self::LEN`] or bytes
+    /// represent invalid key.
     #[cfg(feature = "host")]
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, crate::error::LeeCoreError> {
-        if bytes.len() != Self::LEN {
-            return Err(crate::error::LeeCoreError::DeserializationError(format!(
-                "MlKem768EncapsulationKey must be {} bytes, got {}",
-                Self::LEN,
-                bytes.len()
-            )));
-        }
-        Ok(Self(bytes))
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, crate::error::LeeCoreError> {
+        let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> =
+            bytes.try_into().map_err(|_e| {
+                crate::error::LeeCoreError::DeserializationError(format!(
+                    "MlKem768EncapsulationKey must be {} bytes, got {}",
+                    Self::LEN,
+                    bytes.len()
+                ))
+            })?;
+        let ek_obj = ml_kem::EncapsulationKey768::new(&ek_bytes).map_err(|_e| {
+            crate::error::LeeCoreError::DeserializationError(
+                "MlKem768EncapsulationKey failed validation".to_owned(),
+            )
+        })?;
+        Ok(Self(ek_obj))
     }
 
     #[must_use]
-    pub fn to_bytes(&self) -> &[u8] {
-        &self.0
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.to_bytes().to_vec()
     }
 
     /// Derive the ML-KEM-768 encapsulation key from the FIPS 203 seed halves `d` and `z`.
@@ -52,7 +165,25 @@ impl MlKem768EncapsulationKey {
         seed[..32].copy_from_slice(d);
         seed[32..].copy_from_slice(z);
         let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-        Self(dk.encapsulation_key().to_bytes().to_vec())
+        Self(dk.encapsulation_key().clone())
+    }
+}
+
+impl From<ml_kem::EncapsulationKey768> for MlKem768EncapsulationKey {
+    fn from(value: ml_kem::EncapsulationKey768) -> Self {
+        Self(value)
+    }
+}
+
+impl From<MlKem768EncapsulationKey> for ml_kem::EncapsulationKey768 {
+    fn from(value: MlKem768EncapsulationKey) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<ml_kem::EncapsulationKey768> for MlKem768EncapsulationKey {
+    fn as_ref(&self) -> &ml_kem::EncapsulationKey768 {
+        &self.0
     }
 }
 
@@ -65,14 +196,7 @@ impl SharedSecretKey {
     #[cfg(feature = "host")]
     #[must_use]
     pub fn encapsulate(ek: &MlKem768EncapsulationKey) -> (Self, EphemeralPublicKey) {
-        let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> =
-            ek.0.as_slice()
-                .try_into()
-                .expect("MlKem768EncapsulationKey must be MlKem768EncapsulationKey::LEN bytes");
-        let ek_obj = ml_kem::EncapsulationKey768::new(&ek_bytes).expect(
-            "MlKem768EncapsulationKey bytes must encode a valid ML-KEM-768 encapsulation key",
-        );
-        let (ct, ss) = ek_obj.encapsulate();
+        let (ct, ss) = ek.as_ref().encapsulate();
         let ss_bytes: [u8; 32] = ss
             .as_slice()
             .try_into()
@@ -93,14 +217,7 @@ impl SharedSecretKey {
         let m: ml_kem::B32 = ml_kem::array::Array::try_from(esk.0.as_slice())
             .expect("EphemeralSecretKey is 32 bytes");
 
-        let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> =
-            ek.0.as_slice()
-                .try_into()
-                .expect("MlKem768EncapsulationKey must be MlKem768EncapsulationKey::LEN bytes");
-        let ek_obj = ml_kem::EncapsulationKey768::new(&ek_bytes).expect(
-            "MlKem768EncapsulationKey bytes must encode a valid ML-KEM-768 encapsulation key",
-        );
-        let (ct, ss) = ek_obj.encapsulate_deterministic(&m);
+        let (ct, ss) = ek.as_ref().encapsulate_deterministic(&m);
         let ss_bytes: [u8; 32] = ss
             .as_slice()
             .try_into()
@@ -149,8 +266,7 @@ mod tests {
         seed[32..].copy_from_slice(&z);
 
         let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-        let ek_bytes = dk.encapsulation_key().to_bytes();
-        let ek = MlKem768EncapsulationKey(ek_bytes.to_vec());
+        let ek = MlKem768EncapsulationKey(dk.encapsulation_key().clone());
 
         let (sender_ss, epk) = SharedSecretKey::encapsulate(&ek);
         let receiver_ss = SharedSecretKey::decapsulate(&epk, &d, &z).unwrap();
@@ -160,11 +276,6 @@ mod tests {
             epk.0.len(),
             ML_KEM_768_CIPHERTEXT_LEN,
             "ML-KEM-768 ciphertext length"
-        );
-        assert_eq!(
-            ek.0.len(),
-            MlKem768EncapsulationKey::LEN,
-            "ML-KEM-768 encapsulation key length"
         );
     }
 
@@ -205,14 +316,14 @@ mod tests {
             seed[..32].copy_from_slice(&d1);
             seed[32..].copy_from_slice(&z1);
             let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-            MlKem768EncapsulationKey(dk.encapsulation_key().to_bytes().to_vec())
+            MlKem768EncapsulationKey(dk.encapsulation_key().clone())
         };
         let ek2 = {
             let mut seed = Seed::default();
             seed[..32].copy_from_slice(&d2);
             seed[32..].copy_from_slice(&z2);
             let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-            MlKem768EncapsulationKey(dk.encapsulation_key().to_bytes().to_vec())
+            MlKem768EncapsulationKey(dk.encapsulation_key().clone())
         };
 
         let (ss1, _) = SharedSecretKey::encapsulate(&ek1);
