@@ -5,12 +5,15 @@ use leptos_router::components::A;
 
 use crate::types::{Transaction, TransactionReceipt};
 
-/// Get transaction type name and CSS class.
-const fn transaction_type_info(tx: &Transaction) -> (&'static str, &'static str) {
-    match tx {
-        Transaction::Public(_) => ("Public", "tx-type-public"),
-        Transaction::PrivacyPreserving(_) => ("Privacy-Preserving", "tx-type-private"),
-    }
+/// Transaction-type pill.
+#[component]
+pub fn TxTypeBadge(private: bool) -> impl IntoView {
+    let (class, text) = if private {
+        ("badge badge-primary", "Privacy-Preserving")
+    } else {
+        ("badge badge-info", "Public")
+    };
+    view! { <span class=class>{text}</span> }
 }
 
 /// Transaction preview component
@@ -23,70 +26,46 @@ pub fn TransactionPreview(
     transaction: Transaction,
     #[prop(default = None)] receipt: Option<TransactionReceipt>,
 ) -> impl IntoView {
-    let hash = transaction.hash();
-    let hash_str = hash.to_string();
-    let (type_name, type_class) = transaction_type_info(&transaction);
+    let hash_str = transaction.hash().to_string();
 
     // Get additional metadata based on transaction type
-    let metadata = match &transaction {
+    let (private, metadata) = match &transaction {
         Transaction::Public(tx) => {
-            let crate::types::PublicTransaction {
-                hash: _,
-                message,
-                witness_set: _,
-            } = tx;
-            let accounts: BTreeSet<_> = message
+            let accounts: BTreeSet<_> = tx
+                .message
                 .public_context
                 .actors
                 .iter()
                 .map(|declared| declared.actor.account_id)
                 .collect();
-            format!("{} accounts involved", accounts.len())
+            (false, format!("{} accounts involved", accounts.len()))
         }
-        Transaction::PrivacyPreserving(tx) => {
-            let crate::types::PrivacyPreservingTransaction {
-                hash: _,
-                message,
-                witness_set: _,
-            } = tx;
+        Transaction::PrivacyPreserving(tx) => (
+            true,
             format!(
-                "{} public actors, {} commitments",
-                message.public_context.actors.len(),
-                message.private_action_count
-            )
-        }
+                "{} public actors, {} private actions",
+                tx.message.public_context.actors.len(),
+                tx.message.private_action_count
+            ),
+        ),
     };
 
     let metadata = match receipt {
         Some(receipt) if !receipt.is_exempt() => {
-            format!("{metadata}, fee {}", receipt.fee_paid())
+            format!("{metadata} · fee {}", receipt.fee_paid())
         }
         _ => metadata,
     };
     let reverted = receipt.is_some_and(|receipt| !receipt.success);
 
     view! {
-        <div class="transaction-preview">
-            <A href=format!("/transaction/{}", hash_str) attr:class="transaction-preview-link">
-                <div class="transaction-preview-header">
-                    <div class="tx-id">
-                        <span class="label">"Transaction"</span>
-                    </div>
-                    {reverted.then(|| view! { <div class="tx-type tx-status-reverted">"Reverted"</div> })}
-                    <div class=format!("tx-type {}", type_class)>
-                        {type_name}
-                    </div>
-                </div>
-                <div class="transaction-preview-body">
-                    <div class="tx-hash">
-                        <span class="field-label">"Hash: "</span>
-                        <span class="field-value hash">{hash_str}</span>
-                    </div>
-                    <div class="tx-metadata">
-                        {metadata}
-                    </div>
-                </div>
-            </A>
-        </div>
+        <A href=format!("/transaction/{hash_str}") attr:class="row">
+            <div class="row-main">
+                <div class="row-hash hash">{hash_str}</div>
+                <div class="row-meta">{metadata}</div>
+            </div>
+            {reverted.then(|| view! { <span class="badge badge-error">"Reverted"</span> })}
+            <TxTypeBadge private=private />
+        </A>
     }
 }

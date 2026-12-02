@@ -3090,9 +3090,7 @@ dependencies = [
  "serde_with",
  "tokio",
  "tracing",
- "urlencoding",
  "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

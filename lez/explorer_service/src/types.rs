@@ -105,7 +105,7 @@ pub struct BlockBody {
     pub receipts: Vec<TransactionReceipt>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BedrockStatus {
     Pending,
     Safe,

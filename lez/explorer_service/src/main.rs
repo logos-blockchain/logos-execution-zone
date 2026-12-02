@@ -30,6 +30,15 @@ async fn main() -> anyhow::Result<()> {
         sequencer: sequencer_service::StartArgs,
     }
 
+    /// Restores the saved theme, and has the `.theme-toggle` button flip and save it.
+    const THEME_SCRIPT: &str = "const root = document.documentElement; \
+        root.dataset.theme = localStorage.getItem('theme') || 'dark'; \
+        document.addEventListener('click', function (event) { \
+            if (!event.target.closest('.theme-toggle')) return; \
+            root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'; \
+            localStorage.setItem('theme', root.dataset.theme); \
+        });";
+
     /// Never used: a sequencer that does not produce publishes nothing to pay for.
     const UNUSED_FUNDING_PUBLIC_KEY: &str =
         "0000000000000000000000000000000000000000000000000000000000000000";
@@ -81,6 +90,8 @@ async fn main() -> anyhow::Result<()> {
                             <head>
                                 <meta charset="utf-8" />
                                 <meta name="viewport" content="width=device-width, initial-scale=1" />
+                                // Before the first paint, so a saved light theme does not flash dark.
+                                <script inner_html=THEME_SCRIPT></script>
                                 <AutoReload options=leptos_options.clone() />
                                 <HydrationScripts options=leptos_options.clone() />
                                 <MetaTags />

@@ -83,7 +83,7 @@ pub fn AccountPage() -> impl IntoView {
 
     view! {
         <div class="account-page">
-            <Suspense fallback=move || view! { <div class="loading">"Loading account..."</div> }>
+            <Suspense fallback=move || view! { <div class="loading">"Loading…"</div> }>
                 {move || {
                     account_resource
                         .get()
@@ -104,36 +104,31 @@ pub fn AccountPage() -> impl IntoView {
                                 let nonce_str = nonce.to_string();
                                 view! {
                                     <div class="account-detail">
-                                        <div class="page-header">
-                                            <h1>"Account"</h1>
-                                        </div>
+                                        <h1>"Account Details"</h1>
 
-                                        <div class="account-info">
-                                            <h2>"Account Information"</h2>
-                                            <div class="info-grid">
-                                                <div class="info-row">
-                                                    <span class="info-label">"Account ID:"</span>
-                                                    <span class="info-value hash">{account_id_str}</span>
-                                                </div>
-                                                <div class="info-row">
-                                                    <span class="info-label">"Balance:"</span>
-                                                    <span class="info-value">{balance_str}</span>
-                                                </div>
-                                                <div class="info-row">
-                                                    <span class="info-label">"Nonce:"</span>
-                                                    <span class="info-value">{nonce_str}</span>
-                                                </div>
+                                        <div class="info-grid">
+                                            <div class="info-row">
+                                                <span class="info-label">"Account ID"</span>
+                                                <span class="info-value hash">{account_id_str}</span>
+                                            </div>
+                                            <div class="info-row">
+                                                <span class="info-label">"Balance"</span>
+                                                <span class="info-value positive">{balance_str}</span>
+                                            </div>
+                                            <div class="info-row">
+                                                <span class="info-label">"Nonce"</span>
+                                                <span class="info-value">{nonce_str}</span>
                                             </div>
                                         </div>
 
                                         <div class="account-actor-states">
-                                            <h2>"ActorStates"</h2>
+                                            <h2>{format!("Actor States ({})", actor_states.len())}</h2>
                                             {if actor_states.is_empty() {
-                                                view! { <div class="no-actor-states">"No actor states"</div> }
+                                                view! { <div class="muted">"No actor states"</div> }
                                                     .into_any()
                                             } else {
                                                 view! {
-                                                    <div class="info-grid">
+                                                    <div class="accounts-list">
                                                         {actor_states
                                                             .into_iter()
                                                             .map(|actor_state| {
@@ -142,13 +137,15 @@ pub fn AccountPage() -> impl IntoView {
                                                                     .to_string();
                                                                 let data_len = actor_state.len;
                                                                 view! {
-                                                                    <div class="info-row">
-                                                                        <span class="info-label hash">
-                                                                            {program_str}
-                                                                        </span>
-                                                                        <span class="info-value">
-                                                                            {format!("{data_len} bytes")}
-                                                                        </span>
+                                                                    <div class="row">
+                                                                        <div class="row-main">
+                                                                            <div class="row-hash hash">
+                                                                                {program_str}
+                                                                            </div>
+                                                                            <div class="row-meta">
+                                                                                {format!("{data_len} bytes")}
+                                                                            </div>
+                                                                        </div>
                                                                     </div>
                                                                 }
                                                             })
@@ -160,9 +157,9 @@ pub fn AccountPage() -> impl IntoView {
                                         </div>
 
                                         <div class="account-transactions">
-                                            <h2>"Transactions"</h2>
+                                            <h2>"Transaction History"</h2>
                                             <Suspense fallback=move || {
-                                                view! { <div class="loading">"Loading transactions..."</div> }
+                                                view! { <div class="loading">"Loading…"</div> }
                                             }>
                                                 {move || {
                                                     transactions_resource
@@ -172,7 +169,7 @@ pub fn AccountPage() -> impl IntoView {
                                                                 let txs = all_transactions.get();
                                                                 if txs.is_empty() {
                                                                     view! {
-                                                                        <div class="no-transactions">
+                                                                        <div class="muted">
                                                                             "No transactions found"
                                                                         </div>
                                                                     }
@@ -200,7 +197,7 @@ pub fn AccountPage() -> impl IntoView {
                                                                                                 if is_loading.get() {
                                                                                                     "Loading..."
                                                                                                 } else {
-                                                                                                    "Load More"
+                                                                                                    "Load more"
                                                                                                 }
                                                                                             }}
 
@@ -235,10 +232,7 @@ pub fn AccountPage() -> impl IntoView {
                             }
                             Err(e) => {
                                 view! {
-                                    <div class="error-page">
-                                        <h1>"Error"</h1>
-                                        <p>{format!("Failed to load account: {e}")}</p>
-                                    </div>
+                                    <div class="error">{format!("Failed to load account: {e}")}</div>
                                 }
                                     .into_any()
                             }

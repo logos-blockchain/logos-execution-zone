@@ -5,9 +5,9 @@ use leptos_router::{components::A, hooks::use_params_map};
 
 use crate::{
     api,
-    components::TransactionPreview,
+    components::{StatusBadge, TransactionPreview},
     format_utils,
-    types::{BedrockStatus, Block, BlockBody, BlockHeader, BlockId, HashType},
+    types::{Block, BlockBody, BlockHeader, BlockId, HashType},
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub fn BlockPage() -> impl IntoView {
 
     view! {
         <div class="block-page">
-            <Suspense fallback=move || view! { <div class="loading">"Loading block..."</div> }>
+            <Suspense fallback=move || view! { <div class="loading">"Loading…"</div> }>
                 {move || {
                     block_resource
                         .get()
@@ -73,53 +73,41 @@ pub fn BlockPage() -> impl IntoView {
                                 let hash_str = hash.to_string();
                                 let prev_hash = prev_block_hash.to_string();
                                 let timestamp_str = format_utils::format_timestamp(timestamp);
-                                let status = match &bedrock_status {
-                                    BedrockStatus::Pending => "Pending",
-                                    BedrockStatus::Safe => "Safe",
-                                    BedrockStatus::Finalized => "Finalized",
-                                };
                     view! {
                         <div class="block-detail">
-                            <div class="page-header">
-                                <h1>"Block " {block_id.to_string()}</h1>
-                            </div>
+                            <h1>"Block #" {block_id.to_string()}</h1>
 
-                            <div class="block-info">
-                                <h2>"Block Information"</h2>
-                                <div class="info-grid">
-                                    <div class="info-row">
-                                        <span class="info-label">"Block ID: "</span>
-                                        <span class="info-value">{block_id.to_string()}</span>
-                                    </div>
-                                    <div class="info-row">
-                                        <span class="info-label">"Hash: "</span>
-                                        <span class="info-value hash">{hash_str}</span>
-                                    </div>
-                                    <div class="info-row">
-                                        <span class="info-label">"Previous Block Hash: "</span>
-                                        <A href=format!("/block/{}", prev_hash) attr:class="info-value hash">
-                                            {prev_hash}
-                                        </A>
-                                    </div>
-                                    <div class="info-row">
-                                        <span class="info-label">"Timestamp: "</span>
-                                        <span class="info-value">{timestamp_str}</span>
-                                    </div>
-                                    <div class="info-row">
-                                        <span class="info-label">"Status: "</span>
-                                        <span class="info-value">{status}</span>
-                                    </div>
-                                    <div class="info-row">
-                                        <span class="info-label">"Transaction Count: "</span>
-                                        <span class="info-value">{transactions.len().to_string()}</span>
-                                    </div>
+                            <div class="info-grid">
+                                <div class="info-row">
+                                    <span class="info-label">"Block ID"</span>
+                                    <span class="info-value">{block_id.to_string()}</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">"Hash"</span>
+                                    <span class="info-value hash">{hash_str}</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">"Previous Hash"</span>
+                                    <A href=format!("/block/{}", prev_hash) attr:class="info-value hash">
+                                        {prev_hash}
+                                    </A>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">"Timestamp"</span>
+                                    <span class="info-value">{timestamp_str}</span>
+                                </div>
+                                <div class="info-row">
+                                    <span class="info-label">"Status"</span>
+                                    <span class="info-value">
+                                        <StatusBadge status=bedrock_status />
+                                    </span>
                                 </div>
                             </div>
 
                             <div class="block-transactions">
-                                <h2>"Transactions"</h2>
+                                <h2>{format!("Transactions ({})", transactions.len())}</h2>
                                 {if transactions.is_empty() {
-                                    view! { <div class="no-transactions">"No transactions"</div> }
+                                    view! { <div class="muted">"No transactions"</div> }
                                         .into_any()
                                 } else {
                                     view! {
@@ -144,10 +132,7 @@ pub fn BlockPage() -> impl IntoView {
                             }
                             Err(e) => {
                                 view! {
-                                    <div class="error-page">
-                                        <h1>"Error"</h1>
-                                        <p>{format!("Failed to load block: {e}")}</p>
-                                    </div>
+                                    <div class="error">{format!("Failed to load block: {e}")}</div>
                                 }
                                     .into_any()
                             }

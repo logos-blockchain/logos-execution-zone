@@ -1,13 +1,10 @@
 use leptos::prelude::*;
-use leptos_router::{
-    NavigateOptions,
-    hooks::{use_navigate, use_query_map},
-};
-use web_sys::SubmitEvent;
+use leptos_router::hooks::use_query_map;
 
 use crate::{
     api,
-    components::{BlockPreview, SearchResultsView},
+    components::{BlockPreview, ChainTip, SearchResultsView},
+    types::Block,
 };
 
 const RECENT_BLOCKS_LIMIT: u64 = 10;
@@ -16,37 +13,31 @@ const RECENT_BLOCKS_LIMIT: u64 = 10;
 #[component]
 pub fn MainPage() -> impl IntoView {
     let query_map = use_query_map();
-    let navigate = use_navigate();
-
-    // Read search query from URL parameter
-    let url_query = move || query_map.read().get("q").unwrap_or_default();
-
-    let (search_query, set_search_query) = signal(url_query());
-
-    // Sync search input with URL parameter
-    Effect::new(move || {
-        set_search_query.set(url_query());
-    });
 
     // Search results resource based on URL query parameter
-    let search_resource = Resource::new(url_query, |query| async move {
-        if query.is_empty() {
-            return None;
-        }
-        match api::search(query).await {
-            Ok(result) => Some(result),
-            Err(e) => {
-                tracing::error!(error = %e, "Search failed");
-                None
+    let search_resource = Resource::new(
+        move || query_map.read().get("q").unwrap_or_default(),
+        |query| async move {
+            if query.is_empty() {
+                return None;
             }
-        }
-    });
+            match api::search(query).await {
+                Ok(result) => Some(result),
+                Err(e) => {
+                    tracing::error!(error = %e, "Search failed");
+                    None
+                }
+            }
+        },
+    );
 
     // Pagination state for blocks
-    let (all_blocks, set_all_blocks) = signal(Vec::new());
+    let (all_blocks, set_all_blocks) = signal(Vec::<Block>::new());
     let (is_loading_blocks, set_is_loading_blocks) = signal(false);
     let (has_more_blocks, set_has_more_blocks) = signal(true);
     let (oldest_loaded_block_id, set_oldest_loaded_block_id) = signal(None::<u64>);
+    // Once older pages are loaded the list stops following the tip, which would drop them.
+    let (paged, set_paged) = signal(false);
 
     // Load recent blocks on mount
     let recent_blocks_resource = Resource::new(
@@ -58,13 +49,25 @@ pub fn MainPage() -> impl IntoView {
     Effect::new(move || {
         if let Some(Ok(blocks)) = recent_blocks_resource.get() {
             let oldest_id = blocks.last().map(|b| b.header.block_id);
-            set_all_blocks.set(blocks.clone());
-            set_oldest_loaded_block_id.set(oldest_id);
             set_has_more_blocks.set(
                 u64::try_from(blocks.len()).expect("usize should fit in u64")
                     == RECENT_BLOCKS_LIMIT
                     && oldest_id.unwrap_or(0) > 1,
             );
+            set_oldest_loaded_block_id.set(oldest_id);
+            set_all_blocks.set(blocks);
+        }
+    });
+
+    // Follow the tip: reload whenever the sync status reports a block the list lacks.
+    let ChainTip(tip) = expect_context();
+    Effect::new(move || {
+        let Some(tip) = tip.get() else {
+            return;
+        };
+        let newest = all_blocks.with_untracked(|blocks| blocks.first().map(|b| b.header.block_id));
+        if !paged.get_untracked() && newest != Some(tip) {
+            recent_blocks_resource.refetch();
         }
     });
 
@@ -76,6 +79,7 @@ pub fn MainPage() -> impl IntoView {
             return;
         }
 
+        set_paged.set(true);
         set_is_loading_blocks.set(true);
 
         leptos::task::spawn_local(async move {
@@ -97,113 +101,76 @@ pub fn MainPage() -> impl IntoView {
         });
     };
 
-    // Handle search - update URL parameter
-    let on_search = move |ev: SubmitEvent| {
-        ev.prevent_default();
-        let query = search_query.get();
-        if query.is_empty() {
-            navigate("?", NavigateOptions::default());
-            return;
-        }
-
-        navigate(
-            &format!("?q={}", urlencoding::encode(&query)),
-            NavigateOptions::default(),
-        );
-    };
-
     view! {
         <div class="main-page">
-            <div class="page-header">
-                <h1>"LEZ Block Explorer"</h1>
-            </div>
+            <Suspense fallback=move || view! { <div class="loading">"Searching…"</div> }>
+                {move || {
+                    search_resource
+                        .get()
+                        .flatten()
+                        .map(|results| view! { <SearchResultsView results=results /> })
+                }}
 
-            <div class="search-section">
-                <form on:submit=on_search class="search-form">
-                    <input
-                        type="text"
-                        class="search-input"
-                        placeholder="Search by block ID, block hash, transaction hash, or account ID..."
-                        prop:value=move || search_query.get()
-                        on:input=move |ev| set_search_query.set(event_target_value(&ev))
-                    />
-                    <button type="submit" class="search-button">
-                        "Search"
-                    </button>
-                </form>
+            </Suspense>
 
-                <Suspense fallback=move || view! { <div class="loading">"Searching..."</div> }>
-                    {move || {
-                        search_resource
-                            .get()
-                            .and_then(|opt_results| opt_results)
-                            .map(|results| {
-                                view! { <SearchResultsView results=results /> }.into_any()
-                            })
-                    }}
-
-                </Suspense>
-            </div>
-
-            <div class="blocks-section">
-                <h2>"Recent Blocks"</h2>
-                <Suspense fallback=move || view! { <div class="loading">"Loading blocks..."</div> }>
-                    {move || {
-                        recent_blocks_resource
-                            .get()
-                            .map(|result| match result {
-                                Ok(_) => {
-                                    let blocks = all_blocks.get();
-                                    if blocks.is_empty() {
-                                        view! { <div class="no-blocks">"No blocks found"</div> }
-                                            .into_any()
-                                    } else {
-                                        view! {
-                                            <div>
-                                                <div class="blocks-list">
-                                                    {blocks
-                                                        .into_iter()
-                                                        .map(|block| view! { <BlockPreview block=block /> })
-                                                        .collect::<Vec<_>>()}
-                                                </div>
-                                                {move || {
-                                                    if has_more_blocks.get() {
-                                                        view! {
-                                                            <button
-                                                                class="load-more-button"
-                                                                on:click=load_more_blocks
-                                                                disabled=move || is_loading_blocks.get()
-                                                            >
-                                                                {move || {
-                                                                    if is_loading_blocks.get() {
-                                                                        "Loading..."
-                                                                    } else {
-                                                                        "Load More"
-                                                                    }
-                                                                }}
-
-                                                            </button>
-                                                        }
-                                                            .into_any()
-                                                    } else {
-                                                        ().into_any()
-                                                    }
-                                                }}
-
-                                            </div>
-                                        }
-                                            .into_any()
+            <h1>"Recent Blocks"</h1>
+            // A transition, so reloading for a new tip keeps the list on screen.
+            <Transition fallback=move || view! { <div class="loading">"Loading…"</div> }>
+                {move || {
+                    recent_blocks_resource
+                        .get()
+                        .map(|result| match result {
+                            Ok(_) => {
+                                let blocks = all_blocks.get();
+                                if blocks.is_empty() {
+                                    view! {
+                                        <div class="muted">
+                                            "No blocks yet. They appear here as the sequencer syncs."
+                                        </div>
                                     }
-                                }
-                                Err(e) => {
-                                    view! { <div class="error">{format!("Error: {e}")}</div> }
+                                        .into_any()
+                                } else {
+                                    view! {
+                                        <div class="blocks-list">
+                                            {blocks
+                                                .into_iter()
+                                                .map(|block| view! { <BlockPreview block=block /> })
+                                                .collect::<Vec<_>>()}
+                                        </div>
+                                        {move || {
+                                            has_more_blocks
+                                                .get()
+                                                .then(|| {
+                                                    view! {
+                                                        <button
+                                                            class="load-more-button"
+                                                            on:click=load_more_blocks
+                                                            disabled=move || is_loading_blocks.get()
+                                                        >
+                                                            {move || {
+                                                                if is_loading_blocks.get() {
+                                                                    "Loading…"
+                                                                } else {
+                                                                    "Load more"
+                                                                }
+                                                            }}
+
+                                                        </button>
+                                                    }
+                                                })
+                                        }}
+                                    }
                                         .into_any()
                                 }
-                            })
-                    }}
+                            }
+                            Err(e) => {
+                                view! { <div class="error">{format!("Error: {e}")}</div> }
+                                    .into_any()
+                            }
+                        })
+                }}
 
-                </Suspense>
-            </div>
+            </Transition>
         </div>
     }
 }
