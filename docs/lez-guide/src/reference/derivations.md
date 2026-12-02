@@ -11,7 +11,7 @@ All ids are 32 bytes. All hashes are SHA-256. Each derivation starts with a 32-b
 | Private, regular | nullifier public key, viewing public key | `/LEE/v0.3/AccountId/Private/` | `lee/state_machine/core/src/nullifier.rs` |
 | Private PDA | program account id, seed, nullifier public key, viewing public key | `/LEE/v0.3/AccountId/PrivatePDA/` | `AccountId::for_private_pda` |
 | Blinded address | account id, 32-byte factor | `/LEE/v0.3/AccountId/Blinded/` | `AccountId::blinded` |
-| Builtin program | the program's name | `/LEE-BuiltinProgram/v1/AccountId` | `AccountId::from_builtin_program_name` |
+| System program | a public PDA of `system_upgrader`, whose seed hashes the name, padded to 32 bytes, after `/LEE/SystemUpgrader/v1/Name` | `/LEE/v0.2/AccountId/PDA/` | `AccountId::from_system_program_name`, `PdaSeed::for_system_program` |
 | Shadow program | the image id | `/LEE/v0.3/AccountId/Shadow/` | `AccountId::for_shadow_program` |
 | Immutable-program mirror | the program header's account id | `/LEE/v0.3/AccountId/ImmutMirror/` | `AccountId::for_immutable_mirror` |
 
@@ -23,6 +23,7 @@ The functions without a file are in `lee/state_machine/core/src/program/mod.rs`.
 |---|---|---|
 | `NATIVE_TOKEN_PROGRAM_ID` | 32 zero bytes | the native token |
 | `PROGRAM_LOADER_ACCOUNT_ID` | 32 bytes of `0xFE` | the program loader |
+| `SYSTEM_UPGRADER_ACCOUNT_ID` | 32 bytes of `0xFD` | `system_upgrader`, the owner every system program's id derives from |
 | `CLOCK_PROGRAM_ACCOUNT_ID` | `/LEZ/ClockProgramAccount/0000000` | the clock. One account; earlier versions had three, at `0000001`, `0000010` and `0000050`, and a read now picks its own granularity instead |
 
 ## What follows from the derivations

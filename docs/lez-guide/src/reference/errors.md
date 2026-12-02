@@ -37,19 +37,20 @@ Several are about the boundary between public and private execution, and they me
 
 ## Tooling errors
 
-`SegmentCountMismatch { expected, actual }` from a deploy whose `--segments` count does not match the chunk count. It reports the number expected, so the fix is mechanical. A deploy that fails partway cannot currently be resumed over the same accounts.
+`Program bytecode splits into N segment(s) but M were supplied` (`SegmentChainError::CountMismatch`, in `lee/program_loader`) from a deploy whose `--segments` count does not match the chunk count. The wallet checks it before sending anything, and it reports the number expected, so the fix is mechanical. A deploy that fails partway cannot currently be resumed over the same accounts.
 
 ## Where an error surfaces
 
 This is the single most useful debugging fact in the guide, and it depends on where the handler ran.
 
-For a public transaction the handler runs on the sequencer, so a panic appears in the sequencer's log:
+For a public transaction the handler runs on the sequencer, so a panic appears in the sequencer's output, as the guest printed it:
 
 ```
-[WARN sequencer_core] Error at transition ProgramExecutionFailed(
-        "Guest panicked: Missing required authorization",
-    )
+thread 'main' (1) panicked at …/hello_world_with_authorization.rs:15:5:
+Missing required authorization
 ```
+
+The transaction is still included, and still pays its fee.
 
 For a private transaction the handler runs on your machine, so the same panic comes back as a local error from the prover, before anything is submitted. That is the faster loop, and it is why developing against a private account with `RISC0_DEV_MODE=1` is often quicker than against a public one.
 

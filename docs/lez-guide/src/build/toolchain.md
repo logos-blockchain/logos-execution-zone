@@ -21,6 +21,17 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 
 The second parameter can be any type that implements `BorshDeserialize`. In practice it is an enum of the messages the program accepts.
 
+A guest crate outside this repository depends on `lee_core` by git, pinned to the release your node runs:
+
+```toml
+[dependencies]
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone", tag = "v0.4.1" }
+borsh = { version = "1.5.7", features = ["derive"] }
+risc0-zkvm = { version = "3.1.0", default-features = false, features = ["std"] }
+```
+
+The same three lines serve the guest build, a deploy and host unit tests.
+
 Put the message types in a separate `core` crate, as the shipped programs do (`lez/programs/clock/core`, or `logos-blockchain/lez-programs: programs/token/core`). Wallets, tests and other programs need the types without the guest code.
 
 ## Building
@@ -43,10 +54,11 @@ Pin the image tag. The image decides the image id, so a different builder gives 
 wallet account new public --label hello-header
 wallet account new public --label hello-seg-0   # and seg-1, seg-2, ...
 wallet program-loader deploy --elf path/to/hello_world.bin \
-  --header hello-header --segments hello-seg-0 hello-seg-1 hello-seg-2 --immutable
+  --header hello-header --segments hello-seg-0 hello-seg-1 hello-seg-2 --immutable \
+  --payer Public/<funded account>
 ```
 
-`deploy` takes no positional path. The accounts must exist already with an empty `program_loader` state, and the wallet chunks the ELF but never creates accounts. You need one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails with `SegmentCountMismatch`, which reports the number expected. A deploy that fails partway cannot currently be resumed over the same accounts. The example's README still writes `wallet deploy-program`, which no longer exists; run `wallet program-loader --help` to confirm the arguments.
+`deploy` takes no positional path. The accounts must exist already with an empty `program_loader` state, and the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot currently be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
 
 ## Accounts
 
@@ -61,7 +73,16 @@ The `Public/` or `Private/` prefix tells the wallet which state to query. Withou
 
 ## Sending a message
 
-There is no generic "send these bytes" command. Each example has a small runner that loads the wallet, selects the program's actor on an account, and submits a transaction:
+`wallet program call` sends one public transaction to any deployed program, with the message already Borsh-encoded as hex:
+
+```text
+wallet program call --program <program id> --message-hex <hex> \
+  --to <account>[:sign] --payer Public/<funded account>
+```
+
+The program id is the header account id that `program-loader deploy` prints. `--to` is the actor the message goes to, and `:sign` makes the signature authorize it, which is what `input.is_authorized()` sees. Repeat `--actor` for every other actor the call touches. `wallet program call --help` gives the full actor syntax, including PDAs. For the hello world program the message is a `Vec<u8>`, so `Hola` is its four-byte little-endian length then the bytes: `04000000486f6c61`.
+
+A private call, or a client of your own, needs code. Each example has a small runner that loads the wallet, selects the program's actor on an account, and submits a transaction:
 
 ```text
 cargo run --bin run_hello_world -- ...
@@ -82,14 +103,24 @@ wallet pending receive --position <n>
 A handler is an ordinary function. Test it without a prover, a chain or a wallet by building the input by hand. The clock program's tests show the shape (`lez/programs/clock/src/main.rs`):
 
 ```rust
-fn run(account_id: AccountId, origin: Option<AccountId>, pre: ClockAccountData, message: Message)
+const CLOCK: AccountId = AccountId::new([1; 32]);
+
+fn data(block_id: u64) -> ClockAccountData {
+    ClockAccountData { block_id, timestamp: 1_700_000_057 }
+}
+
+fn tick(block_id: u64) -> Message {
+    Message::Tick { timestamp: 1_700_000_057, block_id }
+}
+
+fn run_on(account_id: AccountId, from: Option<Actor>, pre: ClockAccountData, message: Message)
     -> Transition
 {
     let receiver = Actor::new(account_id, CLOCK);
     let input = ReceiveInput {
         receiver,
-        from: origin.map(|sender| Actor::new(sender, sender)),
-        grants: BTreeSet::new(),
+        from,
+        grants: std::collections::BTreeSet::new(),
         pre_state: ActorState::from(pre.to_bytes()),
         message: borsh::to_vec(&message).unwrap(),
     };
@@ -113,7 +144,7 @@ Because a handler sees only its own state, these tests cover the program. What t
 
 ## Proving in development
 
-Set `RISC0_DEV_MODE=1` to skip real proving while developing. Private transactions then build in seconds. Never use it on a real network.
+Set `RISC0_DEV_MODE=1` to skip real proving while developing. Private transactions then build in seconds. The proofs are fakes, so the sequencer accepts them only if it runs with `RISC0_DEV_MODE=1` too; otherwise it refuses them with `Invalid privacy preserving execution circuit proof`. Never use it on a real network.
 
 ## Versioning
 

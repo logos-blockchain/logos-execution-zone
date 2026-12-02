@@ -5,16 +5,16 @@ The wallet is the command-line client for LEZ. It holds your keys, builds and si
 Install it from the repository root:
 
 ```bash
-cargo install --path lez/wallet --force
+cargo install --path lez/wallet --force --locked
 ```
 
-Point it at a node first. A wallet with no configuration writes one pointing at `https://testnet.lez.logos.co`, which is what you want for the public testnet and not what you want for a local devnet:
+Point it at a node first, and make that the first wallet command you run. A wallet with no configuration writes one pointing at `https://testnet.lez.logos.co`, which is what you want for the public testnet and not what you want for a local devnet:
 
 ```bash
 wallet change-network local
 ```
 
-`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. Then check it can reach the node:
+`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. A new wallet starts its private sync at the tip of the network it is set up against, so on a wallet that already exists, `change-network` keeps a cursor from the old network; [Reading the chain](reading-the-chain.md#scanning-from-genesis) says how to scan again. Then check it can reach the node:
 
 ```bash
 wallet check-health
@@ -41,7 +41,7 @@ On first run it asks for a password twice. An empty password leaves the store un
 | `wallet restore-keys` | restore keys from a mnemonic at a given depth |
 | `wallet check-health` | confirm the wallet is connected to a node |
 
-Four flags are global, so they work on any subcommand:
+Eight flags are global, so they work on any subcommand:
 
 | Flag | What it does |
 |---|---|

@@ -12,6 +12,16 @@ just run-bedrock        # the L1 node, from Docker
 
 Then the indexer and sequencer in their own terminals, with `run-indexer`, `run-sequencer` and `run-sequencer-standalone`. The `Justfile` also carries `run-wallet` and `wallet-import-test-accounts`, which is how you get a funded account, plus `resolve-bedrock-node`, `run-monitoring`, `run-explorer`, `build-artifacts`, `test`, `clean`, and the decentralized-sequencing tools `committee-watch`, `channel-health` and `inscribe-garbage`. `just --list` is authoritative.
 
+## Standalone
+
+```bash
+just run-sequencer-standalone
+```
+
+The sequencer alone, built with the `standalone` feature, which swaps its L1 client for a mock. It is the simplest node for writing and testing programs: no Docker, no L1 node and no indexer. The first run sets up a home at `lez/sequencer/service/sequencer_home`, and later runs reuse it.
+
+It produces blocks and serves every wallet and RPC call, but publishes nothing. No block reaches an L1, so none is ever final in the sense [Finality](finality.md) describes, the indexer has nothing to read, and nothing that starts on the L1, such as a bridge deposit, ever arrives.
+
 ## Manually
 
 The L1 node first:
