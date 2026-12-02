@@ -1,39 +1,111 @@
-<div style="overflow-x:auto;margin:1.2em 0">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 528 296" width="528" height="296" style="display:block;max-width:none" role="img" aria-label="Escrow: private buyer and seller">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1374 776" width="1374" height="776" role="img" aria-label="Escrow: private buyer and seller">
 <title>Escrow: private buyer and seller</title>
-<text x="12" y="22" font-size="15" font-weight="bold" text-anchor="start" style="fill:var(--fg, #333);font-family:inherit">Escrow: private buyer and seller</text>
-<text x="12" y="42" font-size="12" font-weight="normal" text-anchor="start" style="fill:rgba(128,128,128,0.95);font-family:inherit">The deal holds only addresses. Each party speaks through a seat.</text>
-<rect x="12" y="104" width="504" height="60" rx="8" style="fill:rgba(79,134,198,0.07)"/>
-<text x="20" y="117" font-size="10" font-weight="bold" text-anchor="start" style="fill:#4f86c6;font-family:inherit">HIDDEN</text>
-<rect x="12" y="194" width="504" height="90" rx="8" style="fill:rgba(217,145,43,0.07)"/>
-<text x="20" y="207" font-size="10" font-weight="bold" text-anchor="start" style="fill:#d9912b;font-family:inherit">ON CHAIN</text>
-<text x="92" y="74" font-size="13" font-weight="bold" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">Open</text>
-<text x="92" y="92" font-size="12" font-weight="normal" text-anchor="middle" style="fill:#4f86c6;font-family:inherit">the buyer</text>
-<rect x="12" y="130" width="160" height="24" rx="12" style="fill:rgba(79,134,198,0.18);stroke:#4f86c6;stroke-width:1.1"/>
-<text x="92" y="146" font-size="12" font-weight="normal" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">who the buyer is</text>
-<line x1="92.0" y1="167" x2="92.0" y2="184" style="stroke:#4f86c6;stroke-width:1.8;stroke-dasharray:5,4"/>
-<polygon points="87.0,183 97.0,183 92.0,191" style="fill:#4f86c6"/>
-<rect x="12" y="220" width="160" height="24" rx="12" style="fill:rgba(217,145,43,0.20);stroke:#d9912b;stroke-width:1.1"/>
-<text x="92" y="236" font-size="12" font-weight="normal" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">deal: three addresses</text>
-<rect x="12" y="250" width="160" height="24" rx="12" style="fill:rgba(217,145,43,0.20);stroke:#d9912b;stroke-width:1.1"/>
-<text x="92" y="266" font-size="12" font-weight="normal" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">deal funded: 50</text>
-<text x="264" y="74" font-size="13" font-weight="bold" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">Release</text>
-<text x="264" y="92" font-size="12" font-weight="normal" text-anchor="middle" style="fill:#4f86c6;font-family:inherit">the buyer</text>
-<rect x="184" y="130" width="160" height="24" rx="12" style="fill:rgba(79,134,198,0.18);stroke:#4f86c6;stroke-width:1.1"/>
-<text x="264" y="146" font-size="12" font-weight="normal" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">who the buyer is</text>
-<line x1="264.0" y1="167" x2="264.0" y2="184" style="stroke:#4f86c6;stroke-width:1.8;stroke-dasharray:5,4"/>
-<polygon points="259.0,183 269.0,183 264.0,191" style="fill:#4f86c6"/>
-<rect x="184" y="220" width="160" height="24" rx="12" style="fill:rgba(217,145,43,0.20);stroke:#d9912b;stroke-width:1.1"/>
-<text x="264" y="236" font-size="12" font-weight="normal" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">buyer&#x27;s seat: release</text>
-<rect x="184" y="250" width="160" height="24" rx="12" style="fill:rgba(217,145,43,0.20);stroke:#d9912b;stroke-width:1.1"/>
-<text x="264" y="266" font-size="12" font-weight="normal" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">credit 50, stored</text>
-<text x="436" y="74" font-size="13" font-weight="bold" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">Collect</text>
-<text x="436" y="92" font-size="12" font-weight="normal" text-anchor="middle" style="fill:#4f86c6;font-family:inherit">the seller</text>
-<rect x="356" y="130" width="160" height="24" rx="12" style="fill:rgba(79,134,198,0.18);stroke:#4f86c6;stroke-width:1.1"/>
-<text x="436" y="146" font-size="12" font-weight="normal" text-anchor="middle" style="fill:var(--fg, #333);font-family:inherit">who the seller is</text>
-<line x1="436.0" y1="167" x2="436.0" y2="184" style="stroke:#4f86c6;stroke-width:1.8;stroke-dasharray:5,4"/>
-<polygon points="431.0,183 441.0,183 436.0,191" style="fill:#4f86c6"/>
-<rect x="356" y="220" width="160" height="24" rx="12" style="fill:none;stroke:rgba(128,128,128,0.95);stroke-dasharray:3,3"/>
-<text x="436" y="236" font-size="12" font-weight="normal" text-anchor="middle" style="fill:rgba(128,128,128,0.95);font-style:italic;font-family:inherit">only unlinkable notes</text>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="1374" height="776" class="bg"/>
+<text x="12.0" y="22.0" class="fg t" font-size="15" font-weight="bold" text-anchor="start">Escrow: private buyer and seller</text>
+<text x="12.0" y="42.0" class="muted t" font-size="12" font-weight="normal" text-anchor="start">The deal holds only addresses. Each party speaks through a seat.</text>
+<text x="87.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Alice&#x27;s wallet</text>
+<text x="87.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her machine</text>
+<text x="237.0" y="66.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(Alice, native)</text>
+<text x="237.0" y="80.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="237.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her balance</text>
+<text x="387.0" y="66.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(Alice, escrow)</text>
+<text x="387.0" y="80.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="387.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her seat</text>
+<text x="537.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="537.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="687.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(deal, escrow)</text>
+<text x="687.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="687.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the deal, public PDA</text>
+<text x="837.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(deal, native)</text>
+<text x="837.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="837.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the payment, same account</text>
+<text x="987.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Mailbox</text>
+<text x="987.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">stored messages</text>
+<text x="1137.0" y="66.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(Bob, native)</text>
+<text x="1137.0" y="80.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="1137.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his balance</text>
+<text x="1287.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Bob&#x27;s wallet</text>
+<text x="1287.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his machine</text>
+<line x1="87.0" y1="108" x2="87.0" y2="764" class="life"/>
+<line x1="237.0" y1="108" x2="237.0" y2="764" class="life"/>
+<line x1="387.0" y1="108" x2="387.0" y2="764" class="life"/>
+<line x1="537.0" y1="108" x2="537.0" y2="764" class="life"/>
+<line x1="687.0" y1="108" x2="687.0" y2="764" class="life"/>
+<line x1="837.0" y1="108" x2="837.0" y2="764" class="life"/>
+<line x1="987.0" y1="108" x2="987.0" y2="764" class="life"/>
+<line x1="1137.0" y1="108" x2="1137.0" y2="764" class="life"/>
+<line x1="1287.0" y1="108" x2="1287.0" y2="764" class="life"/>
+<rect x="12" y="116" width="58" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="129.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">BEFORE</text>
+<line x1="1287.0" y1="161" x2="545.0" y2="161" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,161 545.0,156 545.0,166" class="priv"/>
+<rect x="841.4" y="141" width="141.3" height="15" rx="3" class="bg"/>
+<text x="912.0" y="152.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">register address B&#x27;</text>
+<rect x="12" y="178" width="44" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="191.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">OPEN</text>
+<line x1="87.0" y1="223" x2="529.0" y2="223" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,223 529.0,218 529.0,228" class="priv"/>
+<rect x="221.2" y="203" width="181.5" height="15" rx="3" class="bg"/>
+<text x="312.0" y="214.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">Open{A&#x27;, B&#x27;, arbiter, 50}</text>
+<line x1="537.0" y1="257" x2="679.0" y2="257" class="s-fg" stroke-width="2"/>
+<polygon points="687.0,257 679.0,252 679.0,262" class="fg"/>
+<rect x="578.2" y="237" width="67.6" height="15" rx="3" class="bg"/>
+<text x="612.0" y="248.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Open{..}</text>
+<rect x="12" y="274" width="44" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="287.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">FUND</text>
+<rect x="16.3" y="300" width="141.3" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="87.0" y="315.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run Transfer, prove</text>
+<line x1="87.0" y1="353" x2="529.0" y2="353" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,353 529.0,348 529.0,358" class="priv"/>
+<rect x="241.3" y="333" width="141.3" height="15" rx="3" class="bg"/>
+<text x="312.0" y="344.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="237.0" y1="387" x2="829.0" y2="387" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="837.0,387 829.0,382 829.0,392" class="fg"/>
+<rect x="496.5" y="367" width="81.0" height="15" rx="3" class="bg"/>
+<text x="537.0" y="378.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(50)</text>
+<rect x="12" y="404" width="65" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="417.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">RELEASE</text>
+<rect x="29.8" y="430" width="114.5" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="87.0" y="445.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run seat, prove</text>
+<line x1="87.0" y1="483" x2="529.0" y2="483" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,483 529.0,478 529.0,488" class="priv"/>
+<rect x="241.3" y="463" width="141.3" height="15" rx="3" class="bg"/>
+<text x="312.0" y="474.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="387.0" y1="517" x2="679.0" y2="517" class="s-fg" stroke-width="2"/>
+<polygon points="687.0,517 679.0,512 679.0,522" class="fg"/>
+<rect x="486.4" y="497" width="101.1" height="15" rx="3" class="bg"/>
+<text x="537.0" y="508.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Release{deal}</text>
+<line x1="687.0" y1="551" x2="829.0" y2="551" class="s-fg" stroke-width="2"/>
+<polygon points="837.0,551 829.0,546 829.0,556" class="fg"/>
+<rect x="664.5" y="531" width="194.9" height="15" rx="3" class="bg"/>
+<text x="762.0" y="542.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: B&#x27;, 50} + seed</text>
+<line x1="837.0" y1="585" x2="979.0" y2="585" class="s-pub" stroke-width="2" stroke-dasharray="2,3"/>
+<polygon points="987.0,585 979.0,580 979.0,590" class="pub"/>
+<rect x="824.6" y="565" width="174.8" height="15" rx="3" class="bg"/>
+<text x="912.0" y="576.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Credit(50) to B&#x27;, stored</text>
+<rect x="12" y="602" width="184" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="615.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">BOB, WHENEVER HE CHOOSES</text>
+<rect x="1140.3" y="628" width="221.7" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="1251.2" y="643.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">pending list, run Credit, prove</text>
+<line x1="1287.0" y1="681" x2="545.0" y2="681" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,681 545.0,676 545.0,686" class="priv"/>
+<rect x="841.4" y="661" width="141.3" height="15" rx="3" class="bg"/>
+<text x="912.0" y="672.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="537.0" y1="715" x2="979.0" y2="715" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="987.0,715 979.0,710 979.0,720" class="priv"/>
+<rect x="691.4" y="695" width="141.3" height="15" rx="3" class="bg"/>
+<text x="762.0" y="706.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">nullify the message</text>
+<line x1="537.0" y1="749" x2="1129.0" y2="749" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="1137.0,749 1129.0,744 1129.0,754" class="priv"/>
+<rect x="783.1" y="729" width="107.8" height="15" rx="3" class="bg"/>
+<text x="837.0" y="740.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">new commitment</text>
 </svg>
-</div>

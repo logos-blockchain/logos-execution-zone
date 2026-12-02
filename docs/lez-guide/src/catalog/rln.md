@@ -97,7 +97,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ## How it runs
 
-{{#include ../diagrams/rln-lifecycle.svg}}
+![RLN: registry on chain, rate limit off chain](../diagrams/rln-lifecycle.svg)
 
 1. **Register.** The member tells their seat to register. The seat pays the fee from the account it sits on and tells the registry. Both SyncMessages are in one transaction: if the registry refuses, the payment is undone. The member's transaction marks both the seat and their native balance actor, or attaching the grant fails with `UnheldGrant`.
 2. **Send messages.** Off chain, with proofs against the registry's root.
@@ -125,7 +125,7 @@ RLN hides which member sent a message. It does not hide who the members are. Whe
 
 Put the seat on a **private** account and both links disappear.
 
-{{#include ../diagrams/rln-private-registration.svg}}
+![RLN: registering from a private account](../diagrams/rln-private-registration.svg)
 
 - The seat runs inside the member's proof. Its payment and its `Enroll` cross to the public side from a blinded address.
 - The registry accepts it for the same reason as before: it comes from a seat of its own program. Here that fact is proven, not observed.

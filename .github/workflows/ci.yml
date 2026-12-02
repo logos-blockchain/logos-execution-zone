@@ -710,11 +710,12 @@ jobs:
 
       - name: Check diagrams reproduce from their generator
         run: |
-          for book in docs/lez-guide docs/program-development-book; do
-            echo "::group::$book"
+          for pair in "docs/lez-guide render_sequences" "docs/program-development-book render_diagrams"; do
+            set -- $pair
+            echo "::group::$1"
             work=$(mktemp -d)
-            python3 docs/ci/render_diagrams.py "$book" --out "$work"
-            diff -r "$work" "$book/src/diagrams"
+            python3 "docs/ci/$2.py" "$1" --out "$work"
+            diff -r "$work" "$1/src/diagrams"
             echo "::endgroup::"
           done
 

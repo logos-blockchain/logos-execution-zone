@@ -86,13 +86,13 @@ The payout is the native token's `Transfer`, which sends the credit to the recip
 
 ### Public vault, public members
 
-{{#include ../diagrams/multisig-all-public.svg}}
+![Multisig: public vault, public members](../diagrams/multisig-all-public.svg)
 
 An ordinary multisig. Each approval is a signed public transaction: the member's seat runs, its AsyncMessage to the declared vault is delivered at once, and the last approval pays in the same transaction.
 
 ### Public vault, hidden members
 
-{{#include ../diagrams/multisig-hidden-members.svg}}
+![Multisig: public vault, hidden member](../diagrams/multisig-hidden-members.svg)
 
 The vault's balance and pending payments are public. A hidden member approves with a private transaction. Their seat runs inside the proof and its AsyncMessage crosses to the public vault, carrying the seat's blinded address as sender.
 
@@ -100,7 +100,7 @@ The vault learns that seat number three approved. Nobody learns who holds seat n
 
 ### Hidden vault, hidden members
 
-{{#include ../diagrams/multisig-hidden-vault.svg}}
+![Multisig: hidden vault, hidden members](../diagrams/multisig-hidden-vault.svg)
 
 The vault is a group-owned private PDA. Approvals are sealed AsyncMessages, stored on chain. Any member who holds the group secret collects them. The protocol allows several per transaction, but the reference wallet collects one non-credit message per transaction. When the collected approval is the `k`-th, the same transaction pays.
 
@@ -108,7 +108,7 @@ An observer sees sealed messages and unlinkable notes. If the recipient is priva
 
 ### Hidden vault, public members
 
-{{#include ../diagrams/multisig-hidden-vault-public-members.svg}}
+![Multisig: hidden vault, public members](../diagrams/multisig-hidden-vault-public-members.svg)
 
 This works and is the weak combination. The vault's address needs a [recovery binding](../build/private-accounts.md#recovery-bindings) on chain before the first approval, or the approval fails with `UnboundAsyncDestination`. A public seat's AsyncMessage is stored in the clear, so each approval is a readable message from a known account to the vault's address. The vault's balance stays hidden. Its membership and what it approves do not.
 

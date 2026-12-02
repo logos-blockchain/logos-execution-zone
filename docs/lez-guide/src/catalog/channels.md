@@ -82,11 +82,11 @@ Checking a signature inside a handler is ordinary code. The stake program alread
 
 With a public payer and a public recipient, everything is visible and the payout lands at once:
 
-{{#include ../diagrams/channels-all-public.svg}}
+![A payment channel: all public](../diagrams/channels-all-public.svg)
 
 With both private, the payer is hidden and the payouts wait to be collected:
 
-{{#include ../diagrams/channels-one-way.svg}}
+![A payment channel: private payer and recipient](../diagrams/channels-one-way.svg)
 
 ## Public and private
 

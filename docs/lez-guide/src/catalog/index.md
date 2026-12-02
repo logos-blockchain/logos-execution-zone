@@ -14,16 +14,14 @@ Patterns are cited by number, as in "(pattern 7)". They are defined in [The patt
 
 ## Reading the diagrams
 
-Most entries include small diagrams of example executions:
+Most entries include a diagram of an example execution:
 
-{{#include ../diagrams/legend.svg}}
+![Diagram legend](../diagrams/legend.svg)
 
-- **One column per step.**
-- **Hidden** (blue) is what stays with the participants.
-- **On chain** (amber) is what everyone can see for that step.
-- **Only unlinkable notes** means the step left nothing readable on chain: nullifiers, commitments and encrypted notes.
-- The **arrow** is the transaction: dashed for a private one (a proof), solid for a signed public one.
-- A **grey** step with no arrow happens off chain, between the participants. No transaction is sent.
+- One column per participant: a wallet, an actor, the sequencer, the mailbox. An actor named in blue is private, one in amber is public.
+- One row per message, in order, grouped into phases.
+- The line says what kind of message it is: solid amber for a signed public transaction, dashed blue for a private one (a proof), solid black for a call inside a transaction, dashed black for an AsyncMessage delivered in the same transaction, dotted amber or blue for a message stored in the mailbox in the clear or sealed, and red for a step that is refused. A box on one column is something a single party does alone, on its own machine or to its own state.
+- In the built book, click a row or step through with the arrow keys to see what happens and what an observer of the chain learns at that step. Observer's view greys out every step that never reaches the chain.
 
 The diagrams are terse on purpose. The text around each one explains it.
 

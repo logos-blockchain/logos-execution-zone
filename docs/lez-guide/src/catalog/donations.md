@@ -26,7 +26,7 @@ Only the native token's own:
 
 ## How it runs
 
-{{#include ../diagrams/donations-mailbox.svg}}
+![A donation to a private cause](../diagrams/donations-mailbox.svg)
 
 1. **Donate.** The donor sends `Transfer { to: cause_address, amount }`. Their balance actor debits and sends `Credit` as an async message. The address is not a declared public actor, so the credit is stored.
 2. **Wait.** The credit sits in the mailbox. The cause does not need to be online.

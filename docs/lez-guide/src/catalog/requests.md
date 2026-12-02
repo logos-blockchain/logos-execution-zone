@@ -68,7 +68,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ## How it runs
 
-{{#include ../diagrams/requests-accept.svg}}
+![A payment request: private requester](../diagrams/requests-accept.svg)
 
 1. **Request.** Bob's requester sends `Ask` to Alice's mandate as an async message. It is stored, then collected into her mandate's state. If Bob's requester is public, the ask is published in the clear, so the mandate's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or the ask fails with `UnboundAsyncDestination`. Nothing has happened to Alice's money, and nothing could have.
 2. **Read.** Alice's wallet shows the recorded asks: "pay 10 to this account". The mandate does not record who asked.
@@ -107,7 +107,7 @@ wallet program call --program <mandate> --to alice@<mandate>:sign \
 
 The payment itself is a private transaction. If Bob is public, the credit to him crosses to the public side and is visible, with Alice hidden. If Bob is private, the ask carries only his address, so Alice's wallet needs more from him off chain: his keys and factor to seal the credit, or an address of his whose recovery binding is on chain, to send it in the clear.
 
-{{#include ../diagrams/requests-public-requester.svg}}
+![A payment request: public requester](../diagrams/requests-public-requester.svg)
 
 A **public** payer can be asked this way now, which the old design could not manage: the ask is just a record, and the payer answers with a signed public transaction marking their own balance actor.
 
