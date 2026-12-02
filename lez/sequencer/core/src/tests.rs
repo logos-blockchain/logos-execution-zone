@@ -787,7 +787,10 @@ async fn a_mempool_transaction_too_large_for_any_block_is_dropped() {
 
 #[tokio::test]
 async fn unused_declared_gas_is_recredited_after_settlement() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    // Room for every transfer within the build loop's deadline, however loaded the machine.
+    let mut config = setup_sequencer_config();
+    config.block_create_timeout = Duration::from_secs(10);
+    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
     let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
@@ -823,7 +826,10 @@ async fn unused_declared_gas_is_recredited_after_settlement() {
 
 #[tokio::test]
 async fn a_block_full_of_charged_gas_defers_the_rest() {
-    let (mut sequencer, mempool_handle) = common_setup().await;
+    // Room for every transfer within the build loop's deadline, however loaded the machine.
+    let mut config = setup_sequencer_config();
+    config.block_create_timeout = Duration::from_secs(10);
+    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
     let zone = head_zone(&sequencer).await;
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
@@ -7472,6 +7478,40 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
             .iter()
             .any(|(_, included)| included.hash() == tx.hash()),
         "the next block includes the transaction"
+    );
+}
+
+#[tokio::test]
+async fn the_build_loop_takes_no_candidate_past_its_deadline() {
+    let mut config = setup_sequencer_config();
+    config.block_create_timeout = Duration::ZERO;
+    let (mut sequencer, mempool_handle) = common_setup_with_config(config).await;
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone,
+        accounts[0].account_id,
+        0,
+        accounts[1].account_id,
+        1,
+        &TestSigner::from(&accounts[0].secret),
+    );
+    mempool_handle
+        .push((TransactionOrigin::User, tx.clone()))
+        .await
+        .unwrap();
+
+    let built = sequencer.build_block_from_mempool().await.unwrap();
+    assert!(built.mempool_transactions.is_empty());
+
+    sequencer.sequencer_config.block_create_timeout = Duration::from_secs(1);
+    let built = sequencer.build_block_from_mempool().await.unwrap();
+    assert!(
+        built
+            .mempool_transactions
+            .iter()
+            .any(|(_, included)| included.hash() == tx.hash()),
+        "the transaction waits in the mempool for the next block"
     );
 }
 

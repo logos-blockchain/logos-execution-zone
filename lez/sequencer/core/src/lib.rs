@@ -1197,9 +1197,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
                     TransactionOrigin::User => {
                         warn!(%tx_hash, error, "Transaction failed settlement, skipping it");
                     }
-                    // Skipped, not propagated: a drained record is re-fed from
-                    // the store every turn, so a `?` would halt production on
-                    // every sequencer.
+                    // A drained record is re-fed from the store every turn, so
+                    // a `?` would halt production on every sequencer.
                     TransactionOrigin::Sequencer => {
                         error!(
                             %tx_hash,
@@ -1337,7 +1336,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             pins.insert(tx.hash(), notes);
             pending_deposits.push_back(tx);
         }
-        // A mint to a restricted account can never settle, so it is not tried.
+        // A mint to a restricted account can never settle.
         pending_deposits.retain(|tx| {
             !extract_bridge_deposit_recipient(tx).is_some_and(is_restricted_recipient)
         });
@@ -1402,10 +1401,22 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         let mut pending_from_store = pending_deposits;
         pending_from_store.extend(slash_txs);
         pending_from_store.extend(finalize_unstake_txs);
+        // Failed candidates count toward no cap, so time bounds what the mempool adds.
+        let budget = self
+            .sequencer_config
+            .block_create_timeout
+            .checked_div(2)
+            .expect("the divisor is not zero");
+        let loop_start = Instant::now();
         while let Some((origin, tx, from_store)) = pending_from_store
             .pop_front()
             .map(|tx| (TransactionOrigin::Sequencer, tx, true))
-            .or_else(|| self.mempool.pop().map(|(origin, tx)| (origin, tx, false)))
+            .or_else(|| {
+                (loop_start.elapsed() < budget)
+                    .then(|| self.mempool.pop())
+                    .flatten()
+                    .map(|(origin, tx)| (origin, tx, false))
+            })
         {
             let tx_hash = tx.hash();
             if !from_store {
