@@ -25,11 +25,11 @@ use crate::{
     ExecutorActorTrait, Result,
     error::Error,
     protocol::{
-        ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
-        GetAccountTransactions, GetAccountView, GetBlock, GetBlockByHash, GetBlockRange,
-        GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath, GetProofsAndRoot,
-        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
-        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
+        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
+        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
+        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath,
+        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
+        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
         GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
     },
 };
@@ -119,6 +119,12 @@ mockall::mock! {
             msg: GetAccountView,
             ctx: &mut Context<Self, Result<Option<Account>>>
         ) -> Result<Option<Account>>;
+
+        pub fn handle_get_account_summary(
+            &mut self,
+            msg: GetAccountSummary,
+            ctx: &mut Context<Self, Result<Option<AccountSummary>>>
+        ) -> Result<Option<AccountSummary>>;
 
         pub fn handle_get_publications(
             &mut self,
@@ -373,6 +379,18 @@ impl Message<GetAccountView> for MockExecutorActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_account_view(msg, ctx)
+    }
+}
+
+impl Message<GetAccountSummary> for MockExecutorActor {
+    type Reply = Result<Option<AccountSummary>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetAccountSummary,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_account_summary(msg, ctx)
     }
 }
 

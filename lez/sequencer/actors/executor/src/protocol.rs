@@ -1,11 +1,11 @@
-use std::ops::RangeInclusive;
+use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use common::{HashType, PageLimit, transaction::LeeTransaction};
 use kameo::Reply;
 use lee::PublicationsPage;
 use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, MembershipProof,
-    account::{AccountId, Actor},
+    account::{AccountId, Actor, Balance, Nonce},
 };
 pub use sequencer_bedrock_actor::protocol::{ChannelId, MsgId, Slot};
 
@@ -134,6 +134,19 @@ pub struct GetAccount {
 
 pub struct GetAccountView {
     pub actor_state_selector: Actor,
+}
+
+pub struct GetAccountSummary {
+    pub account_id: AccountId,
+}
+
+/// An account by the size of its actor states rather than their content.
+pub struct AccountSummary {
+    pub nonce: Nonce,
+    /// [`None`] if the native token actor state is not a canonical balance.
+    pub balance: Option<Balance>,
+    /// Byte length of each actor state, by its program.
+    pub actor_state_lens: BTreeMap<AccountId, u64>,
 }
 
 pub struct GetPublications {

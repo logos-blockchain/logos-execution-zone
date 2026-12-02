@@ -12,10 +12,11 @@ use kameo::{
 use sequencer_executor_actor::ExecutorActorTrait;
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
-    Account, AccountId, Actor, Block, BlockId, ChannelId, Commitment, CommitmentPosition,
-    CommitmentSetDigest, EncryptedNote, FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce,
-    PageLimit, ProgramId, PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal,
-    SystemProposalApproval, SystemProposalReport, TransactionReceipt, ZoneId,
+    Account, AccountId, AccountSummary, Actor, Block, BlockId, ChannelId, Commitment,
+    CommitmentPosition, CommitmentSetDigest, EncryptedNote, FeeStateQuote, HashType, HexBytes,
+    MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage, SequencerPublicKey,
+    SequencerStatus, SystemProposal, SystemProposalApproval, SystemProposalReport,
+    TransactionReceipt, ZoneId,
 };
 use tracing::debug;
 
@@ -204,6 +205,16 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         offset: u64,
         limit: u64,
     ) -> Result<Vec<LeeTransaction>, ErrorObjectOwned> {
+        if offset > sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET {
+            return Err(ErrorObjectOwned::owned(
+                ErrorCode::InvalidParams.code(),
+                format!(
+                    "Offset {offset} is above the maximum of {}",
+                    sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET
+                ),
+                None::<()>,
+            ));
+        }
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetAccountTransactions {
                 account_id,
@@ -234,6 +245,23 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                 actor_state_selector,
             })
             .await
+            .map_err(map_executor_error)
+    }
+
+    async fn get_account_summary(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Option<AccountSummary>, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountSummary { account_id })
+            .await
+            .map(|summary| {
+                summary.map(|summary| AccountSummary {
+                    nonce: summary.nonce,
+                    balance: summary.balance,
+                    actor_state_lens: summary.actor_state_lens,
+                })
+            })
             .map_err(map_executor_error)
     }
 
@@ -534,6 +562,22 @@ mod tests {
             service.check_health().await.is_err(),
             "a stopped executor means no block production, so health must fail"
         );
+    }
+
+    #[tokio::test]
+    async fn an_account_transactions_offset_above_the_maximum_is_refused() {
+        // No expectation set: the executor must not be asked.
+        let service = Service::new(MockExecutorActor::spawn(MockExecutorActor::new()), None);
+
+        let refused = service
+            .get_transactions_by_account(
+                AccountId::new([0; 32]),
+                sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET.saturating_add(1),
+                1,
+            )
+            .await
+            .expect_err("an offset above the maximum must be refused");
+        assert_eq!(refused.code(), ErrorCode::InvalidParams.code());
     }
 
     #[test]

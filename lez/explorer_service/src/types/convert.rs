@@ -38,18 +38,17 @@ impl From<HashType> for common::HashType {
     }
 }
 
-impl From<lee_core::account::Account> for AccountSummary {
-    fn from(account: lee_core::account::Account) -> Self {
+impl From<sequencer_service_protocol::AccountSummary> for AccountSummary {
+    fn from(summary: sequencer_service_protocol::AccountSummary) -> Self {
         Self {
-            nonce: account.nonce.0,
-            balance: account.data.native_balance().ok(),
-            actor_states: account
-                .data
-                .actor_states
-                .iter()
-                .map(|(program, data)| ActorStateSummary {
-                    program_account_id: (*program).into(),
-                    len: u64::try_from(data.len()).unwrap_or(u64::MAX),
+            nonce: summary.nonce.0,
+            balance: summary.balance,
+            actor_states: summary
+                .actor_state_lens
+                .into_iter()
+                .map(|(program, len)| ActorStateSummary {
+                    program_account_id: program.into(),
+                    len,
                 })
                 .collect(),
         }

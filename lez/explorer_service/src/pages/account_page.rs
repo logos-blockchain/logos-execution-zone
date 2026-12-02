@@ -75,6 +75,8 @@ pub fn AccountPage() -> impl IntoView {
                 }
                 Err(e) => {
                     tracing::error!(error = %e, "Failed to load more transactions");
+                    // Also where the sequencer stops serving an account's history.
+                    set_has_more.set(false);
                 }
             }
             set_is_loading.set(false);

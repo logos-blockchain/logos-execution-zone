@@ -48,13 +48,24 @@ fn page_range(last: BlockId, limit: u64) -> Option<std::ops::RangeInclusive<Bloc
 }
 
 /// Get an account's balance, nonce, and per-actor-state sizes.
+///
+/// Not the whole account, whose reply grows with its actor states: anyone can write enough of
+/// them to push it past the RPC size cap for good.
 #[server]
 pub async fn get_account_summary(account_id: AccountId) -> Result<AccountSummary, ServerFnError> {
-    let account = expect_context::<SequencerClient>()
-        .get_account(account_id.into())
+    let summary = expect_context::<SequencerClient>()
+        .get_account_summary(account_id.into())
         .await
         .map_err(rpc_error)?;
-    Ok(account.unwrap_or_default().into())
+    // An account nothing touched yet reads as empty.
+    Ok(summary.map_or(
+        AccountSummary {
+            nonce: 0,
+            balance: Some(0),
+            actor_states: Vec::new(),
+        },
+        Into::into,
+    ))
 }
 
 /// Search for a block, transaction, or account by query string
