@@ -82,6 +82,6 @@ The program has no code for any of these four cases. They come from which accoun
 
 ## Going further
 
-- The shipped token (`logos-blockchain/lez-programs: programs/token`) adds token definitions with an optional mint authority, NFTs and burning. It is not an actor program: it pins `lee_core` at `v0.2.5-rc2`, the whole-account interface, so its `Transfer` names both holdings, creates the recipient's holding when it is empty, and refuses one of another definition or kind. It sends no messages and has no notify hook (pattern 19 is a design, not a shipped feature).
+- The shipped token (`logos-blockchain/lez-programs: programs/token`) adds token definitions with an optional mint authority, NFTs and burning. It is not an actor program: it pins `lee_core` at `v0.2.5-rc2`, the whole-account interface, so its `Transfer` names both holdings, creates the recipient's holding when it is empty, and refuses one of another definition or kind. It sends no messages.
 - Custody by other programs. `Transfer` needs only a grant over the balance it debits, so a program can move tokens it holds on a PDA by granting the seed (pattern 13).
 - The same check is the footgun. A grant does not say who sent the `Transfer`. Read [what it does not mean](../build/authorization.md) before copying this handler.

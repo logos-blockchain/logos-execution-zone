@@ -64,7 +64,7 @@ Two more are native, not guests: the native token program at `[0; 32]` and the p
 
 The plan/apply token program used this layout (`lez/programs/token/` at `2a0957050`):
 
-- `core/` holds the `Instruction` enum, the on-chain data types with their `ShardData` conversions, and the PDA derivations. It compiles for both the guest and the host, so wallets and tests can build instructions and decode shards.
+- `core/` holds the `Instruction` enum, the on-chain data types with their `ShardData` conversions, and, for the ATA and AMM, the PDA derivations. It compiles for both the guest and the host, so wallets and tests can build instructions and decode shards.
 - `src/lib.rs` holds `plan`, `apply` and the `Effect` enum. It is also host-compilable, which is what makes unit-testing `plan` and `apply` as plain Rust functions possible.
 - `src/main.rs` is the guest entrypoint: `fn main() { run_program(plan, apply) }`.
 

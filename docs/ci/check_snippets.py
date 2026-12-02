@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BOOKS = ("docs/lez-guide", "docs/program-development-book")
 MARKER = re.compile(r"<!--\s*verbatim:\s*(\S+?)\s*-->")
 # Anything that looks like a marker but does not parse is an error, not an unchecked snippet.
-LOOSE = re.compile(r"<!--\s*verbatim", re.IGNORECASE)
+LOOSE = re.compile(r"<!--\s*verbatim|^\s*verbatim\s*:", re.IGNORECASE)
 
 
 def snippets(path):

@@ -1,6 +1,6 @@
 # Automated market maker
 
-The plan/apply AMM (`lez/programs/amm/` at `2a0957050`, removed before v0.3.1; see [Tokens](tokens.md) for what is deployed instead) is a constant-product pool over the token program. After the incremental-updates change (PR 912, which carried the plan/apply rewrite `ee1ad8a39`; before it the pool quoted at execution through `SwapExactInput` and `SwapExactOutput`) it settles fixed offers rather than quoting at execution, which keeps private transactions valid while public state moves.
+The plan/apply AMM (`lez/programs/amm/` at `2a0957050`, removed before v0.3.1; the whole-account AMM in `logos-blockchain/lez-programs` is deployed on the legacy testnet instead, see [Tokens](tokens.md)) is a constant-product pool over the token program. After the incremental-updates change (PR 912, which carried the plan/apply rewrite `ee1ad8a39`; before it the pool quoted at execution through `SwapExactInput` and `SwapExactOutput`) it settles fixed offers rather than quoting at execution, which keeps private transactions valid while public state moves.
 
 ## Accounts
 
