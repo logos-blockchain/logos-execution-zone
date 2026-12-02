@@ -27,7 +27,7 @@ There is no point at which an L1 block becomes mathematically irreversible. Dept
 
 ## How a zone block becomes final
 
-A zone is a channel. The sequencer writes its blocks into that channel as inscriptions, each referencing the previous message by `MsgId`, so the channel is itself a chain (`logos-blockchain/logos-blockchain: core/src/mantle/ops/channel/{mod.rs,inscribe.rs}`). Deposits and withdrawals are operations on the same channel.
+A zone is a channel. The sequencer writes its blocks into that channel as inscriptions, each referencing the previous message by `MsgId`, so the channel is itself a chain (`logos-blockchain/logos-blockchain: core/src/mantle/ops/channel/{mod.rs,inscribe.rs}`). Deposits and withdrawals are operations on the same channel, though LEZ rejects withdrawals in this version.
 
 The sequencer then watches the channel. The comment in the code states the rule exactly: the channel serving a block "is what makes it irreversible" (`lez/sequencer/core/src/lib.rs`). When the L1 finalizes channel messages, the zone blocks they carried move into a final tier. The sequencer collects the newly final blocks together with any re-delivered ones into a set it calls `irreversible`, and takes the highest block id among them:
 

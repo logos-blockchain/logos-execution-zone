@@ -125,8 +125,12 @@ There is no read access to another actor's state, so reading is done with two me
 
 ```rust
 Message::ReadState => {
-    let reader = input.from.ok_or(TransferError::UnroutableRead { account_id })?;
-    Response::keep_state().send_sync(reader, &Message::StateReply(StateReply::from(input)))
+    let reader = input
+        .from
+        .ok_or(TransferError::UnroutableRead { account_id })?;
+    // The reply returns the grant the reader lent, so its handler can act on it.
+    Response::keep_state()
+        .send(SyncMessage::new(reader, &StateReply::from(input)).with_lent_grant(input))
 }
 ```
 
@@ -137,16 +141,13 @@ if input
     .from
     .is_some_and(|from| from.program_account_id == NATIVE_TOKEN_PROGRAM_ID)
 {
-    let NativeMessage::StateReply(reply) =
-        borsh::from_slice(&input.message).expect("a native message must decode")
-    else {
-        panic!("The native program sends the fee program only state replies");
-    };
+    let reply: StateReply =
+        borsh::from_slice(&input.message).expect("a native state reply must decode");
     return pay_out(input, &reply);
 }
 ```
 
-It decodes with the native token's message type only when the sender is the native token program. Without the sender check anyone could send a forged reply.
+It decodes a `StateReply` only when the sender is the native token program. Without the sender check anyone could send a forged reply.
 
 A message submitted by the transaction's author has no sender, so nothing can reply to it. `ReadState` sent that way fails.
 

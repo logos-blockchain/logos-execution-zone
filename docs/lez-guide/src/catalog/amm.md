@@ -6,14 +6,14 @@ A constant-product pool over a token program. This entry is different from the r
 
 `logos-blockchain/lez-programs: programs/amm`, deployed on the legacy testnet with a published image id, alongside `programs/token`, `programs/twap_oracle` and `programs/token_mint_authority`. The repository also holds `programs/ata` and `programs/stablecoin`, which its deployment record does not list.
 
-It is written against neither the actor interface nor plan/apply. It pins `lee_core` at tag `v0.2.5-rc2` and uses `ChainedCall`, `Claim` and `lee_core::account::Data`, which is the whole-account interface LEZ ran before `v0.3.0`. So this entry describes a program a reader can use on the legacy testnet but cannot read as an example of the model in Part III, or of plan/apply either. See [Which interface you are writing for](../understand/which-interface.md) for the translation.
+It is written against neither the actor interface nor plan/apply. It pins `lee_core` at tag `v0.2.5-rc2` and uses `ChainedCall`, `AccountStateDiff` and `lee_core::account::Data`, which is the whole-account interface LEZ ran before `v0.3.0`. So this entry describes a program a reader can use on the legacy testnet but cannot read as an example of the model in Part III, or of plan/apply either. See [Which interface you are writing for](../understand/which-interface.md) for the translation.
 
 ## The accounts
 
 | Account | Placement | Holds |
 |---|---|---|
-| Config | public PDA, `compute_config_pda` | the AMM's own configuration and namespace |
-| Pool | public PDA, `compute_pool_pda` | `PoolDefinition`: the pair, the vaults, the LP definition, reserves, fee tier |
+| Config | public PDA, `compute_config_pda` | the AMM's own configuration and namespace, including the swap fee |
+| Pool | public PDA, `compute_pool_pda` | `PoolDefinition`: the pair, the vaults, the LP definition, reserves |
 | Vault A, Vault B | public PDAs, `compute_vault_pda` | token holdings spendable only by the AMM's seed |
 | LP definition | public PDA, `compute_liquidity_token_pda` | a token definition the AMM mints and burns by seed |
 | LP lock holding | public PDA, `compute_lp_lock_holding_pda` | the permanently locked minimum liquidity |
@@ -24,11 +24,11 @@ Every pool account is public. The pool's reserves, its price and every trade aga
 
 ## The instructions
 
-`initialize`, `new_definition`, `add`, `remove`, `swap`, `sync`, `update_config`, `withdraw_protocol_fees`, `create_price_observations`, `create_oracle_price_account`.
+`Initialize`, `UpdateConfig`, `CreatePriceObservations`, `CreateOraclePriceAccount`, `NewDefinition`, `AddLiquidity`, `RemoveLiquidity`, `SwapExactInput`, `SwapExactOutput`, `SyncReserves`, `WithdrawProtocolFees`.
 
-Swapping takes `(swap_amount_in, min_amount_out)` and computes the output at execution from live reserves, through `amm_core::swap_exact_in_amounts`. The same core function is what an off-chain client calls to preview a quote, so the preview and the settlement agree by construction. `swap_exact_out_amounts` is the other direction.
+`SwapExactInput { swap_amount_in, min_amount_out, deadline }` computes the output at execution from live reserves, through `amm_core::swap_exact_in_amounts`. The same core function is what an off-chain client calls to preview a quote, so the preview and the settlement agree by construction. `SwapExactOutput { exact_amount_out, max_amount_in, deadline }` is the other direction, through `swap_exact_out_amounts`. The `deadline`, in milliseconds, becomes the transaction's validity window, so the swap is invalid from that time on.
 
-Fees are tiered, with `FEE_TIER_BPS_30` against `FEE_BPS_DENOMINATOR`, and a share accrues to the protocol fee account via `protocol_fee_amount`. `MINIMUM_LIQUIDITY` is locked permanently on the first deposit, in the LP lock holding, so the pool can never be fully drained and re-seeded at a manipulated price.
+The swap fee is set once per AMM instance at `Initialize`, any value below `FEE_BPS_DENOMINATOR` (10,000 basis points), and applies to every pool of that instance. A share set by `protocol_fee_bps` accrues to the protocol fee account via `protocol_fee_amount`. `MINIMUM_LIQUIDITY` is locked permanently on the first deposit, in the LP lock holding, so the pool can never be fully drained and re-seeded at a manipulated price.
 
 A TWAP oracle is maintained in price observation accounts and consumed by other programs, `programs/stablecoin` among them.
 

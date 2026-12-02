@@ -35,7 +35,7 @@ The inspect on the private holding runs in the proof: the chain never sees the h
 
 The tension is real and the chapter cannot have both: an unlinkable receipt and one-admission-per-ticket are not simultaneously available here. With a random per-holder `secret` the receipt is unlinkable and one ticket admits many people. With the binding below, admission is capped and the issuer can enumerate. This chapter takes the capped one: the receipt nullifier is `H(event ‖ holding_account_id)`, and the plan knows `holding.account_id` from `AccountMeta`. That binds one admission per ticket-holding account. Read the receipt as unlinkable to the public and linkable by whoever knows the holding account ids, which for venue-issued tickets is the venue.
 
-Transferable tickets stay transferable: the token program moves them privately between accounts, and the receipt is per holding account, so a resold ticket admits its new holder if the previous one never used it.
+Transferable tickets stay transferable: the token program moves them privately between accounts. The receipt is per holding account, not per ticket, so a ticket admits again from every new holding account, used or not: a holder who moves a used ticket to a second account of their own gets in twice. This design does not stop that.
 
 {{#include ../diagrams/attestations-ticket.svg}}
 
@@ -84,7 +84,7 @@ A public Merkle root of eligible leaves; a claimant proves a leaf in instruction
 
 - Leaf `H(secret)`: fully anonymous claims. The issuer must have distributed secrets, off chain.
 - Leaf `H(public_account_id)`: claimant must sign, so claims are public. Simpler distribution.
-- Private receipts instead of public ones: the receipt is a private PDA of the airdrop program under the claimant's key with **identifier pinned to `Identifier::ZERO`** (the instruction carries `npk` and `vpk`, the plan recomputes `for_private_pda(.., Identifier::ZERO)` and requires the listed account to be it). Since a private account initializes at most once, the second claim's `Init` is refused by the nullifier set. That is a one-per-key rule with no public receipt at all. This is one of the few legitimate address derivations in a plan: the point of the derivation is exactly to pin the *identifier*, and the keys it needs travel in private instruction data.
+- Private receipts instead of public ones: the receipt is a private PDA of the airdrop program under the claimant's key with **identifier pinned to `Identifier::ZERO`** (the instruction carries `npk` and `vpk`, the plan recomputes `for_private_pda(.., Identifier::ZERO)` and requires the listed account to be it). Since a private account initializes at most once, the second claim's `Init` is refused by the nullifier set. That is a one-per-key rule with no public receipt at all, and it does not stop a second claim of the same leaf: the claimant supplies `npk` and `vpk`, so a fresh key pair gives a fresh address and a fresh `Init`. Use it only where one claim per key is the intended rule; an airdrop that must pay each leaf once needs the public receipt per leaf nullifier. This is one of the few legitimate address derivations in a plan: the point of the derivation is exactly to pin the *identifier*, and the keys it needs travel in private instruction data.
 
 ## Interoperability matrix
 

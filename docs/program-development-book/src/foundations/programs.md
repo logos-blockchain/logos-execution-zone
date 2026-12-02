@@ -11,7 +11,7 @@ Builtin programs shipped in genesis live at a **stable name address**: `AccountI
 
 ## Deployment through the program loader
 
-Deployment is done by the **program loader**, a native pseudo-program at `PROGRAM_LOADER_ACCOUNT_ID` (`[0xFE; 32]`) that runs as Rust on the sequencer rather than as a guest. Its shards hold two record types (`lee/program_loader/src/lib.rs`, which was under `lez/programs/` when this book was written):
+Deployment is done by the **program loader**, a native pseudo-program at `PROGRAM_LOADER_ACCOUNT_ID` (`[0xFE; 32]`) that runs as Rust on the sequencer rather than as a guest. Its shards hold two record types (`lee/state_machine/core/src/program/mod.rs`; the loader's instructions are in the `program_loader_core` crate, under `lez/programs/` at `v0.3.1`):
 
 ```rust
 pub struct ProgramSegment {
@@ -46,7 +46,7 @@ Immutability buys one more thing. When a header becomes immutable, the loader em
 
 ## Builtin programs
 
-Genesis seeds these programs (`lez/testnet_initial_state/src/lib.rs`), each with an immutable header. The token, associated-token-account and AMM programs used to be here and now live in `logos-blockchain/lez-programs`, deployed rather than genesis-seeded:
+Genesis seeds these programs (`lez/testnet_initial_state/src/lib.rs`), each with an immutable header; the six cross-zone programs only on a zone whose sequencer config enables `cross_zone`, which the shipped devnet config leaves off. The token, associated-token-account and AMM programs used to be here and now live in `logos-blockchain/lez-programs`, deployed rather than genesis-seeded:
 
 | Program | Role |
 |---|---|

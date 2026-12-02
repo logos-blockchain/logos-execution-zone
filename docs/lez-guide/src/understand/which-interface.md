@@ -5,7 +5,7 @@ LEZ has had three program interfaces, and the one you need depends on which vers
 | You are building against | Interface | This guide |
 |---|---|---|
 | `v0.4.1`, the latest release, and `testnet.lez.logos.co`, which runs it | actors | the whole guide applies |
-| `v0.3.2` and `v0.3.1` | plan/apply | Parts I, II and IV apply. Part III and Part V describe actors, so use the plan/apply book instead |
+| `v0.3.0` through `v0.3.2` | plan/apply | Parts I, II and IV apply in outline only: messages, the mailbox and `wallet pending` do not exist there. Part III and Part V describe actors, so use the plan/apply book instead |
 | `v0.2.5-rc3` and earlier | whole accounts | Parts I, II and IV apply in outline only. Neither Part III nor the plan/apply book matches |
 | the legacy testnet and classic devnet, off the `v0.2.4` line | whole accounts | same |
 
@@ -17,7 +17,7 @@ Two deployments still serve that oldest interface, alongside the current testnet
 
 One thing the actor line removed outright: cross-zone messaging. Earlier versions shipped inbox and outbox programs for messages between zones, and `v0.4.1` does not.
 
-The deployed programs follow the oldest line, not the releases. The token, AMM, stablecoin, TWAP-oracle and mint-authority programs in `logos-blockchain/lez-programs` pin `lee_core` at tag `v0.2.5-rc2` and use `ChainedCall`, `Claim` and `lee_core::account::Data`, none of which exist after `v0.2.5`. Its deployment record lists token, AMM, TWAP oracle and mint authority on the legacy testnet. They are neither actor programs nor plan/apply programs.
+The deployed programs follow the oldest line, not the releases. The token, AMM, stablecoin, TWAP-oracle and mint-authority programs in `logos-blockchain/lez-programs` pin `lee_core` at tag `v0.2.5-rc2` and use `ChainedCall` and `lee_core::account::Data`. `Data` does not exist after `v0.2.5`, and neither exists in the actor interface. Its deployment record lists token, AMM, TWAP oracle and mint authority on the legacy testnet. They are neither actor programs nor plan/apply programs.
 
 ## What actually differs
 
@@ -51,6 +51,6 @@ The last three rows of the table are worth noticing on their own. The actor mode
 
 ## If you are on plan/apply
 
-The full manual for it is preserved at `docs/program-development-book/`, last true at commit `8d8ae6e6b`. It documents the interface `v0.3.0` through `v0.3.2` run, which no live network does any more, so read it as history unless you are pinned to one of those. Neither book documents the whole-account interface that the legacy deployments still serve.
+The full manual for it is preserved at `docs/program-development-book/`, written against pull request 912 (merged as `e80e9fb96`). It documents the interface `v0.3.0` through `v0.3.2` run, which no live network does any more, so read it as history unless you are pinned to one of those. Neither book documents the whole-account interface that the legacy deployments still serve.
 
 Use the table above when reading older material. Designs, issues and review discussions from before the change are still mostly correct in their reasoning even where the mechanism has a different name now.

@@ -90,7 +90,7 @@ fn handle_message(
 }
 ```
 
-Three things are worth drawing out of those twelve lines.
+Three things are worth drawing out of those eighteen lines.
 
 It keeps no state and never learns the time. The deadline arrives in the message, and `timestamp_window(deadline..)` says the transaction is only valid from that moment on. No clock message, no assertion, no reply to wait for.
 
@@ -106,7 +106,7 @@ The fee program holds the fee market's state and distributes each block's fees t
 
 ## Bridge
 
-The bridge mints deposits made on L1 (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per finalized deposit.
+The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per finalized deposit.
 
 Withdrawals are not available. `wallet bridge withdraw` still exists as a command, and the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone and does not yet move back off it.
 

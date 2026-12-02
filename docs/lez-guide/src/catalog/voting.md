@@ -34,7 +34,7 @@ enum Message {
 
 {{#include ../diagrams/voting-anonymous.svg}}
 
-**1. Open.** The organiser sends `Open` with the voters' addresses. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible.
+**1. Open.** The organiser sends `Open` with the voters' addresses. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or `Open` fails with `UnboundAsyncDestination`.
 
 **2. Collect the ballot.** Each voter collects their `Ballot`. Their private ballot actor checks that it comes from the voting program, and records the election.
 

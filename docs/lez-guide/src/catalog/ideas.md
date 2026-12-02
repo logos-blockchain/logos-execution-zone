@@ -12,7 +12,7 @@ Shorter designs, each in a few lines: what it is, which patterns it uses, and th
 
 **Allowance for a child account.** A mandate actor on the parent's account that accepts bills from one address up to a limit per period. See [Payment requests](requests.md). *(10)*
 
-**Crowdfunding with a threshold.** A public campaign PDA collects deposits under pseudonyms. At the deadline, anyone pokes it: if the goal is met it pays the creator, otherwise it sends each deposit back to the address it came from as an async message. Backers stay hidden, the total is public. *(8, 11, 13)*
+**Crowdfunding with a threshold.** A public campaign PDA collects deposits under pseudonyms. At the deadline, anyone pokes it: if the goal is met it pays the creator, otherwise it sends each deposit back to the address it came from as an async message. A refund to a private backer is published in the clear, so that backer's address needs a recovery binding on chain. Backers stay hidden, the total is public. *(8, 11, 13)*
 
 **Private lending between friends.** A group-owned private ledger. No enforcement beyond the group. *(18)*
 
@@ -56,20 +56,9 @@ Shorter designs, each in a few lines: what it is, which patterns it uses, and th
 
 ## Infrastructure
 
-**A `Stamp` message for the clock.** Today a program can only assert a time range. A request and reply would let it **read** the time (pattern 5):
-
-```rust
-// to the clock, from any actor
-Stamp { granularity: Granularity, payload: Vec<u8> }
-// reply to the sender
-Stamped { block_id: u64, timestamp: Timestamp, payload: Vec<u8> }
-```
-
-The `granularity` matters for private callers: a reply that names the latest block is stale one block later, and a reply rounded to fifty blocks stays valid for fifty. With this, one clock actor that stores the last three rounded readings could replace the three clock accounts. This is a proposal, not a shipped feature.
-
 **Keeper network.** A registry of pokable actors and the fee each pays. Keepers earn by sending the transactions nobody else bothers to send. *(11)*
 
-**Relayer for private fees.** When private transactions pay fees, a public relayer can pay them and be repaid by an AsyncMessage inside the same transaction. *(9)*
+**Relayer for private fees.** A private transaction can pay its fee through a fee declaration by one of its public signers, so a public relayer can sign and pay it, and be repaid by an AsyncMessage inside the same transaction. The relayer's signature links its account to the transaction. *(9)*
 
 **Message board with expiry.** A public actor that keeps the last N messages and drops older ones, so its state stays bounded.
 

@@ -115,9 +115,9 @@ let digest: [u8; 32] = Impl::hash_bytes(&bytes).as_bytes().try_into().unwrap();
 | `ForeignShardWrite` | `apply` returned `Some` for a shard you do not own |
 | `PlanInputMismatch` / `ApplyInputMismatch` | hand-rolled output with a wrong echo |
 | `UnknownAccount` | chained call names an account not in the root call |
-| `MaxChainedCallsExceeded` | more than 10 chained calls |
+| `MaxChainedCallsExceeded` | more than 10 chained calls; surfaces as `LeeError::MaxChainedCallsDepthExceeded` |
 | `FamilyBindingConflict` | two accounts under one `(program, seed)` in a transaction |
-| `EmptyBlockWindowIntersection` / `EmptyTimestampWindowIntersection` | contradictory windows |
+| `EmptyBlockWindowIntersection` / `EmptyTimestampWindowIntersection` | contradictory windows; surfaces as `LeeError::OutOfValidityWindow` |
 | `ProgramExecutionFailed("Guest panicked: …")` | your `assert!`/`panic!` |
 | `OutOfGas` | over the public cycle budget |
 

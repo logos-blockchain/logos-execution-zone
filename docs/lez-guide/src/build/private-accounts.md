@@ -20,16 +20,17 @@ An update spends the old version (publishing its nullifier) and creates a new on
 
 The commands that make these: `wallet account new private` for a regular one, `wallet account new private-gms` for a shared one, either shared-regular with `--derivation-id` or a group PDA with `--pda --seed --program-id`, and `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id.
 
-The witness a user supplies for a regular private account comes in two strengths (`lee/state_machine/core/src/circuit_io.rs`):
+The witness a user supplies for a regular private account comes in three strengths (`lee/state_machine/core/src/circuit_io.rs`):
 
 ```rust
 pub enum RegularKey {
     Authorized(AuthorizationSecretKey),  // can spend
     Nullifying(NullifierSecretKey),      // can only receive and update
+    FeeOnly(AuthorizationSecretKey),     // authorizes only the fee entry
 }
 ```
 
-This split is the consent mechanism for incoming messages. Receiving needs only the weaker form.
+Only `Authorized` lets the witness mark actors, which then hold grants at the sync root. `Nullifying` can update the account and collect messages but authorizes nothing. Receiving needs only the weaker form.
 
 ## Kinds of private account
 
@@ -83,12 +84,12 @@ An AsyncMessage that is not delivered in its own transaction becomes a **publica
 
 ```rust
 pub enum Publication {
-    Clear { body: MessageBody, recovery: EncryptedNote },
+    Clear(MessageBody),
     Sealed(SealedMessage),
 }
 ```
 
-- **Clear.** The sender chose to publish in the clear. Sender, destination address and message bytes are readable by everyone.
+- **Clear.** The sender chose to publish in the clear. Sender, destination address and message bytes are readable by everyone. The owner finds it through the address's recovery binding.
 - **Sealed.** The sender was a private actor. The chain holds a commitment and an encrypted note. Only the recipient can read it.
 
 Every publication is added to the chain's commitment tree.
@@ -107,8 +108,8 @@ Collecting is a private transaction whose root is the stored message. The handle
 Things to know:
 
 - **Collection is voluntary.** A message that is never collected has no effect.
-- **One message per transaction.**
-- **The owner sees the message first.** The wallet decodes it before deciding. The reference wallet collects only native and token credits.
+- **One message is the root.** A transaction collects one message as its root and may claim others before it. The reference wallet sweeps up to four pending native credits into any private transaction it builds (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`).
+- **The owner sees the message first.** `wallet pending list` shows each message's destination, sender and size, and `wallet pending receive` runs the message through whatever program its destination declares.
 - **Collecting never authorizes.** A claim arrives with no grants at all, so a collected message cannot debit its recipient whatever keys the collection used. See [Authorization](authorization.md).
 
 > **Improvement over plan/apply.** A private balance used to be a set of single-use accounts, one per incoming payment, that the owner swept together a few at a time. A private account is now long-lived: it has addresses, receives any number of messages, and stays one account.

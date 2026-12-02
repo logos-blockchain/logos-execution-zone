@@ -51,6 +51,6 @@ Each entry opens with a **Shows** line naming the patterns it demonstrates.
 
 ## A caution
 
-Privacy claims here are made against the protocol as it is, including interim choices: padding to seven private actions, one collected message per transaction. Re-check them against [What you cannot do privately](../privacy/limits.md) when those change.
+Privacy claims here are made against the protocol as it is, including interim choices: padding to seven private actions, and a reference wallet that presents a fresh blinded address per message and claims only native credits alongside a send. Re-check them against [What you cannot do privately](../privacy/limits.md) when those change.
 
 Nothing in this part has been run. The designs come from reading the engine and the shipped programs.

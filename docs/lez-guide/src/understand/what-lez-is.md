@@ -14,7 +14,7 @@ The practical consequence: you write one program and it serves both. A token tha
 
 ## What it costs
 
-Private execution happens on your machine. Proving a transaction takes from tens of seconds to a few minutes, depending on the machine and how many handlers run. You pay that in latency, not in fees: private transactions are fee-exempt under the current interim policy.
+Private execution happens on your machine. Proving a transaction takes from tens of seconds to a few minutes, depending on the machine and how many handlers run. You pay that in latency, and a private transaction also pays a fee: from a reserve proven inside it, or through a declaration by one of its public signers.
 
 Private state is also yours to find. The chain stores a commitment and an encrypted note rather than your data, so reading your own account back means scanning the chain for notes you can decrypt. The wallet does this with `wallet account sync-private`, and until it runs, a private account reads as uninitialized.
 
@@ -24,7 +24,7 @@ Some things cannot be done privately at all, and the limits are structural rathe
 
 LEZ is a zone on the Logos blockchain. In the L1's own words, Logos is "a privacy-preserving, censorship-resistant blockchain for decentralized network states", combining zero-knowledge proofs, a mix network, and a modular service architecture.
 
-A zone is a channel on that chain. The LEZ sequencer produces zone blocks and inscribes them into its channel, and the zone inherits the L1's finality: a zone block is irreversible once the channel message carrying it is. Deposits and withdrawals cross through the same channel. [Finality](../integrate/finality.md) has the mechanism.
+A zone is a channel on that chain. The LEZ sequencer produces zone blocks and inscribes them into its channel, and the zone inherits the L1's finality: a zone block is irreversible once the channel message carrying it is. Deposits cross through the same channel. Withdrawals are disabled in this version: the bridge program rejects them. [Finality](../integrate/finality.md) has the mechanism.
 
 Two names appear throughout and are worth separating now. LEE, the Logos Execution Environment, is the state machine, the program interface and the privacy circuit: the part that decides what a program is and what a proof must show. LEZ is the zone built on it: the sequencer, the wallet, the indexer, and most of the builtin programs. Two builtins sit in LEE instead, because the engine itself needs them: the native token (`lee/state_machine/core/src/native_token.rs`) and the program loader (`lee/program_loader`). Program authors work almost entirely with LEE types, from the `lee_core` crate.
 

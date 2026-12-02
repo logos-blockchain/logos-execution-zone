@@ -114,7 +114,7 @@ Because no address is derived, the same program serves a stream whose record is 
 
 The clock guard is `>=` on purpose. In a private transaction it runs at settlement; a recipient who proves at `now_ms` and lands a block later still passes, and the stream's own accounting uses the *proposed* `now_ms`, which is at most the real time, so the recipient can never withdraw more than has actually vested. Using an exact `TimestampIs` here would make every private withdrawal race the clock and lose.
 
-`Cancel` mirrors it with `TimestampAtLeast` and a refund guard `refund == total - vested(now) - withdrawn`; the payer signs. Note a cancel and a withdraw prepared against the same stream can both settle (the stream effects are applied in order and each re-checks the live record), so a recipient cannot be cheated by a race, only preempted.
+`Cancel` mirrors it with `TimestampAtLeast` and a refund guard `refund == total - vested(now) - withdrawn`; the payer signs. Note a cancel and a withdraw prepared against the same stream cannot both settle: each re-checks the live record, so whichever lands second is refused (after a withdraw, the cancel's refund guard no longer matches `withdrawn`) and has to be prepared again. A recipient cannot be cheated by a race, only preempted.
 
 {{#include ../diagrams/streams-public-stream-private-recipient.svg}}
 
@@ -150,7 +150,7 @@ Cost: **the payer cannot cancel**. The record lives in a note only the recipient
 
 ## Design C: private payroll
 
-Many recipients, one payer, all hidden: one Design-B stream per employee, each opened by a private transaction from the employer's private account. Seven private accounts per transaction means each `Open` handles at most three streams (payer note, plus PDA record and native shard are one account with two shards, so actually up to six streams per transaction if the payer's account counts once). Withdrawals are independent and unlinkable. The employer learns nothing about when employees withdraw.
+Many recipients, one payer, all hidden: one Design-B stream per employee, each opened by a private transaction from the employer's private account. The wallet pads to seven private accounts per transaction, so one `Open` transaction handles up to six streams with the count hidden: the payer's note, plus one account per stream (its PDA record and native shard are two shards of one account). More are possible, but the transaction then shows its real private-account count. Withdrawals are independent and unlinkable. The employer learns nothing about when employees withdraw.
 
 ## Vesting
 

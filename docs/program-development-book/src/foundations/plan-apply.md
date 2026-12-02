@@ -82,14 +82,14 @@ plan.call(ChainedCall::new(program_account_id, shard_selectors, &instruction)
     .with_pda_seeds(vec![seed]));
 ```
 
-A chained call names another program (or this one), the selectors it should receive, an instruction, and PDA seeds to delegate (next chapter). Every selector must name an account that is an input of the **root** call; a chained call can open a different shard of such an account, but cannot introduce an account the transaction never listed.
+A chained call names another program (or this one), the selectors it should receive, an instruction, and PDA seeds to delegate ([Authorization](authorization.md)). Every selector must name an account that is an input of the **root** call; a chained call can open a different shard of such an account, but cannot introduce an account the transaction never listed.
 
 Order of execution for one call:
 
-1. `plan` runs.
+1. `plan` runs, and its validity windows are intersected with the transaction's.
 2. Every effect in the plan is applied, in order.
 3. The chained calls are scheduled **depth first, in emission order**: the first chained call runs (its plan, its effects, then its own chained calls, recursively) before the second one starts.
-4. Events are collected and the validity windows are intersected.
+4. Events are collected.
 
 So a parent's effects always land before any child's. The AMM relies on this: it pins the offer against the pool with an effect, and only then chains the two token transfers. If a child fails, the whole transaction fails; there is no partial success and no catching.
 
@@ -106,7 +106,7 @@ pub struct ApplyInput {
 }
 ```
 
-`pre_data` is the shard's contents **as of this point in the transaction**, including writes by earlier effects and earlier calls. A missing shard is empty bytes. In a public transaction the sequencer reads the live state; in a private transaction the value depends on the account's kind, which is the subject of the next section.
+`pre_data` is the shard's contents **as of this point in the transaction**, including writes by earlier effects and earlier calls. A missing shard is empty bytes. In a public transaction the sequencer reads the live state; in a private transaction the value depends on the account's kind, covered in [The three backends](#the-three-backends).
 
 ## The proposal-and-guard discipline
 
@@ -170,7 +170,7 @@ The same `ExecutionState::run` drives three backends:
 | `Prover` (wallet, private tx) | `…/privacy_preserving_transaction/circuit/mod.rs` | **deferred**: recorded as `DeferredPublicEffect` | applied now, receipts collected |
 | `PrivateBackend` (circuit guest) | `lee/privacy_preserving_circuit/src/private_backend.rs` | deferred (same) | re-verified from receipts |
 
-A **deferred public effect** is `(program_account_id, shard_program_account_id, effect bytes)`. At settlement the sequencer loads the program by its account id from chain state, runs its `apply` against the live shard and takes the result. That is the whole mechanism by which a private swap prepared at reserves 1000/1000 settles correctly, or is refused, against reserves 1200/850: the reserves were never in the proof. See `a_private_roots_public_outputs_settle_against_live_state` in `lee/state_machine/src/state/tests/privacy_preserving.rs` for the deferred apply, and `two_deshielded_transfers_to_one_recipient_compose_at_settlement` for the case where the reserves move in between.
+A **deferred public effect** is `(program_account_id, shard_program_account_id, effect bytes)`. At settlement the sequencer loads the program by its account id from chain state, runs its `apply` against the live shard and takes the result. That is the whole mechanism by which a private swap prepared at reserves 1000/1000 settles correctly, or is refused, against reserves 1200/850: the reserves were never in the proof. See `a_guest_evaluated_public_effect_settles_against_live_state` in `lee/state_machine/src/state/tests/privacy_preserving.rs` for the deferred apply, and `two_deshielded_transfers_to_one_recipient_compose_at_settlement` for the case where the reserves move in between.
 
 Design consequence: in a private transaction, `apply` for a public shard runs **in the clear, later, on the sequencer**, with `effect_data` visible to everyone. The effect's bytes must therefore contain nothing you want hidden, and the program's `apply` for public shards must be deterministic given the effect and the shard alone (which it is by construction).
 

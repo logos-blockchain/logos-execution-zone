@@ -1,6 +1,6 @@
 # Building on the wallet library
 
-`WalletCore` is the Rust client. It holds keys, builds and signs transactions, proves private ones, scans for notes a user can decrypt, and submits. Every runner under `examples/program_deployment/src/bin/` is a sixty-line client built on it, which makes those files the best available worked examples.
+`WalletCore` is the Rust client. It holds keys, builds and signs transactions, proves private ones, scans for notes a user can decrypt, and submits. Every runner under `examples/program_deployment/src/bin/` is a short client built on it, which makes those files the best available worked examples.
 
 Source: `lez/wallet/src/lib.rs`, with account handling in `lez/wallet/src/account_manager.rs`.
 
@@ -10,7 +10,7 @@ Source: `lez/wallet/src/lib.rs`, with account handling in `lez/wallet/src/accoun
 let mut wallet_core = WalletCore::from_env()?;
 
 // accounts
-let (account_id, _) = wallet_core.create_new_account_public(Some(label));
+let (account_id, _) = wallet_core.create_new_account_public(None);   // or Some(chain_index)
 let nonces = wallet_core.get_accounts_nonces(&[account_id]).await?;
 wallet_core.store_persistent_data()?;
 
@@ -18,13 +18,13 @@ wallet_core.store_persistent_data()?;
 wallet_core.get_account(AccountIdWithPrivacy::Public(account_id)).await?;
 wallet_core.get_account_public(account_id).await?;   // or this, for a bare id
 wallet_core.get_account_balance(account_id).await?;
-wallet_core.get_account_view(Actor::new(program_account_id, account_id)).await?;
+wallet_core.get_account_view(Actor::new(account_id, program_account_id)).await?;
 wallet_core.get_last_block_id().await?;
 wallet_core.get_block(block_id).await?;
 wallet_core.get_transaction(tx_hash).await?;
 
 // the mailbox
-wallet_core.get_publications().await?;
+wallet_core.get_publications(from_position, limit).await?;
 wallet_core.owned_pending_messages().await?;
 wallet_core.find_pending_message(..).await?;
 
@@ -43,7 +43,7 @@ This is where most of the library's surface lives, because "which account, and w
 |---|---|
 | `Public(id)` | a public account this wallet owns and will sign for |
 | `PublicNoSign(id)` | a public account to touch without signing, even if owned |
-| `PublicForeign(key)` | someone else's public account, known by key |
+| `PublicForeign { .. }` | someone else's public account, known by its initial key |
 | `PublicPda { .. }` | a public program-derived account |
 | `PublicKeycard { .. }` | a public account signed by a Keycard; signing mandatory |
 | `PrivateOwned(id)` | a private account whose keys and kind the wallet holds |

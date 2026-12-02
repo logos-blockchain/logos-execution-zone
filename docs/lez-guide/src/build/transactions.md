@@ -14,7 +14,6 @@ A public transaction contains:
 | Nonces and witnesses | one witness entry per public signer, in `nonces` order, each carrying its authentication data and the account's **next** key. Every signer signs over the transaction, all the next keys, and the zone id, so a signature cannot be replayed on another chain. See [Keys, nonces and rotation](keys-and-rotation.md) |
 | Fee declaration | payer, gas limit, tip, maximum fee |
 | Admission evidence | proof that a not-yet-existing account id is a real public address |
-| Signatures | one per authorized account |
 
 The sequencer checks the signatures and nonces, reserves the fee, runs the root and everything it triggers, and applies the result. If execution fails, the state changes are dropped, but the payer still pays and the nonce still advances.
 
@@ -91,13 +90,13 @@ The user's machine produces one inner proof per message delivered to a private a
 - **Public handlers are never proven.** The sequencer runs them.
 - **The native token needs no inner proof.** The circuit computes it directly.
 
-So collecting a native credit is one proof. A token transfer between two of your own private accounts is three: two handler runs and the circuit.
+So collecting a native credit is one proof. A token transfer between two of your own private accounts is three when the credit is delivered in the same transaction: two handler runs and the circuit.
 
 > **Improvement over plan/apply.** During review of the pull request, a reviewer counted receipts in both models: a private token transfer went from three to two, and a swap between a private trader and a public pool from five to two. The old model proved a plan for every call, including calls into public programs. This one proves only private handlers. These are counts, not timings, and the author noted that some cases grow, since there is one proof per message a private actor handles.
 
 ### Fees, today
 
-A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees, with the unused part refunded. Use `--dry-run` on a wallet command to price one before sending.
+A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees, with the unused part refunded. A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
 
 ## Choosing the form
 

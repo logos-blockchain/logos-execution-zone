@@ -196,7 +196,7 @@ Before the sync the wallet still shows only the balance the transfer left, with 
 
 ## What just happened
 
-The program is fourteen lines, at `examples/program_deployment/methods/guest/src/bin/hello_world.rs`:
+Without its comment, the program at `examples/program_deployment/methods/guest/src/bin/hello_world.rs` is nine lines:
 
 ```rust
 use lee_core::program::{ReceiveInput, Response};

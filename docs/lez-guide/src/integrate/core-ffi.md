@@ -39,9 +39,9 @@ So a null pointer is not an error. It is how you point an FFI wallet at a remote
 
 ## The sequencer side
 
-Sixteen functions. Lifecycle is `sequencer_ffi_setup`, then `sequencer_ffi_start_sequencer`, and `sequencer_ffi_stop_sequencer`, mirroring the `setup` and `start` subcommands of `sequencer_service`, with options taken as JSON. `sequencer_ffi_is_healthy` answers the same question as the node's `/health` route, and `sequencer_ffi_init_logger` turns on logging.
+Seventeen functions. Lifecycle is `sequencer_ffi_setup`, then `sequencer_ffi_start_sequencer`, and `sequencer_ffi_stop_sequencer`, mirroring the `setup` and `start` subcommands of `sequencer_service`, with options taken as JSON. `sequencer_ffi_is_healthy` answers the same question as the node's `/health` route, and `sequencer_ffi_init_logger` turns on logging.
 
-The rest are ten reads, and they are the sequencer's own RPC rather than the indexer's: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account, events, executor status. Plus `sequencer_ffi_send_transaction`.
+The rest are ten reads, which ask the in-process sequencer directly rather than the indexer: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account, events, executor status. Plus `sequencer_ffi_send_transaction`, and `sequencer_ffi_free_query_block_id_by_transaction` to free what one read returns.
 
 If you want history rather than current state, use the indexer instead. [Reading state from a client](reading-state.md) explains the split.
 
@@ -62,7 +62,7 @@ Sixty-five functions, in groups that match the CLI:
 | Fees | `get_fee_state`, `set_fee_params`, `set_dry_run`, `set_allow_revert` |
 | Sync | `sync_to_block`, `get_last_synced_block`, `get_current_block_height`, `poll_transaction_status` |
 | Labels | add, check availability, list for an account |
-| Bridge | withdraw to L1 |
+| Bridge | withdraw to L1, which the bridge program rejects in this version |
 
 `wallet_ffi_create_new` starts a fresh wallet at the chain tip, the same as the CLI, and falls back to genesis when the node is unreachable. That matters for a first run: nothing before the tip is ever scanned.
 
@@ -74,7 +74,7 @@ The six transfer shapes exist because the public and private combinations have d
 
 **Check the error before you dereference.** Fallible calls return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`).
 
-**Free what you are given.** Nineteen `*_free_*` functions are declared, across three prefixes: seven `wallet_ffi_free_*` for account data, account identity, account lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and eleven `primitives_ffi_free_*` for the shared types, strings and keys among them. Note the prefix: a string is freed with `primitives_ffi_free_cstring`, not with a `wallet_ffi_` call, and some doc comments in the header still name `wallet_ffi_free_string`, which is not declared. Nothing is reference counted and nothing is freed for you.
+**Free what you are given.** Twenty-one `*_free_*` functions are declared: eight `wallet_ffi_free_*` for account data, account identity, account lists, label lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and twelve for the shared types, strings and keys among them, eleven `primitives_ffi_free_*` plus `primitves_ffi_free_ffi_account_opt`, which the header misspells and a C caller must spell the same way. Note the prefix: a string is freed with `primitives_ffi_free_cstring`, not with a `wallet_ffi_` call, and some doc comments in the header still name `wallet_ffi_free_string`, which is not declared. Nothing is reference counted and nothing is freed for you.
 
 ## What is verified here
 

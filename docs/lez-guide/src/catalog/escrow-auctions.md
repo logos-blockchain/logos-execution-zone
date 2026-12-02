@@ -66,9 +66,9 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 **The deal identifies a party by a seat of its own program, never by an account id alone.** Anyone can deliver a message to any program's actor on any public account. So "the sender's account is the buyer's" proves nothing unless the sending **program** is one that checked the owner's authorization. The seat does that check, and `from_own_program()` proves the sender was a seat.
 
-**A private party stays hidden.** Their seat presents a blinded address, and that address is what `Open` recorded.
+**A private party stays hidden.** Their seat presents a blinded address, and that address is what `Open` recorded. The seat must present that same address every time, which the reference wallet does not do: it picks a fresh blinded address per message (see [Multisig](multisig.md)).
 
-**Payouts are AsyncMessages** to those same addresses.
+**Payouts are AsyncMessages** to those same addresses. The deal is public, so a payout to a private party is published in the clear and needs that address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, unless the paying transaction is a private one that introduces it.
 
 **The arbiter is just another address.** It can be a person, or a [multisig](multisig.md) with hidden members.
 

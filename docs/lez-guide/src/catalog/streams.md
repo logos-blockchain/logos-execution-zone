@@ -47,7 +47,7 @@ Message::Release { now } => {
 
 ## What to notice
 
-**The handler cannot read the time.** The caller states `now` and the clock confirms it. Stating an earlier time releases less. Stating a later time fails.
+**The handler does not read the time.** The caller states `now` and the validity window confirms it. Reading the clock with `ReadTimestamp` would also work, at the cost of a reply. Stating an earlier time releases less. Stating a later time fails.
 
 **`Release` needs no authorization.** The recipient sends it when they want their money. So can anyone else. The handler only ever does what the schedule allows, so it does not matter who asks.
 
@@ -65,7 +65,7 @@ With a public recipient there is no third step:
 
 {{#include ../diagrams/streams-all-public.svg}}
 
-1. The payer opens and funds the stream, naming the recipient's **address**.
+1. The payer opens and funds the stream, naming the recipient's **address**. A private recipient's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, because `Release` pays it in the clear from a public actor.
 2. Someone pokes `Release`. The credit is stored on chain.
 3. The recipient collects when convenient.
 

@@ -19,7 +19,7 @@ pub struct Transition {
 
 The guest commits the whole `Transition` to its journal. The program author does nothing: `actor_entrypoint!` reads the input, lends it to the handler, and commits it back unchanged next to the handler's response. Only a guest that writes its own `main` has to take care to commit the input it was given.
 
-What must match, byte for byte, is the whole `ReceiveInput`: the receiver, the sender, the authorization flag, the starting state and the message. It is checked in two places.
+What must match, byte for byte, is the whole `ReceiveInput`: the receiver, the sender, the grant set, the starting state and the message. It is checked in two places.
 
 **On the sequencer**, for a public actor. The sequencer runs the guest, decodes the `Transition` it committed, and the engine compares (`process_actor_message`, `lee/state_machine/core/src/execution_state.rs`):
 
@@ -39,7 +39,7 @@ env::verify(image_id, &lee_core::to_borsh_frame(&transition));
 
 A receipt made by running the handler on any other input committed different bytes, so it does not verify.
 
-So the proof of a private transaction says: this exact program, given this exact receiver, sender, authorization flag, starting state and message, produced this exact response.
+So the proof of a private transaction says: this exact program, given this exact receiver, sender, grant set, starting state and message, produced this exact response.
 
 ## What this buys
 

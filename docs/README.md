@@ -11,4 +11,4 @@
 
 Both books are mdbooks. From the repository root, build either one with `mdbook build docs/<book>` and open `docs/<book>/book/index.html`, or serve it with `mdbook serve docs/<book>`.
 
-The two books document different program interfaces, and only plan/apply is in a release.
+The two books document different program interfaces: actors, which the `v0.4.x` releases run, and plan/apply, which the `v0.3.x` releases ran.

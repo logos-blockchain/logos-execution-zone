@@ -1,8 +1,8 @@
 # Tokens, NFTs and associated accounts
 
-The token program and the associated-token-account program ship with the zone. This entry reads them as case studies: what they do, how their design follows the pattern language, and what each public/private placement of their accounts means.
+The token program and the associated-token-account program are not genesis builtins; they live in `logos-blockchain/lez-programs`. This entry reads them as case studies: what they do, how their design follows the pattern language, and what each public/private placement of their accounts means.
 
-Sources: `logos-blockchain/lez-programs: programs/token/`, `logos-blockchain/lez-programs: programs/ata/`, tutorials in `docs/LEZ testnet v0.1 tutorials/`. Both programs moved out of this repository. The token program is deployed from there on the legacy testnet; the ATA program is not in that deployment record.
+Sources: `logos-blockchain/lez-programs: programs/token/`, `logos-blockchain/lez-programs: programs/ata/`. Both programs moved out of this repository. The token program is deployed from there on the legacy testnet; the ATA program is not in that deployment record.
 
 ## The token program
 
@@ -46,7 +46,7 @@ A subtle point in the Priv-definition rows: `Burn` names the definition, so a ho
 
 ### Creating a token into a private supply account
 
-`wallet token new --definition-account-id Public/… --supply-account-id Private/…` runs `NewFungibleDefinition` as a private transaction: `Create` on the public definition is a deferred effect (the name and supply are public), `Create` on the private holding is applied in the proof. The chain learns a token was created with supply S and that some note received it.
+`NewFungibleDefinition` with a public definition and a private supply account runs as a private transaction (the `v0.3.1` wallet has no `token` command, so a client built on the token program's core crate sends it): `Create` on the public definition is a deferred effect (the name and supply are public), `Create` on the private holding is applied in the proof. The chain learns a token was created with supply S and that some note received it.
 
 ### NFTs
 
@@ -67,20 +67,20 @@ It owns no shard. Every effect it emits is an **inspect** on the token program's
 
 ### Private owners
 
-The tutorial's "ATA with a private owner" uses the owner's **private account id** in the seed. The ATA is still a *public* PDA (the holding is visible), and its seed contains the owner's private id. Anyone who knows or guesses that id can confirm the ATA is theirs; the id itself is not recoverable from the address. The owner spends by a private transaction that authorizes their private account (with `ask`), and the ATA program delegates the seed. What the chain sees: a public holding moving, authorized by a program, with no signature. The owner's identity is a hash preimage away from public.
+An ATA with a private owner uses the owner's **private account id** in the seed. The ATA is still a *public* PDA (the holding is visible), and its seed contains the owner's private id. Anyone who knows or guesses that id can confirm the ATA is theirs; the id itself is not recoverable from the address. The owner spends by a private transaction that authorizes their private account (with `ask`), and the ATA program delegates the seed. What the chain sees: a public holding moving, authorized by a program, with no signature. The owner's identity is a hash preimage away from public.
 
 A fully private variant would use a private PDA family: `for_private_pda(ata_program, H(definition), owner_npk, owner_vpk, Identifier::ZERO)`. The wallet can derive and discover it, the program authorizes it by seed, and nothing about it is public. The shipped ATA does not do this, but nothing in the model prevents it.
 
 ## Leaks in token flows
 
 - A transfer into a public holding publishes `Deposit { descriptor, amount }`: the token and the amount.
-- A transfer out of a public holding publishes `Withdraw { descriptor, amount }` and the holder is either a signer (public tx) or the sole non-signing public account (private tx with a public sender is impossible without its signature; so a public holding always signs).
+- A transfer out of a public holding publishes `Withdraw { descriptor, amount }` and the holder is either a signer (public tx) or the sole non-signing public account (private tx with a public sender is impossible without its signature; so a public key-held holding always signs, while a public PDA holding such as an ATA is authorized by seed).
 - Definition creation publishes name and supply if the definition is public.
-- Program claims disclose that the token program ran, always, for any private token transfer (it is a deployed guest, unlike the native token). A token whose transfers should disclose nothing must be a **shadow program** token, which then can only ever have private holdings.
+- Program claims disclose that the token program ran, for any private token transfer (it is a deployed guest, unlike the native token), unless the prover runs it undisclosed, which needs an immutable header and no public effects. A token whose transfers should disclose nothing must be a **shadow program** token, which then can only ever have private holdings.
 
 ## Ideas
 
 - **Confidential-supply token with public holdings**: private definition, public holdings. Odd but legal: balances visible, total supply not. Mints are private transactions by the owner whose `Deposit` on a public holding shows the amount.
 - **Soulbound tokens**: a `Transfer` variant that asserts `sender.account_id == recipient.account_id` never, i.e. a program wrapping `token` that refuses to delegate. Simpler: an NFT whose master holding is a PDA of a program that never chains a transfer.
 - **Wrapped native**: a token whose `Mint` is a chained native `custody_transfer` into a vault and whose `Burn` releases it, with a two-sided binding between the supply and the vault balance (inspect the vault's native shard).
-- **Token-gated programs**: any program can inspect a holding shard it is handed: `plan.inspect(holding, token_program, Guard::HoldsAtLeast(n))`. For a private holding, the guard runs in the holder's proof and only the guard's *existence* (as a private effect) is hidden; for a public holding it is a public effect that names the holding.
+- **Token-gated programs**: any program can inspect a holding shard it is handed: `plan.inspect(holding, token_program, Guard::HoldsAtLeast(n))`. For a private holding, the guard runs in the holder's proof and nothing about it is published (private effects never reach the chain), though the gating program's claim is; for a public holding it is a public effect that names the holding.

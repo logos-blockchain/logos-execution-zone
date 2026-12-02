@@ -209,7 +209,7 @@ Two subtleties carry the security:
 | Member | Transaction | Authorization | Chain sees |
 |---|---|---|---|
 | Public account | public tx, signs; or private tx, signs | `is_authorized` on the member's account | the member's id and signature, `Approve{member}` |
-| Private (secret credential) | private tx, no signature, no private accounts needed (dummies only) | plan hashes the secret from instruction data; the receipt binds it | `MemberIs{index, H(secret)}` and `Approve{member}`: **which slot approved**, nothing about the person |
+| Private (secret credential) | private tx, no signature, no private accounts needed (dummies only) | plan hashes the secret from instruction data; the `MemberIs` guard on the config binds it | `MemberIs{index, H(secret)}` and `Approve{member}`: **which slot approved**, nothing about the person |
 
 A private member's approval is a private transaction whose only real content is two public effects. It is replay-safe because its dummy nullifiers enter the nullifier set. It cannot be forged because producing the proof needs the secret, and the secret never leaves the prover. The registered value `H(secret)` is public in the config, but that is a pseudonym, not an account.
 
@@ -237,7 +237,7 @@ The same program, with config, proposals and vault all placed in group-held priv
 - Approve: `Update` of the board account with `Effect::Approve{member}` applied **in the proof**. Nothing public at all.
 - Execute: `Update` of the board and of the vault, chained `custody_transfer` to the recipient.
 
-Leaks: nothing, until a payment reaches a public account. Even that the multisig exists is not on chain (use a shadow program and it is not even a claim).
+Leaks: the program claim, and nothing else until a payment reaches a public account. Every transaction names the multisig program in its claims unless members run it undisclosed (immutable header) or as a shadow program, in which case even the claim is gone.
 
 Cost: **approvals serialize**. Every approval spends the board's current commitment, so members must approve one after another, each syncing the other's note first. Two simultaneous approvals collide and one is refused. For a small, coordinating group that is acceptable; for a DAO it is not. There is also no threshold safety from the key model itself: every member holds the full group key and could, with a malicious wallet, write any note; only the program's rules, enforced in the proof, stop that, which is exactly as strong as the public case.
 

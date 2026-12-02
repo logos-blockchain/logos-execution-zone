@@ -63,7 +63,7 @@ That is the whole program.
 
 **`Credit` trusts its sender, not a signature.** `from_own_program()` is the entire mint protection.
 
-**The credit is an AsyncMessage.** To a public recipient it lands in the same transaction. To a private recipient it waits in their mailbox. The handler does not know which.
+**The credit is an AsyncMessage.** To a public recipient that the transaction declares, it lands in the same transaction. To a private recipient it waits in their mailbox. The handler does not know which.
 
 **Receiving needs no setup.** An empty state reads as zero, so the first credit creates the balance.
 
@@ -84,6 +84,6 @@ The program has no code for any of these four cases. They come from which accoun
 
 ## Going further
 
-- **The shipped token** (`logos-blockchain/lez-programs: programs/token`) adds token definitions, NFTs, burning and a **notify hook**: a credit can carry `notify { to, payload }`, and the receiving balance then SyncMessages `to` to say "you were paid". That turns "pay, then act" into one message (pattern 19).
+- **The shipped token** (`logos-blockchain/lez-programs: programs/token`) adds token definitions with an optional mint authority, NFTs and burning. It is not an actor program: it pins `lee_core` at `v0.2.5-rc2`, the whole-account interface, so its `Transfer` names both holdings, creates the recipient's holding when it is empty, and refuses one of another definition or kind. It sends no messages and has no notify hook (pattern 19 is a design, not a shipped feature).
 - **Custody by other programs.** `Transfer` needs only a grant over the balance it debits, so a program can move tokens it holds on a PDA by granting the seed (pattern 13).
 - **The same check is the footgun.** A grant does not say who sent the `Transfer`. Read [what it does not mean](../build/authorization.md) before copying this handler.

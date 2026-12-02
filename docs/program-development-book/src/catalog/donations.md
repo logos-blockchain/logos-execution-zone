@@ -13,11 +13,10 @@ This needs **no program**. It is the native receive model used well. A second ha
 | Donor | public key-held, or private regular | signature, or `ask` |
 | Donation slot | private regular account under the charity's key, fresh identifier per donation | initialized by the donor's transaction, then only by the charity |
 
-The charity publishes `(npk, vpk)`:
+The charity publishes `(npk, vpk)`. Creating the key prints both; the charity saves the two hex values, `npk` then `vpk`, one per line, as `charity.keys`. (`show-keys` writes that format but needs an account, and none exists under a fresh key.)
 
 ```bash
 wallet account new private-accounts-key
-wallet account show-keys --account-id Private/<any account under that key> > charity.keys
 ```
 
 ## The transaction
@@ -80,7 +79,7 @@ Three things a bare transfer cannot do: give the donor a **receipt**, let a spon
 | Campaign | any public account the organizer chooses (its own signed account, or a PDA) | `Campaign { charity_npk, charity_vpk, goal, raised, deadline_ms, state, match_vault: AccountId, match_seed: PdaSeed }` |
 | Match vault | a PDA of the program under `match_seed`, chosen by the organizer | native balance, funded by a sponsor; its own donation-program shard records `{ campaign: AccountId }` |
 | Donation slot | private regular under the charity's key | as above |
-| Receipt | private PDA of the program, seed `H("receipt", campaign_id)`, under the donor's key, identifier chosen by the donor | `Receipt { amount, campaign_id }` |
+| Receipt | private PDA of the program, seed `H("receipt", campaign_id)`, under the donor's key, identifier chosen by the donor | `Receipt { amount }` |
 
 ### Instructions and effects
 

@@ -18,7 +18,7 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 - **Bounties.** A vault that pays whoever presents a preimage. To stop front-running of a public claim, claim in a private transaction (the preimage is instruction data) or commit first. Fits.
 - **Gift cards / vouchers.** A private PDA family of the voucher program under the issuer's key holding value, with the seed derived from a secret printed on the card; redemption is a private transaction carrying the secret (pattern 11) that moves the value to the redeemer's slot. Fits: the issuer cannot see who redeemed, only that a card was.
 - **Wrapped native token with private supply.** Strained: the vault is public, so the supply is public even if the definition is private.
-- **Stablecoin with blacklist.** A token wrapper whose `Transfer` inspects a public blacklist PDA. Fits for public holdings; for private holdings the check runs in the holder's proof against the public list at settlement (the guard names the list, not the holder). A private blacklisted holder simply cannot produce a settling transaction. Fits.
+- **Stablecoin with blacklist.** A token wrapper whose `Transfer` inspects a public blacklist PDA. Fits for public holdings. For private holdings the proof cannot read the public list (`PublicShardUnavailable`), and a guard on the list runs at settlement with its bytes public, so a guard that checks the holder has to name the holder. Instead the proof checks Merkle non-membership against a root of the list that a public guard pins, as for revocation in [Tickets, attestations and registries](access-and-attestations.md); that names neither the holder nor the entry. A private blacklisted holder then cannot produce a settling transaction. Fits.
 - **Confidential payroll with public totals.** Public stream records, private recipients. See streams. Fits.
 
 ## Exchange and markets
@@ -37,7 +37,7 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 - **Petitions.** One-time claims as in [Tickets, attestations and registries](access-and-attestations.md): each credential signs once, the count is public, the signers are not. Fits.
 - **Whistleblower channel.** The source writes a note into a slot under the newsroom's published key (see private messaging below) and includes a one-time receive key for the reply. Fits.
 - **Timelocked governance actions.** Public board plus clock guard. Fits.
-- **Treasury multisig, anonymous signers.** [Multisig](multisig.md) Design C. Fits.
+- **Treasury multisig, anonymous signers.** [Multisig](multisig.md#private-members-public-vault-hidden-approvals), private members with a public vault. Fits.
 - **Quorum with private membership size.** Does not fit: the threshold check needs the size, in a public config.
 
 ## Identity and access
@@ -66,7 +66,7 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 - **Name service.** Registry chapter. Fits.
 - **On-chain package registry / program directory.** Public PDAs keyed by name pointing at program account ids and image ids; `program_loader` headers already carry the image id. Fits.
 - **Upgradeable programs with timelock.** A mutable header whose `UpdateHeader` goes through a governance program that owns the header account as a PDA. Fits: the loader requires the header target to be authorized, and a program can authorize its own PDA in a chained call... except the loader **cannot be chained into privately** and the chained-call path into the loader in a public transaction is allowed (the loader is a program like any other for `ChainedCall` purposes, resolved by `PROGRAM_LOADER_ACCOUNT_ID`). Verify this in a test before relying on it.
-- **Cross-zone bridges.** `bridge_lock` and `wrapped_token` ship. Any cross-zone target must pin its caller and its source marker. Fits; public only.
+- **Cross-zone bridges.** `bridge_lock` and `wrapped_token` ship, registered only on zones that enable `cross_zone`. Any cross-zone target must pin its caller and its source marker. Fits; public only.
 - **Oracles.** A price PDA written by a signer, or a committee via multisig. The trust is explicit. Fits.
 - **Keepers.** Anyone can submit prepared transactions; programs that need periodic action (liquidations, stream cancellations, epoch rollovers) should make the action permissionless and reward the submitter from a vault. Fits.
 
@@ -78,7 +78,7 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 - **Private program logic.** Shadow programs: the bytecode is never deployed and never claimed. Fits, private-state-only.
 - **Selective program disclosure.** Undisclosed programs: prove "some immutable program" ran. Fits when there are no public effects.
 - **Mixing service.** Unnecessary: private transfers already mix. A "mixer" that improves the anonymity set is just more private transfers.
-- **Private DAO with hidden treasury and hidden votes.** Strained: hidden treasury fits (group PDA); hidden votes with a live tally does not (single-writer); voting Design B with the DAO itself as tallier fits.
+- **Private DAO with hidden treasury and hidden votes.** Strained: hidden treasury fits (group PDA); hidden votes with a live tally does not (single-writer); voting Design B with the DAO itself as tallier hides who voted but not the per-option counts, which its view tags leak ([Voting](voting.md#design-b-secret-ballots-trusted-tallier)).
 
 ## Things that do not fit, collected
 

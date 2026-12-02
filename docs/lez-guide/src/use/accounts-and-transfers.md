@@ -54,7 +54,7 @@ wallet auth-transfer send --from <account> --amount <n> <recipient flags>
 
 `--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-initial-key` conflicts with all the others, both enforced by the argument parser. That `--to` and the key pair are different patterns is checked when the recipient is resolved instead: use `--to` for an account this wallet owns, and the keys for anyone else's.
 
-`--to` also accepts a BIP-32 key path, but only written with a leading `m/`; anything else is read as a label, so copying a `/0` out of `account list` fails with `No account found for label '/0'`. A key path resolves through a connected Keycard, prompts for its PIN, and always names a public account.
+`--to` also accepts a BIP-32 key path, but only written with a leading `m/`; anything else is read as a label, so copying a `/0` out of `account list` fails with `` No account found for label `/0` ``. A key path names a Keycard account, and every command that takes one fails with `Keycard accounts are not supported: a Keycard key cannot rotate`.
 
 ## Pricing it first
 
@@ -114,7 +114,7 @@ Dry run: nothing sent
 
 `Public/<id>` has the public signer declare and pay the fee. That is the easy case and usually what you want when shielding, because the private account you are paying into does not exist yet and so holds nothing.
 
-`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee, because the credit this transaction delivers is not there yet when the fee is assessed, and the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception, and the next section shows why.
+`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee, because a shield's public part can fail, and the fee fallback that pays for that failure has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception, and the next section shows why.
 
 `fee at head` is the fee now; `reserve at head` is what gets held, with the `max fee` it is capped at after headroom. `--fee-headroom` moves that, `--max-fee` caps it, and `--tip` adds to it.
 
@@ -185,9 +185,9 @@ Label: dave
 Balance 14829672, nonce 296197159399728484730127573470210145222
 ```
 
-Note what happened there. Dave's account held nothing, and it still paid its own fee: 20,000,000 less 5,170,328 is the 14,829,672 shown. A shield into an empty account cannot do that, and this can, because a claim runs as an entry **before** the transaction's root, so the collected credit is already in the account when the fee is assessed. The ordering is the whole difference.
+Note what happened there. Dave's account held nothing, and it still paid its own fee: 20,000,000 less 5,170,328 is the 14,829,672 shown. A shield into an empty account cannot do that, and this can. The fee runs after the transaction's root, and here the root is the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is also there by then, but its public part can fail, so the wallet keeps the reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
 
-`--position` takes the number `pending list` prints, which is the message's position in the chain-wide mailbox. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours fails with `No pending message at this position`.
+`--position` takes the number `pending list` prints, which is the message's leaf position in the commitment tree, which it shares with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours fails with `No pending message at this position`.
 
 So a payment to a stranger costs two fees in total, one on each side, and the recipient's comes out of what they were sent.
 
