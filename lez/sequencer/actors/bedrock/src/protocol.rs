@@ -336,6 +336,8 @@ pub struct PublishOutcome {
     /// Channel notes the bundled withdrawals release, empty for a plain
     /// publish.
     pub released_notes: Vec<NoteId>,
+    /// Channel notes the bundle spends to pin deposits, empty unless it pins.
+    pub pinned_notes: Vec<NoteId>,
 }
 
 /// Fund a channel config moving the channel to the config described here, ready to be signed.

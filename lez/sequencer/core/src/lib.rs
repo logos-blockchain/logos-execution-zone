@@ -9,7 +9,8 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow};
 use chain_state::{
-    AcceptOutcome, ChainState, ChannelEntry, L1Order, PublishRecord, full_stake_releases,
+    AcceptOutcome, ChainState, ChannelEntry, L1DepositRecord, L1Order, PublishRecord,
+    full_stake_releases, note_key,
 };
 use common::{
     Finality, HashType,
@@ -2190,6 +2191,7 @@ pub async fn record_published_block<S: StorageActorTrait>(
         this_msg,
         parent,
         released_notes,
+        pinned_notes,
     } = outcome;
     let block_id = block.header.block_id;
 
@@ -2200,6 +2202,7 @@ pub async fn record_published_block<S: StorageActorTrait>(
         finally_absent_keys: full_stake_releases::finalize_unstake_keys(&block),
         final_slot: None,
         final_index: None,
+        pinned_notes: pinned_notes.iter().map(note_key).collect(),
     });
     match record {
         PublishRecord::Extended | PublishRecord::Skipped => {
@@ -2324,7 +2327,17 @@ pub fn record_l1_deposits(
                     build_bridge_deposit_tx_from_event(&pending_deposit_event_record(deposit))
                         .ok()?
                         .hash();
-                Some((deposit.op_id, mint, final_at.is_some(), final_at))
+                Some(L1DepositRecord {
+                    op_id: deposit.op_id,
+                    mint,
+                    notes: deposit
+                        .notes
+                        .iter()
+                        .map(|note| note_key(&note.note_id))
+                        .collect(),
+                    is_final: final_at.is_some(),
+                    final_at,
+                })
             }),
     );
 }
@@ -2333,7 +2346,13 @@ pub fn record_l1_deposits(
 pub fn record_stored_l1_deposits(chain: &mut ChainState, records: &[PendingDepositEventRecord]) {
     chain.record_l1_deposits(records.iter().filter_map(|record| {
         let mint = build_bridge_deposit_tx_from_event(record).ok()?.hash();
-        Some((record.deposit_op_id.0, mint, true, None))
+        Some(L1DepositRecord {
+            op_id: record.deposit_op_id.0,
+            mint,
+            notes: Vec::new(),
+            is_final: true,
+            final_at: None,
+        })
     }));
 }
 
