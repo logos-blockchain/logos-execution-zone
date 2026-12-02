@@ -1454,7 +1454,10 @@ mod tests {
             inbox_revenue + receipt.fee.fee_base + receipt.fee.tip,
             "the drain moves nothing out of the inbox and pays its own fee into it"
         );
-        assert_ne!(state.get_account_by_id(attacker).nonce, nonce_before);
+        assert_eq!(
+            state.get_account_by_id(attacker).nonce.0,
+            nonce_before.0 + 1
+        );
     }
 
     #[test]
@@ -1501,7 +1504,7 @@ mod tests {
             state.get_account_by_id(system_accounts::clock_account_id()),
             clock_before
         );
-        assert_ne!(state.get_account_by_id(payer).nonce, payer_nonce);
+        assert_eq!(state.get_account_by_id(payer).nonce.0, payer_nonce.0 + 1);
     }
 
     #[test]
@@ -2767,6 +2770,7 @@ mod tests {
                 .unwrap_or(0)
         };
         let before = inbox_balance(&state);
+        let payer_nonce = state.get_account_by_id(payer).nonce.0;
         let mut settled = state;
         let mut summary = BlockFeeSummary::default();
         let (_, receipt) = settle_transaction(
@@ -2785,6 +2789,7 @@ mod tests {
             inbox_balance(&settled),
             before + receipt.fee.fee_base + receipt.fee.tip
         );
+        assert_eq!(settled.get_account_by_id(payer).nonce.0, payer_nonce + 1);
     }
 
     #[test]
