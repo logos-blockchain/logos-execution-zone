@@ -1,6 +1,6 @@
 # Plan and apply: the execution model
 
-Every program has two entrypoints, and the runtime calls them in a fixed choreography. Understanding that choreography is most of what it takes to write a correct LEZ program, and all of what it takes to understand why private transactions can stay valid while public state changes underneath them.
+Every program has two entrypoints, and the runtime calls them in a fixed choreography.
 
 Source: `lee/state_machine/core/src/program/mod.rs` and `lee/state_machine/core/src/execution_state.rs`.
 
@@ -135,11 +135,11 @@ Effect::InitializePool { pool_is_empty, definition }
 // apply: assert_eq!(pre_data.is_empty(), pool_is_empty)
 ```
 
-The discipline sounds like extra work and it is. What it buys is that a plan is a pure function of the instruction and the account list. The plan does not depend on state, so a proof of the plan does not depend on state, so a private transaction proven at one point in time is still verifiable later. The state-dependent part, `apply`, is small, single-shard and can be re-run by whoever holds the shard.
+In return, a plan is a pure function of the instruction and the account list. The plan does not depend on state, so a proof of the plan does not depend on state, so a private transaction proven at one point in time is still verifiable later. The state-dependent part, `apply`, is small, single-shard and can be re-run by whoever holds the shard.
 
 ## Panics
 
-A panic anywhere in `plan` or `apply` fails the transaction. There is no error return. Use `assert!`, `expect` and `panic!` with messages; the message becomes the sequencer's log line and, for public transactions, the reason in the charged revert. Do not try to recover: a program that catches its own failures would just produce a plan that lies.
+A panic anywhere in `plan` or `apply` fails the transaction. There is no error return. Use `assert!`, `expect` and `panic!` with messages; the message becomes the sequencer's log line and, for public transactions, the reason in the charged revert. Do not try to recover: a program that catches its own failures would produce a plan that lies.
 
 Non-zero exit codes (`env::exit(3)`) are also failures. Only `Halted(0)` counts.
 
@@ -176,4 +176,4 @@ Design consequence: in a private transaction, `apply` for a public shard runs in
 
 ## Chained calls and the loader shard
 
-The public backend resolves the callee's bytecode through `get_program_via`, which reads the loader shards staged in this very transaction before falling back to state. That is what lets one public transaction deploy a program and call it. In a private transaction every program that may run must be supplied to the prover up front in `ProgramWithDependencies`, keyed by the account id it is deployed at.
+The public backend resolves the callee's bytecode through `get_program_via`, which reads the loader shards staged in this transaction before falling back to state. That is what lets one public transaction deploy a program and call it. In a private transaction every program that may run must be supplied to the prover up front in `ProgramWithDependencies`, keyed by the account id it is deployed at.

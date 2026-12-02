@@ -9,7 +9,7 @@ It has two halves, and only one of them is a program.
 - On chain: a membership registry. A member pays a fee and registers a commitment to a secret. The registry keeps all commitments in a Merkle tree and publishes the root.
 - Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
 
-This chapter is a toy version of the registry, following the Logos program in the repository `logos-co/logos-lez-rln`, which is written for this same plan/apply model. That program is the real thing: it keeps an incremental Poseidon tree in a second program, snapshots durations into each membership, and handles renewal. The toy keeps the shape and drops the rest.
+This chapter is a toy version of the registry, following the Logos program in the repository `logos-co/logos-lez-rln`, which is written for this same plan/apply model. That program keeps an incremental Poseidon tree in a second program, snapshots durations into each membership, and handles renewal. The toy keeps the shape and drops the rest.
 
 ## Off chain, in brief
 
@@ -28,7 +28,7 @@ The proof shows that the sender's leaf is under the on-chain root, that `slot` i
 
 Sending more than `rate_limit` messages in an epoch forces a slot to be used twice. Two messages in one slot give two points on one line, and two points give `a0`. The network notices because the two messages carry the same nullifier.
 
-None of this touches the chain. Peers verify the proofs against the root they read from the registry. The arithmetic follows the RLN v2 design as this book understands it. The proving code lives in other Logos repositories that this book has not examined.
+None of this touches the chain. Peers verify the proofs against the root they read from the registry. The arithmetic follows RLN v2; the proving code is in other Logos repositories and was not checked against it.
 
 ## Accounts
 
@@ -41,7 +41,7 @@ None of this touches the chain. Peers verify the proofs against the root they re
 | Payer | public or private | pays the fee |
 | Clock | `CLOCK_50_PROGRAM_ACCOUNT_ID` | read-only |
 
-All three program accounts are public by design, so deriving their addresses in `plan` is right (pattern 17 makes that exception). The membership PDA is what refuses a second registration of the same commitment.
+All three program accounts are public by design, so `plan` may derive their addresses ([pattern 17](../patterns/index.md#17-bind-by-content-spend-by-seed-never-derive-an-address)). The membership PDA refuses a second registration of the same commitment.
 
 A leaf is `H(commitment, rate_limit)`. The limit is part of the leaf so that the off-chain proof can use it.
 
@@ -68,7 +68,7 @@ enum Effect {
 }
 ```
 
-`plan` cannot read the config, so the price travels in the instruction as a claim and the config's `apply` checks it. The Logos program says the same in its own header: "every stored value an instruction depends on travels in it as a claim".
+The price travels in the instruction as a claim and the config's `apply` checks it ([pattern 1](../patterns/index.md#1-proposal-and-guard)). The Logos program says the same in its own header: "every stored value an instruction depends on travels in it as a claim".
 
 ## A simple version
 
@@ -139,20 +139,20 @@ Slashing needs no evidence, only the secret. The program does not see the two of
 
 The fee is the deterrent. The Logos program charges `price_per_unit × rate_limit` to a treasury and pays nothing back. A slashed member loses a paid membership. There is no stake and no reward for the slasher.
 
-The clock claim has slack. `now_ms` may be a little behind the clock, never ahead. An exact match would fail every transaction that straddles a clock update.
+The clock claim has slack. `now_ms` may be a little behind the clock, never ahead. An exact match would fail every transaction that straddles a clock update ([pattern 14](../patterns/index.md#14-clock-proposal)).
 
 Claims everywhere. `price_per_unit` and `rate_limit` are restated by the caller wherever `plan` needs a stored value. A wrong claim fails the transaction in the `apply` of the shard that knows the truth.
 
 ## What private accounts bring
 
-One thing, and it matters: the registration can be anonymous.
+The registration can be anonymous.
 
 RLN hides which member sent a message. It does not hide who the members are. With a public payer, the registration is a signed transaction: everyone sees that this account paid for this commitment. Two consequences follow.
 
 - The membership list is a list of accounts that use the network.
 - When a member is slashed, the published secret gives the commitment, and the commitment gives the account that paid for it.
 
-Pay from a private account and both links disappear. `Register` only requires that the payer is authorized and chains a native transfer from it. In a privacy-preserving transaction the debit happens inside the proof, and the chain sees a commitment enter the tree and the treasury receive a fee. This follows from the model. This book did not check whether the Logos repository exercises it.
+Pay from a private account and both links disappear. `Register` only requires that the payer is authorized and chains a native transfer from it. In a privacy-preserving transaction the debit happens inside the proof, and the chain sees a commitment enter the tree and the treasury receive a fee. This follows from the model; it is not checked against the Logos repository.
 
 {{#include ../diagrams/rln-private-registration.svg}}
 
@@ -180,6 +180,6 @@ A caution. A commitment that is registered a minute before a burst of messages i
 
 ## Variations and ideas
 
-- Rate limiting on chain. An earlier version of this chapter ran the whole scheme as a program: each action was a private transaction that wrote its share into a public "share log" account whose address was the nullifier, so a second use in one slot collided. It suits actions that are themselves transactions (a faucet, a public inbox). It is not how Logos uses RLN.
+- Rate limiting on chain. Each action is a private transaction that writes its share into a public "share log" account whose address is the nullifier, so a second use in one slot collides. It suits actions that are themselves transactions (a faucet, a public inbox). It is not how Logos uses RLN.
 - A private counter. For an action the member performs in their own private transaction, a counter in their own private account is enough: the program refuses to count past the limit, inside the proof. No tree, no shares, no slashing. It limits on-chain actions only.
 - A reward for slashing. Hold fees in a vault PDA and pay part to the slasher, into a fresh private slot if they want to stay unknown.

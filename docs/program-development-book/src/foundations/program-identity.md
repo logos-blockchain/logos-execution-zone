@@ -10,7 +10,7 @@ Source: `ProgramImageWitness` in `lee/state_machine/core/src/circuit_io.rs`; `Pr
 ProgramWithDependencies::new(program, program_account_id, dependencies)
 ```
 
-The default. The prover states "account `A` runs image `I`", the circuit trusts that for verification, and the message carries `ProgramImageClaim::Disclosed { account_id, image_id }`. At settlement the sequencer looks up the real image id deployed at `A` and rebuilds the claim from that; if the prover's `I` was wrong, the reconstructed journal differs and the proof fails.
+The default, which a prover gets without asking. Each prover chooses per transaction, so a program's author cannot keep it undisclosed, and one transaction that takes the default publishes the program's id for good. The prover states "account `A` runs image `I`", the circuit trusts that for verification, and the message carries `ProgramImageClaim::Disclosed { account_id, image_id }`. At settlement the sequencer looks up the real image id deployed at `A` and rebuilds the claim from that; if the prover's `I` was wrong, the reconstructed journal differs and the proof fails.
 
 What the chain learns: the account id and image id of every program in the dependency map, whether or not it was invoked. A private token transfer discloses that the token program ran. A private AMM swap discloses the AMM and the token program.
 
@@ -45,7 +45,7 @@ What the chain learns: nothing about the program.
 
 The price: a shadow program can only ever act on private accounts. It has no header on chain, so a deferred public effect naming its shadow address fails at settlement with `UnknownProgram` (test `a_shadow_programs_public_effect_is_refused_at_settlement`). It may own private shards and private PDAs (`shadow_program_claims_a_private_pda_it_legitimately_owns`) and it may chain into deployed programs, which then appear as disclosed or undisclosed claims and may touch public state on its behalf.
 
-Shadow programs are the closest thing LEZ has to "private smart contracts": logic that exists only on the machines of the people who use it, enforcing invariants over private state that the chain sees only as commitments. A private ledger between two parties, a private game, a private accounting rule. The chain guarantees that whatever state those parties hold evolves according to that bytecode, and learns nothing else.
+A shadow program is logic that exists only on its users' machines and governs private state the chain sees only as commitments (a private ledger between two parties, a private game, a private accounting rule). The chain guarantees that whatever state those parties hold evolves according to that bytecode, and learns nothing else.
 
 Because a shadow address is derived from the image id alone, everyone running the same bytecode shares one dispatch address and one family of PDAs. Two users of the same shadow program do not interfere: their private PDAs differ by `(npk, vpk, identifier)`.
 
@@ -54,7 +54,7 @@ Because a shadow address is derived from the image id alone, everyone running th
 | | Deployed | Claim in message | Public effects | Reveals |
 |---|---|---|---|---|
 | Disclosed | yes | `Disclosed { account, image }` | allowed | which program, always |
-| Undisclosed | yes, immutable | `Undisclosed { root }` | allowed but disclose the program | only a commitment root, if no public effects, narrowed to the enumerable set of immutable programs |
+| Undisclosed | yes, immutable | `Undisclosed { root }` | allowed but disclose the program | a commitment root, narrowed to the enumerable set of immutable programs; with public effects, the program |
 | Shadow | no | none | refused at settlement | nothing |
 
-Native token calls are recomputed by the circuit from protocol code; they carry no claim and no receipt, and a private transaction that only moves native balance discloses no program at all. The program loader cannot run privately in any mode.
+Native token calls are recomputed by the circuit from protocol code; they carry no claim and no receipt, and a private transaction that only moves native balance discloses no program at all. The program loader cannot run privately in any mode: it is public-only protocol code and the circuit refuses to dispatch to it.

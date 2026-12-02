@@ -1,6 +1,6 @@
 # Glossary
 
-- Account. A nonce plus a map from program account ids to shards. Public accounts live in the chain's map; private accounts exist as commitments and notes.
+- Account. A nonce plus a map from program account ids to shards ([The account](../foundations/accounts.md#the-account)). Public accounts live in the chain's map; private accounts exist as commitments and notes.
 - Apply. A program's second entrypoint: given one effect and one shard's bytes, keep, write or panic.
 - `ask`. Authorization secret key of a private account; proving knowledge of it authorizes the account.
 - Chained call. A call a plan schedules into another program (or itself), run depth first after the plan's effects.
@@ -32,6 +32,6 @@
 - Shard. The bytes one program owns on one account. Max 100 KiB.
 - Undisclosed program. An immutable program proven by mirror-commitment membership instead of by name.
 - Validity window. A block-id or timestamp range outside which a plan's transaction is invalid.
-- View tag. One byte, key-derived on `Init` only, that lets a wallet skip init notes that are not its own. `Update` notes carry a random tag and are found by nullifier instead.
+- View tag. One byte, key-derived on `Init` only, that lets a wallet skip init notes that are not its own. `Update` notes carry a random tag and are found by nullifier instead ([Notes](../foundations/private-accounts.md#notes)).
 - `vpk` / `vsk`. Viewing public key (ML-KEM-768) and its seed; decrypts notes.
 - Witness (private). What a prover supplies per private account: keys, kind, and init or update data.

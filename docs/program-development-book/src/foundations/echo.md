@@ -1,6 +1,6 @@
 # The input echo: why proofs bind to their inputs
 
-Every `PlanOutput` starts with a full copy of the `PlanInput` it was computed from, and every `ApplyOutput` starts with a full copy of its `ApplyInput`. Nothing about a program's *logic* needs that copy. It exists because of how zkVM proofs work, and it is the reason chained calls can be trusted at all. This chapter explains the problem, how the old interface handled it, and what changed with the plan/apply model.
+Every `PlanOutput` starts with a full copy of the `PlanInput` it was computed from, and every `ApplyOutput` starts with a full copy of its `ApplyInput`. Nothing about a program's *logic* needs that copy. It exists because of how zkVM proofs work, and it is the reason chained calls can be trusted at all.
 
 ## The problem: a receipt says nothing about its inputs
 
@@ -31,29 +31,27 @@ Three weaknesses followed from "expected, not enforced":
 
 ## After PR 912: the echo is the SDK's, and it is total
 
-The plan/apply model keeps the echo and moves it out of the program's hands.
-
 The echo is the whole input, verbatim. `PlanOutput.input` is a `PlanInput`; `ApplyOutput.input` is an `ApplyInput`. `Plan::new(input)` clones the input into the output before the program adds a single effect, and `run_program` writes `ApplyOutput { input, post_data }` around whatever `apply` returned. A program written with `run_program` cannot mis-echo; there is no field for it to fill.
 
 The comparison is total. The orchestrator (`ExecutionState`, the same code on the sequencer, in the prover and in the circuit guest) builds the `PlanInput` it intends to hand over: `self_account_id` from the chained call, `caller_account_id` from its own bookkeeping, `accounts` with authorization bits it computed from signatures, witnesses and seed grants, `instruction_data` from the call. After the guest runs, `validate_plan` requires `output.input == expected`, all fields, or fails with `PlanInputMismatch`. `validate_apply_output` does the same for `ApplyInput`, including `pre_data` and the selector, before it even judges whether the write is allowed (`ApplyInputMismatch`; test `an_apply_that_echoes_another_input_is_rejected_before_ownership_is_judged`). The `forges_apply_echo` guest forges each field in turn and every variant is refused (`assert_forged_field_is_refused`).
 
 The journal is tagged. The guest commits `GuestOutput::Plan(..)` or `GuestOutput::Apply(..)`, and the circuit reconstructs the journal from the tagged value before `env::verify`. A plan receipt cannot be presented where an apply receipt is scheduled, or the reverse, even though both come from the same image id.
 
-Contents are no longer claims. `PlanInput` carries no shard data at all, so there is nothing to adopt. `ApplyInput.pre_data` is supplied by the orchestrator from its own staged state: for a private account, from the witness; for a public account in a public transaction, from live state; for a public account in a private transaction, the apply is not run in the proof at all, it is deferred to settlement where the sequencer supplies the live bytes. The echo of `pre_data` still matters (it binds the apply receipt to the bytes it was given), but the *source* of those bytes is always the verifier, never the guest.
+Contents are not claims. `PlanInput` carries no shard data. `ApplyInput.pre_data` is supplied by the orchestrator from its own staged state: for a private account, from the witness; for a public account in a public transaction, from live state; for a public account in a private transaction, the apply is not run in the proof at all, it is deferred to settlement where the sequencer supplies the live bytes. The echo of `pre_data` still matters (it binds the apply receipt to the bytes it was given), but the *source* of those bytes is always the verifier, never the guest.
 
 Authorization is computed, not read back. The authorized set for each call is built by the orchestrator from the root signers, the witnesses' `ask`, and seed grants, and it is what goes *into* the `PlanInput`. The echo only confirms the guest saw that set. A guest cannot upgrade an account's authorization by claiming it in its journal.
 
 ## What this buys, concretely
 
-- Chained calls are sound without developer discipline. A callee's receipt is accepted only for the exact call its caller scheduled. Every program in the repository, and every one you write with `run_program`, gets this for free.
-- Prepared private transactions survive public state changes. Because public shard contents are not in the proof, the proof does not go stale when they change. Only the deferred applies, re-run at settlement, decide whether the transaction still fits. That is the "incremental updates" the pull request is named for; `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` is its demonstration.
+- Chained calls are sound without developer discipline. A callee's receipt is accepted only for the exact call its caller scheduled. Every program written with `run_program` gets this.
+- Prepared private transactions survive public state changes. Because public shard contents are not in the proof, the proof does not go stale when they change. Only the deferred applies, re-run at settlement, decide whether the transaction still fits. `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` demonstrates it.
 - `plan` is verifiably state-free. The echo is the proof's only window onto the input, and the input has no state in it. A reader of a `PlanOutput` can trust the plan was a function of exactly those accounts and that instruction.
 
 ## What it costs, and what it does not hide
 
 - Journal size. Every receipt carries its full input. Instruction data and account lists are repeated in every plan receipt and every apply receipt. Keep instructions compact; for large payloads, put the bytes in a shard first and pass an account.
 - The echo is not published. The receipts and their journals stay on the prover's machine. What reaches the chain is the circuit's own journal (the `Message`), which contains the deferred public effects, the private actions and the claims, not the `PlanInput`s. Instruction data of a private transaction is therefore never on chain. The privacy analysis in [What a private transaction reveals](../privacy/what-leaks.md) starts from the circuit output, not from the receipts.
-- Hand-rolled outputs are still possible. `GuestOutput::Plan(PlanOutput::new(PlanInput { .. }))` compiles, and the test guests use it to forge echoes on purpose. A program that builds its output this way regains every foot-gun the old model had, and the runtime will reject it at the first mismatch. Use `run_program` and `Plan::new`.
+- Hand-rolled outputs are still possible. `GuestOutput::Plan(PlanOutput::new(PlanInput { .. }))` compiles, and the test guests use it to forge echoes on purpose. A program that builds its output this way loses that guarantee, and the runtime rejects it at the first mismatch. Use `run_program` and `Plan::new`.
 
 ## A short rule to remember
 

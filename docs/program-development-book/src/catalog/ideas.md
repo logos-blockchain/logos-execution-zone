@@ -5,11 +5,11 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 ## Payments and money
 
 - Shielded pool. Built in. Public→private (`Init` a fresh slot), private→private (native transfer, no claim), private→public (deshield). The anonymity set is every private transfer on the chain. Fits.
-- Consolidation / sweeping. Seven private accounts per transaction: six sources to zero, one destination. Fits; wallets need a "sweep" command.
+- Consolidation / sweeping. Six sources to zero and one destination per transaction ([Sweeping](donations.md#variations-and-ideas)). Fits; wallets need a "sweep" command.
 - Split payments / payroll batches. One private transaction, one payer note, up to six recipient slots. Fits; large batches are several transactions.
 - Recurring payments (pull). [Streams](streams.md). Fits.
 - Micropayments. [Payment channels](channels.md): signed vouchers off chain, one redemption on chain. Fits.
-- Recurring payments (push, scheduled). Does not fit: nothing runs without a transaction. Substitute: pre-signed transactions with validity windows handed to a keeper.
+- Recurring payments (push, scheduled). Does not fit: nothing runs without a transaction ([Scheduled execution](#things-that-do-not-fit-collected)). Substitute: pre-signed transactions with validity windows handed to a keeper.
 - Invoices. The payee publishes `(npk, vpk, identifier)` for one invoice; payment initializes that exact slot; the deterministic init nullifier makes the payment observable by anyone who has the invoice, which is what a payee wants. Fits, and the leak is the feature.
 - Payment requests. The payee gives the payer an invoice slot and the payer pays it. The request can travel on chain as a note under the payer's key (see private messaging below), but a note is only data: the payer still builds the payment themselves. Fits as an invoice; there is no message a payer can approve as it stands.
 - Inheritance / dead man's switch. A public vault record with `last_heartbeat_ms`. `Heartbeat` is the owner's: a signature, or for a private owner a secret carried in a private transaction (in a public one the secret would be published). `Claim` carries a clock guard `now >= last_heartbeat + period` and pays an heir gated by a secret, who claims into a fresh private slot. Fits; the heir must come and claim.
@@ -58,14 +58,14 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 - Commit-reveal games (rock-paper-scissors, poker hands). Commitments are private accounts; reveals are public effects with guards on the private shard. Fits for reveal-based games. Hidden-information games where a third party must act on hidden state (a dealer) need a group key or a trusted dealer.
 - Lotteries. Does not fit honestly: no randomness. Commit-reveal among participants (each contributes a secret; the winner is determined from the XOR after all reveal; non-revealers forfeit a bond) is the substitute. Fits, with the bond.
 - Chess / turn-based between two. A public board PDA with `Move` checked by the apply, players as secret credentials for anonymity. Fits. Fully private (group key board): fits, turn-based is single-writer anyway.
-- Private messaging. A note is an encrypted blob only the recipient decrypts: any program can write bytes into a fresh private slot under the recipient's key. The chain sees a note. Fits, with the 512-byte pad (larger messages are recognizable by size) and the view-tag correlation.
+- Private messaging. A note is an encrypted blob only the recipient decrypts: any program can write bytes into a fresh private slot under the recipient's key. The chain sees a note. Fits, with the 512-byte pad (larger messages are recognizable by size) and the view-tag correlation ([Private actions](../privacy/what-leaks.md#private-actions)).
 - Social graph, private follows. A follow is a private PDA of the graph program under the follower's key; the followee learns of it only if told. Fits, and nothing aggregates it: counts of followers cannot be public without each follow being a public effect.
 
 ## Infrastructure
 
-- Name service. Registry chapter. Fits.
+- Name service. [Registries](access-and-attestations.md#registries-with-write-once-claims). Fits.
 - On-chain package registry / program directory. Public PDAs keyed by name pointing at program account ids and image ids; `program_loader` headers already carry the image id. Fits.
-- Upgradeable programs with timelock. A mutable header whose `UpdateHeader` goes through a governance program that owns the header account as a PDA. Fits: the loader requires the header target to be authorized, and a program can authorize its own PDA in a chained call... except the loader cannot be chained into privately and the chained-call path into the loader in a public transaction is allowed (the loader is a program like any other for `ChainedCall` purposes, resolved by `PROGRAM_LOADER_ACCOUNT_ID`). Verify this in a test before relying on it.
+- Upgradeable programs with timelock. A mutable header whose `UpdateHeader` goes through a governance program that owns the header account as a PDA. Untested: the loader requires the header target to be authorized, and a program authorizes its own PDA in a chained call. The loader cannot run in a private transaction; chaining into it from a public one is allowed (it resolves by `PROGRAM_LOADER_ACCOUNT_ID` like any `ChainedCall` target) but has no test.
 - Cross-zone bridges. `bridge_lock` and `wrapped_token` ship, registered only on zones that enable `cross_zone`. Any cross-zone target must pin its caller and its source marker. Fits; public only.
 - Oracles. A price PDA written by a signer, or a committee via multisig. The trust is explicit. Fits.
 - Keepers. Anyone can submit prepared transactions; programs that need periodic action (liquidations, stream cancellations, epoch rollovers) should make the action permissionless and reward the submitter from a vault. Fits.
@@ -74,10 +74,10 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 
 - Stealth addresses. Built in: `(npk, vpk)` plus a random identifier is a stealth address per payment.
 - View keys for auditors. Share the viewing seed `(d, z)` alone: the auditor sees every note and can neither advance nor spend. Fits, at the key-management layer.
-- Deposit keys for payers. Share `nsk` plus the viewing seed, keep `ask`: the holder can see the account and credit it repeatedly (as an unauthorized recipient) but never spend. A payroll processor paying into one account instead of a slot per salary; a merchant terminal that checks and tops up a customer balance. Fits at the protocol level; the wallet needs a small identity for it. See [Deposit keys](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask).
+- Deposit keys for payers. A [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask) lets a payroll processor pay into one account instead of a slot per salary, or a merchant terminal check and top up a customer balance. Fits at the protocol level; the wallet needs a small identity for it.
 - Private program logic. Shadow programs: the bytecode is never deployed and never claimed. Fits, private-state-only.
 - Selective program disclosure. Undisclosed programs: prove "some immutable program" ran. Fits when there are no public effects.
-- Mixing service. Unnecessary: private transfers already mix. A "mixer" that improves the anonymity set is just more private transfers.
+- Mixing service. Unnecessary: private transfers already mix. A "mixer" that improves the anonymity set is more private transfers.
 - Private DAO with hidden treasury and hidden votes. Strained: hidden treasury fits (group PDA); hidden votes with a live tally does not (single-writer); voting Design B with the DAO itself as tallier hides who voted but not the per-option counts, which its view tags leak ([Voting](voting.md#design-b-secret-ballots-trusted-tallier)).
 
 ## Things that do not fit, collected
@@ -95,7 +95,7 @@ Short entries. Each names the placement of the state, the pattern it rests on, w
 | Private deployment | loader is public-only | shadow programs (no deployment at all) |
 | Program that hides its identity and touches public state | effects name the program | split: shadow logic + a disclosed public-side program |
 | More than seven private accounts hidden per tx | wallet padding bound | batch across transactions |
-| Notes larger than 8 KiB that are uniform | protocol pad cap | keep private shards small |
-| Fee-paying private transactions | exempt as released, a proven reserve under actors | design for the payer link the reserve's crossing creates |
+| Notes over the 512-byte wallet pad that stay uniform | the wallet pads to 512 bytes, the protocol to at most 8 KiB | keep private shards small |
+| Fee-paying private transactions | exempt in `v0.3.x` ([Private fees](../foundations/transactions.md#private-fees)) | none needed; a refused one costs nothing |
 | Event emission from private execution | events dropped | write a shard |
 | Cross-zone private messages | inbox is public | none today |

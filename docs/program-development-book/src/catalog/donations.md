@@ -4,7 +4,7 @@
 
 A charity publishes one key. Anyone can send it money, from a public or a private account, so that an observer of the chain cannot tell who donated, how much, or how much the charity has received in total. The charity can spend what it received, privately or publicly, later.
 
-This needs no program. It is the native receive model used well. A second half of the chapter adds a small program for the things a plain transfer cannot do: receipts, matching, refunds.
+This needs no program. The second half adds a small program for receipts, matching and refunds.
 
 ## Accounts
 
@@ -52,25 +52,25 @@ On the command line this is `wallet auth-transfer send --from <donor> --to-keys 
 | Priv | Pub (charity's public account) | yes | `Credit(amount)` on the charity: how much and to whom, not from whom |
 | Pub | Pub | yes | everything; an ordinary transfer |
 
-The private→private row is the strongest privacy the protocol offers: a native transfer makes no program claim and both endpoints are notes.
+In the private→private row a native transfer makes no program claim and both endpoints are notes.
 
 ## What leaks
 
 - Nothing about the amount or the donor, in the private→private case. The transaction is indistinguishable from any other private native transfer of the same shape (two real notes among seven).
-- The identifier matters. The slot's init nullifier is `H(account_id)`. If the charity published identifiers or donors used a predictable one (a counter, a hash of their name), an observer who computes the id sees the donation land. Random identifiers are what the wallet does by default; keep it that way.
-- The view tag of every slot is the same byte (it depends only on the charity's key). Over many donations, notes with that tag are 256 times more likely to be the charity's than a random note. This narrows "is this a donation to X" from 1 in N to roughly 1 in N/256, and only for someone who knows the charity's key, which is public. It never reveals amounts or donors.
+- The identifier matters. The slot's init nullifier is `H(account_id)` ([Private actions](../privacy/what-leaks.md#private-actions)), so if the charity published identifiers or donors used a predictable one (a counter, a hash of their name), an observer who computes the id sees the donation land. Keep the wallet's random default.
+- The view tag of every slot is the same byte, derived from the charity's key ([Notes](../foundations/private-accounts.md#notes)). Over many donations, notes with that tag are 256 times more likely to be the charity's than a random note. This narrows "is this a donation to X" from 1 in N to roughly 1 in N/256, and only for someone who knows the charity's key, which is public. It never reveals amounts or donors.
 - Timing and shape. A private transfer whose only real notes are one `Update` and one `Init` is the shape of a payment. Many transactions have that shape.
-- Spending. When the charity later deshields or pays a public account, the amount and the recipient are public. Sweeping many slots into one private account first (an `Update` of one and `Update` of others to zero, seven per transaction) keeps the total off chain.
+- Spending. When the charity later deshields or pays a public account, the amount and the recipient are public. Sweeping slots into one private account first ([Sweeping](#variations-and-ideas)) keeps the total off chain.
 
 ## Limits to know
 
-- The charity cannot be paid twice into the same slot; every donation is a new account. This is a feature (unlinkability) and a cost (one sync entry per donation, seven-per-transaction sweeps).
+- The charity cannot be paid twice into the same slot; every donation is a new account. That gives unlinkability and costs one sync entry per donation.
 - A donor who loses the transaction has no receipt. Add the program below for that.
-- Private transactions are fee-exempt as released, so a donation costs the donor only proving time. Under actors a reserve crosses to the fee inbox and its sender is the payer, so the private→private row wants re-reading there.
+- Private transactions are fee-exempt ([Private fees](../foundations/transactions.md#private-fees)), so a donation costs the donor only proving time.
 
 ## A donation program
 
-Three things a bare transfer cannot do: give the donor a receipt, let a sponsor match donations, and refund if a goal is missed. All three are small.
+Three things a bare transfer cannot do: give the donor a receipt, let a sponsor match donations, and refund if a goal is missed.
 
 ### Accounts
 

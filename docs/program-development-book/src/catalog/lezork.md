@@ -2,7 +2,7 @@
 
 ## Goal
 
-A multiplayer text adventure where every room is an account, every player's position and inventory is a private account, and the game logic is one small interpreter program. Authors add rooms by writing accounts; players explore without the chain learning where they are; items are contended in the open; puzzles are solved with secrets that never touch the chain. It is a toy, and it exercises nearly every pattern in the book in a setting where the trade-offs are easy to see.
+A multiplayer text adventure where every room is an account, every player's position and inventory is a private account, and the game logic is one small interpreter program. Authors add rooms by writing accounts; players explore without the chain learning where they are; items are contended in the open; puzzles are solved with secrets that never touch the chain. It is a toy that exercises nearly every pattern in the book.
 
 ## World model
 
@@ -112,7 +112,7 @@ Now every move publishes the same guard on the same account (`RoomsRootIs(root)`
 
 ## Fully private worlds
 
-A shadow program version puts the entire world into the player's private PDA as a save file and runs the interpreter with no public effects at all: single player, nothing on chain but nullifiers, and not even the program's existence disclosed. A group-key version shares one private world among a party: hidden from everyone else, but single-writer, so the party takes turns, which for a dungeon crawl is arguably the right rule.
+A shadow program version puts the entire world into the player's private PDA as a save file and runs the interpreter with no public effects at all: single player, nothing on chain but nullifiers, and not even the program's existence disclosed. A group-key version shares one private world among a party: hidden from everyone else, but [single-writer](../privacy/limits.md#writing), so the party takes turns, which for a dungeon crawl is arguably the right rule.
 
 ## Interoperability matrix
 
@@ -130,4 +130,4 @@ A shadow program version puts the entire world into the player's private PDA as 
 - Timed events: doors that open after `T` are a clock guard on the room: `ExitOpenAfter { dir, t }`.
 - NPC shops: an item vault as a token holding in a room PDA; `Buy` chains `token::Transfer` from the player's private token holding into the shop's public one and `AddItem` to the player. Price public, buyer hidden.
 - Persistent achievements: an NFT printed into the player's private account by the game program when a guard on the player's shard confirms the condition; the player can later prove it (see [attestations](access-and-attestations.md)) without revealing anything else about their run.
-- Author economics: room writes are charged public transactions today; a 100 KiB room is 100 KiB of storage gas. Private moves are free (interim), which is either delightful or a spam problem depending on the day.
+- Author economics: room writes are charged public transactions today; a 100 KiB room is 100 KiB of storage gas. Private moves are fee-exempt ([Private fees](../foundations/transactions.md#private-fees)), which leaves spam unpriced.

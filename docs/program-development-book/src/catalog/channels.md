@@ -4,7 +4,7 @@
 
 Many small payments between two parties with one transaction to open and one to settle, in the style of Bitcoin's Lightning. The payments in between are signed messages exchanged off chain: instant, free, and invisible to everyone else.
 
-This entry is the smallest version, a one-way channel from a payer to a recipient. It uses seed-authorized custody (pattern 4), the proposal-and-guard discipline (pattern 1), a window for expiry (pattern 13), and a secret in the instruction for a private recipient (pattern 11).
+This entry is the smallest version, a one-way channel from a payer to a recipient.
 
 ## Accounts
 
@@ -43,7 +43,7 @@ enum Effect {
 }
 ```
 
-`due` and `refund` are proposals. `plan` cannot read how much the channel has already paid, so the caller states the amount and `apply` checks it.
+`due` and `refund` are proposals that `apply` checks against what the channel has already paid ([pattern 1](../patterns/index.md#1-proposal-and-guard)).
 
 ## A simple version
 
@@ -98,7 +98,7 @@ fn apply(effect: Effect, pre_data: &[u8]) -> Option<Vec<u8>> {
 }
 ```
 
-`Close` is only valid from the expiry on. `plan` cannot read the expiry, so the caller states it, `plan` turns it into a validity window, and `apply` checks that it is the channel's own.
+`Close` is only valid from the expiry on. The caller states the expiry, `plan` turns it into a validity window, and `apply` checks that it is the channel's own ([pattern 1](../patterns/index.md#1-proposal-and-guard)).
 
 `Open` funds the vault in the same transaction that writes the record, so the capacity in the record is real by construction.
 
@@ -157,6 +157,6 @@ Compare with a [payment stream](streams.md), which publishes every withdrawal.
 ## Variations and ideas
 
 - Two-way channels. Both parties sign each new pair of balances with a counter. Closing starts a waiting period (a clock guard) in which the other side can present a newer signed state.
-- A private channel. Put the record and vault on a private PDA held by both parties through a group key. Capacity and totals are then hidden too. Private state is single-writer, so a party who keeps updating the account can make the other's prepared redemption fail, up to the expiry.
+- A private channel. Put the record and vault on a private PDA held by both parties through a group key. Capacity and totals are then hidden too. Private state is [single-writer](../privacy/limits.md#writing), so a party who keeps updating the account can make the other's prepared redemption fail, up to the expiry.
 - Routed payments. A channel can hold an amount locked by a hash, as in the [hash time-locked transfer](escrow-auctions.md). The routing network is off-chain software and is not designed here.
-- Settling for a private recipient who is offline. With the `Secret` gate above, only the recipient can redeem. A third gate, `Keys(npk, vpk)`, would let anyone redeem: `plan` derives the id of a fresh slot from those keys and requires the destination to be it. It still takes a privacy-preserving transaction, and it pins the recipient to a private placement, which pattern 17 advises against.
+- Settling for a private recipient who is offline. With the `Secret` gate above, only the recipient can redeem. A third gate, `Keys(npk, vpk)`, would let anyone redeem: `plan` derives the id of a slot from those keys and requires the destination to be it. It still takes a privacy-preserving transaction and pins the recipient to a private placement, which [pattern 17](../patterns/index.md#17-bind-by-content-spend-by-seed-never-derive-an-address) advises against.

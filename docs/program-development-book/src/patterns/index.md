@@ -1,6 +1,6 @@
 # The pattern language
 
-Every design in the catalog is assembled from a small set of moves. This chapter names them, shows the minimal code for each, and says which privacy placements they survive. Later chapters refer back here by name.
+The catalog is built from the moves below, each with its minimal code and the privacy placements it survives; later chapters cite them by number.
 
 ## 1. Proposal and guard
 
@@ -118,7 +118,7 @@ A private PDA family `(program, seed, npk, vpk, *)` is a namespace of accounts t
 
 ## 11. Secret in the instruction
 
-Instruction data of a private transaction is never published. A program can therefore take a secret in its instruction, derive a public value from it in `plan`, and pin that value with a guard: prove knowledge of a preimage, of a share, of a credential, without the secret leaving the prover.
+Instruction data of a private transaction is never published ([What it costs](../foundations/echo.md#what-it-costs-and-what-it-does-not-hide)), so a program can take a secret in its instruction, derive a public value from it in `plan`, and pin that value with a guard: prove knowledge of a preimage, of a share, of a credential, without the secret leaving the prover.
 
 ```rust
 let tag = sha256(&instruction.secret);
@@ -137,7 +137,7 @@ When several private transactions may target the same public shard, design the e
 
 ## 14. Clock proposal
 
-Read time by proposing it: instruction carries `now`, a clock guard pins it, the program's own effects use it. In private transactions the guard runs at settlement, so `now` is "no earlier than the clock at settlement" for `>=` guards and exact for `==` guards (which will rarely settle).
+Read time by proposing it: instruction carries `now`, a clock guard pins it, the program's own effects use it. In private transactions the guard runs at settlement, so `now` is "no earlier than the clock at settlement" for `>=` guards and exact for `==` guards, which rarely settle: use `>=`.
 
 ## 15. Public bulletin, private actor
 
@@ -155,11 +155,11 @@ A program that computes `for_public_pda(self, seed)` in its plan and compares it
 - Bind by content. When two of your accounts must belong together (a config and its vault, a proposal and its board), write each one's account id into the other at init, `write_once`, taking the ids from the `AccountMeta`s you were handed. Pin the pair with guards ever after.
 - Pin by guard, not by address. "Is this the real config?" becomes "does the vault's record say so?", which is a guard the apply can answer from its own bytes.
 
-Address derivation in a plan is still right for accounts that are public by design: receipt PDAs keyed by a nullifier, name-registry entries, the clock accounts. Use it there and nowhere else.
+Derive an address in a plan only for accounts that are public by design (receipt PDAs keyed by a nullifier, name-registry entries, the clock accounts), and for a private PDA whose identifier is pinned to give one account per key.
 
 ## 18. Deposit key
 
-To let a trusted party pay into one private account of yours repeatedly, and see its balance, without letting them spend: share the account's `nsk` and viewing seed, keep `ask`. They build `Update` witnesses with `ask: None`; the account is unauthorized in their calls, so credits work and debits fail. Details and caveats in [Deposit keys](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask). Use it where init-only receive (pattern 9) would produce too many slots to sweep, and where the payer is trusted not to grief.
+To let a trusted party pay into one private account of yours repeatedly, and see its balance, without letting them spend, give them a [deposit key](../foundations/private-accounts.md#deposit-keys-sharing-nsk-and-vsk-without-ask). Use it where init-only receive (pattern 9) would produce too many slots to sweep, and where the payer is trusted not to grief.
 
 ## Anti-patterns
 
