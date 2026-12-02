@@ -1,12 +1,12 @@
 # Automated market maker
 
-A constant-product pool over a token program. This entry is different from the rest of the catalog in one way that has to be stated before the design: the AMM is a real deployed program, and it is not written against the model this guide documents.
+A constant-product pool over a token program. It is a real deployed program, written against neither the actor interface nor plan/apply.
 
 ## Where it is
 
 `logos-blockchain/lez-programs: programs/amm`, deployed on the legacy testnet with a published image id, alongside `programs/token`, `programs/twap_oracle` and `programs/token_mint_authority`. The repository also holds `programs/ata` and `programs/stablecoin`, which its deployment record does not list.
 
-It is written against neither the actor interface nor plan/apply. It pins `lee_core` at tag `v0.2.5-rc2` and uses `ChainedCall`, `AccountStateDiff` and `lee_core::account::Data`, which is the whole-account interface LEZ ran before `v0.3.0`. So this entry describes a program a reader can use on the legacy testnet but cannot read as an example of the model in Part III, or of plan/apply either. See [Which interface you are writing for](../understand/which-interface.md) for the translation.
+It uses `ChainedCall`, `AccountStateDiff` and `lee_core::account::Data`, the whole-account interface LEZ ran before `v0.3.0`. So a reader can use it on the legacy testnet but cannot read it as an example of the model in Part III, or of plan/apply either. See [Which interface you are writing for](../understand/which-interface.md) for the translation.
 
 ## The accounts
 
@@ -40,14 +40,6 @@ A TWAP oracle is maintained in price observation accounts and consumed by other 
 | private holding | private holding | private | the trade in full: pair, direction, size, price. Not the trader |
 | private holding | public holding | private | the trade, and the public recipient |
 
-The middle row is the whole privacy story of an AMM on LEZ, and it is worth being blunt about: a private swap hides who traded, not what was traded. The pool is public because an AMM without a public price is not an AMM, so every swap publishes its own size and direction. A trader who swaps an unusual amount is identifiable by that amount alone, across transactions, without anyone breaking any cryptography.
+The middle row is the whole privacy story of an AMM on LEZ: a private swap hides who traded, not what was traded. The pool is public because an AMM without a public price is not an AMM, so every swap publishes its own size and direction. A trader who swaps an unusual amount is identifiable by that amount alone, across transactions, without anyone breaking any cryptography.
 
 [The idea catalog](ideas.md) records the stronger version as a negative result: an AMM with hidden reserves does not work under this model.
-
-## A design note worth keeping
-
-The plan/apply edition of this guide built its AMM chapter on a different swap: the trader named an exact `amount_out`, and the pool's guard was the inequality `amount_out <= quote` against live reserves. An offer prepared at one price settled at another if the curve still covered it, and was refused otherwise, which made it the clearest illustration in that book of why a prepared private transaction survives public state moving under it.
-
-The shipped AMM does not work that way, and the fixed-offer design is still the better teaching example for that property. If this chapter is ever rewritten against the actor model, the question to settle first is whether it documents the pool that exists or teaches the pattern that explains preparation. Both are defensible; doing both in one chapter is what produces the confusion this note exists to prevent.
-
-The property itself is demonstrated without an AMM by `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs`: two transactions prepared against a recipient balance of 400, settling against 437 and 448.

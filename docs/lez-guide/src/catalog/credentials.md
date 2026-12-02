@@ -73,9 +73,7 @@ assert_eq!(badge.program_account_id, BADGES_PROGRAM, "not from a badge");
 
 The only code that sends `Attested` is the `Show` arm, and it sends the issuer it read from its own state. That state can only have been written by the `Badge` arm, which only accepts the badges program as sender. The whole chain ran inside proofs.
 
-The venue checked no signature and no membership proof. It checked which program spoke.
-
-> Improvement over plan/apply. A venue's program used to inspect the credential's data itself, with a guard, so it had to understand every credential format it accepted. Now the badge program does the checking and the venue only checks who is speaking. Any program can accept badges without knowing how they are stored.
+The venue checked no signature and no membership proof. It checked which program spoke, so any program can accept badges without knowing how they are stored.
 
 ## Public and private
 

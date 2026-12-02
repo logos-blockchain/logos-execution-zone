@@ -49,8 +49,6 @@ It does not see the account's other entries. It does not see other accounts. It 
 
 This rule is what makes programs small. A handler has one state to validate and one state to produce.
 
-> Improvement over plan/apply. One call used to list several accounts, and the program emitted an effect for each. Every program had to reason about accounts it did not own: which were authorized, which belonged together, whether the caller had listed the right ones. Here a run has one actor, and there is nothing to cross-check.
-
 ## Account ids
 
 An account id is 32 bytes. Where it comes from decides who controls the account.

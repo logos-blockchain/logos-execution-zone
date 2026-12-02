@@ -86,8 +86,6 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 The election never checks a signature, a membership proof or a nullifier. All of that is done by the engine.
 
-> Improvement over plan/apply. The earlier design needed a Merkle tree of registered secrets, a membership path in every vote, and a public receipt account per vote to stop double voting. All three are gone. Eligibility is holding a ballot, and voting twice is impossible because the ballot's own state says it was used.
-
 ## What leaks
 
 | Observer learns | Yes or no |

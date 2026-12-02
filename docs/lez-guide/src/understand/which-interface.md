@@ -37,6 +37,15 @@ An actor program is one handler. It receives one message, sees one actor's state
 | no counterpart | `AsyncMessage`, and the mailbox |
 | `MAX_NUMBER_CHAINED_CALLS` of 10 | no depth cap |
 | per-shard `DATA_MAX_LENGTH` of 100 KiB | no cap on actor state size |
+| one call lists several accounts and emits an effect on each | one actor per run; other accounts are reached by message |
+| the caller passes values that depend on state, and `apply` checks them (the book's channel `Redeem` takes the amount due) | the handler reads its state and computes them |
+| the calling program's id, and an authorized flag per account | the sending `Actor`, account and program, at a blinded address if private |
+| pseudonyms, membership and single use built per program: hashed secrets in public state, Merkle paths, receipt accounts | blinded addresses, seats, and the actor's own state |
+| paying a private account creates a new account under its key, one per payment, in a proven transaction | a credit stored for the recipient's one long-lived account |
+| received funds need no second step | the recipient collects a stored message in its own private transaction |
+| `plan` reads another program's state directly | a handler asks and waits for the reply |
+| a private transaction reads no public state, so it stays valid while that state changes | still true for a message to public; a reply from public is fixed at proving time |
+| three clock accounts, `/LEZ/ClockProgramAccount/0000001`, `0000010` and `0000050` | one, `0000000`, read at a granularity the reader chooses |
 | 32-byte `identifier` in private account ids | removed: one key pair, one regular private account |
 | deterministic init nullifier `H(account_id)` | keyed by `nsk` |
 | view tag published per note | removed |
@@ -53,4 +62,4 @@ The last three rows of the table are worth noticing on their own. The actor mode
 
 The full manual for it is preserved at `docs/program-development-book/`, written against pull request 912 (merged as `e80e9fb96`). It documents the interface `v0.3.0` through `v0.3.2` run, which no live network does any more, so read it as history unless you are pinned to one of those. Neither book documents the whole-account interface that the legacy deployments still serve.
 
-Use the table above when reading older material. Designs, issues and review discussions from before the change are still mostly correct in their reasoning even where the mechanism has a different name now.
+Use the table above when reading older material. Designs, issues and review discussions from before the change are still mostly correct in their reasoning even where the mechanism has a different name.

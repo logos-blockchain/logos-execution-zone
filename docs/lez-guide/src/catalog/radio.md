@@ -93,7 +93,7 @@ Different ways to use the same two arms:
 - Cargo pod. A `Signal` with cargo. The sender's hold shrinks when it is sent, and the receiver's grows when it is collected. Uncollected cargo drifts in space.
 - Listening is free, answering is a choice. The captain's wallet reads every message. The ship only changes when the captain collects one.
 
-> Improvement over plan/apply. A radio message used to be a separate "pod" account under the recipient's key, which the recipient moved into their ship with another instruction. Now the message is addressed to the ship, and the ship's own handler receives it. Call signs come from the protocol instead of hashes of secrets.
+A radio message is addressed to the ship, and the ship's own handler receives it.
 
 ## Docking: proving where you are
 

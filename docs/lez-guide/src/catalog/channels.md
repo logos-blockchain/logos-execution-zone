@@ -74,9 +74,7 @@ Neither side can cheat. The recipient can only redeem what the payer signed. The
 
 The voucher key is not an account key. It is made for this one channel, so it links to nothing.
 
-> Improvement over plan/apply. Settling to a private recipient and refunding a private payer no longer need that party to act. Anyone can redeem or close, and the money waits for its owner.
-
-> Trade-off. Under plan/apply the channel funded itself inside `Open`, so its capacity was real by construction. Here the balance is a different actor, and the recipient checks it off chain.
+A private recipient or payer need not act to be paid: anyone can redeem or close, and the money waits for its owner.
 
 ## How it runs
 

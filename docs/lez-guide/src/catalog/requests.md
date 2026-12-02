@@ -6,7 +6,7 @@ Shows: accept by answering (10)
 
 Bob asks Alice for money. Alice sees the request, decides, and pays with one action.
 
-The design used to rest on a property that was also a hazard: a stored message ran with the owner's authority if the owner collected it with their spending key, so collecting was consent. That is gone. A claim now arrives with no grants at all, so a stored `Transfer` can never debit its recipient however it is collected. Consent is expressed the other way round: Alice answers the request with a transaction of her own, marking the one actor the payment needs.
+A stored message carries no authority: a claim arrives with no grants, so a stored `Transfer` can never debit its recipient however it is collected. Alice consents by answering the request with a transaction of her own, marking the one actor the payment needs.
 
 ## Actors
 
@@ -18,7 +18,7 @@ The design used to rest on a property that was also a hazard: a stored message r
 
 ## Messages
 
-The request is no longer the payment. It is a record that someone asked:
+The request is a record that someone asked:
 
 ```rust
 enum Message {
@@ -96,7 +96,7 @@ wallet program call --program <mandate> --to alice@<mandate>:sign \
   --actor alice@native_token:sign --message-hex <Pay{index}>
 ```
 
-> Improvement over plan/apply. The request itself is unchanged: a stranger can still put a message in front of you without your involvement. What changed is that answering it is now an ordinary authorized call rather than a special property of collection, so the dangerous version of this design, where a wallet could pay a bill by attaching a key, no longer exists to get wrong.
+A stranger can put a request in front of you without your involvement, but answering it is an ordinary authorized call, so no wallet can pay a bill by collecting it.
 
 ## Public and private
 
@@ -109,7 +109,7 @@ The payment itself is a private transaction. If Bob is public, the credit to him
 
 ![A payment request: public requester](../diagrams/requests-public-requester.svg)
 
-A public payer can be asked this way now, which the old design could not manage: the ask is just a record, and the payer answers with a signed public transaction marking their own balance actor.
+A public payer can be asked this way too: the ask is a record, and the payer answers with a signed public transaction marking their own balance actor.
 
 ## Going further
 

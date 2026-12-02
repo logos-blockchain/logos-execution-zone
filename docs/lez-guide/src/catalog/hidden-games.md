@@ -99,7 +99,7 @@ The answer is one transaction with a conversation inside it. The private board s
 
 The defender must be the one to act. The match cannot push a shot into a private board. That is why the board *asks*.
 
-> Improvement over plan/apply. The plan/apply version of this game publishes each board's account id on the match, to tie answers to the fleet placed at the start, and the defender has to be told which square was fired at and propose it. Here the match knows a board by an address that can be a pseudonym, and the board asks the match for the pending shot inside the same transaction.
+The match knows a board only by the address it joined with, which can be a pseudonym.
 
 ## What leaks
 

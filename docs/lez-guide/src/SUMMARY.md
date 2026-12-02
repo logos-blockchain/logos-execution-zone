@@ -16,7 +16,6 @@
 - [Accounts and transfers](use/accounts-and-transfers.md)
 - [Reading the chain](use/reading-the-chain.md)
 - [Pending messages](use/pending-messages.md)
-- [Using a Keycard](use/keycard.md)
 
 # Part III: Build on LEZ
 

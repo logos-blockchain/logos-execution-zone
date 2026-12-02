@@ -82,7 +82,7 @@ Both services shut down on Ctrl-C or SIGTERM, the latter being what a container 
 
 Each `start` option reads `SEQUENCER_<OPTION>` as well. A flag wins over its environment variable, and both win over the config file. There is a test that checks the mapping for every argument, so the list cannot drift: `SEQUENCER_HOME`, `_CONFIG`, `_CREATE_CHANNEL`, `_WAIT_FOR_CHANNEL`, `_CHANNEL_SIGNING_KEY_FILE`, `_FUNDING_PUBLIC_KEY`, `_BEDROCK_NODE_URL`, `_CHANNEL_ID`, `_RPC_LISTEN_ADDRESS`, `_METRICS_LISTEN_ADDRESS`, `_GOSSIP_LISTEN_ADDR` and `_GOSSIP_BOOTSTRAP_PEER`.
 
-Two of those are worth knowing by name. `--wait-for-channel` makes a node with no genesis poll until the channel's creator opens it instead of failing, which is why startup order no longer has to be exact; a node that finds the channel already there drops its own genesis and replays the channel's, so a restarting creator cannot diverge from it. And the RPC has no caller authentication, so `--rpc-listen-address` should only be widened past `127.0.0.1` behind a firewall.
+Two of those are worth knowing by name. `--wait-for-channel` makes a node with no genesis poll until the channel's creator opens it instead of failing, so startup order does not have to be exact; a node that finds the channel already there drops its own genesis and replays the channel's, so a restarting creator cannot diverge from it. And the RPC has no caller authentication, so `--rpc-listen-address` should only be widened past `127.0.0.1` behind a firewall.
 
 ## Which network
 
@@ -98,13 +98,13 @@ Three directories hold state, and leaving any of them behind gives a confusing h
 - `lez/sequencer/service/sequencer_home`, including `genesis_salt` inside it: that file is what gives the chain its zone id, so keeping it while recreating the chain reuses the zone and lets the previous chain's signatures replay
 - `rocksdb-<channel id>`, under whatever directory you started the indexer from, because `--data-dir` defaults to the working directory. The RPC port is the `--port` flag, 8779 by default; neither is a key in the config file, and the config rejects unknown fields outright, so a stray key makes the indexer refuse to start
 
-`just clean` removes the LEZ side and now also takes the Docker stack down with its volumes, so it resets the Dockerised L1 chain too.
+`just clean` removes the LEZ side and also takes the Docker stack down with its volumes, so it resets the Dockerised L1 chain too.
 
-One upgrade trap: the genesis fingerprint now hashes commitments and nullifiers as well as the account set, so a sequencer home or indexer store created before that change fingerprints differently. The indexer does not stop, it logs that the stored fingerprint does not match and keeps running on its own genesis, which is exactly the confusing half-restart this section is about. Wipe both stores when you cross that change.
+One upgrade trap: the genesis fingerprint hashes commitments and nullifiers as well as the account set, so a sequencer home or indexer store written by a build that hashed only the account set fingerprints differently. The indexer does not stop, it logs that the stored fingerprint does not match and keeps running on its own genesis, which is exactly the confusing half-restart this section is about. Wipe both stores when you upgrade across that.
 
 ## What this chapter is not
 
-Joining a live channel, staking into the committee, unstaking and slashing are operator concerns rather than integrator ones. The `sequencer_stake` program is summarized for program authors in [System programs](../build/system-programs.md), which covers the stake lifecycle, the two-step unstake and the two-thirds slashing rule. Channel parameters are no longer fixed at genesis. Two thirds of the accredited keys holding a standing vote for the same values replace them in that transaction, and every vote is cleared once one carries. Only `finality_depth` is genesis-fixed, and a vote for the values already in force is refused.
+Joining a live channel, staking into the committee, unstaking and slashing are operator concerns rather than integrator ones. The `sequencer_stake` program is summarized for program authors in [System programs](../build/system-programs.md), which covers the stake lifecycle, the two-step unstake and the two-thirds slashing rule. Channel parameters can change after genesis. Two thirds of the accredited keys holding a standing vote for the same values replace them in that transaction, and every vote is cleared once one carries. Only `finality_depth` is genesis-fixed, and a vote for the values already in force is refused.
 
 ```
 $ sequencer_service vote-params --sequencer-key 0a4cad59... --max-block-size 524288

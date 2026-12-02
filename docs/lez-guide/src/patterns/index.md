@@ -78,7 +78,7 @@ A request is an AsyncMessage that asks for something: pay this, sign that, swap 
 
 The handler is written in two halves. The asking message is unauthenticated and does nothing but record it. The answering message arrives as a root call, so it checks `input.is_authorized() && input.from.is_none()` and then attaches the grant it was handed to whatever it has to send.
 
-This replaces an earlier version of the pattern in which collecting a message with the spending key was itself the consent. A claim now arrives with no grants, so that no longer works, and a design relying on it fails rather than misfiring.
+Collecting the request is not consent: a claim arrives with no grants, so a design that waits for collection to authorize something fails rather than misfiring.
 
 ## 11. Anyone may poke
 
@@ -126,13 +126,8 @@ A payment that should trigger something at the destination carries a small instr
 
 ## Anti-patterns
 
-- Trusting `is_authorized()` alone for an operation only the owner should start. Pair it with `from.is_none()`.
 - Marking more actors `:sign` than the call needs. The root program holds every grant you mark and can pass any of them on.
-- Treating collection as consent. It no longer is, so a design that expects it to be stops working rather than misbehaving.
-- A SyncMessage to a stranger's private actor. It fails. Use an AsyncMessage.
 - A reply with fast-changing data to a private actor. The proof goes stale in one block.
 - One enum for everything a program sends and receives. It forces handlers for messages that should never arrive.
-- A receiving handler that can refuse value. The value is stranded.
 - State that grows without bound. Nothing prunes it, and every later run pays to load it.
-- Identifying a person by the sender's account id alone. Any program can run on any public account without its owner. Check the sending program too: see the seat in [Multisig](../catalog/multisig.md).
 - Deriving meaning from an address. An address is a name. Check the sender and the state.

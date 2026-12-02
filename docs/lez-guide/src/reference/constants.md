@@ -27,4 +27,4 @@ Design as if both were capped: keep state small and bounded, and keep conversati
 | Choice | Effect on a design |
 |---|---|
 | The wallet claims only pending native credits, at most four per send (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`) | a proof clears up to five credits; any other stored message costs a proof of its own |
-| Padding to seven private actions | past seven the wallet pads with nothing and warns, so the transaction is still built but its exact count is no longer hidden |
+| Padding to seven private actions | past seven the wallet pads with nothing and warns, so the transaction is still built but its exact count is not hidden |

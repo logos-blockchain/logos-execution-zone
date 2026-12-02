@@ -64,7 +64,7 @@ Signatures also cover the zone id, so the same transaction cannot be replayed on
 
 ## What this breaks
 
-Hardware that holds one fixed key cannot take part. A Keycard cannot derive the next key, so Keycard accounts are refused outright with `Keycard accounts are not supported: a Keycard key cannot rotate`. [Using a Keycard](../use/keycard.md) explains the state of that.
+Hardware that holds one fixed key cannot take part. A Keycard cannot derive the next key, so Keycard accounts are refused outright with `Keycard accounts are not supported: a Keycard key cannot rotate`.
 
 An initial key is also how a never-used account is admitted: you pay one with `--to-initial-key`, and the wallet's actor grammar accepts `ik:<hex>` for the same reason. An account that has transacted is addressed by its id as usual.
 
