@@ -78,7 +78,7 @@ The vault's settings (`seats`, `threshold`, `seed`) are written once when it is 
 
 A seat is recognised by its address, so a member must speak to a vault from the same address every time. A private actor chooses the address it presents with each message, so a private member's wallet has to reuse the blinding factor it registered with, not pick a fresh one per message. The reference wallet does not: it presents a private account under a fresh blinded address for each message (`WalletPresenter`, `lez/wallet/src/account_manager.rs`). So with today's wallet only public members can approve, and a private member needs a client that keeps the registered factor.
 
-The payout is the native token's `Transfer`, which sends the credit to the recipient as an async message. So the recipient can be public or private too, with no extra code, provided a private recipient can be reached: a public vault's credit is published in the clear and needs the address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, and a hidden vault's credit is sealed, which needs the recipient's keys and factor in the operating member's wallet (`Approved` carries only the address).
+The payout is the native token's `Transfer`, which sends the credit to the recipient as an async message. So the recipient can be public or private too, with no extra code, provided the recipient can be reached: a public recipient must be declared by the paying transaction, a public vault's credit to a private recipient is published in the clear and needs the address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, and a hidden vault's credit is sealed, which needs the recipient's keys and factor in the operating member's wallet (`Approved` carries only the address).
 
 ## The four placements
 
@@ -108,7 +108,7 @@ An observer sees sealed messages, private actions it cannot link, each transacti
 
 ![Multisig: hidden vault, public members](../diagrams/multisig-hidden-vault-public-members.svg)
 
-This works but is the weak combination. The vault's address needs a [recovery binding](../build/private-accounts.md#recovery-bindings) on chain before the first approval, or the approval fails with `UnboundAsyncDestination`. A public seat's AsyncMessage is stored in the clear, so each approval is a readable message from a known account to the vault's address. The vault's balance stays hidden. Its membership and what it approves do not.
+This works but is the weak combination. The vault's address needs a [recovery binding](../build/private-accounts.md#recovery-bindings) on chain before the first approval (a public transaction cannot introduce one), or the approval is charged and reverted with `UnboundAsyncDestination`. A public seat's AsyncMessage is stored in the clear, so each approval is a readable message from a known account to the vault's address. The vault's balance stays hidden. Its membership and what it approves do not.
 
 ## What the group secret does and does not give
 
@@ -123,7 +123,7 @@ So the shared secret is a liveness tool, not a trust assumption about funds.
 | public vault, public members | yes | yes | yes | yes |
 | public vault, hidden members | yes | yes | pseudonyms only | yes |
 | hidden vault, hidden members | no | no | no | only to a public recipient |
-| hidden vault, public members | no | no | yes | only to a public recipient |
+| hidden vault, public members | no | yes, in the approvals | yes | only to a public recipient |
 
 ## Costs
 

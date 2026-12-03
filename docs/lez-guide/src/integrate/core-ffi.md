@@ -41,13 +41,13 @@ A null pointer is not an error: it points an FFI wallet at a remote node, which 
 
 Seventeen functions. Lifecycle is `sequencer_ffi_setup`, then `sequencer_ffi_start_sequencer`, and `sequencer_ffi_stop_sequencer`, mirroring the `setup` and `start` subcommands of `sequencer_service`, with options taken as JSON. `sequencer_ffi_is_healthy` answers the same question as the node's `/health` route, and `sequencer_ffi_init_logger` turns on logging.
 
-The rest are ten reads, which ask the in-process sequencer directly rather than the indexer: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account, events, executor status. Plus `sequencer_ffi_send_transaction`, and `sequencer_ffi_free_query_block_id_by_transaction` to free what one read returns.
+The rest are ten reads, which ask the in-process sequencer directly rather than the indexer: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account (at most 100 per call, more returns `InvalidArgument`), events, executor status. Plus `sequencer_ffi_send_transaction`, and `sequencer_ffi_free_query_block_id_by_transaction` to free what one read returns.
 
 For history rather than current state, use the indexer ([Reading state from a client](reading-state.md) explains the split).
 
 ## The wallet side
 
-Sixty-five functions, in groups that match the CLI:
+Seventy functions, in groups that mostly match the CLI:
 
 | Group | What it covers |
 |---|---|
@@ -62,6 +62,7 @@ Sixty-five functions, in groups that match the CLI:
 | Fees | `get_fee_state`, `set_fee_params`, `set_dry_run`, `set_allow_revert` |
 | Sync | `sync_to_block`, `get_last_synced_block`, `get_current_block_height`, `poll_transaction_status` |
 | Labels | add, check availability, list for an account |
+| Shared accounts | `create_new_group`, `create_sealing_key`, `create_private_shared_account`, `invite_shared_account`, `join_shared_account` (which needs the wallet's sealing key first, else `Unapplicable`) |
 | Bridge | withdraw to L1, which the bridge program rejects in this version |
 
 `wallet_ffi_create_new` starts a fresh wallet at the chain tip, the same as the CLI, and falls back to genesis when the node is unreachable. On a first run, nothing before the tip is scanned unless you call `wallet_ffi_rescan_private_accounts`, which rediscovers private accounts from genesis.
@@ -72,7 +73,7 @@ With `set_dry_run` on, a send simulates and reports its cost instead of going ou
 
 ## Two conventions that will bite you
 
-Check the error before you dereference. Fallible calls return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`).
+Check the error before you dereference. Most sequencer reads and `sequencer_ffi_send_transaction` return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`). Most wallet calls instead return an `FfiOperationError` and write through out pointers, which hold nothing usable unless it is `Success`.
 
 Free what you are given. Twenty-one `*_free_*` functions are declared: eight `wallet_ffi_free_*` for account data, account identity, account lists, label lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and twelve for the shared types, strings and keys among them, eleven `primitives_ffi_free_*` plus `primitves_ffi_free_ffi_account_opt`, which the header misspells and a C caller must spell the same way. A string is freed with `primitives_ffi_free_cstring` and private account keys with a `primitives_ffi_free_private_account_keys` call, not with a `wallet_ffi_` call: doc comments in the header that name `wallet_ffi_free_string` or `wallet_ffi_free_private_account_keys` point at functions that are not declared. Nothing is reference counted and nothing is freed for you.
 
@@ -82,6 +83,6 @@ The build and link recipe above, creating a wallet from C with a null sequencer 
 
 ## Getting the header
 
-`core_ffi.h` is generated with cbindgen and committed, so you can read it without building anything. It is the authoritative signature list, 94 declarations long.
+`core_ffi.h` is generated with cbindgen and committed, so you can read it without building anything. It is the authoritative signature list, 99 declarations long.
 
 The indexer has a separate header at `lez/indexer/ffi/indexer_ffi.h`, not covered here.

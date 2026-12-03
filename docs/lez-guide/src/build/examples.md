@@ -1,6 +1,6 @@
 # The example programs
 
-Five programs, each adding one idea to the one before, each with its full source so you can type it into a crate of your own.
+Five programs, each adding one idea to the one before, each with its full source (program 2 shows only the function that changes) so you can type it into a crate of your own.
 
 They live at `examples/program_deployment/methods/guest/src/bin/`, with a runner each under `src/bin/`. Run everything from `examples/program_deployment`, with `EXAMPLES` exported as in the [quickstart](quickstart.md).
 
@@ -117,7 +117,7 @@ cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_mo
   <payer> --program-id <program id> move-data-public-to-private <public account> <private account>
 ```
 
-The sync before the move matters: the move builds on the private account's local state. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
+The sync before the move matters: the move builds on the private account's local state. The runner returns once the sequencer accepts `write-private`, so wait for its block before syncing. A move built on the state from before it spends a nullifier `write-private` already spent: the sequencer drops it from the block (`Transaction failed settlement, skipping it` in its log) while the runner still returns, or refuses it outright with `Nullifier already seen` once that spend is in the head. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
 
 The program is identical in all three runs and is not told which accounts are public: the runner decides when it builds the transaction ([why this matters](quickstart.md#what-just-happened), [Transactions, public and private](transactions.md)).
 
@@ -151,7 +151,7 @@ cargo run --bin run_hello_world_through_tail_call \
 
 `keep_state()` because it changes nothing of its own; it exists only to send. The callee arrives in the message rather than being a constant, because a program's address is not known until it is deployed.
 
-The private form needs both binaries, because your machine executes and proves both programs:
+The private form takes the same arguments, and your machine executes and proves both programs:
 
 ```bash
 cargo run --bin run_hello_world_through_tail_call_private \
@@ -194,7 +194,7 @@ cargo run --bin run_hello_world_with_authorization_through_tail_call_with_pda \
 
 It prints the derived account id, which you can then read like any other account.
 
-The program expects to receive at an account derived from its own deployed address and `PDA_SEED`, via `AccountId::for_public_pda`. By attaching that seed with `with_pda_seeds`, it tells the protocol to treat the account as authorized for the message it is sending. The callee is `hello_world_with_authorization`, which refuses without authorization: the seed grant is what makes it succeed.
+The program expects to receive at an account derived from its own deployed address and `PDA_SEED`, via `AccountId::for_public_pda`. By attaching that seed with `with_pda_seeds`, it tells the protocol to treat the account as authorized for the message it is sending, and the protocol does so only when the account id equals `for_public_pda` of the sending program's account id and that seed. The callee is `hello_world_with_authorization`, which refuses without authorization: the seed grant is what makes it succeed.
 
 This is how a program controls funds: a vault is an account whose authority is a program and a seed rather than a key. Covered by [Authorization](authorization.md).
 

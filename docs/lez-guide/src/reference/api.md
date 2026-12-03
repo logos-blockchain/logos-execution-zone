@@ -64,7 +64,7 @@ Response::set_state(bytes)                 // anything Into<ActorState>
 
     .block_window(from..)                  // also ..to and ..
     .timestamp_window(from..)
-    .try_block_window(from..to)?           // a closed range may be empty
+    .try_block_window(from..to)?           // Err(InvalidWindow) when from >= to
     .try_timestamp_window(from..to)?
 ```
 

@@ -35,7 +35,7 @@ Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 /0 Private/YeJGB32itVaAGNBDWRCWsbYDgYkjuM8ck16SaRJDtKq [bob-private]
 ```
 
-The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and works in `--from`, `--to` and `--account-id`, but not in `--fee-payer` or `--refund-to`, which want an id. A public account is created with an initial key, which is what admits it the first time it is used.
+The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and works in `--from`, `--to` and `--account-id`, but not in `--fee-payer`, which wants a prefixed id, or `--refund-to`, which wants a bare base58 id without the `Public/` prefix. A public account is created with an initial key, which is what admits it the first time it is used.
 
 ## Sending
 
@@ -108,7 +108,7 @@ Dry run: nothing sent
   action:           applies
 ```
 
-`--fee-payer` decides who pays, and it takes a prefixed id. Left out, the wallet chooses. An owned private account that holds the fee pays it, even one the transaction does not mention; only when none does is it the public signer, which is what happens here, on a wallet whose one private account is still empty. Name the payer when it matters which.
+`--fee-payer` decides who pays, and it takes a prefixed id. Left out, the wallet chooses. An owned private account that holds the fee pays it, even one the transaction does not mention. When none does, the first owned private account the transaction mentions may pay out of what the transaction credits it, but not when the transaction has a public part that can fail, as a shield does, nor when that credit falls short; then the best funded public signer pays, if there is one. That is the payer this shield would get anyway, since `bob-private` is still empty and a shield's public part can fail; the commands here name it explicitly. Name the payer when it matters which.
 
 `Public/<id>` has the public signer declare and pay the fee. That is the easy case and usually what you want when shielding, because the private account you are paying into does not exist yet and so holds nothing.
 
@@ -133,7 +133,7 @@ Balance 20000000, nonce 54714446476954508813235880172123505360
 
 The full 20,000,000 arrives, because the public signer paid the fee out of its own balance rather than out of the credit. Had a private account paid, the balance would be the amount less its reserve.
 
-Sync before reading a private account ([Reading the chain](reading-the-chain.md#a-private-account)). `--yes` is there because the sync asks first when the scan is long. A script never blocks on that prompt: the confirmation returns true when it is not attached to a terminal.
+Sync before reading a private account ([Reading the chain](reading-the-chain.md#a-private-account)). `--yes` is there because the sync asks first whenever there are blocks to scan. A script never blocks on that prompt: the confirmation returns true when it is not attached to a terminal.
 
 That nonce is a hash, not a counter, as [Reading the chain](reading-the-chain.md#a-private-account) explains.
 
@@ -183,9 +183,9 @@ Label: dave
 Balance 14829672, nonce 296197159399728484730127573470210145222
 ```
 
-Dave's account held nothing and still paid its own fee: 20,000,000 less 5,170,328 is 14,829,672. The fee runs after the transaction's root, here the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is there by then too, but its public part can fail, so the wallet keeps a shield's reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
+Dave's account held nothing and still paid its own fee: 20,000,000 less its reserve of 5,170,328 is 14,829,672. The reserve is the fee at head here, because the wallet reserves no more than the payer held before the root (nothing) and never less than the fee at head; a surplus above `MIN_PRIVATE_REFUND` is refunded to the payer's bound alias, and a smaller or unrefundable one is kept as tip ([Private fees](../build/transactions.md#private-fees)). The fee runs after the transaction's root, here the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is there by then too, but its public part can fail, so the wallet keeps a shield's reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
 
-`--position` takes the number `pending list` prints, the message's leaf position in the commitment tree, shared with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours fails with `No pending message at this position`.
+`--position` takes the number `pending list` prints, the message's leaf position in the commitment tree, shared with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours, or that you already collected, fails with `No pending message at this position`.
 
 So a payment to a stranger usually costs two fees, one on each side; here the recipient's came out of what they were sent. A credit swept into a later private send of theirs costs no extra fee.
 

@@ -18,7 +18,7 @@ An update spends the old version (publishing its nullifier) and creates a new on
 | Viewing key | decrypt notes, so read the account and find incoming messages |
 | Authorization secret key (`ask`) | supply an authorized witness, which can then mark the actors it authorizes |
 
-The commands that make these: `wallet account new private` for a regular one, `wallet account new private-gms` for a shared one, either shared-regular with `--derivation-id` or a group PDA with `--pda --seed --program-id`, and `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id.
+The commands that make these: `wallet account new private` for a regular one, `wallet account new private-gms` for a shared one, either shared-regular with `--derivation-id` or a group PDA with `--pda --seed --program-id` (the wallet derives the PDA from the program id as a builtin program's address, so it matches the chain only for builtin programs), and `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id.
 
 The witness a user supplies for a regular private account comes in three strengths (`lee/state_machine/core/src/circuit_io.rs`):
 
@@ -59,11 +59,11 @@ Who a blinded address hides you from depends on who writes to it:
 - Observers and public senders see only the address. A public sender needs nothing else.
 - A private sender seals the message to you, and for that it needs your public keys and the factor (`seal_message`, `lee/state_machine/core/src/sealing.rs`). Those keys give your account id. So a private counterparty you hand an address to knows which account it is, and can link every address of yours it was given.
 
-A blinded address is a pseudonym toward the public, not toward the private parties who write to it. The reference wallet sends private-to-private only to the plain account id.
+A blinded address is a pseudonym toward the public, not toward the private parties who write to it. The wallet CLI seals to a blinded address only for an account it holds the keys of (`--seal-destination` with `--address-opening` on `wallet pending receive`), and to a counterparty given by its npk and vpk it seals at the plain account id. The C ABI takes openings for any mention, a foreign one included (`FfiAccountMention`).
 
 ## Recovery bindings
 
-An address can receive stored messages from public senders only once a recovery binding for it is on chain, or is introduced by the same privacy-preserving transaction. Registration publishes a recovery binding (`lee/state_machine/core/src/recovery.rs`):
+An address can receive stored messages in the clear (from a public sender, or a private one that publishes in the clear) only once a recovery binding for it is on chain, or is introduced by the same privacy-preserving transaction. Registration publishes a recovery binding (`lee/state_machine/core/src/recovery.rs`):
 
 ```rust
 pub struct RecoveryBinding {
@@ -74,7 +74,7 @@ pub struct RecoveryBinding {
 
 The note is encrypted to the owner's viewing key. It tells the owner which of their accounts the address belongs to and with which factor. This is how a wallet restored from a seed finds the messages sent to its addresses.
 
-The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding introduced by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but only a privacy-preserving transaction can carry one (`PublicExecution` holds only the root call). So a wallet sending from a public account to a key pair it has not sent to before builds a privacy-preserving transaction and pays for a proof, rather than failing. An AsyncMessage from a public actor to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
+The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding introduced by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but only a privacy-preserving transaction can carry one (`PublicExecution` holds only the root call). So a wallet sending from a public account to a key pair whose address has no binding on chain yet builds a privacy-preserving transaction and pays for a proof, rather than failing. A clear publication to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
 
 ## The mailbox
 
@@ -104,7 +104,7 @@ wallet pending receive --position <n>
 Collecting is a private transaction whose [root](messages.md#order-of-execution) is the stored message. The handler of the receiving actor runs with `from` set to the original sender. The proof publishes a nullifier for the message, a hash of the receiver's nullifier secret key, the message's commitment and its position (`Nullifier::for_message`, `lee/state_machine/core/src/nullifier.rs`), and settlement refuses one already spent, so it cannot be collected twice.
 
 - Collection is voluntary. A message that is never collected has no effect.
-- One message is the root. A transaction collects one message as its root and may claim others before it. The reference wallet sweeps up to four pending native credits into any private transaction it builds (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`).
+- One message is the root. A transaction collects one message as its root and may claim others before it. The reference wallet sweeps up to four pending native credits into any privacy-preserving transaction it builds, for the private accounts it authorizes and its fee payer, fewer when the transaction's own accounts and root leave fewer of its padded action slots, and none when it is synced more than 64 blocks behind the head (`MAX_SWEPT_CLAIMS`, `MAX_SWEEP_SCAN_BLOCKS`, `lez/wallet/src/lib.rs`).
 - The owner sees the message first. `wallet pending list` shows each message's destination, sender and size, and `wallet pending receive` runs the message through whatever program its destination declares.
 - Collecting never authorizes. A claim arrives with no grants at all, so a collected message cannot debit its recipient whatever keys the collection used. See [Authorization](authorization.md).
 

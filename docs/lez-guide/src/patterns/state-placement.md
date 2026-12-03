@@ -6,10 +6,10 @@ Every piece of state a program keeps is an actor on some account. The kind of ac
 |---|---|---|---|---|
 | Public, key-owned | everyone | the sequencer, in any transaction that declares it | the owner's signature | SyncMessage or AsyncMessage, from anyone |
 | Public PDA | everyone | the sequencer | the program, by seed | SyncMessage or AsyncMessage, from anyone |
-| Private, regular | the owner | the owner, in their own proof | the owner's spending key | SyncMessage from the owner's own transaction; AsyncMessage from anyone |
+| Private, regular | the owner | the owner, in their own proof | the owner's authorization key (`ask`) | SyncMessage from the owner's own transaction; AsyncMessage from anyone |
 | Private PDA | the key holder | the key holder | the program, by seed | same as private |
 | Group-owned private PDA | every group member | any group member | the program, by seed | same as private |
-| The mailbox | clear: everyone; sealed: the recipient | nobody; messages wait | not applicable | AsyncMessage |
+| The mailbox | clear: everyone; sealed: the recipient (and the sender) | nobody; messages wait | not applicable | AsyncMessage |
 
 ## Choosing
 
@@ -35,5 +35,5 @@ The same program can support both, if its members always speak by AsyncMessage a
 ## A note on "who can read"
 
 - Reading a public actor from off chain is free. Reading it from a program takes a request and a reply (pattern 5).
-- A private actor is read by its owner's wallet. No program other than its own handler ever sees it.
-- A sealed message is read by its recipient's wallet, before any handler runs. The wallet decides which messages to collect, except pending native credits, which it claims on its own during a private send.
+- A private actor is read by the wallets that hold its viewing key: its owner's, or every member's for a group-owned PDA. Another program sees its state only when its handler sends it, as the native token's `ReadState` reply does (`lee/state_machine/core/src/native_token.rs`), and a reply to a public actor is public.
+- A sealed message is read by its recipient's wallet, before any handler runs. The protocol leaves the choice of what to collect to the recipient. The reference wallet also claims pending native credits on its own: up to four, into any privacy-preserving transaction it builds that authorizes or is paid by the receiving account, when it is synced to within 64 blocks of the head (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`).

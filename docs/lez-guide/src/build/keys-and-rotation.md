@@ -18,13 +18,13 @@ Because the id commits to the first key and nothing else, rotation changes what 
 
 ## Where the current key lives
 
-In an actor state, like everything else. The `signature` system program holds each account's current signing key, written at settlement (`lee/state_machine/core/src/signing_key.rs`, applied in `lee/state_machine/src/state/mod.rs`). There is no guest code behind that program: it exists to own that state.
+In an actor state, like everything else. The `signature` system program holds each account's current key type and a commitment to its signing key, written at settlement (`lee/state_machine/core/src/signing_key.rs`, applied in `lee/state_machine/src/state/mod.rs`). There is no guest code behind that program: it exists to own that state.
 
 So "what key does this account use now" is a state read, not something you can compute from the id.
 
 ## Watching it happen
 
-The key is in an actor state, so you can read it. `--scope all` prints the signature program's record alongside the balance, captured on a local devnet:
+The key commitment is in an actor state, so you can read it. `--scope all` prints the signature program's record alongside the balance, captured on a local devnet:
 
 ```
 $ wallet account get --scope all --account-id Public/7VDm7YRP...
@@ -50,7 +50,7 @@ Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 005cf79f6021860f8401a84798f0398260c28b4e71647b3dd38a64a24727427a0d
 ```
 
-The nonce went from 9 to 10 and the key changed from `00e927d5…` to `005cf79f…`, while the account id did not move. That record, held by the signature program `4bfm5whU…`, is what the next signature is checked against, so rotation needs no announcement: it is a state transition like any other.
+The nonce went from 9 to 10 and the key changed from `00e927d5…` to `005cf79f…`, while the account id did not move. That record, held by the signature program `4bfm5whU…`, is what the next signature is checked against, so rotation needs no announcement: it is a state transition like any other. It happens even when a transaction reverts after its fee is charged: the effects are dropped, but every signer's key rotates and its nonce advances.
 
 ## What a transaction carries
 

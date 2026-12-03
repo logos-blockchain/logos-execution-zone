@@ -91,7 +91,7 @@ The player does not choose `hit`. The handler computes it from the stored fleet.
 
 The seat is what makes the fleet the same fleet. A player may own several private accounts, each with a different legal fleet. Without the pinned address, a defender could answer each shot from whichever board says "miss". The match accepts answers only from the address that joined, and the board behind that address wrote its fleet once.
 
-The board must present the address it joined with every time, so this game needs a client that reuses one blinding factor for the whole game; the reference wallet does not ([Multisig](multisig.md#handler)).
+The board must present the address it joined with every time, so this game needs a client that reuses one blinding factor for the whole game (the protocol allows it, as it allows presenting the canonical address, which names the account); the reference wallet does neither for a message: it presents a fresh blinded address each time ([Multisig](multisig.md#handler)).
 
 The match never sees a fleet, and never needs a commitment to one.
 

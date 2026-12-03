@@ -1,6 +1,6 @@
 # Private voting
 
-Shows: the proof-carrying message (7) · pseudonym (8) · windows for expiry (16)
+Shows: the owner check (4) · the proof-carrying message (7) · pseudonym (8) · write once (15) · windows for expiry (16)
 
 ## Goal
 
@@ -32,9 +32,9 @@ enum Message {
 
 ![An election: private voter](../diagrams/voting-anonymous.svg)
 
-1. Open. The organiser sends `Open` with the voters' addresses. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or `Open` fails with `UnboundAsyncDestination`.
+1. Open. The organiser sends `Open` with the voters' addresses. The election is a PDA, so no signature authorizes `Open`: the empty-state check makes the first `Open` final, and whoever sends it first sets the voter list and deadline. Voters read both back before trusting the election. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first (a public transaction cannot introduce one), or `Open` is charged and reverted with `UnboundAsyncDestination`.
 
-2. Collect the ballot. Each voter collects their `Ballot`. Their private ballot actor checks that it comes from the voting program, and records the election.
+2. Collect the ballot. Each voter collects their `Ballot`. Their private ballot actor checks that it comes from an actor of the voting program, and records the election.
 
 3. Vote. The voter sends `CastVote` to their ballot actor in a private transaction. The handler checks that the ballot is unused, marks it used, and sends `Vote` to the election under a fresh blinded address.
 
@@ -70,7 +70,14 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
                 .timestamp_window(..election.deadline)
         }
 
-        Message::Open { voters, deadline } => /* store the deadline; send `Ballot` to each voter as an async message */,
+        // Election side: open once, and send one `Ballot` to each voter as an async message.
+        Message::Open { voters, deadline } => {
+            assert!(input.pre_state.is_empty(), "already open");
+            let election = Election::new(deadline, voters.len());
+            voters.iter().fold(Response::set_state(election.to_bytes()), |response, voter| {
+                response.send_async(Actor::new(*voter, me.program_account_id), &Message::Ballot)
+            })
+        }
     }
 }
 ```
@@ -95,7 +102,7 @@ The election never checks a signature, a membership proof or a nullifier. All of
 | whether a given voter has voted | no, unless the number of votes is zero or reaches the number of ballots issued |
 | whether a given voter collected their ballot | no |
 
-Timing and the fee are the remaining risks. In a small election, a vote that appears seconds after one voter comes online is a strong hint, and a fee declared by a public signer links that signer to the vote.
+Timing and the fee are the remaining risks. In a small election, a vote that appears seconds after one voter comes online is a strong hint, and a fee declared by a public signer, or a fee refund sent to a named public account, links that account to the vote.
 
 ## Placements
 
@@ -108,7 +115,7 @@ The program does not care. A voter who wants an open vote uses a public account.
 
 ![An election: public voter](../diagrams/voting-public-voter.svg)
 
-A public voter's ballot cannot be stored: only private addresses have a mailbox. The organiser's `Open` transaction has to declare each public voter's ballot actor so the ballot is delivered at once. If one is missing, the whole `Open` fails.
+A public voter's ballot cannot be stored: only private addresses have a mailbox. The organiser's `Open` transaction has to declare each public voter's ballot actor so the ballot is delivered at once. If one is missing, its ballot becomes a clear publication to an address that has no recovery binding, and the whole `Open` is charged and reverted with `UnboundAsyncDestination`.
 
 ## Going further
 

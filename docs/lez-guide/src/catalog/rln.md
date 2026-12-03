@@ -116,7 +116,7 @@ In the toy, `Slash` carries only the secret, and the registry reads the rest fro
 
 ## What private actors bring
 
-In this toy, the registration can be anonymous. The Logos program names a public `payer` who signs `Register`, so its registrations are not.
+In this toy, the registration can be anonymous. The Logos program's `Register` names its `payer` account in the clear and needs that account's signature, so its registrations are not.
 
 RLN hides which member sent a message. It does not hide who the members are. When the seat is on a public account, the registration is a signed transaction: everyone sees that this account paid for this commitment.
 
@@ -148,7 +148,7 @@ A commitment registered a minute before a burst of messages is easy to connect t
 
 ## Going further
 
-- Expiry and renewal. The Logos program gives each membership an active period and a grace period, lets the member renew by paying again, and lets anyone erase an expired one. Each needs the time: a clock assertion with some slack, since a claim that must equal the clock exactly fails whenever the clock moves.
+- Expiry and renewal. The Logos program gives each membership an active period and a grace period, lets anyone renew it during the grace period by paying the registration price again, and lets anyone erase an expired one. Each needs the time: the Logos program takes the submitter's reading `now_ms` and returns the timestamp validity window `[now_ms, now_ms + CLOCK_CLAIM_TOLERANCE_MS)` (pattern 16), since a claim that must equal the clock exactly fails whenever the clock moves.
 - A real tree. The toy recomputes the root from the member list. The Logos program keeps a fixed-depth incremental Poseidon tree and updates one path per change.
 - A cap. The Logos program limits the sum of all rate limits.
 - A reward for slashing. Keep fees on a PDA and send part as an async message to an address the slasher names. A private slasher stays unknown.

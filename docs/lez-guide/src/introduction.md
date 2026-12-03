@@ -1,6 +1,6 @@
 # The LEZ guide
 
-The Logos Execution Zone is a programmable chain with two kinds of account, public and private. A program is not told which kind it was given, so privacy is a property of the transaction rather than of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
+The Logos Execution Zone is a programmable chain with two kinds of account, public and private. A program is not told which kind it was given, so privacy is normally a property of the account and the transaction rather than of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
 
 This guide describes the `v0.4.x` releases, which the live testnet runs.
 
@@ -11,7 +11,7 @@ This guide describes the `v0.4.x` releases, which the live testnet runs.
 | [III. Build on LEZ](build/quickstart.md) | program authors | from an empty shell to a deployed program, then the full programming model |
 | [IV. Privacy and patterns](privacy/what-leaks.md) | program authors | what a private transaction reveals, what cannot be done privately, and the patterns designs are built from |
 | [V. The catalog](catalog/index.md) | program authors | worked designs, and which public and private combinations each one supports |
-| [VI. Integrate with LEZ](integrate/reading-state.md) | client and service developers | the RPC surface, the wallet library, events, finality, running a node |
+| [VI. Integrate with LEZ](integrate/reading-state.md) | client and service developers | the RPC surface, finality, the wallet library, the C ABI, events, running a node |
 | [VII. Reference and internals](reference/api.md) | anyone checking a fact | the guest API, the derivations and constants, and how the engine and circuit work |
 
 If you have never seen LEZ, read Part I in order. If you are here to write a program, [the quickstart](build/quickstart.md) gets something running, and Part III explains it afterwards. If you are checking a fact, Part VII has the tables.

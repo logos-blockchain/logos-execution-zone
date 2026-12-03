@@ -18,6 +18,7 @@ One actor per holder. No central ledger.
 ## Messages
 
 ```rust
+#[derive(BorshSerialize, BorshDeserialize)]
 enum Message {
     /// Needs the holder's authorization.
     Transfer { to: AccountId, amount: u128 },
@@ -49,7 +50,8 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
         }
         Message::Credit(amount) => {
             assert!(input.from_own_program(), "a credit comes from the token itself");
-            Response::set_state(encode_balance(balance + amount))
+            let total = balance.checked_add(amount).expect("balance overflows");
+            Response::set_state(encode_balance(total))
         }
     }
 }
@@ -59,13 +61,13 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 The sender debits itself and tells the recipient. No handler ever touches two balances. Outside `Mint`, supply is conserved, because the only way to send `Credit` is one of the two arms above.
 
-`Credit` trusts its sender, not a signature: `from_own_program()` is its only check.
+`Credit` trusts its sender, not a signature: `from_own_program()` is its only check on who sent it.
 
 The credit is an AsyncMessage. To a public recipient that the transaction declares, it lands in the same transaction. To a private recipient it waits in their mailbox. The handler does not know which.
 
 Receiving needs no setup. An empty state reads as zero, so the first credit creates the balance.
 
-The sender does not need the recipient to be online. A private recipient needs no state yet, but a public sender's credit goes out in the clear, so the address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain; a public recipient must be declared and admitted like any public actor.
+The sender does not need the recipient to be online. A private recipient needs no state yet, but a public sender's credit goes out in the clear, so the address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain or introduced by the same privacy-preserving transaction; a public recipient must be declared, and one that does not exist yet must also be [admitted](../build/transactions.md#admission).
 
 ## Public and private
 
@@ -84,4 +86,4 @@ The program has no code for any of these four cases. They come from which accoun
 
 - The shipped token (`logos-blockchain/lez-programs: programs/token`) adds token definitions with an optional mint authority, NFTs and burning. It is not an actor program: it pins `lee_core` at `v0.2.5-rc2`, the whole-account interface, so its `Transfer` names both holdings, creates the recipient's holding when it is empty, and refuses one of another definition or kind. It sends no messages.
 - Custody by other programs. `Transfer` needs only a grant over the balance it debits, so a program can move tokens it holds on a PDA by granting the seed (pattern 13).
-- The same check is the footgun. A grant does not say who sent the `Transfer`. Read [what it does not mean](../build/authorization.md) before copying this handler.
+- The same check is the footgun. A grant does not say who sent the `Transfer`. Read [what it does not mean](../build/authorization.md#what-a-grant-does-not-mean) before copying this handler.

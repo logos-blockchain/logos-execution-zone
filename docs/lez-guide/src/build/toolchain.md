@@ -43,9 +43,9 @@ CARGO_TARGET_DIR=target/<methods dir> \
 
 The output is one `.bin` file per binary in the guest crate, under `target/<methods dir>/riscv32im-risc0-zkvm-elf/docker/`.
 
-Two caps apply to the program's own memory layout rather than to its size on chain, and both are checked when the image id is computed, so a deployment that exceeds either aborts: at most 8 loadable segments, and at most 4 MiB of loadable memory. Large static arrays and a big `.bss` are what hit them. The 20-segment limit is separate: it bounds the bytecode chain the loader writes.
+Two caps apply to the program's own memory layout rather than to its size on chain, and the loader checks both when it computes the image id in the header transaction, so a deployment that exceeds either fails there, after its segments are already written and paid for: at most 8 loadable segments (`MAX_LOAD_SEGMENTS`), and at most 4 MiB of loadable memory (`MAX_LOADABLE_MEMORY`). Large static arrays and a big `.bss` are what hit them. The 20-segment limit is separate: it bounds the bytecode chain the loader writes.
 
-Pin the image tag: the image decides the image id, so a different builder gives a different id for identical source, and without the tag you get your local `cargo-risczero` default, an older image. `CARGO_TARGET_DIR` keeps each guest crate's output apart and puts it under `target/<methods dir>` at the workspace root, as the path above assumes; without it the output lands in the guest crate's own `target`. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
+Pin the image tag: the image decides the image id, so a different builder gives a different id for identical source, and without the tag you get the default image of your installed `cargo-risczero`, which changes between its releases. A default older than the pin can fail outright: `cargo-risczero` 3.0.5 defaults to `r0.1.88.0`, whose rustc 1.88 is too old for dependencies of this workspace's guests, so its build stops before producing a `.bin`. `CARGO_TARGET_DIR` keeps each guest crate's output apart and puts it under `target/<methods dir>` at the workspace root, as the path above assumes; without it the output lands in the target directory of the guest crate's workspace (`target/riscv32im-risc0-zkvm-elf/docker/` at the root, for a guest inside this repository), shared with every other guest built there. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
 
 ## Deploying
 
@@ -57,7 +57,7 @@ wallet program-loader deploy --elf path/to/hello_world.bin \
   --payer Public/<funded account>
 ```
 
-`deploy` takes no positional path. The accounts must exist already with an empty `program_loader` state, and the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
+`deploy` takes no positional path. The accounts must exist already with an empty `program_loader` state, and the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF inside the `.bin` (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
 
 ## Accounts
 
@@ -68,7 +68,7 @@ wallet account get --scope all --account-id Public/<id>
 wallet account get --scope all --account-id Private/<id>
 ```
 
-The `Public/` or `Private/` prefix tells the wallet which state to query. Without `--raw`, the wallet prints each actor state on the account separately.
+The `Public/` or `Private/` prefix tells the wallet which state to read: a public account from the sequencer, a private one from the wallet's own synced copy. Without `--raw`, the wallet prints each actor state on the account separately.
 
 ## Sending a message
 
@@ -147,4 +147,4 @@ Set `RISC0_DEV_MODE=1` to skip real proving while developing. Private transactio
 
 ## Versioning
 
-Decide on the first day how your actor state and your messages are versioned. Both outlive the code: state stays on accounts, and async messages stay in mailboxes. See [Upgrades](programs.md).
+Decide on the first day how your actor state and your messages are versioned. Both outlive the code: state stays on accounts, and async messages stay in mailboxes. See [Upgrades](programs.md#upgrades).

@@ -51,7 +51,7 @@ An account is named by an `AccountIdentity`, which has nine variants:
 | `PrivateShared { .. }` | a shared regular private account with externally supplied keys, as from a group key |
 | `PrivatePdaShared { .. }` | a shared private PDA, likewise |
 
-The distinction that catches people: `PrivateForeign` is a send-only identity. You can address an async message to it, and you cannot produce a witness for it, because witnessing requires the authorization secret key. That asymmetry is why the mailbox exists ([Private accounts](../build/private-accounts.md)).
+The distinction that catches people: `PrivateForeign` is a send-only identity. You can address an async message to it, and you cannot produce a witness for it, because a witness needs the account's nullifier secret key (or the authorization secret key it derives from), which only the holder has. That asymmetry is why the mailbox exists ([Private accounts](../build/private-accounts.md)).
 
 Select a program's actor state on an identity before using it:
 
@@ -71,6 +71,8 @@ wallet_core
 The `programs` argument must list every program the call graph may reach, keyed by deployed account id, each marked disclosed, undisclosed or shadow ([Programs, deployment and identity](../build/programs.md)). A program the execution dispatches to and that was not supplied cannot be proven.
 
 Proving happens in process ([how long it takes](../understand/what-lez-is.md#what-it-costs)). `RISC0_DEV_MODE=1` skips real proving during development, and must never be used against a real network.
+
+A refused submission comes back with its cause; [The sequencer's own RPC](reading-state.md#the-sequencers-own-rpc) lists the refusals and their codes.
 
 ## Deployment from Rust
 
@@ -92,7 +94,7 @@ Source: `examples/program_deployment/src/lib.rs`.
 
 ## The zone a signature is for
 
-Every signature covers a zone id, a domain-separated SHA-256 of the channel id and the genesis hash, so a transaction signed for one zone cannot be replayed on another. Each genesis gets its own zone from a salt: the configuration may set one (no shipped network config does), otherwise one is drawn on first use and kept at `<home>/genesis_salt`. A chain recreated on the same channel is therefore normally a different zone, and the old chain's signatures stop verifying. The trap: recreating from a kept home reuses that file, so the zone id repeats and the old chain's signatures replay. Delete it when you mean to start a new chain.
+Every signature covers a zone id, a domain-separated SHA-256 of the channel id and the genesis hash, so a transaction signed for one zone cannot be replayed on another. Each genesis gets its own zone from a salt: the configuration may set one (no shipped network config does), otherwise one is drawn on first use and kept at `<home>/genesis_salt`. A chain recreated on the same channel is therefore normally a different zone, and the old chain's signatures stop verifying. The trap: recreating from a kept home reuses that file, so when the rest of the genesis is fixed, as with a founding set's signed stake entries in the config, the zone id repeats and the old chain's signatures replay. A solo sequencer that stakes itself at genesis signs that stake afresh each time, with fresh signing randomness, so its genesis hash and zone change even with the salt kept: a `local.json` chain recreated from a kept home came back with a new zone id. `setup --create-channel` refuses a kept salt whose store is gone, unless the config sets one; `start` does not check. Delete the file when you mean to start a new chain.
 
 A client either pins `zone_id` in its wallet configuration, and is then safe against being pointed at a different chain, or leaves it unset and trusts whatever its sequencer reports from `getZoneId`. Pin it for anything holding value.
 

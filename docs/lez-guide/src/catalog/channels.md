@@ -60,7 +60,7 @@ Message::Close => {
 }
 ```
 
-`Open` writes the settings once and checks that the seed is its own ([pattern 13](../patterns/index.md#13-seed-authorized-custody)): `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`.
+`Open` writes the settings once and checks that the seed is its own ([pattern 13](../patterns/index.md#13-seed-authorized-custody)): `AccountId::for_public_pda(&input.receiver.program_account_id, &seed) == input.receiver.account_id`.
 
 Funding is a plain transfer of `capacity` to the channel's account. This handler does not read that balance (it could, with the native token's `ReadState`), so the recipient checks off chain that the account holds `capacity` before accepting vouchers.
 
@@ -88,7 +88,7 @@ With both private, the payer is hidden and the payouts wait to be collected:
 
 ## Public and private
 
-Both parties can be private. The recipient and the refund are addresses, and payouts are AsyncMessages.
+Both parties can be private. The recipient and the refund are addresses, and payouts are AsyncMessages. The channel is public, so it credits a private address in the clear: that address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, or introduced by the same privacy-preserving transaction, or the `Redeem` or `Close` reverts (its submitter still pays the fee) and can be sent again once the binding is published.
 
 ### Funding from a private account
 
@@ -96,7 +96,7 @@ Both parties can be private. The recipient and the refund are addresses, and pay
 2. Check. The payer reads the public record and confirms every setting: voucher key, recipient, refund address, capacity, expiry. Write-once means it cannot change afterwards.
 3. Fund. The payer sends one private transaction: `Transfer { to: channel, amount: capacity }` to their own private balance. The debit happens in the proof. The credit crosses to the channel's public balance.
 
-The payer never sends a public transaction. Observers see the channel receive its capacity from a private balance, shown at whatever address the payer's wallet presented. A blinded address there reveals nothing.
+The payer never sends a public transaction. Observers see the channel receive its capacity from a private balance, shown at whatever address the payer's wallet presented. The reference wallet presents a private sender at a blinded address, which does not reveal the account.
 
 The order matters. A payer who funds before checking can be robbed by whoever wrote the settings first.
 

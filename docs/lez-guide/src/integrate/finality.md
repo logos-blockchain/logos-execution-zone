@@ -4,7 +4,7 @@ A LEZ transaction passes through two states, and a client that treats the first 
 
 It is included when the sequencer settles it into a zone block: settlement runs its public part against live state. A failure that something pays for is included as a revert and still charged; one that nothing pays for, or a malformed transaction, is dropped ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). For a private transaction this can be long after it was proven. It is final when the Logos L1 channel carrying that zone block has itself become immutable.
 
-Only the second is irreversible, and only the second is what `getLastFinalizedBlockId` reports.
+Only the second is irreversible, and only the second is what the indexer's `getLastFinalizedBlockId` reports.
 
 ## Where finality comes from
 
@@ -21,7 +21,7 @@ The latest immutable block is computed from that parameter. The engine walks fro
 | Node default | 30 |
 | Testnet deployment template | 120 |
 
-Sources: `logos-blockchain/logos-blockchain: nodes/node/standalone-deployment-config.yaml` and `deployment/ceremony/genesis/testnet/deployment-template.yaml`.
+Sources: `logos-blockchain/logos-blockchain: nodes/node/era/schedule/0.yaml` (era 0 of `nodes/node/standalone-deployment-config.yaml`) and `deployment/ceremony/genesis/testnet/deployment-template.yaml`.
 
 There is no point at which an L1 block becomes mathematically irreversible. Depth buys confidence, and `k` is the depth at which the node treats a block as immutable.
 
@@ -41,13 +41,13 @@ Because everything at or below that height is irreversible, finality is a single
 
 ## What final means today
 
-A final zone block has a fixed place in the channel. It has not been checked by the L1: the L1 orders the channel's inscriptions and does not execute them. Each inscription is signed by one accredited sequencer key, and every node re-executes final blocks itself. A final block that does not apply is skipped: the final tip stays at the last block that applied, the next valid block at the following height extends it, and where the block was the next entry past the tip and the fault is the producer's, its signer is reported for slashing (`lez/chain_state/src/chain.rs`, `lez/sequencer/core/src/faults.rs`). An invalid block in a final channel message therefore changes no state; it costs the zone that slot.
+A final zone block has a fixed place in the channel. It has not been checked by the L1: the L1 orders the channel's inscriptions and does not execute them. Each inscription is signed by one accredited sequencer key, and every node re-executes final blocks itself, accepting a bridge deposit mint in one only if it is the mint the node rebuilt from a deposit it saw finalize on L1 and, where the node knows both positions on L1, one that finalized before that block's channel message. A final block that does not apply is skipped: the final tip stays at the last block that applied, the next valid block at the following height extends it, and where the block was the next entry past the tip and the fault is the producer's, its signer is reported for slashing (`lez/chain_state/src/chain.rs`, `lez/sequencer/core/src/faults.rs`). An invalid block in a final channel message therefore changes no state; it costs the zone that slot.
 
 Before the channel message is final, the zone's recent history can change. The L1 can settle on a different lineage of inscriptions, and zone blocks on the other one leave the head. The sequencer returns their user transactions to the mempool (`lez/sequencer/core/src/lib.rs`), so an included transaction can disappear and come back in a later block, or not come back.
 
 ## What a client should do
 
-Read the watermark, or subscribe to it:
+Read the watermark from the indexer, or subscribe to it:
 
 ```
 getLastFinalizedBlockId      -> Option<BlockId>

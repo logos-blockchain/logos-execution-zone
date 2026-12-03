@@ -56,7 +56,7 @@ Response::set_state(new_bytes)      // or Response::keep_state()
     .block_window(100..)            // only valid from block 100 on
 ```
 
-To refuse a message, the handler panics. A panic fails the whole transaction.
+To refuse a message, the handler panics. A panic fails the whole transaction: when a public handler panics, the state changes are dropped but the payer is still charged (in a private transaction, only when the proof carries a fee fallback or a signer declares the fee; otherwise the transaction is dropped unpaid); when a private handler panics, no proof can be made, so there is no transaction to submit.
 
 ## SyncMessage
 
@@ -64,13 +64,13 @@ A SyncMessage is delivered inside the transaction it was emitted in, or the tran
 
 - The receiver's handler runs before the transaction ends.
 - If it fails, everything fails, including the sender's state change.
-- A SyncMessage can carry PDA seeds, which authorize the receiver (see [Authorization](authorization.md)).
+- A SyncMessage can carry PDA seeds, which authorize the receiver, and grants its sender holds (see [Authorization](authorization.md)).
 
 A SyncMessage does not return a value. If the sender needs an answer, the receiver sends a second message back, and the sender's handler runs again to receive it. See "Replies" below.
 
 Who can be reached by a SyncMessage:
 
-- any public actor the transaction declares;
+- any public actor the transaction declares (a public account that does not exist yet must also be admitted, see [Admission](transactions.md#admission));
 - a private actor whose owner is building this transaction.
 
 A SyncMessage to anyone else's private actor fails the transaction. Only the owner can run a private handler, and they are not here.
@@ -89,8 +89,8 @@ The sender's transaction completes and the message stays in a global mailbox. Th
 
 Rules for stored messages:
 
-- From a public sender, the stored message is published in the clear with a recovery note, so the destination needs a recovery binding: one already on chain, or one a privacy-preserving transaction introduces. A private sender seals the message to the recipient's keys instead. See [Recovery bindings](private-accounts.md#recovery-bindings).
-- Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction.
+- From a public sender, the stored message is published in the clear with a recovery note, so the destination needs a recovery binding: one already on chain, or one a privacy-preserving transaction introduces. A private sender seals the message to the recipient's keys instead and needs no binding, unless it chooses to publish in the clear, which needs the binding like a public sender. See [Recovery bindings](private-accounts.md#recovery-bindings).
+- Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction: in the clear it fails with `UnboundAsyncDestination`, and a seal cannot be addressed to it.
 - The sender cannot be told about failure, and nothing returns to it ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)). Design receiving handlers so that a legitimate message always succeeds.
 
 An AsyncMessage carries no PDA seeds and passes on no grants.
@@ -105,7 +105,7 @@ An AsyncMessage carries no PDA seeds and passes on no grants.
 | the same code to work whether the receiver is public or private | AsyncMessage |
 | the receiver to be free to act later, or never | AsyncMessage |
 
-The native token shows this. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
+The native token shows this. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a declared public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
 
 ## Order of execution
 

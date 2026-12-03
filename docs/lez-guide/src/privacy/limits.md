@@ -54,7 +54,7 @@ Way around: Read coarse or slow-moving values. Or do not read: assert a range an
 
 ## Collecting costs a proof
 
-The protocol lets one transaction collect several stored messages: one as its root, the others as claims queued ahead of it, within the cap of eight private actions. The reference wallet claims only native credits this way, up to four alongside each private send (`lez/wallet/src/lib.rs`), and collects any other message as the root of a transaction of its own. So with the reference wallet, draining N native credits takes about N/5 proofs, and N other messages take N.
+The protocol lets one transaction collect several stored messages: one as its root, the others as claims queued ahead of it, within the zone's cap of eight private actions per transaction (`MAX_PRIVATE_ACTIONS`, `lez/programs/fee/core/src/market.rs`). The reference wallet claims only native credits this way, up to four into any private transaction it builds that authorizes or is paid by the receiving account, when it is synced to within 64 blocks of the head (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`), and collects any other message as the root of a transaction of its own. So with the reference wallet, draining N native credits takes about N/5 proofs, and N other messages take N.
 
 Consequence: Designs that send many small non-credit messages to a private actor are expensive for the receiver.
 

@@ -1,6 +1,6 @@
 # Credentials and tickets
 
-Shows: the proof-carrying message (7) · pseudonym (8)
+Shows: the proof-carrying message (7) · pseudonym (8) · async message for strangers (9) · write once (15)
 
 ## Goal
 
@@ -64,9 +64,9 @@ assert_eq!(badge.program_account_id, BADGES_PROGRAM, "not from a badge");
 
 ![Showing a badge: private holder](../diagrams/credentials-show.svg)
 
-1. Issue. The issuer's actor sends `Badge` to the holder's address as an async message. The issuer is public, so the message is published in the clear, and the holder's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first or the issue fails with `UnboundAsyncDestination`.
+1. Issue. The issuer's actor sends `Badge` to the holder's address as an async message. The issuer is public, so the message is published in the clear, and the holder's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first, or the issue is charged and reverted with `UnboundAsyncDestination`.
 2. Collect. The holder's badge actor stores the issuer. It accepts `Badge` only from the badges program.
-3. Show. The holder sends `Show` in a private transaction. The badge sends a SyncMessage to the venue under a fresh blinded address.
+3. Show. The holder sends `Show` in a private transaction. The badge sends a SyncMessage to the venue under a blinded address, which the reference wallet draws fresh for each message.
 4. Admit. The venue sees a message from the badges program naming an issuer it trusts.
 
 ## Why the venue can believe it
@@ -88,7 +88,7 @@ The venue checked no signature and no membership proof. It checked which program
 
 - At issue time: that the issuer gave a badge to an address.
 - At show time: the venue, the issuer, the time.
-- Not revealed: which badge it was, or a link between two visits, since each show comes from a fresh blinded address (timing aside).
+- Not revealed: which badge it was, or a link between two visits, since the reference wallet presents a fresh blinded address for each show (timing aside). A holder that presents the same address twice links those visits.
 
 ## Going further
 

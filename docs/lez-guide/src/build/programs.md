@@ -21,7 +21,7 @@ pub struct ProgramHeader {
 }
 ```
 
-A program has at most 20 segments (`MAX_PROGRAM_SEGMENTS`). The wallet splits the user ELF at 96 KiB per segment (`MAX_SEGMENT_DATA_LEN`), but that is the client's chunk size (its own comment says so), not enforced by the program: a segment is bounded only by the per-transaction cap of `max_block_size` less the block overhead. [Deploying](toolchain.md#deploying) has the commands, the account rules and the errors.
+A program has at most 20 segments (`MAX_PROGRAM_SEGMENTS`). The wallet splits the user ELF at 96 KiB per segment (`MAX_SEGMENT_DATA_LEN`), but that is a client chunk size (the constant's own doc comment says so), not a limit the loader enforces: a segment is bounded only by the per-transaction cap of `max_block_size` less the block overhead. [Deploying](toolchain.md#deploying) has the commands, the account rules and the errors.
 
 Loader messages are allowed only in transactions that carry no proof. A code change must never land in the middle of a transaction whose proof already committed to specific program images.
 
@@ -66,7 +66,7 @@ Every boundary entry names an `Actor` (`{ account_id, program_account_id }`), an
 
 Staying off the boundary is necessary but not sufficient. An undisclosed claim proves membership of the set of immutable programs, and every deployment is public, so the set an observer guesses from is only as large as the number of immutable programs on chain.
 
-Undisclosed is also not a property of the program. It is a choice each prover makes per transaction (`ProgramCatalog::with_undisclosed`, `lee/state_machine/src/privacy_preserving_transaction/circuit/mod.rs`), and the default is `Disclosed`. Any prover who keeps the default reveals that their transaction used this program, and the wallet CLI never selects `Undisclosed`. Marking a program immutable is what makes undisclosed available to a prover who wants it; it does not keep the program hidden, and an author cannot make that choice on behalf of their users.
+Undisclosed is also not a property of the program. It is a choice each prover makes per transaction (`ProgramCatalog::with_undisclosed`, `lee/state_machine/src/privacy_preserving_transaction/circuit/mod.rs`), and the default is `Disclosed`. Any prover who keeps the default reveals that their transaction used this program, and the wallet CLI never selects `Undisclosed` (the C ABI lets a caller choose it per program, `FfiProgramKind`). Marking a program immutable is what makes undisclosed available to a prover who wants it; it does not keep the program hidden, and an author cannot make that choice on behalf of their users.
 
 ## Where a program keeps its state
 
@@ -74,6 +74,6 @@ Three places, and most programs use more than one.
 
 - On users' accounts. One actor per user: balances, holdings, seats, badges.
 - On PDAs. Shared state the program controls: vaults, pools, registries, configuration.
-- On fixed accounts. For built-ins: the clock accounts, the fee state.
+- On fixed accounts. For built-ins: the clock account, the fee state.
 
 [Where state lives](../patterns/state-placement.md) compares them.
