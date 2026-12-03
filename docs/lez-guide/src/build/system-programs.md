@@ -128,5 +128,4 @@ It is also where system upgrades are approved. `system_upgrader` is one of the f
 
 - No randomness beacon.
 - No oracle among the built-in programs (`logos-blockchain/lez-programs` has a `twap_oracle` program).
-- No cross-zone messaging: no program in the tree sends messages between zones.
 - No scheduler. Nothing runs unless a transaction delivers a message. Designs that need something to happen "at time T" rely on someone sending a transaction after T.

@@ -36,7 +36,6 @@ The guide describes the code on `dev`, last checked at commit `09ff4d0ca`.
 ## Not covered
 
 - The AMM and the associated-token-account program under the actor model.
-- Cross-zone messaging: no program in the tree sends messages between zones.
 - Shadow programs.
 - Performance: proving times and proof counts in this guide are not benchmarks.
 
