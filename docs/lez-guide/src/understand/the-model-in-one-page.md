@@ -10,7 +10,7 @@ A `SyncMessage` is delivered inside the same transaction, and if anything in it 
 
 Handlers of public actors run on the sequencer. Handlers of private actors run on the owner's machine inside a zero-knowledge proof, and the sequencer checks the proof and runs the public side of the messages that crossed, without seeing the private state.
 
-A program is not told whether the accounts it was given are public or private, and the same bytecode runs either way; it can only infer which from what it is given ([Public and private state](../build/actors.md#public-and-private-state)).
+A program, by default, does not learn whether the accounts it was given are public or private. The same bytecode runs either way. Privacy, in the default case, is a property of the transaction, not of the program.
 
 ## Properties
 
