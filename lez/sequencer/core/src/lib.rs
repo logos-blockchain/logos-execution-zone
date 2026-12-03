@@ -164,6 +164,9 @@ pub enum AdmissionError {
     Pending(#[from] pending::PendingRefusal),
     #[error("Invalid privacy-preserving proof")]
     InvalidProof,
+    /// A commitment, nullifier or recovery binding the head already holds.
+    #[error(transparent)]
+    AlreadySeen(lee::error::LeeError),
 }
 
 pub struct SequencerCore<S: StorageActorTrait, B: BedrockActorTrait> {
@@ -1138,112 +1141,78 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         summary: &mut fee_core::BlockFeeSummary,
     ) -> Option<TransactionReceipt> {
         let tx_hash = tx.hash();
-        let mut receipt = TransactionReceipt::EXEMPT;
-        match origin {
-            // Gossiped transactions arrive from untrusted peers, same as
-            // user-submitted ones, so they get the same full state validation.
-            TransactionOrigin::User | TransactionOrigin::Gossip => {
-                // Only the sequencer mints deposits, from their L1 events.
-                if extract_bridge_deposit_id(tx).is_some() {
-                    if matches!(origin, TransactionOrigin::Gossip) {
-                        debug!(%tx_hash, "Dropping gossiped bridge deposit");
-                    } else {
-                        warn!(%tx_hash, "Dropping user-submitted bridge deposit");
-                    }
-                    return None;
+        if !matches!(origin, TransactionOrigin::Sequencer) {
+            // Only the sequencer mints deposits, from their L1 events.
+            if extract_bridge_deposit_id(tx).is_some() {
+                if matches!(origin, TransactionOrigin::Gossip) {
+                    debug!(%tx_hash, "Dropping gossiped bridge deposit");
+                } else {
+                    warn!(%tx_hash, "Dropping user-submitted bridge deposit");
                 }
-
-                // The cheap admission screen first: an unfundable or fee-invalid
-                // candidate is dropped before paying for the scratch clone and
-                // the settlement's guest executions.
-                if let Err(rejection) = fees::screen(tx, state) {
-                    debug!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(rejection)),
-                        "Dropping candidate at the fee screen"
-                    );
-                    return None;
-                }
-
-                // Settle on a scratch clone: settlement is the single validation
-                // and charging pass (restricted- and bridge-account guards
-                // included), so a transaction that cannot pay, breaches a cap, or
-                // touches a restricted account is dropped, never included.
-                let mut scratch = state.clone();
-                let mut scratch_summary = *summary;
-                match chain_state::apply::settle_transaction(
-                    tx,
-                    &mut scratch,
-                    opening,
-                    block_height,
-                    timestamp,
-                    tx_index,
-                    &mut scratch_summary,
-                ) {
-                    Ok((_events, tx_receipt)) => {
-                        if tx_receipt.success
-                            && let Some(withdraw_data) = extract_bridge_withdraw_data(tx)
-                        {
-                            withdrawals.push(withdraw_data);
-                        }
-                        *state = scratch;
-                        *summary = scratch_summary;
-                        receipt = tx_receipt;
-                    }
-                    Err(err) => {
-                        if matches!(origin, TransactionOrigin::Gossip) {
-                            // A gossiped tx the leader already included is expected to
-                            // fail here (e.g. on nonce) for every other node on its
-                            // turn; that is steady-state noise, not an error.
-                            debug!(
-                                %tx_hash,
-                                error = format_args!("{:#}", anyhow!(err)),
-                                "Transaction failed settlement, skipping it"
-                            );
-                        } else {
-                            // A user-submitted failure is the user's, not the node's,
-                            // so it is only a warning.
-                            warn!(
-                                %tx_hash,
-                                error = format_args!("{:#}", anyhow!(err)),
-                                "Transaction failed settlement, skipping it"
-                            );
-                        }
-                        return None;
-                    }
-                }
+                return None;
             }
-            TransactionOrigin::Sequencer => {
-                let LeeTransaction::Public(public_tx) = tx else {
-                    panic!("Sequencer may only generate Public transactions, found {tx:#?}");
-                };
 
-                // Bridge deposits are deduped by their receipt PDA in chain
-                // state (drained only when unminted, refused on replay), so no
-                // node-local guard is needed here.
-                //
-                // Skip-and-log rather than propagate: a drained deposit is
-                // re-fed from the store every turn and only finality removes it,
-                // so a `?` here would let a single unexecutable mint (e.g. a
-                // bridge escrow under-funded relative to the L1 deposit, which
-                // every sequencer hits identically) abort production on all of
-                // them forever. Skipping keeps the record queued for retry
-                // without halting the node.
-                if let Err(err) =
-                    state.transition_from_public_transaction(public_tx, block_height, timestamp)
-                {
-                    error!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(err)),
-                        "Sequencer-generated transaction failed execution, skipping it"
-                    );
-                    return None;
-                }
+            // The cheap admission screen first: an unfundable or fee-invalid
+            // candidate is dropped before paying for the scratch clone and
+            // the settlement's guest executions.
+            if let Err(rejection) = fees::screen(tx, state) {
+                debug!(
+                    %tx_hash,
+                    error = format_args!("{:#}", anyhow!(rejection)),
+                    "Dropping candidate at the fee screen"
+                );
+                return None;
             }
         }
 
-        debug!(%tx_hash, "Validated transaction, including it in block");
-        Some(receipt)
+        // Settle on a scratch clone, as every adopter does, so a block the
+        // builder emits is one adopters accept.
+        let mut scratch = state.clone();
+        let mut scratch_summary = *summary;
+        match chain_state::apply::settle_transaction(
+            tx,
+            &mut scratch,
+            opening,
+            block_height,
+            timestamp,
+            tx_index,
+            &mut scratch_summary,
+        ) {
+            Ok((_events, receipt)) => {
+                if receipt.success
+                    && let Some(withdraw_data) = extract_bridge_withdraw_data(tx)
+                {
+                    withdrawals.push(withdraw_data);
+                }
+                *state = scratch;
+                *summary = scratch_summary;
+                debug!(%tx_hash, "Validated transaction, including it in block");
+                Some(receipt)
+            }
+            Err(err) => {
+                let error = format_args!("{:#}", anyhow!(err));
+                match origin {
+                    // A gossiped tx the leader already included is expected to
+                    // fail here (e.g. on nonce) for every other node on its turn.
+                    TransactionOrigin::Gossip => {
+                        debug!(%tx_hash, error, "Transaction failed settlement, skipping it");
+                    }
+                    TransactionOrigin::User => {
+                        warn!(%tx_hash, error, "Transaction failed settlement, skipping it");
+                    }
+                    // A drained record is re-fed from the store every turn, so
+                    // a `?` would halt production on every sequencer.
+                    TransactionOrigin::Sequencer => {
+                        error!(
+                            %tx_hash,
+                            error,
+                            "Sequencer-generated transaction failed settlement, skipping it"
+                        );
+                    }
+                }
+                None
+            }
+        }
     }
 
     async fn build_block_from_mempool(&mut self) -> Result<BlockWithMeta> {
@@ -1370,6 +1339,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             pins.insert(tx.hash(), notes);
             pending_deposits.push_back(tx);
         }
+        // A mint to a restricted account can never settle.
+        pending_deposits.retain(|tx| {
+            !extract_bridge_deposit_recipient(tx).is_some_and(is_restricted_recipient)
+        });
         let mut pinned_deposit_notes = Vec::new();
         let mut deferred_withdrawals = Vec::new();
 
@@ -1431,10 +1404,22 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         let mut pending_from_store = pending_deposits;
         pending_from_store.extend(slash_txs);
         pending_from_store.extend(finalize_unstake_txs);
+        // Failed candidates count toward no cap, so time bounds what the mempool adds.
+        let budget = self
+            .sequencer_config
+            .block_create_timeout
+            .checked_div(2)
+            .expect("the divisor is not zero");
+        let loop_start = Instant::now();
         while let Some((origin, tx, from_store)) = pending_from_store
             .pop_front()
             .map(|tx| (TransactionOrigin::Sequencer, tx, true))
-            .or_else(|| self.mempool.pop().map(|(origin, tx)| (origin, tx, false)))
+            .or_else(|| {
+                (loop_start.elapsed() < budget)
+                    .then(|| self.mempool.pop())
+                    .flatten()
+                    .map(|(origin, tx)| (origin, tx, false))
+            })
         {
             let tx_hash = tx.hash();
             if !from_store {
@@ -1814,9 +1799,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         }
     }
 
-    /// Admission against the head state and the mempool's pending slots: the fee screen, then
-    /// the signers' authentication (against pending keys ahead of the head), then the slots, and
-    /// a new privacy-preserving transaction's proof, which its signatures do not cover.
+    /// Admission against the head state and the mempool's pending slots: a privacy-preserving
+    /// transaction's replay check, then the fee screen and the signers' authentication (against
+    /// pending keys ahead of the head), then the slots, and a new one's proof, which its
+    /// signatures do not cover.
     /// Admits nothing: [`Self::record_pending`] does, once the transaction is in the mempool.
     pub async fn admit(
         &mut self,
@@ -1825,6 +1811,11 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         {
             let chain = self.chain.lock().await;
             let state = chain.head_state();
+            // First, so a replay is refused as one however its proof or fee was altered.
+            if let LeeTransaction::PrivacyPreserving(tx) = tx {
+                tx.check_unseen(state)
+                    .map_err(AdmissionError::AlreadySeen)?;
+            }
             fees::screen(tx, state)?;
             self.pending.prune_signers(tx, state);
             let pending = &self.pending;
@@ -2458,6 +2449,12 @@ fn build_finalize_unstake_txs(
         .filter(|(_, sequencer_key, _)| {
             !fully_pending.contains(sequencer_key) || releasable.contains(sequencer_key)
         })
+        // A restricted, or absent and unbound, destination can never be paid.
+        .filter(|(_, _, destination)| {
+            !is_restricted_recipient(*destination)
+                && (state.get_account_by_id_ref(*destination).is_some()
+                    || state.recovery_binding(*destination).is_some())
+        })
         .filter_map(|(ownership_id, sequencer_key, destination)| {
             build_finalize_unstake_tx(state, ownership_id, sequencer_key, destination)
                 .map_err(|err| {
@@ -2582,6 +2579,21 @@ pub fn extract_bridge_deposit_id(tx: &LeeTransaction) -> Option<HashType> {
         } => Some(HashType(l1_deposit_op_id)),
         bridge_core::Message::Withdraw { .. } => None,
     }
+}
+
+fn extract_bridge_deposit_recipient(tx: &LeeTransaction) -> Option<AccountId> {
+    let (to, message) = tx.public_call()?;
+    if to.program_account_id != programs::bridge_account_id() {
+        return None;
+    }
+    match borsh::from_slice::<bridge_core::Message>(message).ok()? {
+        bridge_core::Message::Deposit { recipient_id, .. } => Some(recipient_id),
+        bridge_core::Message::Withdraw { .. } => None,
+    }
+}
+
+fn is_restricted_recipient(account_id: AccountId) -> bool {
+    system_accounts::restricted_account_ids().contains(&account_id)
 }
 
 #[must_use]

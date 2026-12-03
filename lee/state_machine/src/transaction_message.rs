@@ -66,6 +66,8 @@ pub enum InvalidTransaction {
     UnsignedAuthority,
     #[error("A witness entry cannot authenticate its signer on any head")]
     AuthData,
+    #[error("A recovery binding address is repeated")]
+    DuplicateRecoveryBinding,
 }
 
 impl<P: BorshSerialize> TransactionMessage<P> {

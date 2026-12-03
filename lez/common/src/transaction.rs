@@ -502,8 +502,8 @@ fn fee_state_actor() -> Actor {
 ///
 /// This is needed because the producer chooses its own payout account.
 pub fn validate_reward_target(target: AccountId) -> Result<(), String> {
-    let is_restricted = std::iter::once(system_accounts::clock_account_id())
-        .chain(system_accounts::fee_account_ids())
+    let is_restricted = system_accounts::restricted_account_ids()
+        .into_iter()
         .chain(std::iter::once(system_accounts::bridge_account_id()))
         .any(|id| id == target);
     if is_restricted {
@@ -596,9 +596,7 @@ fn validate_no_restricted_account_modification(
     diff: &ValidatedStateDiff,
 ) -> Result<(), lee::error::LeeError> {
     let fee_inbox = system_accounts::fee_inbox_account_id();
-    let restricted_modification_accounts = std::iter::once(system_accounts::clock_account_id())
-        .chain(system_accounts::fee_account_ids());
-    for account_id in restricted_modification_accounts {
+    for account_id in system_accounts::restricted_account_ids() {
         let in_proof_fee = account_id == fee_inbox
             && matches!(tx, LeeTransaction::PrivacyPreserving(private_tx) if private_tx.message().fee.is_none())
             && diff.public_diff().get(&account_id).is_some_and(|post| {
