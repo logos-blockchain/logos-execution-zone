@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 924 924" width="924" height="924" role="img" aria-label="Battleship: one shot">
+<title>Battleship: one shot</title>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="924" height="924" class="bg"/>
+<text x="12.0" y="22.0" class="fg t" font-size="15" font-weight="bold" text-anchor="start">Battleship: one shot</text>
+<text x="12.0" y="42.0" class="muted t" font-size="12" font-weight="normal" text-anchor="start">The answer is computed from the hidden fleet, inside the proof.</text>
+<text x="12.0" y="70.0" class="fg t" font-size="13" font-weight="bold" text-anchor="start">Place, fire, answer</text>
+<text x="87.0" y="96.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Alice&#x27;s wallet</text>
+<text x="87.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her machine</text>
+<text x="237.0" y="96.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(Alice, battleship)</text>
+<text x="237.0" y="110.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="237.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her board</text>
+<text x="387.0" y="96.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="387.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="537.0" y="96.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(match, battleship)</text>
+<text x="537.0" y="110.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="537.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the referee, public PDA</text>
+<text x="687.0" y="96.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(Bob, battleship)</text>
+<text x="687.0" y="110.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="687.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his board</text>
+<text x="837.0" y="96.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Bob&#x27;s wallet</text>
+<text x="837.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his machine</text>
+<line x1="87.0" y1="138" x2="87.0" y2="738" class="life"/>
+<line x1="237.0" y1="138" x2="237.0" y2="738" class="life"/>
+<line x1="387.0" y1="138" x2="387.0" y2="738" class="life"/>
+<line x1="537.0" y1="138" x2="537.0" y2="738" class="life"/>
+<line x1="687.0" y1="138" x2="687.0" y2="738" class="life"/>
+<line x1="837.0" y1="138" x2="837.0" y2="738" class="life"/>
+<rect x="12" y="146" width="51" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="159.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">PLACE</text>
+<rect x="12.0" y="172" width="208.3" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="116.2" y="187.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run Place{game, fleet}, prove</text>
+<line x1="87.0" y1="225" x2="379.0" y2="225" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="387.0,225 379.0,220 379.0,230" class="priv"/>
+<rect x="166.3" y="205" width="141.3" height="15" rx="3" class="bg"/>
+<text x="237.0" y="216.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="237.0" y1="259" x2="529.0" y2="259" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,259 529.0,254 529.0,264" class="fg"/>
+<rect x="359.9" y="239" width="54.2" height="15" rx="3" class="bg"/>
+<text x="387.0" y="250.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Joined</text>
+<rect x="703.7" y="274" width="208.3" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="807.9" y="289.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run Place{game, fleet}, prove</text>
+<line x1="837.0" y1="327" x2="395.0" y2="327" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="387.0,327 395.0,322 395.0,332" class="priv"/>
+<rect x="541.4" y="307" width="141.3" height="15" rx="3" class="bg"/>
+<text x="612.0" y="318.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="687.0" y1="361" x2="545.0" y2="361" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,361 545.0,356 545.0,366" class="fg"/>
+<rect x="584.9" y="341" width="54.2" height="15" rx="3" class="bg"/>
+<text x="612.0" y="352.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Joined</text>
+<rect x="12" y="378" width="44" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="391.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">FIRE</text>
+<rect x="12.0" y="404" width="168.1" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="96.0" y="419.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run Fire{at: C4}, prove</text>
+<line x1="87.0" y1="457" x2="379.0" y2="457" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="387.0,457 379.0,452 379.0,462" class="priv"/>
+<rect x="166.3" y="437" width="141.3" height="15" rx="3" class="bg"/>
+<text x="237.0" y="448.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="237.0" y1="491" x2="529.0" y2="491" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,491 529.0,486 529.0,496" class="fg"/>
+<rect x="339.8" y="471" width="94.4" height="15" rx="3" class="bg"/>
+<text x="387.0" y="482.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Shot{at: C4}</text>
+<rect x="12" y="508" width="177" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="521.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">ANSWER, ONE TRANSACTION</text>
+<rect x="737.2" y="534" width="174.8" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="824.6" y="549.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">dry run, prove the board</text>
+<line x1="837.0" y1="587" x2="395.0" y2="587" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="387.0,587 395.0,582 395.0,592" class="priv"/>
+<rect x="541.4" y="567" width="141.3" height="15" rx="3" class="bg"/>
+<text x="612.0" y="578.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="687.0" y1="621" x2="545.0" y2="621" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,621 545.0,616 545.0,626" class="fg"/>
+<rect x="564.8" y="601" width="94.4" height="15" rx="3" class="bg"/>
+<text x="612.0" y="612.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">WhatWasFired</text>
+<line x1="537.0" y1="655" x2="679.0" y2="655" class="s-fg" stroke-width="2"/>
+<polygon points="687.0,655 679.0,650 679.0,660" class="fg"/>
+<rect x="551.4" y="635" width="121.2" height="15" rx="3" class="bg"/>
+<text x="612.0" y="646.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Incoming{at: C4}</text>
+<line x1="687.0" y1="689" x2="545.0" y2="689" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,689 545.0,684 545.0,694" class="fg"/>
+<rect x="534.6" y="669" width="154.7" height="15" rx="3" class="bg"/>
+<text x="612.0" y="680.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Result{C4, hit: true}</text>
+<rect x="469.7" y="704" width="134.6" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="537.0" y="719.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">record, swap turns</text>
+<text x="12.0" y="770.0" class="fg t" font-size="13" font-weight="bold" text-anchor="start">Answering from another board</text>
+<text x="162.0" y="796.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(match, battleship)</text>
+<text x="162.0" y="810.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="162.0" y="824.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the referee, public PDA</text>
+<text x="462.0" y="796.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(spare, battleship)</text>
+<text x="462.0" y="810.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="462.0" y="824.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">Bob&#x27;s other board</text>
+<text x="762.0" y="796.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Bob&#x27;s wallet</text>
+<text x="762.0" y="824.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his machine</text>
+<line x1="162.0" y1="838" x2="162.0" y2="912" class="life"/>
+<line x1="462.0" y1="838" x2="462.0" y2="912" class="life"/>
+<line x1="762.0" y1="838" x2="762.0" y2="912" class="life"/>
+<rect x="667.9" y="844" width="188.2" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="762.0" y="859.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">dry run from another board</text>
+<line x1="462.0" y1="897" x2="170.0" y2="897" class="s-bad" stroke-width="2"/>
+<polygon points="162.0,897 170.0,892 170.0,902" class="bad"/>
+<rect x="264.8" y="877" width="94.4" height="15" rx="3" class="bg"/>
+<text x="312.0" y="888.0" class="bad m" font-size="12" font-weight="normal" text-anchor="middle">WhatWasFired</text>
+</svg>

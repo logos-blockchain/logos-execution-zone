@@ -1,0 +1,56 @@
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "docs/lez-guide/**"
+      - ".github/workflows/docs-pages.yml"
+
+  # For a first deploy when no docs change has landed since Pages was enabled.
+  workflow_dispatch:
+
+# The github-pages environment allows only `dev`.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never cancel a deploy halfway.
+concurrency:
+  group: docs-pages
+  cancel-in-progress: false
+
+name: docs-pages
+
+env:
+  MDBOOK_VERSION: "0.5.4"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install mdbook
+        run: |
+          source .github/scripts/with_retry.sh
+          mkdir -p "$HOME/.local/bin"
+          with_retry 'curl -fsSL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # `-d` resolves against the working directory, not the book root.
+      - name: Build the guide
+        run: mdbook build docs/lez-guide -d site
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
