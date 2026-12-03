@@ -369,7 +369,7 @@ fn setup_sequencer_config() -> SequencerConfig {
         genesis: Some(config::GenesisConfig {
             channel_params: config::default_channel_params(),
             salt: Some([7; 32]),
-            actions: vec![],
+            actions: sequencer_genesis::test_account_supplies(),
         }),
         metrics_listen_address: None,
         gossip: None,
@@ -5943,90 +5943,6 @@ fn a_private_withdrawal_to_a_private_destination_is_received_only_by_proof() {
     );
 }
 
-#[test]
-fn a_private_genesis_allocation_is_a_pending_credit_its_owner_receives_once() {
-    let owner = &testnet_initial_state::initial_priv_accounts_private_keys()[0];
-    let holder = &owner.key_chain.private_key_holder;
-    let keys = TestPrivateKeys {
-        ask: holder.authorization_secret_key,
-        d: holder.viewing_secret_key.d,
-        z: holder.viewing_secret_key.z,
-    };
-    let address = owner.account_id();
-    let nsk = keys.nsk();
-    let temp_dir = tempdir().unwrap();
-    let mut config = setup_sequencer_config();
-    config.home = temp_dir.path().to_path_buf();
-    config.genesis.as_mut().unwrap().actions.push(
-        serde_json::from_value(serde_json::json!({
-            "supply_private_account": { "address": address.to_string(), "balance": 700 }
-        }))
-        .unwrap(),
-    );
-    let key = test_bootstrap_sequencer_key(&config);
-    let (mut state, _, _) =
-        sequencer_genesis::build_genesis_state(&config.genesis_spec(Some(key)).unwrap());
-
-    let [(position, lee_core::native_token::Message::Credit(700))] =
-        pending_payouts(&state, address)[..]
-    else {
-        panic!("exactly the allocation should be pending for the owner");
-    };
-    let lee::Publication::Clear(body) = state
-        .publications_from(position)
-        .next()
-        .expect("the allocation should be published")
-        .1
-    else {
-        panic!("a genesis deposit publishes the allocation clear");
-    };
-    assert_eq!(
-        body.from,
-        Actor::native_balance(system_accounts::bridge_account_id())
-    );
-    let recovery = state
-        .recovery_binding(address)
-        .expect("the allocation's address is bound");
-    let vsk = &owner.key_chain.private_key_holder.viewing_secret_key;
-    assert_eq!(
-        lee::Recipient::recover(address, recovery, &vsk.d, &vsk.z),
-        Some(owner.recipient())
-    );
-    // Nothing is pre-funded: the account's first marker is unspent.
-    assert!(
-        !state.is_spent(&lee_core::Nullifier::for_account_initialization(
-            &address, &nsk
-        ))
-    );
-
-    let commitment = lee_core::Commitment::for_message(&body);
-    let receipt = receive_privately(&mut state, &keys, position, body, 2);
-    assert!(state.is_spent(&lee_core::Nullifier::for_message(
-        &nsk,
-        &commitment,
-        position
-    )));
-    assert!(
-        state
-            .get_proof_for_commitment(&lee_core::Commitment::new(
-                &address,
-                &Account {
-                    nonce: Nonce::default().private_account_nonce_increment(&nsk),
-                    ..Account::funded(700)
-                },
-            ))
-            .is_some()
-    );
-
-    let before = state.clone();
-    assert!(
-        state
-            .transition_from_privacy_preserving_transaction(&receipt, 3, 0)
-            .is_err()
-    );
-    assert!(state == before, "a replayed receipt changes nothing");
-}
-
 #[tokio::test]
 async fn a_slash_lands_over_a_pending_partial_unstake() {
     // The release is due in the block the slash is proposed for; it must not pre-empt it.
@@ -6878,12 +6794,7 @@ fn a_bridge_deposit_carries_its_receipts_and_its_recipients_evidence() {
         else {
             panic!("a bridge deposit is a public transaction");
         };
-        let genesis = sequencer_bridge::deposit_tx(
-            op_id,
-            &sequencer_bridge::Credited::Public(recipient.evidence()),
-            1,
-        )
-        .unwrap();
+        let genesis = sequencer_bridge::deposit_tx(op_id, recipient.evidence(), 1).unwrap();
 
         for tx in [event, genesis] {
             let receipt = tx.message.execution.root.to.account_id;

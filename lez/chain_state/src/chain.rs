@@ -851,7 +851,7 @@ mod tests {
         test_utils::{create_transaction_native_token_transfer_in, produce_dummy_block},
     };
     use lee::test_utils::TestSigner;
-    use testnet_initial_state::{initial_pub_accounts_private_keys, initial_state};
+    use testnet_initial_state::{initial_pub_accounts_private_keys, test_initial_state};
 
     use super::*;
 
@@ -866,7 +866,7 @@ mod tests {
     /// simulating the stake a real sequencer holds before producing: fee
     /// settlement credits it, and crediting an unclaimed account is rejected.
     fn claimed_initial_state() -> V03State {
-        initial_state().with_public_accounts([common::test_utils::producer_seed()])
+        test_initial_state().with_public_accounts([common::test_utils::producer_seed()])
     }
 
     fn entry(n: u8, parent: MsgId, block: Option<&Block>) -> ChannelEntry {

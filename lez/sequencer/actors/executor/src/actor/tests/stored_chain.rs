@@ -30,7 +30,7 @@ pub(in crate::actor) fn fresh_store() -> CannedStore {
 /// Genesis finalized, over a state where the test producer collects fees.
 pub(in crate::actor) fn finalized_genesis_store() -> CannedStore {
     let state = applied(
-        &testnet_initial_state::initial_state().with_public_accounts([producer_seed()]),
+        &testnet_initial_state::test_initial_state().with_public_accounts([producer_seed()]),
         &genesis(),
     );
     finalized_genesis_over(state)

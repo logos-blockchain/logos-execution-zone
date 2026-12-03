@@ -9,31 +9,6 @@ use lee::{
     public_transaction::Message,
 };
 
-/// Whom a bridge deposit credits.
-pub enum Credited<'recipient> {
-    /// A public account, declared with the admission evidence it carries.
-    Public(&'recipient PublicAccountEvidence),
-    /// A private address, left undeclared so its credit is published under its recovery binding.
-    Private(AccountId),
-}
-
-impl Credited<'_> {
-    /// `None` for public evidence that names no account.
-    fn account_id(&self) -> Option<AccountId> {
-        match self {
-            Self::Public(evidence) => evidence.account_id(),
-            Self::Private(address) => Some(*address),
-        }
-    }
-
-    const fn evidence(&self) -> Option<&PublicAccountEvidence> {
-        match self {
-            Self::Public(evidence) => Some(evidence),
-            Self::Private(_) => None,
-        }
-    }
-}
-
 /// The mint of the L1 deposit `op_id` carrying `metadata`, the one transaction every node accepts
 /// for it.
 pub fn deposit_mint(
@@ -42,40 +17,38 @@ pub fn deposit_mint(
     metadata: &[u8],
 ) -> anyhow::Result<PublicTransaction> {
     let metadata = DepositMetadata::try_from_slice(metadata)?;
-    Ok(deposit_tx(
-        op_id,
-        &Credited::Public(metadata.recipient.evidence()),
-        amount,
-    )?)
+    Ok(deposit_tx(op_id, metadata.recipient.evidence(), amount)?)
 }
 
-/// A bridge `Deposit` of `amount` under `op_id`, crediting `credited`.
+/// A bridge `Deposit` of `amount` under `op_id`, crediting the public account `recipient` names.
 ///
 /// # Errors
 ///
-/// Returns an error when the deposit message fails to serialize, or the recipient's evidence
-/// names no account.
+/// Returns an error when the deposit message fails to serialize, or `recipient` names no account.
 pub fn deposit_tx(
     op_id: [u8; 32],
-    credited: &Credited<'_>,
+    recipient: &PublicAccountEvidence,
     amount: BridgeAmount,
 ) -> Result<PublicTransaction, lee::error::LeeError> {
     let receipt = receipt_actor(op_id);
-    let recipient_id = credited.account_id().ok_or_else(|| {
+    let recipient_id = recipient.account_id().ok_or_else(|| {
         lee::error::LeeError::InvalidInput(
             "the deposit recipient's evidence names no account".into(),
         )
     })?;
     let message = Message {
-        admission_evidence: std::iter::once(PublicAccountEvidence::Pda {
-            program: programs::bridge_account_id(),
-            seed: bridge_core::deposit_receipt_seed(op_id),
-        })
-        .chain(credited.evidence().cloned())
+        admission_evidence: [
+            PublicAccountEvidence::Pda {
+                program: programs::bridge_account_id(),
+                seed: bridge_core::deposit_receipt_seed(op_id),
+            },
+            recipient.clone(),
+        ]
+        .into_iter()
         .collect(),
         ..Message::try_new(
             receipt,
-            deposit_actors(receipt, credited, recipient_id),
+            deposit_actors(receipt, recipient_id),
             BTreeMap::new(),
             bridge_core::Message::Deposit {
                 l1_deposit_op_id: op_id,
@@ -98,20 +71,15 @@ fn receipt_actor(op_id: [u8; 32]) -> Actor {
     )
 }
 
-/// The receipt, then the bridge custody and the public recipient the deposit's transfer moves
-/// balance between. A private recipient is not declared: its credit is published to it.
-fn deposit_actors(
-    receipt: Actor,
-    credited: &Credited<'_>,
-    recipient_id: AccountId,
-) -> Vec<(Actor, Authority)> {
-    let custody = Actor::native_balance(system_accounts::bridge_account_id());
-    match credited {
-        Credited::Public(_) => vec![
-            (receipt, Authority::None),
-            (custody, Authority::None),
-            (Actor::native_balance(recipient_id), Authority::None),
-        ],
-        Credited::Private(_) => vec![(receipt, Authority::None), (custody, Authority::None)],
-    }
+/// The receipt, then the bridge custody and the recipient the deposit's transfer moves balance
+/// between.
+fn deposit_actors(receipt: Actor, recipient_id: AccountId) -> Vec<(Actor, Authority)> {
+    vec![
+        (receipt, Authority::None),
+        (
+            Actor::native_balance(system_accounts::bridge_account_id()),
+            Authority::None,
+        ),
+        (Actor::native_balance(recipient_id), Authority::None),
+    ]
 }
