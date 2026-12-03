@@ -60,7 +60,11 @@ prove = ["lee/prove", "chain_state/prove"]
 [dev-dependencies]
 chain_state = { workspace = true, features = ["test-utils"] }
 common = { workspace = true, features = ["test-utils"] }
-sequencer_storage_actor = { workspace = true, features = ["actor", "mock"] }
+sequencer_storage_actor = { workspace = true, features = [
+  "actor",
+  "mock",
+  "test-utils",
+] }
 sequencer_bedrock_actor = { workspace = true, features = ["mock"] }
 futures.workspace = true
 test_programs.workspace = true

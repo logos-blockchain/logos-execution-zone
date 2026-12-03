@@ -50,3 +50,21 @@ impl TryFrom<&[u8]> for AccountBlockKey {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use sequencer_storage_actor::assert_layout;
+
+    use super::{AccountBlockKey, AccountBlockRecord};
+    use crate::storage::samples::id;
+
+    #[test]
+    fn layout() {
+        assert_layout!(
+            AccountBlockKey::new(id(8), 9) => AccountBlockRecord {
+                account_id: id(8),
+                block_id: 9,
+            },
+        );
+    }
+}

@@ -12,6 +12,8 @@ workspace = true
 actor = ["dep:rocksdb", "dep:tracing", "dep:zstd"]
 # Adds mock actor implementation.
 mock = ["sequencer_actors_common/mock", "dep:mockall"]
+# Adds snapshot tests of how values are kept.
+test-utils = ["dep:insta"]
 
 [dependencies]
 sequencer_actors_common.workspace = true
@@ -26,7 +28,9 @@ rocksdb = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 zstd = { workspace = true, optional = true }
 mockall = { workspace = true, optional = true }
+insta = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tempfile.workspace = true
+insta.workspace = true

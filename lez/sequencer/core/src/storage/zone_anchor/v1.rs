@@ -22,3 +22,22 @@ impl Storable for ZoneAnchorRecord {
     const DATA_NAME: &'static str = "zone_anchor";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use common::HashType;
+    use sequencer_storage_actor::{assert_layout, encoding::SingletonKey};
+
+    use super::ZoneAnchorRecord;
+
+    #[test]
+    fn layout() {
+        assert_layout!(
+            SingletonKey => ZoneAnchorRecord {
+                slot: 15,
+                block_id: 16,
+                hash: HashType([17; 32]),
+            },
+        );
+    }
+}

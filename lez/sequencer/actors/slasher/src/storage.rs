@@ -14,3 +14,11 @@ trait_set! {
     /// A storage actor keeping everything the slasher stores.
     pub trait SlasherStorage = Stores<SlashRecord>;
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_stored_type_has_a_layout_test() {
+        sequencer_storage_actor::assert_every_layout_tested!(super::SCHEMA);
+    }
+}

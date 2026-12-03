@@ -40,3 +40,19 @@ impl Storable for PendingWithdrawalRecord {
     const DATA_NAME: &'static str = "pending_withdrawal";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use sequencer_storage_actor::assert_layout;
+
+    use super::{PendingWithdrawalRecord, WithdrawalReconciliationKey};
+
+    #[test]
+    fn layout() {
+        assert_layout!(
+            WithdrawalReconciliationKey {
+                released_note_id: [28; 32],
+            } => PendingWithdrawalRecord,
+        );
+    }
+}

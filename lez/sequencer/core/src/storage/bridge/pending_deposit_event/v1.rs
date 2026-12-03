@@ -21,3 +21,23 @@ impl Storable for PendingDepositEventRecord {
     const DATA_NAME: &'static str = "pending_deposit_event";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use common::HashType;
+    use sequencer_storage_actor::assert_layout;
+
+    use super::PendingDepositEventRecord;
+
+    #[test]
+    fn layout() {
+        assert_layout!(
+            HashType([22; 32]) => PendingDepositEventRecord {
+                deposit_op_id: HashType([23; 32]),
+                source_tx_hash: HashType([24; 32]),
+                amount: 25,
+                metadata: vec![26, 27],
+            },
+        );
+    }
+}

@@ -16,6 +16,8 @@ pub mod actor;
 pub mod encoding;
 pub mod error;
 mod keys;
+#[cfg(feature = "test-utils")]
+pub mod layout;
 pub mod migration;
 #[cfg(feature = "mock")]
 pub mod mock;

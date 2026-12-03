@@ -18,3 +18,16 @@ impl Storable for HeadStateRecord {
     const DATA_NAME: &'static str = "head_state";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use sequencer_storage_actor::{assert_layout, encoding::SingletonKey};
+
+    use super::HeadStateRecord;
+    use crate::storage::samples::state;
+
+    #[test]
+    fn layout() {
+        assert_layout!(SingletonKey => HeadStateRecord { state: state() });
+    }
+}
