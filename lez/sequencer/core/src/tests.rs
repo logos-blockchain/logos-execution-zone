@@ -3043,7 +3043,7 @@ async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
         ([0x63; 32], fee_core::fee_escrow_seed()),
     ] {
         let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
-        let mut state = sequencer.with_state(Clone::clone).await;
+        let mut state = sequencer.with_state(Clone::clone, Finality::Tip).await;
         let recipient = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
             program: programs::fee_account_id(),
             seed,
