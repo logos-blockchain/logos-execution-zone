@@ -1,6 +1,6 @@
 # Keys, nonces and rotation
 
-The wallet does not keep one key for a public account: every transaction it signs names a fresh key for the account's next nonce, and the chain tracks only the current one.
+The wallet does not keep one key for a public account: every transaction it signs names a fresh key for the account's next nonce, and the chain tracks only the current one. Per-nonce rotation came with [bunker mode](https://github.com/logos-blockchain/logos-execution-zone/pull/1135).
 
 ## What a public account is
 
