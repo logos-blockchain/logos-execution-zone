@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1074 850" width="1074" height="850" role="img" aria-label="A payment channel: all public">
+<title>A payment channel: all public</title>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="1074" height="850" class="bg"/>
+<text x="12.0" y="22.0" class="fg t" font-size="15" font-weight="bold" text-anchor="start">A payment channel: all public</text>
+<text x="12.0" y="42.0" class="muted t" font-size="12" font-weight="normal" text-anchor="start">The same program with a public payer and a public recipient.</text>
+<text x="87.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Alice&#x27;s wallet</text>
+<text x="87.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her machine</text>
+<text x="237.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(Alice, native)</text>
+<text x="237.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="237.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her balance</text>
+<text x="387.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(channel, channels)</text>
+<text x="387.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="387.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">voucher key, paid, expiry</text>
+<text x="537.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(channel, native)</text>
+<text x="537.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="537.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the channel&#x27;s funds</text>
+<text x="687.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="687.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="837.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(Bob, native)</text>
+<text x="837.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="837.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his balance</text>
+<text x="987.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Bob&#x27;s wallet</text>
+<text x="987.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his machine</text>
+<line x1="87.0" y1="108" x2="87.0" y2="838" class="life"/>
+<line x1="237.0" y1="108" x2="237.0" y2="838" class="life"/>
+<line x1="387.0" y1="108" x2="387.0" y2="838" class="life"/>
+<line x1="537.0" y1="108" x2="537.0" y2="838" class="life"/>
+<line x1="687.0" y1="108" x2="687.0" y2="838" class="life"/>
+<line x1="837.0" y1="108" x2="837.0" y2="838" class="life"/>
+<line x1="987.0" y1="108" x2="987.0" y2="838" class="life"/>
+<rect x="12" y="116" width="107" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="129.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">OPEN AND FUND</text>
+<rect x="29.8" y="142" width="114.5" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="87.0" y="157.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">new voucher key</text>
+<line x1="87.0" y1="195" x2="679.0" y2="195" class="s-pub" stroke-width="2"/>
+<polygon points="687.0,195 679.0,190 679.0,200" class="pub"/>
+<rect x="272.8" y="175" width="228.4" height="15" rx="3" class="bg"/>
+<text x="387.0" y="186.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Open{key, Bob, refund, 100, exp}</text>
+<line x1="687.0" y1="229" x2="395.0" y2="229" class="s-fg" stroke-width="2"/>
+<polygon points="387.0,229 395.0,224 395.0,234" class="fg"/>
+<rect x="499.9" y="209" width="74.3" height="15" rx="3" class="bg"/>
+<text x="537.0" y="220.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Open{...}</text>
+<line x1="87.0" y1="263" x2="679.0" y2="263" class="s-pub" stroke-width="2"/>
+<polygon points="687.0,263 679.0,258 679.0,268" class="pub"/>
+<rect x="292.9" y="243" width="188.2" height="15" rx="3" class="bg"/>
+<text x="387.0" y="254.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: channel, 100}</text>
+<line x1="687.0" y1="297" x2="245.0" y2="297" class="s-fg" stroke-width="2"/>
+<polygon points="237.0,297 245.0,292 245.0,302" class="fg"/>
+<rect x="367.9" y="277" width="188.2" height="15" rx="3" class="bg"/>
+<text x="462.0" y="288.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: channel, 100}</text>
+<line x1="237.0" y1="331" x2="529.0" y2="331" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,331 529.0,326 529.0,336" class="fg"/>
+<rect x="343.1" y="311" width="87.7" height="15" rx="3" class="bg"/>
+<text x="387.0" y="322.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(100)</text>
+<rect x="893.9" y="346" width="168.1" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="978.0" y="361.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">check channel holds 100</text>
+<rect x="12" y="382" width="205" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="395.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">PAY, MANY TIMES (OFF CHAIN)</text>
+<rect x="12.0" y="408" width="194.9" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="109.5" y="423.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">sign vouchers: total 1 … 64</text>
+<rect x="900.6" y="442" width="161.4" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="981.3" y="457.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">keep voucher: total 64</text>
+<rect x="12" y="478" width="58" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="491.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">REDEEM</text>
+<line x1="987.0" y1="523" x2="695.0" y2="523" class="s-pub" stroke-width="2"/>
+<polygon points="687.0,523 695.0,518 695.0,528" class="pub"/>
+<rect x="759.6" y="503" width="154.7" height="15" rx="3" class="bg"/>
+<text x="837.0" y="514.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Redeem{64, signature}</text>
+<line x1="687.0" y1="557" x2="395.0" y2="557" class="s-fg" stroke-width="2"/>
+<polygon points="387.0,557 395.0,552 395.0,562" class="fg"/>
+<rect x="459.6" y="537" width="154.7" height="15" rx="3" class="bg"/>
+<text x="537.0" y="548.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Redeem{64, signature}</text>
+<line x1="387.0" y1="591" x2="529.0" y2="591" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,591 529.0,586 529.0,596" class="fg"/>
+<rect x="361.2" y="571" width="201.6" height="15" rx="3" class="bg"/>
+<text x="462.0" y="582.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: Bob, 64} + seed</text>
+<line x1="537.0" y1="625" x2="829.0" y2="625" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="837.0,625 829.0,620 829.0,630" class="fg"/>
+<rect x="646.5" y="605" width="81.0" height="15" rx="3" class="bg"/>
+<text x="687.0" y="616.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(64)</text>
+<rect x="12" y="642" width="177" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="655.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">CLOSE, AFTER THE EXPIRY</text>
+<line x1="87.0" y1="687" x2="679.0" y2="687" class="s-pub" stroke-width="2"/>
+<polygon points="687.0,687 679.0,682 679.0,692" class="pub"/>
+<rect x="363.2" y="667" width="47.5" height="15" rx="3" class="bg"/>
+<text x="387.0" y="678.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Close</text>
+<line x1="687.0" y1="721" x2="395.0" y2="721" class="s-fg" stroke-width="2"/>
+<polygon points="387.0,721 395.0,716 395.0,726" class="fg"/>
+<rect x="513.2" y="701" width="47.5" height="15" rx="3" class="bg"/>
+<text x="537.0" y="712.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Close</text>
+<line x1="387.0" y1="755" x2="529.0" y2="755" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,755 529.0,750 529.0,760" class="fg"/>
+<rect x="351.1" y="735" width="221.7" height="15" rx="3" class="bg"/>
+<text x="462.0" y="746.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: refund, 36} + seed</text>
+<line x1="537.0" y1="789" x2="245.0" y2="789" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="237.0,789 245.0,784 245.0,794" class="fg"/>
+<rect x="346.5" y="769" width="81.0" height="15" rx="3" class="bg"/>
+<text x="387.0" y="780.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(36)</text>
+<rect x="592.9" y="804" width="188.2" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="687.0" y="819.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">check: block time ≥ expiry</text>
+</svg>

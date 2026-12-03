@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 774 516" width="774" height="516" role="img" aria-label="A sealed-bid auction">
+<title>A sealed-bid auction</title>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="774" height="516" class="bg"/>
+<text x="12.0" y="22.0" class="fg t" font-size="15" font-weight="bold" text-anchor="start">A sealed-bid auction</text>
+<text x="12.0" y="42.0" class="muted t" font-size="12" font-weight="normal" text-anchor="start">The bid stays in the bidder&#x27;s private state until the reveal.</text>
+<text x="87.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Alice&#x27;s wallet</text>
+<text x="87.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her machine</text>
+<text x="237.0" y="66.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(Alice, auctions)</text>
+<text x="237.0" y="80.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="237.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her paddle</text>
+<text x="387.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="387.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="537.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(auction, auctions)</text>
+<text x="537.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="537.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the auction, public PDA</text>
+<text x="687.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Carol&#x27;s wallet</text>
+<text x="687.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">anyone</text>
+<line x1="87.0" y1="108" x2="87.0" y2="504" class="life"/>
+<line x1="237.0" y1="108" x2="237.0" y2="504" class="life"/>
+<line x1="387.0" y1="108" x2="387.0" y2="504" class="life"/>
+<line x1="537.0" y1="108" x2="537.0" y2="504" class="life"/>
+<line x1="687.0" y1="108" x2="687.0" y2="504" class="life"/>
+<rect x="12" y="116" width="37" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="129.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">BID</text>
+<rect x="12.0" y="142" width="194.9" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="109.5" y="157.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run Bid{auction, 70}, prove</text>
+<line x1="87.0" y1="195" x2="379.0" y2="195" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="387.0,195 379.0,190 379.0,200" class="priv"/>
+<rect x="166.3" y="175" width="141.3" height="15" rx="3" class="bg"/>
+<text x="237.0" y="186.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="237.0" y1="229" x2="529.0" y2="229" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,229 529.0,224 529.0,234" class="fg"/>
+<rect x="359.9" y="209" width="54.2" height="15" rx="3" class="bg"/>
+<text x="387.0" y="220.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Joined</text>
+<line x1="87.0" y1="263" x2="229.0" y2="263" class="s-bad" stroke-width="2"/>
+<polygon points="237.0,263 229.0,258 229.0,268" class="bad"/>
+<rect x="101.4" y="243" width="121.2" height="15" rx="3" class="bg"/>
+<text x="162.0" y="254.0" class="bad m" font-size="12" font-weight="normal" text-anchor="middle">Bid{auction, 90}</text>
+<rect x="12" y="280" width="198" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="293.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">REVEAL, AFTER THE DEADLINE</text>
+<rect x="13.0" y="306" width="148.0" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="87.0" y="321.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run RevealBid, prove</text>
+<line x1="87.0" y1="359" x2="379.0" y2="359" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="387.0,359 379.0,354 379.0,364" class="priv"/>
+<rect x="166.3" y="339" width="141.3" height="15" rx="3" class="bg"/>
+<text x="237.0" y="350.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<line x1="237.0" y1="393" x2="529.0" y2="393" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,393 529.0,388 529.0,398" class="fg"/>
+<rect x="319.7" y="373" width="134.6" height="15" rx="3" class="bg"/>
+<text x="387.0" y="384.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Reveal{amount: 70}</text>
+<rect x="12" y="410" width="58" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="423.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">SETTLE</text>
+<line x1="687.0" y1="455" x2="395.0" y2="455" class="s-pub" stroke-width="2"/>
+<polygon points="387.0,455 395.0,450 395.0,460" class="pub"/>
+<rect x="509.9" y="435" width="54.2" height="15" rx="3" class="bg"/>
+<text x="537.0" y="446.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Settle</text>
+<line x1="387.0" y1="489" x2="529.0" y2="489" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,489 529.0,484 529.0,494" class="fg"/>
+<rect x="434.9" y="469" width="54.2" height="15" rx="3" class="bg"/>
+<text x="462.0" y="480.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Settle</text>
+</svg>
