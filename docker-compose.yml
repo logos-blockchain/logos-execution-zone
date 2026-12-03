@@ -149,9 +149,9 @@ services:
       dockerfile: lez/explorer_service/Dockerfile
     container_name: explorer_service
     depends_on:
-      indexer_service: { condition: service_healthy }
+      sequencer_service_0: { condition: service_healthy }
     environment:
-      INDEXER_RPC_URL: ${LEZ_COMPOSE_EXPLORER_INDEXER_URL:-http://indexer_service:8779}
+      SEQUENCER_RPC_URL: ${LEZ_COMPOSE_EXPLORER_SEQUENCER_URL:-http://sequencer_service_0:3040}
     ports:
       - "${LEZ_COMPOSE_EXPLORER_PORT:-8080}:8080"
 

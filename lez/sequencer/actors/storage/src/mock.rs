@@ -21,14 +21,14 @@ use crate::{
     Result, StorageActorTrait,
     error::Error,
     protocol::{
-        AtomicUpdate, DbDump, DeleteBlock, DeleteZoneCheckpoint, DumpDb, EventFilter,
-        GetAccountTransactions, GetAllBlocks, GetBlock, GetBlockByHash, GetChannelViewBytes,
-        GetEventFilter, GetFinalConfigsBytes, GetFinalSnapshot, GetFirstBlockId, GetLastBlockId,
-        GetLatestBlockMeta, GetLeeState, GetPendingDepositEvents, GetSlashRecordBytes,
-        GetSystemApprovalsBytes, GetTransactionByHash, GetTransactionReceiptByHash, GetZoneAnchor,
-        GetZoneCheckpoint, PendingDepositEventRecord, PutFinalConfigsBytes, PutSlashRecordBytes,
-        PutSystemApprovalsBytes, SetZoneAnchor, StoreUpdateOutcome, UpdateZoneCheckpoint,
-        ZoneAnchorRecord,
+        AccountTransactionsPage, AtomicUpdate, DbDump, DeleteBlock, DeleteZoneCheckpoint, DumpDb,
+        EventFilter, GetAccountTransactions, GetAllBlocks, GetBlock, GetBlockByHash,
+        GetChannelViewBytes, GetEventFilter, GetFinalConfigsBytes, GetFinalSnapshot,
+        GetFirstBlockId, GetLastBlockId, GetLatestBlockMeta, GetLeeState, GetPendingDepositEvents,
+        GetSlashRecordBytes, GetSystemApprovalsBytes, GetTransactionByHash,
+        GetTransactionReceiptByHash, GetZoneAnchor, GetZoneCheckpoint, PendingDepositEventRecord,
+        PutFinalConfigsBytes, PutSlashRecordBytes, PutSystemApprovalsBytes, SetZoneAnchor,
+        StoreUpdateOutcome, UpdateZoneCheckpoint, ZoneAnchorRecord,
     },
 };
 
@@ -195,8 +195,8 @@ mockall::mock! {
         pub fn handle_get_account_transactions(
             &mut self,
             msg: GetAccountTransactions,
-            ctx: &mut Context<Self, Result<Option<Vec<LeeTransaction>>>>
-        ) -> Result<Option<Vec<LeeTransaction>>>;
+            ctx: &mut Context<Self, Result<Option<AccountTransactionsPage>>>
+        ) -> Result<Option<AccountTransactionsPage>>;
 
         pub fn handle_get_event_filter(
             &mut self,
@@ -541,7 +541,7 @@ impl Message<GetBlockByHash> for MockStorageActor {
 }
 
 impl Message<GetAccountTransactions> for MockStorageActor {
-    type Reply = Result<Option<Vec<LeeTransaction>>>;
+    type Reply = Result<Option<AccountTransactionsPage>>;
 
     async fn handle(
         &mut self,
