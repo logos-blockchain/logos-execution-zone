@@ -74,7 +74,7 @@ The two kinds of account hold the same `Account` structure, kept in different pl
 - Public. The chain stores the account in the clear; anyone can read every actor state on it.
 - Private. The chain stores only a commitment to the account; the owner keeps the contents. Each update publishes a nullifier for the old commitment and a new commitment.
 
-A program neither chooses nor is told which kind it runs on: the user building the transaction decides, by using a public or a private account, and the same handler serves both. It can still infer the kind where its inputs give it away. A message can say so and the program can route on it, but that is the sender's claim, not the engine's. A program that knows the seed can also tell its public PDA from a private one: an account id equal to `AccountId::for_public_pda` of its own program account id and that seed is the public PDA, since a private PDA's id also hashes the owner's keys and so never matches.
+A program, by default, does not need to choose which kind it runs on. The user who builds the transaction decides, by using a public or a private account. The same handler code handles both. It can still infer the kind where its inputs give it away. A message can say so and the program can route on it, but that is the sender's claim, not the engine's. A program that knows the seed can also tell its public PDA from a private one: an account id equal to `AccountId::for_public_pda` of its own program account id and that seed is the public PDA, since a private PDA's id also hashes the owner's keys and so never matches.
 
 ## What an account is not
 
