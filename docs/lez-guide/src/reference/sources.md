@@ -1,6 +1,15 @@
 # Sources
 
-The guide was first written from the code of pull request 935, "transactional actors with side-effects", before it merged (as `fa68310f6`), and has since been updated against `dev`, last merged into it at commit `126ade1f4`. Most of it was read from the code, not run. The exceptions say so where they appear: the terminal transcripts in keys and rotation, accounts and transfers and running a node were captured on a local devnet, and the C ABI chapter says what building and linking it verified.
+The guide describes the code on `dev`, last checked at commit `126ade1f4`.
+
+## How it was checked
+
+- Run on a local devnet: [Setting up the wallet](../use/wallet-setup.md), [Accounts and transfers](../use/accounts-and-transfers.md), [Reading the chain](../use/reading-the-chain.md), the [quickstart](../build/quickstart.md), [the example programs](../build/examples.md), the [toolchain](../build/toolchain.md), the key record in [Keys, nonces and rotation](../build/keys-and-rotation.md), the channel parameter vote in [System programs](../build/system-programs.md), [Running a node](../integrate/running-a-node.md), [Reading state](../integrate/reading-state.md) and [Events](../integrate/events.md). The terminal output in those chapters was captured from those runs.
+- Built and linked from C: [The C ABI](../integrate/core-ffi.md), which says what that verified.
+- Read from the code: the model chapters in Parts I and III, the privacy chapters, and the reference. Each claim names the file it comes from.
+- Backed by tests: most claims in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) cite a named test in `lee` or `lee_core`, which `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs. Dev mode skips real proof generation, so these runs check the circuit's logic, not the cryptographic soundness of the proofs.
+- Designs, not programs: the catalog's programs are worked designs, so their snippets show the shape of a handler and are not compiled. Where an entry describes a real program, it says which repository holds it.
+- On every change, CI checks that each repository path the guide cites exists, that its links resolve, that the snippets marked verbatim still match their source, and that the diagrams regenerate unchanged.
 
 ## In the repository
 
@@ -24,24 +33,13 @@ The guide was first written from the code of pull request 935, "transactional ac
 
 - `logos-co/logos-lez-rln` on GitHub: the Logos RLN membership registry, an actor program. The [RLN entry](../catalog/rln.md) is a toy version of it. Read: its README, instruction set, message types and registration logic. Not read: its Merkle program in full, and the off-chain modules that make and verify the proofs.
 
-## What was not examined
+## Not covered
 
 - The AMM and the associated-token-account program under the actor model.
-- Cross-zone messaging.
+- Cross-zone messaging: no program in the tree sends messages between zones.
 - Shadow programs.
-- The wallet's handling of blinded addresses, beyond the engine's support for them.
-- Proving times. Proof counts in this guide come from the engine's structure, not from measurement.
-
-## How the internals chapters were checked
-
-Most claims in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) cite a named test in the tree. `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs them, among the 607 tests in `lee` and `lee_core`.
-
-A passing test proves the behaviour it asserts, not that the prose characterises it well; the test names are quoted so a reader can check one against the other.
-
-Dev mode skips real proof generation, so these runs exercise the circuit's logic, assertions and output, not the cryptographic soundness of the proofs. Without `RISC0_DEV_MODE`, the tests that generate proofs prove for real and are slow; they are plain `#[test]`, not feature-gated.
+- Performance: proving times and proof counts in this guide are not benchmarks.
 
 ## Where this guide came from
 
-This guide grew out of an earlier book by Sergio Chouhy that documented the actor interface against pull request 935 before it merged. Its chapters form Parts III to V here.
-
-It predates the merge of 935, and its names map to the shipped code as follows: `Call` is `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, `WholeTransaction` is `WholeExecution`, and `Scope` is `Mode`.
+This guide grew out of an earlier book on the actor interface, written before it shipped. Its chapters form Parts III to V here. That book used earlier names: `Call` is now `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, `WholeTransaction` is `WholeExecution`, and `Scope` is `Mode`.

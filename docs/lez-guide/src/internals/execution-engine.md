@@ -67,4 +67,4 @@ A prepared private transaction still settles later against public state that has
 
 ## How this chapter was checked
 
-Most claims above cite a named test in the tree. [Sources](../reference/sources.md#how-the-internals-chapters-were-checked) says how to run them and what a pass does and does not prove.
+Most claims above cite a named test in the tree. [Sources](../reference/sources.md#how-it-was-checked) says how to run them and what a pass does and does not prove.
