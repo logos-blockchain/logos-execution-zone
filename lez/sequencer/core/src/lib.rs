@@ -1788,6 +1788,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
 
     /// Reads the current state at `finality` under the lock without cloning it, so callers
     /// reuse `V03State`'s own API (accounts, nonces, proofs) with no whole-state copy.
+    ///
+    /// `finality`: `None` means head state.
     pub async fn with_state<R>(
         &self,
         f: impl FnOnce(&lee::V03State) -> R,
