@@ -37,7 +37,7 @@ wallet_core.send_privacy_preserving_tx(accounts, root, message_bytes, &programs)
 
 ## Naming an account
 
-Most of the library's surface is here, because "which account, and what do we know about it" has nine answers (`AccountIdentity`):
+An account is named by an `AccountIdentity`, which has nine variants:
 
 | Variant | Use |
 |---|---|
@@ -84,7 +84,7 @@ pub async fn deploy_program<C: WalletSequencerClient>(
 ) -> anyhow::Result<AccountId>
 ```
 
-`WalletCore` is generic over its sequencer client, so a function taking one needs that parameter, and a struct holding one has to name the client type. `WalletCore::from_env()` infers it. It decodes the `ProgramBinary`, computes the user ELF's length divided by `MAX_SEGMENT_DATA_LEN`, rounded up, creates a header account and that many segment accounts, and calls `ProgramLoader(wallet_core).deploy(header, &segments, bytecode, true, Some(payer))`, hardcoding immutable. `wallet program-loader deploy` does none of the account creation, which is why the CLI needs the accounts to exist first.
+`WalletCore` is generic over its sequencer client, so a function taking one needs that parameter, and a struct holding one has to name the client type. `WalletCore::from_env()` returns a `WalletCore<SequencerClient>`, the HTTP client. It decodes the `ProgramBinary`, computes the user ELF's length divided by `MAX_SEGMENT_DATA_LEN`, rounded up, creates a header account and that many segment accounts, and calls `ProgramLoader(wallet_core).deploy(header, &segments, bytecode, true, Some(payer))`, hardcoding immutable. `wallet program-loader deploy` does none of the account creation, which is why the CLI needs the accounts to exist first.
 
 `payer` must already be funded: a freshly claimed account cannot pay for its own claim.
 
@@ -92,10 +92,10 @@ Source: `examples/program_deployment/src/lib.rs`.
 
 ## The zone a signature is for
 
-Every signature covers a zone id, `sha256(channel id, genesis hash)`, so a transaction signed for one zone cannot be replayed on another. A genesis gets its own zone from a salt. The configuration may set one, and none of the shipped network configs does, in which case a salt is drawn on first use and kept at `<home>/genesis_salt`. So a chain recreated on the same channel is normally a different zone and the old chain's signatures stop verifying, with one trap: recreating from a kept home reuses that file and so reuses the zone id, which lets the old chain's signatures replay. Delete it when you mean to start a new chain.
+Every signature covers a zone id, a domain-separated SHA-256 of the channel id and the genesis hash, so a transaction signed for one zone cannot be replayed on another. Each genesis gets its own zone from a salt: the configuration may set one (no shipped network config does), otherwise one is drawn on first use and kept at `<home>/genesis_salt`. A chain recreated on the same channel is therefore normally a different zone, and the old chain's signatures stop verifying. The trap: recreating from a kept home reuses that file, so the zone id repeats and the old chain's signatures replay. Delete it when you mean to start a new chain.
 
 A client either pins `zone_id` in its wallet configuration, and is then safe against being pointed at a different chain, or leaves it unset and trusts whatever its sequencer reports from `getZoneId`. Pin it for anything holding value.
 
 ## Where to start reading
 
-`run_hello_world.rs` is the minimal public client. `run_hello_world_private.rs` is the same thing privately, and the diff between them shows what changes on the client side when an account is private: the account identity, and nothing else.
+`run_hello_world.rs` is the minimal public client. `run_hello_world_private.rs` is the same thing privately. The public runner builds and signs its transaction by hand (fee, nonces, admission evidence); the private one builds an account mention from an `AccountIdentity` and passes it with a `ProgramCatalog` to `send_privacy_preserving_tx`.

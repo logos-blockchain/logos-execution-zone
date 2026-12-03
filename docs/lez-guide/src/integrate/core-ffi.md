@@ -64,7 +64,7 @@ Sixty-five functions, in groups that match the CLI:
 | Labels | add, check availability, list for an account |
 | Bridge | withdraw to L1, which the bridge program rejects in this version |
 
-`wallet_ffi_create_new` starts a fresh wallet at the chain tip, the same as the CLI, and falls back to genesis when the node is unreachable. On a first run, nothing before the tip is ever scanned.
+`wallet_ffi_create_new` starts a fresh wallet at the chain tip, the same as the CLI, and falls back to genesis when the node is unreachable. On a first run, nothing before the tip is scanned unless you call `wallet_ffi_rescan_private_accounts`, which rediscovers private accounts from genesis.
 
 The six transfer shapes exist because the public and private combinations have different arguments: you pass an account id for a recipient you can name, and key material for one you cannot. The `_owned` pair is for a private recipient this wallet owns, where the credit is applied in the transaction instead of waiting in the mailbox.
 
@@ -74,7 +74,7 @@ With `set_dry_run` on, a send simulates and reports its cost instead of going ou
 
 Check the error before you dereference. Fallible calls return a `PointerResult`, a struct of a `value` pointer and an `error` field, and the pointer is only valid when the error is clear. Its own doc comment says "Pointer is not guaranteed" (`lez/core_ffi/src/primitives/result.rs`).
 
-Free what you are given. Twenty-one `*_free_*` functions are declared: eight `wallet_ffi_free_*` for account data, account identity, account lists, label lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and twelve for the shared types, strings and keys among them, eleven `primitives_ffi_free_*` plus `primitves_ffi_free_ffi_account_opt`, which the header misspells and a C caller must spell the same way. A string is freed with `primitives_ffi_free_cstring`, not with a `wallet_ffi_` call, and some doc comments in the header name `wallet_ffi_free_string`, which is not declared. Nothing is reference counted and nothing is freed for you.
+Free what you are given. Twenty-one `*_free_*` functions are declared: eight `wallet_ffi_free_*` for account data, account identity, account lists, label lists, pending message lists, programs, transaction results and transfer results; one `sequencer_ffi_free_*`; and twelve for the shared types, strings and keys among them, eleven `primitives_ffi_free_*` plus `primitves_ffi_free_ffi_account_opt`, which the header misspells and a C caller must spell the same way. A string is freed with `primitives_ffi_free_cstring` and private account keys with a `primitives_ffi_free_private_account_keys` call, not with a `wallet_ffi_` call: doc comments in the header that name `wallet_ffi_free_string` or `wallet_ffi_free_private_account_keys` point at functions that are not declared. Nothing is reference counted and nothing is freed for you.
 
 ## What is verified here
 

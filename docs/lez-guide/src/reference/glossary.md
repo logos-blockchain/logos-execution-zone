@@ -4,7 +4,7 @@ Account. A nonce and a map from program account ids to actor states.
 
 Actor. One program's state on one account: the pair `(account_id, program_account_id)`. Every message is addressed to an actor.
 
-Actor state. The bytes an actor holds. Only that actor's handler reads and writes them.
+Actor state. The bytes an actor holds. Only that actor's handler writes them.
 
 Address. An id at which a private account receives messages: its account id, or a blinded form of it.
 
@@ -26,7 +26,7 @@ Collecting. Building a private transaction whose root is a stored message, so th
 
 Commitment. A hash published in place of a private account's contents, or of a stored message.
 
-Dry run. Simulating the transaction a command would send and reporting its cost instead of sending it, with `--dry-run` on any wallet command. It runs on your own machine, outside any proof, against a snapshot of public actor state, and it works for a public or a private transaction. For a private one the same run also fixes what the proof is then built against: the messages that will cross, the promotions selected and the sender presentations used. Cycles are metered against the public budget, so an over-budget transaction fails here rather than at settlement.
+Dry run. `--dry-run` on any wallet command: simulate the transaction the command would send, on your own machine, outside any proof, against a snapshot of public actor state, and report its cost instead of sending it. It works for a public or a private transaction; for a private one the same run also fixes what the proof is then built against (the messages that will cross, the promotions selected, the sender presentations used). A public transaction is metered against the gas limit it will declare (the one given, or the configured default, at most `MAX_GAS_EXEC`), and a run that exhausts it is reported as a revert. A private transaction's public part is metered against `DEFAULT_PUBLIC_CYCLE_BUDGET` (32M cycles), more than settlement allows it (at most `MAX_GAS_EXEC`, 10M), so a private dry run that passes can still revert at settlement.
 
 Echo. A handler's proof includes the input it ran on, so the engine can check it was the right input.
 
@@ -42,7 +42,7 @@ Mailbox. The set of stored messages on chain.
 
 Nullifier. A value published when a version of a private account, or a stored message, is used up. It prevents using it twice.
 
-PDA. Program-derived account. An account with no key, controlled by a program through a seed.
+PDA. Program-derived account. An account with no signing key, controlled by a program through a seed. A private PDA still has nullifier and viewing keys.
 
 Poke. A message anyone may send that moves a public actor forward by its own rules.
 

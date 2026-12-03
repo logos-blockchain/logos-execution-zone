@@ -1,6 +1,6 @@
 # The privacy circuit
 
-The circuit is a RISC Zero guest that replays a private transaction and emits the object the chain publishes. Every privacy claim in this guide is a claim about what that object contains.
+The circuit is a RISC Zero guest that replays a private transaction and emits the object the chain publishes. Most privacy claims in this guide are claims about what that object contains.
 
 Source: `lee/privacy_preserving_circuit/src/{main.rs,output.rs,private_backend.rs}`, with the published shapes in `lee/state_machine/core/src/circuit_io.rs`.
 
@@ -42,21 +42,19 @@ Native token operations are recomputed from protocol code rather than proved, wh
 
 `obfuscate_output_ordering` sorts the published actions so their order carries nothing. Nullifiers and commitments are sorted separately, which decouples them: you cannot tell which commitment replaced which nullifier.
 
-`emit_dummy_output` fills the padding to seven private actions ([Private actions](../privacy/what-leaks.md#private-actions)). The dummies are emitted here from inputs the prover supplies, so their randomness is the prover's responsibility. `note_ciphertext_is_padded_to_the_requested_length` asserts the length side of it.
+`emit_dummy_output` writes the padding, one dummy action per dummy input the prover supplies; the wallet supplies enough to reach seven private actions when there are fewer ([Private actions](../privacy/what-leaks.md#private-actions)). The dummies are emitted here from inputs the prover supplies, so their randomness is the prover's responsibility. `note_ciphertext_is_padded_to_the_requested_length` asserts the length side of it.
 
-Uniform length is what makes padding work, and it is tested per note kind: `every_sealed_note_under_its_floor_has_one_length` and `every_recovery_note_has_one_length`. A note whose size varied with its contents would leak through that size no matter how well it was encrypted.
+Uniform length is what makes padding work, and it is tested per note kind: `every_sealed_note_under_its_floor_has_one_length` and `every_recovery_note_has_one_length`. A note whose size varied with its contents would leak through that size no matter how well it was encrypted. A note larger than the pad size is not cut down, so its length shows.
 
 Confidentiality and addressing are tested together: `a_sealed_message_opens_only_to_its_recipient_and_only_as_committed`, `a_seal_refuses_a_body_addressed_anywhere_but_its_recipient`, and `a_recovery_note_opens_to_its_recipient_only_under_its_viewing_secret_and_address`. Encryption alone is not the property that matters; a body that opened for the right key but the wrong recipient would still be a break.
 
-## Why a prover cannot lie
+## What the sequencer checks itself
 
 The sequencer does not take the published journal on trust. It rebuilds the parts it can derive independently, the authorization bits from the signatures it received and every disclosed image claim from the program deployed at that account id, and verifies the proof against those bytes. A prover that claimed a different image, or claimed an account was authorized when no signature covered it, produces a proof that does not verify against the journal the sequencer reconstructs.
 
-This is why the chain does not need to trust the prover about anything it can check for itself.
-
 ## How this chapter was checked
 
-Every claim above corresponds to a named test, run as [Sources](../reference/sources.md#how-the-internals-chapters-were-checked) describes, which also says what dev mode leaves unproven. The circuit's own tests are in `lee/state_machine/src/privacy_preserving_transaction/circuit/tests.rs`, with the note and seal properties in `lee/state_machine/core/src/{sealing.rs,recovery.rs}`.
+Most claims above cite a named test, run as [Sources](../reference/sources.md#how-the-internals-chapters-were-checked) describes, which also says what dev mode leaves unproven. The circuit's own tests are in `lee/state_machine/src/privacy_preserving_transaction/circuit/tests.rs`, with the note and seal properties in `lee/state_machine/core/src/{sealing.rs,recovery.rs}`.
 
 ## Keeping this chapter honest
 

@@ -30,7 +30,7 @@ pub struct ReceiveInput {
 }
 ```
 
-- `receiver` tells the handler which actor it is. One program serves many accounts, and some programs behave differently per account (the clock accepts `Tick` only at one fixed account).
+- `receiver` tells the handler which actor it is. One program serves many accounts, and some programs behave differently per account (the clock refuses every message outside its one fixed account).
 - `from` is filled in by the system. A program cannot forge it. A stored message keeps its original sender when it is collected.
 - `pre_state` is empty for an actor that has never been written.
 
@@ -83,13 +83,13 @@ An AsyncMessage is a message that is allowed to wait.
 |---|---|
 | a public actor the transaction declares | delivered in this transaction, like a SyncMessage |
 | one of the submitter's own private actors, when the submitter asks for it | delivered in this transaction |
-| any other address | stored on chain for its owner to collect later |
+| any other private address | stored on chain for its owner to collect later |
 
 The sender's transaction completes and the message stays in a global mailbox. The owner of the destination later builds a transaction whose [root](#order-of-execution) is that stored message, and their handler runs then.
 
 Rules for stored messages:
 
-- From a public sender, the destination needs a registered address: the stored message is published in the clear with a recovery note, which only a binding on chain or one introduced by a privacy-preserving transaction provides. A private sender seals the message to the recipient's keys instead. See [Recovery bindings](private-accounts.md#recovery-bindings).
+- From a public sender, the stored message is published in the clear with a recovery note, so the destination needs a recovery binding: one already on chain, or one a privacy-preserving transaction introduces. A private sender seals the message to the recipient's keys instead. See [Recovery bindings](private-accounts.md#recovery-bindings).
 - Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction.
 - The sender cannot be told about failure, and nothing returns to it ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)). Design receiving handlers so that a legitimate message always succeeds.
 
@@ -109,9 +109,9 @@ The native token shows this. `Transfer` debits the sender and sends `Credit` to 
 
 ## Order of execution
 
-A transaction's messages form a tree. Its root is the message the transaction is built to deliver: a SyncMessage from its author, which arrives with `from` set to `None`, or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends that the transaction delivers is a child of the message that ran it. A message stored for later ends its branch here, and the transaction that collects it delivers it as its root or as a claim. Claims run before the root, each as an entry of its own.
+A transaction's messages form a tree. The root is the message the transaction is built to deliver: a SyncMessage from its author (with `from` set to `None`), or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends and the transaction delivers is a child of the message that ran it. A stored message ends its branch; the transaction that collects it delivers it as its root or as a claim. Claims run before the root, each as its own entry.
 
-Messages are processed depth first. When a handler returns several messages, the first is delivered and everything it triggers completes before the second is delivered. SyncMessages go before the AsyncMessages of the same response that the transaction can run.
+Messages are processed depth first. When a handler returns several messages, the first is delivered and everything it triggers completes before the second is delivered. Within one response, SyncMessages run before any AsyncMessages delivered in the same transaction.
 
 A handler can therefore be entered more than once in a transaction. The second time, `pre_state` is the state its first run wrote.
 
@@ -164,7 +164,7 @@ enum Internal { Credit(u128) }
 enum Outbound { StateReply(..) }
 ```
 
-The handler looks at `input.from` first, then decodes with the type that sender is allowed to use. The shipped programs instead use one enum each and check the sender inside the match arm.
+The handler looks at `input.from` first, then decodes with the type that sender is allowed to use. The fee program does this (the reply check above); the native token instead uses one enum and checks the sender inside the match arm.
 
 ## Validity windows
 

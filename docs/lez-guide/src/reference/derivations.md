@@ -1,6 +1,6 @@
 # Account-id derivations
 
-All ids are 32 bytes. All hashes are SHA-256. Each derivation starts with a 32-byte domain prefix so that ids of different kinds cannot collide.
+All ids are 32 bytes. Each derived account id is the SHA-256 of an input that starts with a 32-byte domain prefix, so ids of different kinds do not collide.
 
 ## Account ids
 
@@ -30,7 +30,7 @@ The functions without a file are in `lee/state_machine/core/src/program/mod.rs`,
 
 - A public PDA is the same for everyone. Program and seed fix it.
 - A private PDA is per key holder. Two groups using the same program and seed get different accounts, because their keys differ.
-- A blinded address is per factor. One account has as many addresses as its owner cares to make, and they are unlinkable without the factors.
+- A blinded address is per factor. One account has as many addresses as its owner cares to make, and without the factors nobody can tell from the addresses alone that they name the same account.
 - A program deployed twice has two ids, so two disjoint families of PDAs.
 
 ## Keys

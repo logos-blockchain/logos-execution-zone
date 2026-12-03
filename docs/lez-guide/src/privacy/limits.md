@@ -2,7 +2,7 @@
 
 ## Nobody can make a private actor act
 
-A private handler runs only inside a proof made by the account's owner. A stored message that the owner never collects never runs.
+A private handler runs only inside a proof made by a holder of the account's keys. A stored message that the owner never collects never runs.
 
 Consequence: You cannot build "anyone can trigger this" on private state. A liquidation, a timeout or a penalty cannot reach into a private account.
 
@@ -46,7 +46,7 @@ Way around: Route value through a private actor first, so the async message is s
 
 ## A reply from public to private is fixed at proving time
 
-When a public actor replies to a private one inside a private transaction, the proof commits to the exact reply. If the public state changes before the transaction lands, the reply differs and the transaction fails.
+When a public actor replies to a private one inside a private transaction, the proof commits to the exact reply. If the state the reply reads changes before the transaction lands, the reply differs and the transaction fails.
 
 Consequence: A private actor cannot reliably read fast-changing public state, such as the clock read at a fine granularity or a busy pool's reserves.
 
@@ -74,7 +74,7 @@ Way around: If an indexer must see something, send it to a public actor that emi
 
 ## No randomness, no oracles
 
-A handler is deterministic and sees only its input. There is no beacon and no price feed.
+A handler is deterministic and sees only its input (the message, its own state on the receiving account, the sender and its grants) and the replies it gets. There is no randomness beacon and no price feed; the only outside value a handler can ask a built-in program for is the time, from the clock (its block id and timestamp).
 
 Way around: Commit-reveal between participants for randomness. A public actor fed by a trusted signer for external data.
 
@@ -86,7 +86,7 @@ Way around: Commit-reveal between participants for randomness. A public actor fe
 
 ## Things that are fine
 
-- Paying a private account you know nothing about, while it is offline.
+- Paying a private account from its keys or an address it gave you, while it is offline.
 - A private actor acting on a public program under a pseudonym.
 - A public program trusting a statement about private state, when the statement comes from its own code.
 - Mixing public and private actors of the same program in one transaction, when you own the private ones.

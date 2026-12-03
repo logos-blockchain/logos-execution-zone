@@ -13,7 +13,7 @@ A stored message [carries no authority](../build/authorization.md#what-a-grant-d
 | Actor | Placement | Authorized by |
 |---|---|---|
 | Alice's balance | private | a grant Alice marks on her own transaction |
-| Alice's `mandate` actor | private | holds the requests addressed to her, and pays them |
+| Alice's `mandate` actor | private | Alice |
 | Bob's `requester` actor | public or private | Bob |
 
 ## Messages
@@ -89,11 +89,11 @@ A `Transfer` needs a grant over the balance actor it debits. Only Alice's own tr
 
 So the authority to pay exists only once Alice makes it, and it reaches one actor: her native balance. The mandate cannot touch her token holdings, her other programs or her other accounts, because she did not mark them.
 
-With the wallet CLI that is one command, and the `:sign` marks are the consent. Both actors need one: the mandate because its own handler checks `is_authorized()`, and the balance because that is the grant it passes on. An unmarked actor gets `Authority::None` and no grant.
+With the wallet CLI, a public Alice pays in one command, and the `:sign` marks are the consent. Both actors need one: the mandate because its own handler checks `is_authorized()`, and the balance because that is the grant it passes on. An unmarked actor gets `Authority::None` and no grant. `wallet program call` sends only public transactions, so a private Alice, as in the table above, needs a client that builds the private call.
 
 ```bash
-wallet program call --program <mandate> --to alice@<mandate>:sign \
-  --actor alice@native_token:sign --message-hex <Pay{index}>
+wallet program call --program <mandate> --to alice:sign \
+  --actor alice@<native token id>:sign --message-hex <Pay{index}>
 ```
 
 ## Public and private

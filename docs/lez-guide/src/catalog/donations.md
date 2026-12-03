@@ -4,7 +4,7 @@ Shows: the mailbox · async message for strangers (9) · pseudonym (8)
 
 ## Goal
 
-A cause publishes one address. Anyone can donate to it, from a public or a private account. Nobody can see who runs the cause, what it holds, or when it spends. Donors who give from a private account hide their gift as well.
+A cause publishes one address. Anyone can donate to it, from a public or a private account. Nobody can see who runs the cause, what it holds, or when it spends. Donors who give from a private account hide who they are, and hide the amount too when they can seal the gift.
 
 This needs no new program: only the native token and the mailbox.
 
@@ -39,14 +39,12 @@ A public donor sends a plain signed transfer, with no proof.
 | Donor | What an observer sees | Proofs |
 |---|---|---|
 | Public | the donor's account, the amount, the cause's address | none to donate, one to collect |
-| Private | a sealed message; nothing else | one to donate, one to collect |
-
-In both cases the collection is a private transaction with no readable content.
+| Private | if sealed, a sealed message; if not, the amount and the cause's address, from the donor's blinded address; in both cases, the fee | one to donate, one to collect |
 
 ## What leaks
 
 - From a public donor: who gave, how much, and to which address. The total given to that address can be summed by anyone.
-- From a private donor: only that some private transaction sent a sealed message.
+- From a private donor who seals: that some private transaction sent a sealed message, and its fee. Sealing needs the cause's keys and factor; a private donor who has only the published address sends the credit in the clear, so the amount and the address show, under the donor's blinded address.
 - Never: which account is behind the address, whether or when the credits were collected, and what the cause's balance is.
 
 ## Going further

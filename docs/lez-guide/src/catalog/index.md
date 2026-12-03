@@ -23,7 +23,7 @@ Most entries include a diagram of an example execution:
 
 ## The entries
 
-Every entry is the smallest program that shows its idea. A real token has freezing, metadata and allowances; the one here has three messages.
+Most entries are the smallest program that shows their idea. A real token has freezing, metadata and allowances; the one here has three messages.
 
 | Entry | The one idea |
 |---|---|

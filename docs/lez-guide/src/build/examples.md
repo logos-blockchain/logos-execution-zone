@@ -47,7 +47,7 @@ cargo run --bin run_hello_world_with_authorization \
   $EXAMPLES/hello_world_with_authorization.bin <account> <payer>
 ```
 
-Authorization comes from a transaction signature for a public account, from knowledge of `ask` for a private one, or from a PDA seed the sending program attaches (program 5). Covered by [Authorization](authorization.md).
+Authorization comes from a transaction signature for a public account, from its authorization secret key (`ask`) for a private one, or from a PDA seed the sending program attaches (program 5). Covered by [Authorization](authorization.md).
 
 Point the unauthorized runner at it:
 
@@ -119,11 +119,11 @@ cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_mo
 
 The sync before the move matters: the move builds on the private account's local state. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
 
-The program is identical in all three runs and is not told which accounts are public: the runner decides that when it builds the transaction. The privacy model rests on this ([Transactions, public and private](transactions.md)).
+The program is identical in all three runs and is not told which accounts are public: the runner decides when it builds the transaction ([why this matters](quickstart.md#what-just-happened), [Transactions, public and private](transactions.md)).
 
 `MoveData` carries the data the caller claims the source holds, and the source refuses unless its state is exactly that. The caller's claim is pinned against the state that knows the truth rather than trusted, an idea that recurs throughout [the pattern language](../patterns/index.md).
 
-`Append` guards with `input.from_own_program()`, so only this program's own move can append to a destination. Without that line anyone could append to anyone's state by sending `Append` directly. Routing on the sender is pattern 2.
+`Append` guards with `input.from_own_program()`, so `Append` runs only on a move from this program. `Write` and `MoveData` have no authorization check, so in this example anyone can append to or empty this program's state on any public account; a real program would check `is_authorized()` there. Routing on the sender is pattern 2.
 
 ## 4. simple_tail_call
 
@@ -209,13 +209,13 @@ Under `test_programs/guest/src/bin/`, built with `risc0_build::embed_methods()` 
 | `live_payout.rs` | reads another actor's live native balance by asking for it and handling the reply, then pays a tenth of it | pattern 5, [The pattern language](../patterns/index.md) |
 | `clock_reader.rs` | the smallest clock reader: forwards whatever it is sent to the clock and stores the reply as its state | [System programs](system-programs.md) |
 | `grant_relay.rs` | forwards a grant along a chain of programs, re-attaching it at each hop, and spends it only at the end | [Authorization](authorization.md) |
-| `listener.rs` | the `raw` form of `actor_entrypoint!`, where the handler takes only `ReceiveInput` and decodes nothing | [Toolchain](toolchain.md) |
-| `scripted.rs` | a handler driven by a `Script` value, used to drive arbitrary sequences in protocol tests | [Toolchain](toolchain.md) |
+| `listener.rs` | the `raw` form of `actor_entrypoint!`, where the handler takes only `ReceiveInput` and decodes nothing | [Handlers and messages](messages.md) |
+| `scripted.rs` | a handler driven by a `Script` value, used to drive arbitrary sequences in protocol tests | [Handlers and messages](messages.md) |
 
 For time, `time_locked_transfer.rs` shows a validity window, for when the program only needs a deadline, and `cooldown.rs` a read with a reply, for when it has to store or branch on the time.
 
-For authority, read `grant_relay`. `grant_relay.rs` is a one-line wrapper over a function in `test_guest_core/src/guests.rs` that holds the whole forwarding rule: it re-attaches every grant in `input.grants` on each hop, and at the last hop spends the native ones.
+For authority, read `grant_relay`: the guest is a one-line wrapper, and a function in `test_guest_core/src/guests.rs` holds the whole forwarding rule. It re-attaches every grant in `input.grants` on each hop, and at the last hop spends the native ones.
 
 ## What no example covers yet
 
-None of these sends an async message, collects a stored one from a mailbox, has a private actor send to a public one, or uses a group-held account. Those are the mechanisms in [Handlers and messages](messages.md) and [Private accounts](private-accounts.md) with no runnable counterpart.
+Apart from `scripted`, which can send async messages in protocol tests, none of these sends an async message, collects a stored one from a mailbox, has a private actor send to a public one, or uses a group-held account. Those are the mechanisms in [Handlers and messages](messages.md) and [Private accounts](private-accounts.md) with no runnable example outside protocol tests.

@@ -36,11 +36,11 @@ The program plays two roles, told apart by the sender.
 ```rust
 fn handle_message(input: &ReceiveInput, message: Message) -> Response {
     let program = input.receiver.program_account_id;
-    match (input.from, message) {
+    match (input.from, &message) {
         // Role 1, a party's seat: check the owner, pass the message on.
         (None, Message::Release { deal } | Message::Refund { deal }) => {
             assert!(input.is_authorized(), "only the owner uses this seat");
-            Response::keep_state().send_sync(Actor::new(deal, program), &message)
+            Response::keep_state().send_sync(Actor::new(*deal, program), &message)
         }
 
         // Role 2, the deal: a seat of this program is speaking.
@@ -80,13 +80,13 @@ The arbiter is another address. It can be a person, or a [multisig](multisig.md)
 
 ### What leaks
 
-The amount, the timing, and which of the three addresses ended the deal. Not who is behind any of them.
+The amount, the timing, and which of the three addresses ended the deal. Not who is behind a private party's address.
 
 ## Part 2: a sealed-bid auction
 
 ### Goal
 
-Bidders submit bids nobody can see. After the deadline every bid is revealed and the highest wins. A bid cannot be changed after it is placed.
+Bidders submit bids nobody can see. After the deadline every bid is revealed and the highest wins. A paddle's bid cannot be changed after it is placed.
 
 ### Actors
 
@@ -118,7 +118,7 @@ Message::RevealBid => {
 }
 ```
 
-The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program. It must also accept a `Reveal` only from an address that sent `Joined`, or a bidder could skip `Joined` and reveal an amount chosen after seeing the others. So a paddle must present the same blinded address for both messages. The reference wallet picks a fresh blinded address per message (`lez/wallet/src/account_manager.rs`, see [Multisig](multisig.md#handler)), so a private bidder's `Reveal` arrives from an address the auction never saw join. Like a private party to the escrow above, a bidder needs a client that reuses one factor for the whole auction.
+The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program. It must also accept a `Reveal` only from an address that sent `Joined`, or a bidder could skip `Joined` and reveal an amount chosen after seeing the others. So a paddle must present the same blinded address for both messages. As with a private party to the escrow above, a private bidder needs a client that reuses one factor for the whole auction. The reference wallet picks a fresh blinded address per message (`lez/wallet/src/account_manager.rs`, see [Multisig](multisig.md#handler)), so its `Reveal` would come from an address the auction never saw join.
 
 ### What to notice
 
@@ -128,7 +128,7 @@ A bidder who never reveals is not counted. That leaves a loophole: one person ca
 
 ### What leaks
 
-How many bids there are and when each arrived. After the deadline, every revealed amount, under a pseudonym. Never who the bidders are.
+How many bids there are and when each arrived. After the deadline, every revealed amount, under a pseudonym. Not who the bidders are.
 
 ## Going further
 

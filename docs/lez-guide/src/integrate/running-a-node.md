@@ -62,7 +62,7 @@ The directory matters: the leptos configuration lives in that crate's manifest, 
 
 ## Or all of it in one container stack
 
-A single `docker-compose.yml` at the repository root runs the whole thing: a development Bedrock node, a four-sequencer committee, the indexer and the explorer, with `--profile monitoring` adding Prometheus and Grafana. Copy `.env.local` to `.env` first; every port, image, key and cross-service URL in the compose file is a variable with a default, so that file is where you change any of them.
+A single `docker-compose.yml` at the repository root runs the whole thing: a development Bedrock node, a four-sequencer committee, the indexer and the explorer, with `--profile monitoring` adding Prometheus, Grafana, Loki, Tempo and Alloy. Copy `.env.local` to `.env` first; every port, image, key and cross-service URL in the compose file is a variable with a default, so that file is where you change any of them.
 
 State lives in named volumes, so the stack resumes across restarts. `docker compose down -v` is what gives you a fresh chain, and it discards the L1 chain too.
 
@@ -76,7 +76,7 @@ The indexer has no HTTP health route. Its equivalent is the `checkHealth` JSON-R
 
 ## Stopping it
 
-Both services shut down on Ctrl-C or SIGTERM, the latter being what a container runtime sends first. The sequencer then stops the ops server, the watchers, the publisher, the block loop and the RPC server and waits for each one, rather than dropping the handles and exiting. That matters because the store stays open for an unbounded stretch after a drop, so a quick restart can find its own home locked, and a watcher killed mid-delivery can lose one. `Sequencer shutdown complete` is the line that says it finished properly.
+Both services shut down on Ctrl-C or SIGTERM, the latter being what a container runtime sends first. The sequencer then stops the ops server and its actors in order (scheduler, RPC server, gossip, supervisor, slasher, L1 client, storage) and waits for each, rather than dropping the handles and exiting. That matters because a dropped store stays open for an unbounded stretch, so a quick restart can find its own home locked. `Sequencer shutdown complete` is the line that says it finished properly.
 
 ## Every flag is also an environment variable
 

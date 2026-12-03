@@ -32,7 +32,7 @@ Sixteen methods and two subscriptions.
 | `subscribeToFinalizedBlocks` | block ids as they become irreversible, not the blocks. Fetch the body with `getBlockById` if you need it |
 | `subscribeToEvents(filter)` | `EventRecord` as events are indexed |
 
-The indexer reads finalized L1 blocks, so a transaction that has already landed on the zone returns `null` here until its block finalizes, and the indexer can report `CaughtUp` with nothing indexed at all. Ask the sequencer when you need the answer now; it returns the same receipt immediately.
+The indexer reads finalized L1 blocks, so a transaction that has already landed on the zone returns `null` here until its block finalizes, and the indexer can report `CaughtUp` with nothing indexed at all. Ask the sequencer's `getTransactionReceipt` when you need the answer now; it answers from its head, which can still change until the block is final ([Finality](finality.md)).
 
 Read the receipt rather than inferring an outcome. `success` is false for a transaction that reverted, and a reverted transaction is still in its block and still paid, so "absent" and "failed" are different answers. Receipts are covered by the block hash, so they are part of the block rather than something the indexer annotates afterwards.
 
@@ -44,7 +44,7 @@ The indexer is for history. The sequencer answers about now, and a client writin
 
 | Method | Returns |
 |---|---|
-| `sendTransaction(tx)` | submits it; this is the only way in |
+| `sendTransaction(tx)` | submits it |
 | `getFeeState()` | the fee market's current base fees, which is what prices a transaction |
 | `getZoneId()` | the zone a signature must be for |
 | `getChannelId()` | the L1 channel this zone is written to |
@@ -73,16 +73,16 @@ Prefer `getAccountSummary` or `getAccountView` for list views. A full read of an
 
 ## The two things the indexer cannot do
 
-It cannot read private accounts. Their contents are not on chain; the chain holds a commitment and an encrypted note. No RPC method will ever return the state of a private account, because the server does not have the keys. The only path is a client that holds them, which means the wallet library ([Building on the wallet library](wallet-sdk.md)) and its `sync-private` scan.
+It cannot read private accounts. Their contents are not on chain; the chain holds a commitment and an encrypted note. No RPC method returns the state of a private account, because the server does not have the keys. The only path is a client that holds them, which means the wallet library ([Building on the wallet library](wallet-sdk.md)) and its `sync-private` scan.
 
 It cannot tell you about a transaction that was refused. A private transaction whose public part fails at settlement is refused when nothing pays for the failure, so there is nothing to query; with a fee fallback in its proof, or a fee a public signer declares, it is included, its public part reverts, and it pays ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). A client that submits one and then polls for it must treat "not found" as a possible terminal state rather than as "not yet", and distinguish them by block height.
 
 ## It lags the sequencer
 
-The indexer ingests blocks the sequencer has produced. A transaction can be accepted and not yet queryable. For submission and immediate confirmation the wallet library's poller is the better tool: `poll_tx(tx_hash)` returns the transaction and the block it landed in, and `poll_block_range` walks a range (`lez/wallet/src/poller.rs`).
+For submission and immediate confirmation use the wallet library's poller: `poll_tx(tx_hash)` returns the transaction and the block it landed in, and `poll_block_range` walks a range (`lez/wallet/src/poller.rs`).
 
 The division that works: submit and confirm through the wallet library, display and search through the indexer.
 
 ## The explorer
 
-`lez/explorer_service` is a Leptos front end over the same RPC surface, run as [Running a node](running-a-node.md#manually) shows. It is useful as a worked example of the read path, and it calls `get_last_finalized_block_id` among others. Whether it is a supported integration surface or an internal tool has not been decided.
+`lez/explorer_service` is a Leptos front end over the same RPC surface, run as [Running a node](running-a-node.md#manually) shows. It is a worked example of the read path (it calls `get_last_finalized_block_id`, among others). Whether it is a supported integration surface or an internal tool has not been decided.

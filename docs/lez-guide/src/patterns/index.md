@@ -59,10 +59,10 @@ Anonymous votes, hidden multisig members, credentials and honest hidden-informat
 
 ## 8. Pseudonym
 
-A private actor presents a blinded address as its sender. The public side sees a stable name it can store, count and reply to, and nothing else.
+A private actor presents a blinded address as its sender. The public side sees a stable name it can store, count and reply to, plus the program and the message, but not the account.
 
 - One address per relationship: linkable inside it, unlinkable across.
-- A fresh address per action: fully unlinkable.
+- A fresh address per action: unlinkable by address, though timing, amounts and fees can still link actions.
 
 Pattern 7 says *what kind of actor* spoke. Pattern 8 says *which one, under a name of its choosing*.
 
@@ -70,7 +70,7 @@ The name hides the account from observers and from public actors. It does not hi
 
 ## 9. Async message for strangers
 
-Send value and notifications to other people with an AsyncMessage, never a SyncMessage. The same code then serves public recipients (delivered at once) and private ones (stored).
+Send value and notifications to other people with an AsyncMessage, not a SyncMessage. The same code then serves public recipients (delivered at once) and private ones (stored).
 
 ## 10. Accept by answering
 
@@ -78,13 +78,13 @@ A request is an AsyncMessage that asks for something: pay this, sign that, swap 
 
 The handler is written in two halves. The asking message is unauthenticated and does nothing but record it. The answering message arrives as a root call, so it checks `input.is_authorized() && input.from.is_none()` and then attaches the grant it was handed to whatever it has to send.
 
-Collecting the request is [not consent](../build/authorization.md#what-a-grant-does-not-mean), so a design that waits for collection to authorize something fails rather than misfiring.
+Collecting the request is [not consent](../build/authorization.md#what-a-grant-does-not-mean): a design that waits for collection to authorize something never receives that authority, so it fails without acting.
 
 ## 11. Anyone may poke
 
 A public actor exposes a message that anyone can send and that only moves the actor forward by its own rules: release what is due, close what has expired, pay what is owed.
 
-*Why.* Nothing runs by itself. Poke messages let any interested party, or a paid keeper, supply the transaction.
+*Why.* A program runs only when a transaction reaches it. Poke messages let any interested party, or a paid keeper, supply the transaction.
 
 ## 12. The public referee
 
@@ -121,7 +121,7 @@ Shared hidden state: a private PDA whose keys come from a group secret. Any memb
 ## Anti-patterns
 
 - Marking more actors `:sign` than the call needs. The root program holds every grant you mark and can pass any of them on.
-- A reply with fast-changing data to a private actor. The proof goes stale in one block.
+- A reply with fast-changing data to a private actor. The proof goes stale as soon as the value changes.
 - One enum for everything a program sends and receives. It forces handlers for messages that should never arrive.
 - State that grows without bound. Nothing prunes it, and every later run pays to load it.
 - Deriving meaning from an address. An address is a name. Check the sender and the state.

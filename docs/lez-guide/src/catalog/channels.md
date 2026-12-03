@@ -68,13 +68,13 @@ Checking a signature inside a handler is ordinary code. The stake program does i
 
 ## What to notice
 
-Neither side can cheat. The recipient can only redeem what the payer signed. The payer cannot take money back before the expiry, because no key controls the PDA. The recipient redeems before the expiry, and the payer gets the rest after it.
+The recipient can only redeem what the payer signed. As long as the program is [immutable](../build/programs.md#upgrades), the payer cannot take money back before the expiry, because no account key controls the PDA. The recipient redeems before the expiry, and the payer gets the rest after it. So the recipient carries two risks: an underfunded channel, and vouchers not redeemed before `Close`.
 
 `Redeem` needs no authorization. A voucher is the authorization. Whoever submits it, the money goes to the recipient's address.
 
 The voucher key is not an account key. It is made for this one channel, so it links to nothing.
 
-A private recipient or payer need not act to be paid: anyone can redeem or close, and the money waits for its owner.
+A private recipient or payer need not submit the transaction: anyone holding a voucher can redeem, anyone can close after the expiry, and the money waits for its owner.
 
 ## How it runs
 
@@ -110,7 +110,7 @@ The refund address is a blinded address of the payer, registered beforehand. `Cl
 | who the payer is | no |
 | who the recipient is | no |
 
-Compare with a [payment stream](streams.md): a stream publishes every release. A channel publishes only the final sum.
+Compare with a [payment stream](streams.md): a stream publishes every release. A channel publishes only the totals the recipient redeems, often just one.
 
 ## Going further
 

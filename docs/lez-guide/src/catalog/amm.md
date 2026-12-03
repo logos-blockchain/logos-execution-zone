@@ -26,7 +26,7 @@ Every pool account is public. The pool's reserves, its price and every trade aga
 
 `Initialize`, `UpdateConfig`, `CreatePriceObservations`, `CreateOraclePriceAccount`, `NewDefinition`, `AddLiquidity`, `RemoveLiquidity`, `SwapExactInput`, `SwapExactOutput`, `SyncReserves`, `WithdrawProtocolFees`.
 
-`SwapExactInput { swap_amount_in, min_amount_out, deadline }` computes the output at execution from live reserves, through `amm_core::swap_exact_in_amounts`. An off-chain client calls the same core function to preview a quote, so preview and settlement agree by construction. `SwapExactOutput { exact_amount_out, max_amount_in, deadline }` is the other direction, through `swap_exact_out_amounts`. The `deadline`, in milliseconds, becomes the transaction's validity window, so the swap is invalid from that time on.
+`SwapExactInput { swap_amount_in, min_amount_out, deadline }` computes the output at execution from live reserves, through `amm_core::swap_exact_in_amounts`. An off-chain client calls the same core function to preview a quote, so a preview matches settlement when the reserves have not moved. `SwapExactOutput { exact_amount_out, max_amount_in, deadline }` is the other direction, through `swap_exact_out_amounts`. The `deadline`, in milliseconds, becomes the transaction's validity window, so the swap is invalid from that time on.
 
 The swap fee is set once per AMM instance at `Initialize`, any value below `FEE_BPS_DENOMINATOR` (10,000 basis points), and applies to every pool of that instance. A share set by `protocol_fee_bps` accrues to the protocol fee account via `protocol_fee_amount`. `MINIMUM_LIQUIDITY` is locked permanently on the first deposit, in the LP lock holding, so the pool can never be fully drained and re-seeded at a manipulated price.
 
@@ -40,6 +40,6 @@ A TWAP oracle is maintained in price observation accounts and consumed by other 
 | private holding | private holding | private | the trade in full: pair, direction, size, price. Not the trader |
 | private holding | public holding | private | the trade, and the public recipient |
 
-The pool is public because an AMM without a public price is not an AMM, so every swap publishes its size and direction. A trader who swaps an unusual amount is identifiable by that amount alone, across transactions, without breaking any cryptography.
+The pool is public because traders need its price, so every swap publishes its size and direction. Swaps of an unusual amount can be linked to each other by that amount, without breaking any cryptography.
 
 [The idea catalog](ideas.md) records the stronger version as a negative result: an AMM with hidden reserves does not work under this model.

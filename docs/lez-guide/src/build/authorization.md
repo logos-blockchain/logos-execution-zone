@@ -17,7 +17,7 @@ Only the engine mints one (`Executor::root_grants`, `authorize` and `queue_fee`,
 
 A program cannot mint a grant. It can only pass on one it holds, by naming it on an outgoing sync message with `with_grants`, or by handing back the one it was lent with `with_lent_grant`. Attaching a grant the sender does not hold fails the transaction with `UnheldGrant`.
 
-Nothing propagates on its own. A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit but unbounded in length. `grant_relay` in `test_guest_core/src/guests.rs` is that rule as working code, and `integration_tests/tests/private_grants.rs` exercises it across a router and a pool. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
+Nothing propagates on its own. A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit, with no fixed hop limit: gas bounds the hops of the public part. `grant_relay` in `test_guest_core/src/guests.rs` is that rule as working code, and `integration_tests/tests/private_grants.rs` exercises it across a router and a pool. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
 
 In the wallet CLI an actor authorizes only when it is written `:sign`, and the root program can pass on everything it is handed ([rules](#what-a-grant-does-not-mean)).
 
@@ -29,7 +29,7 @@ A PDA is an account with no key. Its id is derived from a program's id and a see
 AccountId::for_public_pda(&program_account_id, &seed)
 ```
 
-Only that program can authorize it. It does so by attaching the seed to a SyncMessage:
+Only that program can issue a grant over it, by attaching the seed to a SyncMessage:
 
 ```rust
 const PDA_SEED: PdaSeed = PdaSeed::new([37; 32]);
@@ -44,7 +44,7 @@ fn handle_message(input: &ReceiveInput, callee: AccountId) -> Response {
 
 This is abbreviated from `examples/program_deployment/methods/guest/src/bin/tail_call_with_pda.rs`. The engine checks that the seed, hashed with the sending program's id, gives the receiving account. If so, the receiver sees `is_authorized == true`.
 
-A private PDA works the same way, at a different address: `AccountId::for_private_pda` uses its own prefix and also hashes the holder's public keys, so the public and private PDA of one program and seed never coincide, and several groups can each have their own private PDA for the same program and seed.
+A private PDA works the same way, at a different address: `AccountId::for_private_pda` uses its own prefix and also hashes the holder's public keys, so the public and private PDA of one program and seed differ, and several groups can each have their own private PDA for the same program and seed.
 
 ## Custody
 
@@ -57,7 +57,7 @@ pub fn custody_transfer(from: AccountId, seed: PdaSeed, to: AccountId, amount: B
 }
 ```
 
-The bridge pays deposits this way (`lez/programs/bridge/src/main.rs`). No key exists that could move those funds. Only the program's own logic can.
+The bridge pays deposits this way (`lez/programs/bridge/src/main.rs`). No key can sign for those funds: they move only through the program's code, and the sequencer committee can replace the bridge's code, as it can that of any system program not made immutable.
 
 When several users share one program, derive the seed from something that identifies the instance. Otherwise one user's instance could grant the seed of another's.
 
@@ -85,11 +85,11 @@ An account id alone identifies nobody. Anyone can deliver a message to any progr
 
 ## What a grant does not mean
 
-It does not mean "the owner asked for this message". It means this delivery carries a grant over me: either I am an actor the signature marked and this is the root call, or someone holding my grant attached it here.
+It does not mean "the owner asked for this message". It means this delivery carries a grant over me: I am an actor the signature marked and this is the root call, the program my PDA derives from attached its seed, or someone holding my grant attached it here.
 
 That gap is the model's main footgun.
 
-A program you handed a grant to: Alice signs a transaction marking her balance actor and sends the root to program P. P holds a grant over that actor for the root delivery, and it can attach it to anything it sends, so a hostile or buggy P can debit her through the native token program. What it cannot do is reach an actor Alice did not mark: her token holding, her other programs, her other accounts are all untouched. The blast radius is the set you marked.
+A program you handed a grant to: Alice signs a transaction marking her balance actor and sends the root to program P. P holds a grant over that actor for the root delivery, and it can attach it to anything it sends, so a hostile or buggy P can debit her through the native token program. What it cannot do is act with authority over an actor Alice did not mark: it holds no grant over her token holding, her other programs or her other accounts. The blast radius of the grant is the set you marked.
 
 A grant you lend is spendable before it comes back. If the root hands a counterparty a grant for a round trip, the counterparty can use it while it holds it. It returns on the callback only if the counterparty chooses to attach it.
 

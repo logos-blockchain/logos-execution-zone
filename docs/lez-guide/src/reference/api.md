@@ -1,6 +1,6 @@
 # Guest API cheat sheet
 
-Everything a handler uses is in `lee_core::program` and `lee_core::account` (`lee/state_machine/core/src/program/mod.rs`, `account.rs`).
+Most of what a handler uses is in `lee_core::program` and `lee_core::account` (`lee/state_machine/core/src/program/mod.rs`, `account.rs`).
 
 ## Entry
 

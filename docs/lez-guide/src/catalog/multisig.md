@@ -8,13 +8,13 @@ A vault that pays out only when `k` of its `n` members approve. The same program
 
 ## The three choices
 
-1. The vault is a PDA. The vault's state and its funds live on an account with no spending key. Only the multisig program can move the funds, by granting the PDA's seed (pattern 13). For a hidden vault, the PDA is private and its keys come from a group secret (pattern 18).
+1. The vault is a PDA. The vault's state and its funds live on an account with no spending key. Only the multisig program can move the funds, by granting the PDA's seed (pattern 13), as long as the program is [immutable](../build/programs.md#upgrades). For a hidden vault, the PDA is private and its keys come from a group secret (pattern 18).
 
 2. A member is a seat. Each member has an actor of the multisig program on their own account: `(member_account, multisig)`. The member tells the seat to approve. The seat tells the vault. The vault checks that the message comes from its own program and from a registered seat (patterns 4 and 7).
 
 3. Seats speak by AsyncMessage. An AsyncMessage to a public vault that the transaction declares is delivered at once. An AsyncMessage to a hidden vault is stored for a member to collect. The seat's code is the same either way (pattern 9).
 
-A hidden member is a seat like any other, at a blinded address, and approving is sending a message. Only the member who operates the vault writes its state.
+A hidden member is a seat like any other, at a blinded address, and approving is sending a message. For a hidden vault, only the member who operates it writes its state.
 
 ## Actors
 
@@ -102,7 +102,7 @@ The vault learns that seat number three approved. Nobody learns who holds seat n
 
 The vault is a group-owned private PDA. Approvals are sealed AsyncMessages, stored on chain. Any member who holds the group secret collects them. The protocol allows several per transaction, but the reference wallet collects one non-credit message per transaction. When the collected approval is the `k`-th, the same transaction pays.
 
-An observer sees sealed messages and unlinkable notes. If the recipient is private as well, they see nothing else. A hidden vault paying a public recipient reveals the amount and the recipient, and still hides the vault.
+An observer sees sealed messages, private actions it cannot link, each transaction's timing, its fee reserve and the alias that paid it, and that it ran the multisig program (the reference wallet always discloses the program). If the recipient is private as well, the payment publishes nothing that names the vault, its members or the recipient. A hidden vault paying a public recipient reveals the amount and the recipient, and still hides the vault.
 
 ### Hidden vault, public members
 
@@ -112,7 +112,7 @@ This works but is the weak combination. The vault's address needs a [recovery bi
 
 ## What the group secret does and does not give
 
-Every member of a hidden vault holds the same keys for it. That lets any of them operate the vault: read its state and collect its messages. It does not let any of them spend. A PDA has no spending key, and the program grants the seed only when the threshold is met.
+Every member of a hidden vault holds the same keys for it. That lets any of them operate the vault: read its state and collect its messages. It does not let any of them spend. A PDA has no spending key, and the program grants the seed only when the threshold is met. This holds while the program cannot be changed: whoever can authorize a [mutable](../build/programs.md#upgrades) program's header account can replace its code (`UpdateHeader`, `lee/program_loader/src/lib.rs`).
 
 So the shared secret is a liveness tool, not a trust assumption about funds.
 

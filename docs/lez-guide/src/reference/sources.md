@@ -15,7 +15,7 @@ The guide was first written from the code of pull request 935, "transactional ac
 | The privacy circuit | `lee/privacy_preserving_circuit/src/` |
 | Settlement, admission, publication of async messages | `lee/state_machine/src/validated_state_diff/` |
 | Group keys | `lee/key_protocol/src/key_management/group_key_holder.rs` |
-| Shipped programs | `lez/programs/` (token, clock, fee, bridge, sequencer stake, AMM and others) |
+| Shipped programs | `lez/programs/` (bridge, clock, fee, sequencer stake, system upgrader); token and AMM are in `logos-blockchain/lez-programs` |
 | Block rules for system transactions | `lez/chain_state/src/apply.rs`, `lez/common/src/transaction.rs` |
 | Wallet: sending, collecting, groups | `lez/wallet/src/` |
 | Worked example and tutorial | `examples/program_deployment/` |
@@ -34,11 +34,11 @@ The guide was first written from the code of pull request 935, "transactional ac
 
 ## How the internals chapters were checked
 
-Every claim in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) corresponds to a named test in the tree. `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs them, among the 607 tests in `lee` and `lee_core`.
+Most claims in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) cite a named test in the tree. `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs them, among the 607 tests in `lee` and `lee_core`.
 
 A passing test proves the behaviour it asserts, not that the prose characterises it well; the test names are quoted so a reader can check one against the other.
 
-Dev mode skips real proof generation, so these runs exercise the circuit's logic, its assertions and its output, but not the cryptographic soundness of the proofs themselves. The tests that do prove for real are the slow ones, and they are plain `#[test]` rather than feature-gated.
+Dev mode skips real proof generation, so these runs exercise the circuit's logic, assertions and output, not the cryptographic soundness of the proofs. Without `RISC0_DEV_MODE`, the tests that generate proofs prove for real and are slow; they are plain `#[test]`, not feature-gated.
 
 ## Where this guide came from
 

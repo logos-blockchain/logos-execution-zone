@@ -59,13 +59,13 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 The sender debits itself and tells the recipient. No handler ever touches two balances. Outside `Mint`, supply is conserved, because the only way to send `Credit` is one of the two arms above.
 
-`Credit` trusts its sender, not a signature. `from_own_program()` is the entire mint protection.
+`Credit` trusts its sender, not a signature: `from_own_program()` is its only check.
 
 The credit is an AsyncMessage. To a public recipient that the transaction declares, it lands in the same transaction. To a private recipient it waits in their mailbox. The handler does not know which.
 
 Receiving needs no setup. An empty state reads as zero, so the first credit creates the balance.
 
-The sender's actor does not need the recipient to be public or online, and a private recipient need not exist yet; a public recipient must be admitted like any public actor.
+The sender does not need the recipient to be online. A private recipient needs no state yet, but a public sender's credit goes out in the clear, so the address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain; a public recipient must be declared and admitted like any public actor.
 
 ## Public and private
 

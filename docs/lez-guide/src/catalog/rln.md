@@ -4,14 +4,14 @@ Shows: the seat (4) · the proof-carrying message (7) · pseudonym (8)
 
 ## Goal
 
-A rate-limiting nullifier (RLN) lets a network accept anonymous messages and still limit how many each member sends. Logos uses it to protect its mix network from spam.
+A rate-limiting nullifier (RLN) lets a network accept anonymous messages and still limit how many each member sends. Logos has an RLN membership registry program for LEZ (`logos-co/logos-lez-rln`).
 
 It has two halves:
 
 - On chain: a membership registry. A member pays a fee and registers a commitment to a secret. The registry keeps the commitments in a Merkle tree and publishes the root.
-- Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
+- Off chain: the rate limit. Every message carries a zero-knowledge proof that its sender is in the tree, plus a small piece of the sender's secret. A sender who stays within their limit reveals nothing about their secret or which member they are. A sender who exceeds it reveals the whole secret, and anyone who learns the secret can have the member removed.
 
-What follows is a toy version of the registry. The real one, the Logos program in `logos-co/logos-lez-rln`, is an actor program pinned to `v0.4.0`; the toy cuts that design down.
+What follows is a toy version of the registry. The real one, the Logos program in `logos-co/logos-lez-rln`, is an actor program built against LEZ `v0.4.0`; the toy cuts that design down.
 
 ## Off chain, in brief
 
@@ -30,7 +30,7 @@ The proof shows that the sender's leaf is under the on-chain root, that `slot` i
 
 Sending more than `rate_limit` messages in an epoch forces a slot to be used twice. Two messages in one slot give two points on one line, and two points give `a0`. The network notices because the two messages carry the same nullifier.
 
-None of this touches the chain. Peers verify the proofs against the root they read from the registry. The arithmetic follows RLN v2 as this guide understands it. The proving code lives in other Logos repositories, which this guide has not examined.
+None of this touches the chain. Peers verify the proofs against the root they read from the registry. The arithmetic follows RLN v2 as this guide understands it. This guide has not examined the proving code (zerokit, which `logos-lez-rln` calls from `lez-rln/src/proof_circuit.rs`).
 
 ## Actors
 
@@ -108,22 +108,22 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 The registry never sees the money move. It does not read the treasury's balance. It trusts the message `Enroll { fee, treasury }` because the message comes from a seat of its own program, and the only code in this program that sends `Enroll` has just sent that transfer. It only checks that the amount and the destination are right.
 
-Slashing needs no evidence, only the secret. The registry does not see the two offending messages. Only a member who overspent leaks their secret.
+Slashing needs no evidence, only the secret. The registry does not see the two offending messages. The protocol leaks a secret only when its member overspends.
 
 The fee is the deterrent. The Logos program charges `price_per_unit × rate_limit` to a treasury and pays nothing back. A slashed member loses a paid membership. There is no stake and no reward for the slasher.
 
-`Enroll` carries the fee and the treasury, which the registry checks against its own, because the seat pays before the registry speaks. `Slash` carries only the secret: the registry reads the rest from its state.
+In the toy, `Slash` carries only the secret, and the registry reads the rest from its state. The Logos program's `Slash` also names the commitment and a leaf index hint.
 
 ## What private actors bring
 
-The registration can be anonymous.
+In this toy, the registration can be anonymous. The Logos program names a public `payer` who signs `Register`, so its registrations are not.
 
 RLN hides which member sent a message. It does not hide who the members are. When the seat is on a public account, the registration is a signed transaction: everyone sees that this account paid for this commitment.
 
 - The membership list is a list of accounts that use the network.
 - When a member is slashed, the published secret gives the commitment, and the commitment gives the account that paid for it.
 
-Put the seat on a private account and both links disappear.
+Put the seat on a private account, and pay the transaction's fee privately too, and neither link is published.
 
 ![RLN: registering from a private account](../diagrams/rln-private-registration.svg)
 
@@ -152,4 +152,4 @@ A commitment registered a minute before a burst of messages is easy to connect t
 - A real tree. The toy recomputes the root from the member list. The Logos program keeps a fixed-depth incremental Poseidon tree and updates one path per change.
 - A cap. The Logos program limits the sum of all rate limits.
 - A reward for slashing. Keep fees on a PDA and send part as an async message to an address the slasher names. A private slasher stays unknown.
-- A private counter is not RLN. A counter in a private actor's state limits actions that go through the chain (see [Credentials](credentials.md)). It cannot limit messages that never touch the chain, which is what RLN is for.
+- A private counter is not RLN: it limits only actions that go through the chain ([Credentials](credentials.md)), and RLN exists for messages that never do.

@@ -1,6 +1,6 @@
 # Accounts and transfers
 
-The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and block heights will differ, and the heights here jump where the session paused. Two things are shortened and nothing else is changed: every send prints a third line, `Transaction data is <the whole transaction, Debug-formatted>`, which runs to tens of thousands of characters, is left out here, and can be suppressed with `SUPPRESS_VERBOSE_PRINTS`; and viewing keys, which are 1184 bytes, are cut short with `…`.
+The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and block heights will differ, and the heights here jump where the session paused. Three things are shortened: the `Transaction data is …` line every send prints (tens of thousands of characters; `SUPPRESS_VERBOSE_PRINTS` turns it off), viewing keys (1184 bytes, cut with `…`), and repeated account ids in commands (`7VDm7YRP...`). The first-run password prompts and recovery phrase are also left out.
 
 The flags below are those of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
 
@@ -35,7 +35,7 @@ Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 /0 Private/YeJGB32itVaAGNBDWRCWsbYDgYkjuM8ck16SaRJDtKq [bob-private]
 ```
 
-The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and usable anywhere an account id is, including `--to` and `--account-id`, though not in `--fee-payer`, which wants a prefixed id. A public account is created with an initial key, which is what admits it the first time it is used.
+The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and works in `--from`, `--to` and `--account-id`, but not in `--fee-payer` or `--refund-to`, which want an id. A public account is created with an initial key, which is what admits it the first time it is used.
 
 ## Sending
 
@@ -114,7 +114,7 @@ Dry run: nothing sent
 
 `Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee, because a shield's public part can fail, and the fee fallback that pays for that failure has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
 
-`fee at head` is the fee now; `reserve at head` is what gets held, with the `max fee` it is capped at after headroom. `--fee-headroom` moves that, `--max-fee` caps it, and `--tip` adds to it.
+`fee at head` is the fee at the current base fees, `reserve at head` is the amount held, and `max fee` is the cap after headroom. `--fee-headroom` moves the cap, `--max-fee` sets it, and `--tip` adds to the fee.
 
 ```
 $ wallet auth-transfer send --from Public/7VDm7YRP... --to bob-private --amount 20000000 --fee-payer Public/7VDm7YRP...
@@ -159,7 +159,7 @@ Transaction hash is 52cad0d899c6df1dd4ebad96312dc3f48f318072427158f26b74dba28122
 Transaction is included in block 36
 ```
 
-The credit cannot be applied, because only the account's owner can produce the proof that advances it. So it is stored on chain and waits. The recipient collects it:
+The credit cannot be applied, because only a holder of the account's keys can produce the proof that advances it. So it is stored on chain and waits. The recipient collects it:
 
 ```
 $ wallet pending list
@@ -183,11 +183,11 @@ Label: dave
 Balance 14829672, nonce 296197159399728484730127573470210145222
 ```
 
-Dave's account held nothing, and it still paid its own fee: 20,000,000 less 5,170,328 is the 14,829,672 shown. A shield into an empty account cannot. The fee runs after the transaction's root, and here the root is the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is also there by then, but its public part can fail, so the wallet keeps the reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
+Dave's account held nothing and still paid its own fee: 20,000,000 less 5,170,328 is 14,829,672. The fee runs after the transaction's root, here the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is there by then too, but its public part can fail, so the wallet keeps a shield's reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
 
 `--position` takes the number `pending list` prints, the message's leaf position in the commitment tree, shared with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours fails with `No pending message at this position`.
 
-So a payment to a stranger costs two fees in total, one on each side, and the recipient's comes out of what they were sent.
+So a payment to a stranger usually costs two fees, one on each side; here the recipient's came out of what they were sent. A credit swept into a later private send of theirs costs no extra fee.
 
 ## Reading the result
 

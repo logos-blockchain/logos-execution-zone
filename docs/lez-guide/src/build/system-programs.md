@@ -4,11 +4,11 @@
 
 A block is a list of transactions. The sequencer adds two of its own at the end: the fee distribution, then the clock tick. The clock transaction must be exactly the one expected for the block's id and timestamp, or the block is invalid (`lez/chain_state/src/apply.rs`).
 
-User transactions cannot modify the clock accounts or the fee accounts. A transaction whose result changes one of them is rejected.
+User transactions cannot modify the clock accounts or the fee accounts. A transaction whose result changes one of them is rejected, except a private transaction's in-proof fee credit to the fee inbox.
 
 ## Native token
 
-The native token is the simplest complete actor program (`lee/state_machine/core/src/native_token.rs`).
+The native token is a small, complete actor program, built into the engine rather than deployed (`lee/state_machine/core/src/native_token.rs`).
 
 <!-- verbatim: lee/state_machine/core/src/native_token.rs -->
 ```rust
@@ -19,9 +19,9 @@ pub enum Message {
 }
 ```
 
-- `Transfer` needs a grant over the balance actor it debits, which the caller attaches. It debits the receiver's own balance and sends `Credit` to the destination as an async message.
+- `Transfer` debits the balance actor it is sent to, which needs a grant the caller attaches, and sends `Credit` to the destination as an async message.
 - `Credit` is accepted only from the native token program itself.
-- `ReadState` replies to the sender with a `StateReply`, a separate type rather than a variant of this one, and the reply hands back the grant the reader lent with `with_lent_grant` so the reader can act on what it read.
+- `ReadState` replies to the sender with a `StateReply` (its own type, not a variant of this one), handing back the grant the reader lent (`with_lent_grant`) so the reader can act on what it read.
 
 There is one actor per account: `Actor::native_balance(account_id)`. A program that holds funds uses `custody_transfer` with a PDA seed (see [Authorization](authorization.md)).
 
@@ -62,7 +62,7 @@ fn handle_message(input: &ReceiveInput) -> Response {
 
 Checking the sender matters: `Reply::from_message` decodes without verifying who sent it, so a program that skips the `input.from` check will accept a forged reply from anything that can reach it.
 
-Reading costs validity. A private transaction that read the clock stays valid only while the rounded value is still the one it read. A granularity of 1 expires almost immediately; a coarse one survives.
+Reading costs validity. A private transaction that read the clock stays valid only while the rounded value is still the one it read. A granularity of 1 expires almost immediately; a coarse one lasts until the rounded value changes.
 
 ### Gating on time without reading
 
@@ -112,21 +112,21 @@ Withdrawals are not available. `wallet bridge withdraw` exists as a command, but
 - The handler requires the receipt to be empty, writes a marker, and pays the recipient from the bridge's custody PDA.
 - A second delivery of the same deposit finds the marker and fails.
 
-The receipt actor is the standard way to make something happen exactly once.
+A receipt actor keyed by an id is a simple way to make something happen at most once.
 
 Because of [admission](transactions.md), a deposit to an account that does not exist yet must name the recipient by public key, not by bare id.
 
 ## Sequencer stake
 
-The stake program holds the committee's stakes and the channel configuration. Staking, unstaking and slashing all go through it, and so does changing the channel's parameters: two thirds of the accredited keys holding a standing vote for the same values replace them in that transaction, every vote is cleared once one carries, a vote for the values already in force is refused, and only `finality_depth` is fixed at genesis. A key's stake is released once the configuration removing it is `finality_depth` L1 blocks deep, which is L1 depth rather than a count of zone blocks, so [Finality](../integrate/finality.md) is where that number comes from.
+The stake program holds the committee's stakes and the channel configuration. Staking, unstaking, slashing and channel parameter changes all go through it. When two thirds of the accredited keys hold a standing vote for the same values, those values replace the current ones in that transaction and every vote is cleared. A vote for the values already in force is refused, and only `finality_depth` is fixed at genesis. A key's stake is released once the configuration removing it is `finality_depth` L1 blocks deep, which is L1 depth rather than a count of zone blocks, so [Finality](../integrate/finality.md) is where that number comes from.
 
-It is also where system upgrades are approved. `system_upgrader` is the fifth builtin, the only one seeded immutable, and the root every other system program's address derives from as a PDA. Its messages are `Schedule`, `Apply`, `Cancel` and `Install`. Three of them carry committee approvals; `Apply` carries none and is instead valid only in the block it was scheduled for, which is what makes the activation height the commitment rather than the approval. The operator side is the `approve_system_change` binary and the `submitSystemApproval` and `getSystemProposals` RPCs (`lez/programs/system_upgrader`).
+It is also where system upgrades are approved. `system_upgrader` is one of the five programs every zone seeds at genesis (`builtin_programs`, `lez/programs/src/lib.rs`), the only one seeded immutable, and every other system program's address is its PDA. Its messages are `Schedule`, `Apply`, `Cancel` and `Install`. All but `Apply` carry committee approvals; `Apply` carries none and is valid only in the block at the `activation_height` the approved `Schedule` set. The operator side is the `approve_system_change` binary and the `submitSystemApproval` and `getSystemProposals` RPCs (`lez/programs/system_upgrader`).
 
 `getSystemProposals` reports the threshold alongside the queue, and on a fresh devnet it answers `{"threshold":2,"proposals":[]}`. That 2 is a floor, not a count: the threshold is two thirds of the committee but never fewer than two, so a single-key committee cannot upgrade itself unilaterally. Channel params voting has no such floor, which is why a lone sequencer can change parameters but cannot approve a system change. Exercising it needs a second staked key.
 
 ## What is not there
 
 - No randomness beacon.
-- No oracle program.
+- No oracle among the built-in programs (`logos-blockchain/lez-programs` has a `twap_oracle` program).
 - No cross-zone messaging: no program in the tree sends messages between zones.
 - No scheduler. Nothing runs unless a transaction delivers a message. Designs that need something to happen "at time T" rely on someone sending a transaction after T.
