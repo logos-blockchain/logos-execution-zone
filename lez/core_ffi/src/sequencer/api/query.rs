@@ -587,7 +587,7 @@ pub unsafe extern "C" fn sequencer_ffi_query_block_vec(
 /// - `newest_first`: `bool` - whether the pages go from the account's latest transaction back
 ///   rather than from its first on
 /// - `next_cursor`: where to write the cursor of the next page, with `is_some == false` if there is
-///   none; may be null
+///   none or the query failed; may be null
 ///
 /// # Returns
 ///
@@ -607,6 +607,17 @@ pub unsafe extern "C" fn sequencer_ffi_query_transactions_by_account(
     newest_first: bool,
     next_cursor: *mut FfiAccountTransactionsCursor,
 ) -> PointerResult<FfiVec<FfiTransaction>, FfiOperationError> {
+    if !next_cursor.is_null() {
+        // SAFETY: the caller guarantees a non-null `next_cursor` is valid to write.
+        unsafe {
+            next_cursor.write(FfiAccountTransactionsCursor {
+                entry: 0,
+                tx: 0,
+                is_some: false,
+            });
+        }
+    }
+
     if limit > MAX_ACCOUNT_TRANSACTIONS_PAGE {
         tracing::error!(
             limit,

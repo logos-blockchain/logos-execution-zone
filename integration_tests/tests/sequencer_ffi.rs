@@ -330,6 +330,12 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
     // indexed against it grows for as long as the node runs. `common` bounds it:
     // there is at most one such transaction per block.
 
+    // Set, so that a cursor the query left unwritten shows.
+    let mut next_cursor = FfiAccountTransactionsCursor {
+        entry: u64::MAX,
+        tx: u64::MAX,
+        is_some: true,
+    };
     let owner_id_transactions_res =
     // SAFETY: FFI ensures validity of value.
     unsafe{
@@ -343,7 +349,7 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
             },
             common,
             false,
-            std::ptr::null_mut(),
+            &raw mut next_cursor,
         )
     };
 
@@ -356,6 +362,11 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
     // SAFETY: the vector stays allocated until it is freed below.
     unsafe { owner_id_transactions_res.value.as_ref() }
         .context("Transaction vec must be present")?;
+    anyhow::ensure!(
+        !next_cursor.is_some || owner_id_transactions.len == common as usize,
+        "A page of {} transactions, short of the {common} asked for, came with a next cursor",
+        owner_id_transactions.len
+    );
 
     // The root call is what the transaction is: the Stake that opened the
     // record, or one of the block rewards that followed it.

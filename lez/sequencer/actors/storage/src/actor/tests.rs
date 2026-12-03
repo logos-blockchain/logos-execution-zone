@@ -1296,7 +1296,7 @@ async fn an_account_page_is_empty_at_limit_zero_and_capped_above_the_page() {
     let block2 = produce_dummy_block(2, Some(genesis.header.hash), vec![tx; page + 1]);
     let storage_ref = spawn_with_blocks(dir.path(), vec![genesis, block2]).await;
 
-    let page_len = async |limit| {
+    let page_of = async |limit| {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id,
@@ -1307,12 +1307,13 @@ async fn an_account_page_is_empty_at_limit_zero_and_capped_above_the_page() {
             .await
             .expect("Failed to read the account's transactions")
             .expect("the account is indexed")
-            .transactions
-            .len()
     };
 
-    assert_eq!(page_len(0).await, 0);
-    assert_eq!(page_len(u64::MAX).await, page);
+    let empty = page_of(0).await;
+    assert!(empty.transactions.is_empty());
+    // No cursor, or a reader following it would never get past this page.
+    assert_eq!(empty.next_cursor, None);
+    assert_eq!(page_of(u64::MAX).await.transactions.len(), page);
 
     // A page ending inside a block is resumed there.
     let pages = async |cursor| {

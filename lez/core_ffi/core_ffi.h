@@ -1849,7 +1849,7 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
  * - `newest_first`: `bool` - whether the pages go from the account's latest transaction back
  *   rather than from its first on
  * - `next_cursor`: where to write the cursor of the next page, with `is_some == false` if there is
- *   none; may be null
+ *   none or the query failed; may be null
  *
  * # Returns
  *

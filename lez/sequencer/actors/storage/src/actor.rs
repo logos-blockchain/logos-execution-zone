@@ -573,6 +573,12 @@ impl StorageActor {
             return Ok(None);
         };
         let limit = usize::try_from(limit.min(MAX_ACCOUNT_TRANSACTIONS_PAGE)).unwrap_or(usize::MAX);
+        if limit == 0 {
+            return Ok(Some(AccountTransactionsPage {
+                transactions: Vec::new(),
+                next_cursor: None,
+            }));
+        }
 
         let mut transactions = vec![];
         let mut next_cursor = None;
