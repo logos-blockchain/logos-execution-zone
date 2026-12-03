@@ -73,7 +73,7 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-Every program built with `actor_entrypoint!` has this shape, except that a `raw` handler takes no decoded message. The macro writes `main`, and the handler gets a `&ReceiveInput` and your message type, here `Vec<u8>`, decoded ([Handlers and messages](messages.md)). `input.pre_state` is this program's state on the receiving account and nothing else: not the balance, not another program's state.
+Every program built with `actor_entrypoint!` has this shape, except that a `raw` handler takes no decoded message. The macro expands to `main`, and the handler gets a `&ReceiveInput` and your message type, here `Vec<u8>`, decoded ([Handlers and messages](messages.md)). `input.pre_state` is this program's state on the receiving account and nothing else: not the balance, not another program's state.
 
 A `Response` is returned, not mutated. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. The handler can write nowhere else: the model's one rule.
 
