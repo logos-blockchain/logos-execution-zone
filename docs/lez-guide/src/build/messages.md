@@ -18,8 +18,6 @@ The whole hello-world program (`examples/program_deployment/methods/guest/src/bi
 
 `actor_entrypoint!` only writes the guest's `main`, which reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
 
-A program ported from plan/apply folds `plan` and `apply` into this one handler ([Which interface](../understand/which-interface.md#what-actually-differs)).
-
 ## What the handler receives
 
 ```rust

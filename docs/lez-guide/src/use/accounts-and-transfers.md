@@ -149,7 +149,7 @@ f0107e0a183184fac624394d3bf826c0b70e9ce23e84410244079e27778bcb48…
 
 Two lines, npk then vpk, 64 and 2368 hex characters. Redirect it to a file and send that file to whoever is paying you; it is what `--to-keys` takes. `show-keys` works only for private accounts.
 
-A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one regular private account. There is no identifier to choose; material written for the `v0.3.x` releases describes a 32-byte one that diversified them, and it was removed.
+A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one regular private account. There is no identifier to choose.
 
 The sender pays as before, with the public signer covering the fee:
 

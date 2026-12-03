@@ -126,7 +126,7 @@ It is also where system upgrades are approved. `system_upgrader` is the fifth bu
 
 ## Cross-zone messaging
 
-There is none: no program in the tree sends messages between zones, so a design that needs them has nothing to build on ([Which interface](../understand/which-interface.md)).
+There is none: no program in the tree sends messages between zones, so a design that needs them has nothing to build on.
 
 ## What is not there
 

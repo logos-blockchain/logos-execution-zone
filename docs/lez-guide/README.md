@@ -6,7 +6,7 @@ Start at [src/introduction.md](src/introduction.md), or build the book and read 
 mdbook serve docs/lez-guide
 ```
 
-[src/SUMMARY.md](src/SUMMARY.md) is the table of contents: five parts, ordered by depth. Understand LEZ, use it with a wallet, build programs for it, integrate a client or node, then reference and internals.
+[src/SUMMARY.md](src/SUMMARY.md) is the table of contents: seven parts, ordered by depth. Understand LEZ, use it with a wallet, build programs for it, privacy and patterns, the catalog, integrate a client or node, then reference and internals.
 
 Reading it on GitHub works, with two caveats. Diagrams are static pictures there: in the built book each one is interactive, stepping through its messages and showing what an observer of the chain sees at each. And search, the sidebar and cross-chapter navigation only exist in the built book.
 
