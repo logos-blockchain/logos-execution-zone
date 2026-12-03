@@ -1,8 +1,8 @@
 # The LEZ guide
 
-The Logos Execution Zone is a programmable chain with two kinds of account, public and private, that programs treat identically: privacy is a property of the transaction, not of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
+The Logos Execution Zone is a programmable chain with two kinds of account, public and private. A program is not told which kind it was given, so privacy is a property of the transaction rather than of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
 
-This guide describes the `v0.4.x` releases.
+This guide describes the `v0.4.x` releases, which the live testnet runs.
 
 | Part | For | What it gives you |
 |---|---|---|
@@ -18,7 +18,7 @@ If you have never seen LEZ, read Part I in order. If you are here to write a pro
 
 ## Read this before designing anything
 
-The [privacy chapters](privacy/what-leaks.md) say what a private transaction publishes and what cannot be done privately at all. Several of those limits are structural and shape every design in the catalog. Designs that ignore them fail in ways testing does not reveal, because the failure is a leak rather than a crash.
+The [privacy chapters](privacy/what-leaks.md) say what a private transaction publishes and what cannot be done privately at all. Several of those limits are structural and shape every design in the catalog. Designs that ignore them fail in ways testing does not reveal.
 
 ## Conventions
 
@@ -29,7 +29,3 @@ Code in Parts I to III and VII is taken from the repository or matches it. Code 
 Repository paths are relative to the root of `logos-blockchain/logos-execution-zone`. Code in another repository is written as `<org>/<repo>: <path>`.
 
 Amounts are `u128` unless a program says otherwise. Timestamps are Unix milliseconds. Block ids start at 1.
-
-## Where this guide came from
-
-It grew out of an earlier book on the actor interface ([Sources](reference/sources.md#where-this-guide-came-from)).

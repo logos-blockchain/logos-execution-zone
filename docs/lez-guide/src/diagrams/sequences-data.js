@@ -1808,7 +1808,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "run Credit(5), prove",
-       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes minutes. Collection is voluntary: a message never collected has no effect, and it does not bounce back."
+       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes minutes. Collection is voluntary: a message never collected has no effect, and nothing returns to the sender."
       },
       {
        "from": "bob",
@@ -1992,7 +1992,7 @@ window.LEZ_SEQUENCES = {
        "to": "bob",
        "kind": "local",
        "label": "run Credit(5), prove",
-       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes minutes. Collection is voluntary: a message never collected has no effect, and it does not bounce back."
+       "what": "The Credit handler runs on Bob&#x27;s machine with <code>from</code> set to Alice&#x27;s actor, and the wallet proves it, which takes minutes. Collection is voluntary: a message never collected has no effect, and nothing returns to the sender."
       },
       {
        "from": "bob",

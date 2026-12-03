@@ -9,6 +9,8 @@ src = "src"
 create-missing = false
 
 [output.html]
+# The Pages project path, so the root 404 page loads its assets.
+site-url = "/logos-execution-zone/"
 additional-css = ["diagrams/sequence.css"]
 additional-js = ["src/diagrams/sequences-data.js", "diagrams/sequence.js"]
 default-theme = "light"

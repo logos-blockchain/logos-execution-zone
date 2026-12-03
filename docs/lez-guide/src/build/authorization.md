@@ -2,7 +2,7 @@
 
 A handler receives a set of grants, `input.grants`, and one question derived from it, `input.is_authorized()`, which asks whether the set contains the receiver.
 
-A grant is not a type. It is an `Actor`, an account id paired with a program account id, sitting in a set carried by one delivery. So authority is per actor and per message, not per account and not per transaction.
+A grant is an `Actor`, an account id paired with a program account id, sitting in a set carried by one delivery. So authority is per actor and per message, not per account and not per transaction.
 
 ## Where a grant comes from
 
@@ -10,7 +10,7 @@ Only the engine mints one (`Executor::root_grants`, `authorize` and `queue_fee`,
 
 | Source | Grants | Reaches |
 |---|---|---|
-| A signer mark | each declared actor marked `Authority::Signer` whose account signed | the transaction's sync root call only |
+| A signer mark | each declared actor marked `Authority::Signer` whose account signed | the transaction's sync [root](messages.md#order-of-execution) call only |
 | A witness's marks | the actors an authorized private witness lists in `signer_programs` | the sync root call only |
 | A PDA seed | the destination actor of the seeded message | that one message |
 | The fee entry | the payer's native balance actor | the fee delivery only |
@@ -44,7 +44,7 @@ fn handle_message(input: &ReceiveInput, callee: AccountId) -> Response {
 
 This is abbreviated from `examples/program_deployment/methods/guest/src/bin/tail_call_with_pda.rs`. The engine checks that the seed, hashed with the sending program's id, gives the receiving account. If so, the receiver sees `is_authorized == true`.
 
-A private PDA works the same way. Its id also includes the holder's public keys, so several groups can each have their own private PDA for the same program and seed.
+A private PDA works the same way, at a different address: `AccountId::for_private_pda` uses its own prefix and also hashes the holder's public keys, so the public and private PDA of one program and seed never coincide, and several groups can each have their own private PDA for the same program and seed.
 
 ## Custody
 

@@ -1,6 +1,6 @@
 # The execution engine
 
-One engine runs every transaction. The sequencer uses it directly for a public transaction; a prover uses the same code inside the circuit for a private one. That shared implementation is why a program cannot tell which case it is in.
+One engine runs every transaction. The sequencer uses it directly for a public transaction; a prover uses the same code inside the circuit for a private one. Either way the program receives the same input: `ReceiveInput` has no field that says which case it is in.
 
 `a_generated_call_graph_runs_the_same_whole_and_split` generates a call graph and asserts it produces the same result run whole and run split across the boundary (`lee/state_machine/core/src/execution_state/tests.rs`).
 

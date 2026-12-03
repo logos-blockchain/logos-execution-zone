@@ -1,6 +1,6 @@
 # Pending messages
 
-Advancing a private account requires a proof, and only you can produce one. So when a program or another person sends something to your private account, it cannot be written there. It is stored on chain, addressed to you, and waits in the mailbox.
+Advancing a private account requires a proof, and only the owner can produce one. So when a program or another person sends a message to your private account, it cannot be written there. It is stored on chain, addressed to you, and waits in the mailbox.
 
 ## Using it
 
@@ -23,11 +23,11 @@ An uncollected message is not in your balance: `wallet account get` will not sho
 
 A credit can also leave your mailbox without you collecting it, because an unrelated private send swept it for you.
 
-A stored message cannot bounce: if you never collect it, the sender does not get it back ([What you cannot do privately](../privacy/limits.md#a-stored-message-cannot-bounce)). That matters when you are the sender rather than the recipient.
+Nothing comes back from a stored message you never collect: the sender's transaction finished when it was stored, and there is no refund ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)). That matters when you are the sender rather than the recipient.
 
 ## Why the sender cannot write to you
 
-Because then anyone could. The property that makes a private account private is that only its owner can produce a valid transition for it. If a program could advance your account without your proof, it could also drain it.
+Because writing to an account means executing against its current state, and a private account's state is known only to the holders of its keys. Updating it also spends the current version's nullifier, which only the nullifier secret key can derive. A sender has neither.
 
 So the asymmetry is deliberate: anyone can address you, nobody can act as you. [Private accounts, addresses and the mailbox](../build/private-accounts.md) has the mechanism, including how a sender addresses you without learning your account id.
 

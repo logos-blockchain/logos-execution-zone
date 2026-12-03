@@ -42,11 +42,11 @@ wallet account sync-private
 wallet account get --scope all --account-id Private/<id>
 ```
 
-Run the read first and the account says `Account is Uninitialized`, even though it has state. The chain holds a commitment and an encrypted note, not your data, so the wallet has to scan for notes it can decrypt and build a local picture. `sync-private` is that scan.
+Run the read first and the account says `Account is Uninitialized`, even though it has state. The chain holds a commitment and an encrypted note, so the wallet has to scan for notes it can decrypt and build a local picture. `sync-private` is that scan.
 
-There is no query that returns a private account's contents, for you or anyone else, because the server does not have the keys.
+The server does not have the keys, so no query returns a private account's state, for you or anyone else.
 
-A private account's nonce is a large number rather than a small counter. It is a hash chain rather than a count, which is what lets two versions of the same account be ordered without being linkable, so it changes unpredictably with each update and says nothing about how often the account has been used.
+A private account's nonce is a hash chain rather than a count, so it changes unpredictably with each update and says nothing about how often the account has been used.
 
 ## Scanning from genesis
 
@@ -70,7 +70,11 @@ wallet chain-info transaction --hash <32-byte hex>
 
 ## When something is missing
 
-A transaction you submitted and cannot find is usually one of three things. It has not been included yet, so wait a block. It was refused, in which case nothing happened at all and there is nothing to find. A private transaction whose public part fails at settlement is refused this way only when it carries no fee fallback; the wallet builds one whenever the public part can fail, and then the transaction is included, its public part reverts, and it still pays its reserve. Or it touched a private account and you have not synced.
+A transaction you submitted and cannot find is usually one of three things.
+
+1. It has not been included yet. Wait for a block.
+2. It was refused, in which case nothing happened at all and there is nothing to find. A private transaction whose public part fails at settlement is refused when nothing pays for the failure, or when the failure is a malformed input rather than an execution failure. With a fee fallback in its proof, or a fee a public signer declares, it is included, its public part reverts, and it still pays its fee. When the public part can fail, the wallet sends one of the two or stops before proving.
+3. It touched a private account and you have not synced.
 
 ## Programmatic access
 

@@ -74,7 +74,7 @@ def _bob_collects(sealed):
         {"from": "bob", "to": "bob", "kind": "local", "label": "run Credit(5), prove",
          "what": "The Credit handler runs on Bob's machine with `from` set to Alice's actor, and "
                  "the wallet proves it, which takes minutes. Collection is "
-                 "voluntary: a message never collected has no effect, and it does not bounce back.",
+                 "voluntary: a message never collected has no effect, and nothing returns to the sender.",
          "sees": None},
         {"from": "bob", "to": "seq", "kind": "private", "label": "private transaction",
          "what": "The collection is Bob's own transaction. Its root is the stored message.",

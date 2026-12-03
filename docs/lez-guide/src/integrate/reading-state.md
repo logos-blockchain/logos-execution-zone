@@ -75,7 +75,7 @@ Prefer `getAccountSummary` or `getAccountView` for list views. A full read of an
 
 It cannot read private accounts. Their contents are not on chain; the chain holds a commitment and an encrypted note. No RPC method will ever return the state of a private account, because the server does not have the keys. The only path is a client that holds them, which means the wallet library ([Building on the wallet library](wallet-sdk.md)) and its `sync-private` scan.
 
-It cannot tell you about a transaction that was refused. A private transaction whose public part fails at settlement is refused when it carries no fee fallback, so there is nothing to query; with one, it is included, its public part reverts, and it pays ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). A client that submits one and then polls for it must treat "not found" as a possible terminal state rather than as "not yet", and distinguish them by block height.
+It cannot tell you about a transaction that was refused. A private transaction whose public part fails at settlement is refused when nothing pays for the failure, so there is nothing to query; with a fee fallback in its proof, or a fee a public signer declares, it is included, its public part reverts, and it pays ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). A client that submits one and then polls for it must treat "not found" as a possible terminal state rather than as "not yet", and distinguish them by block height.
 
 ## It lags the sequencer
 

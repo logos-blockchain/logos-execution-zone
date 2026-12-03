@@ -2,7 +2,7 @@
 
 ## What is on chain
 
-For a private account the chain holds no contents. It holds:
+For a private account the chain holds no plaintext contents. It holds:
 
 - commitments: one per version of the account, a hash of the account id and its contents;
 - nullifiers: one per version that has been replaced;
@@ -101,7 +101,7 @@ wallet pending list
 wallet pending receive --position <n>
 ```
 
-Collecting is a private transaction whose root is the stored message. The handler of the receiving actor runs with `from` set to the original sender. The proof publishes a nullifier for the message, so it cannot be collected twice.
+Collecting is a private transaction whose [root](messages.md#order-of-execution) is the stored message. The handler of the receiving actor runs with `from` set to the original sender. The proof publishes a nullifier for the message, a hash of the receiver's nullifier secret key, the message's commitment and its position (`Nullifier::for_message`, `lee/state_machine/core/src/nullifier.rs`), and settlement refuses one already spent, so it cannot be collected twice.
 
 - Collection is voluntary. A message that is never collected has no effect.
 - One message is the root. A transaction collects one message as its root and may claim others before it. The reference wallet sweeps up to four pending native credits into any private transaction it builds (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`).
