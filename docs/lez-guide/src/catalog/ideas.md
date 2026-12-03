@@ -4,7 +4,7 @@ Each design names the patterns it uses in parentheses, numbered as in [The patte
 
 ## Money
 
-Payroll. A company PDA holds the month's salaries. One public transaction sends a credit to each employee's address as an async message. Employees collect privately. Amounts are public unless the payroll actor is group-owned and private, in which case an officer runs it and the async messages are sealed. *(9, 13, 18)*
+Payroll. A company PDA holds the month's salaries. One public transaction sends a credit to each employee's address as an async message, and employees collect privately. Amounts are public unless the payroll actor is group-owned and private, in which case an officer runs it and the async messages are sealed. *(9, 13, 18)*
 
 Tip jar. A creator publishes one blinded address per platform. Tips are plain transfers. *(9, 8)*
 
@@ -22,9 +22,9 @@ Bounties. A public PDA holds a reward and a hash. The first message carrying the
 
 Anonymous feedback box. A public actor that accepts one message per badge per period. *(7, 8, rate limit from [Credentials](credentials.md))*
 
-Petition. Signers are private. The petition counts proof-carrying signatures, one per badge. The count is public, the signers are not. *(7)*
+Petition. The petition counts proof-carrying signatures, one per badge. The count is public, the signers are not. *(7)*
 
-Council with secret ballots and public members. The council list is public. Votes go through private seats under fresh addresses. Everyone knows who may vote; nobody knows how each voted, unless the tally gives it away (a unanimous vote). *(7, 8)*
+Council with secret ballots and public members. Votes go through private seats under fresh addresses. Everyone knows who may vote; nobody knows how each voted, unless the tally gives it away (a unanimous vote). *(7, 8)*
 
 Whistleblower channel. A newsroom publishes its keys. A source sends a sealed message from a throwaway private account, with a bond. To be answered, the source includes that account's keys, so the newsroom can seal a reply to it. The newsroom learns one throwaway account, which on chain links to the source only through its funding, its timing and its fee; fund it privately. *(8, 9)*
 
@@ -46,7 +46,7 @@ Private key rotation. A private actor that forwards everything it receives to a 
 
 Secret Santa. A public organiser actor assigns each participant another participant's address without learning who is behind any address. A gift sent from a public account needs only the address. A gift sent privately needs the recipient's keys, so that giver learns the recipient's account. *(8, 9)*
 
-Prediction market with hidden positions. The market and its prices are public. Positions are private actors. Buying and redeeming cross the boundary under pseudonyms. *(7, 8, 13)*
+Prediction market with hidden positions. The market and its prices are public; positions are private actors. Buying and redeeming cross the boundary under pseudonyms. *(7, 8, 13)*
 
 Treasure hunt. Clues are stored messages sealed to whoever solved the previous clue. *(9)*
 
@@ -62,29 +62,29 @@ Relayer for private fees. A private transaction can pay its fee through a fee de
 
 Message board with expiry. A public actor that keeps the last N messages and drops older ones, so its state stays bounded.
 
-Name registry. A public actor per name, derived from the name's hash (pattern 14). It holds an address. Paying "alice" means reading the address and sending to it. A private owner updates the address under a pseudonym.
+Name registry. A public actor per name, derived from the name's hash (pattern 14), holding an address. Paying "alice" means reading the address and sending to it. A private owner updates the address under a pseudonym.
 
 Notification inbox. A user's private actor that accepts `Notify { topic, text }` from anyone and never acts on it. Wallets read notifications without collecting them. Programs get a standard way to tell a private user something.
 
 ## What does not work, and why
 
-An automated market maker with hidden reserves. Trading needs the reserves. Whoever trades must see them, so they are public, or one party holds the keys and must run every trade.
+An automated market maker with hidden reserves. Whoever trades must see the reserves, so they are public, or one party holds the keys and must run every trade.
 
-A private order book matched by the chain. Matching compares two parties' secrets. No single transaction can run both parties' private handlers.
+A private order book matched by the chain. Matching compares two parties' secrets, and no single transaction can run both parties' private handlers.
 
-Liquidating a private position. Only a holder of the account's keys can run its private handler. Collateral that must be seizable has to sit in a public actor.
+Liquidating a private position. Only a holder of the account's keys can run its private handler, so collateral that must be seizable has to sit in a public actor.
 
 Reading someone's private balance with their permission. There is no view grant in the protocol. The owner can share their viewing key, which shows everything, or prove a specific claim about the balance with a badge-style program.
 
-Private recurring payments with the payer offline. A private account does nothing while its owner is away. Pre-fund a public stream.
+Private recurring payments with the payer offline. A private account does nothing while its owner is away; pre-fund a public stream.
 
 Refunding a stored credit automatically. A stored message [is never returned](../privacy/limits.md#a-stored-message-is-never-returned), so the sender needs a return path in the program, enforced by a public actor.
 
-A program that scans the mailbox. Handlers see one message. Scanning is done by wallets, off chain.
+A program that scans the mailbox. Handlers see one message; scanning is done by wallets, off chain.
 
 Guaranteed delivery. An AsyncMessage guarantees that the message is stored, never that it is collected.
 
-Randomness. No beacon exists. Two parties can produce a shared random value by commit and reveal. A single party cannot produce one that others trust.
+Randomness. No beacon exists. Two parties can produce a shared random value by commit and reveal; a single party cannot produce one that others trust.
 
 Hiding that you use a program. A disclosed program is named in every private transaction that runs it. Of deployed programs, only immutable ones can run undisclosed.
 

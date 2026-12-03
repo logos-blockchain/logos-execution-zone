@@ -6,11 +6,11 @@ A private handler runs only inside a proof made by a holder of the account's key
 
 Consequence: You cannot build "anyone can trigger this" on private state. A liquidation, a timeout or a penalty cannot reach into a private account.
 
-Way around: Put what must be enforceable in a public actor. Let a private participant post a bond there, and let the public actor act on a deadline: answer in time, or lose the bond. See the public referee pattern in [The pattern language](../patterns/index.md).
+Way around: Put what must be enforceable in a public actor, where a private participant posts a bond and the public actor acts on a deadline: answer in time, or lose the bond. See the public referee pattern in [The pattern language](../patterns/index.md).
 
 ## One owner's private accounts per transaction
 
-A transaction can run private handlers only for accounts whose keys the submitter holds. Two different people's private accounts cannot both act in one transaction.
+A transaction can run private handlers only for accounts whose keys the submitter holds, so two people's private accounts cannot both act in one transaction.
 
 Consequence: No atomic private-to-private exchange between two parties.
 
@@ -20,7 +20,7 @@ Way around: A public escrow actor in the middle, with a timeout. Or a group-owne
 
 Only an `AsyncMessage` can, and an `AsyncMessage` waits.
 
-Consequence: No synchronous question to someone else's private state. You cannot ask "does Bob's private account hold a badge?" and get an answer in the same transaction.
+Consequence: You cannot ask "does Bob's private account hold a badge?" and get an answer in the same transaction.
 
 Way around: Bob proves it himself, in his own transaction, to a public actor.
 
@@ -28,7 +28,7 @@ Way around: Bob proves it himself, in his own transaction, to a public actor.
 
 There is no private state that two mutually distrusting parties can both update.
 
-Way around: A group secret gives shared private accounts, with three costs: every member sees everything, membership cannot shrink without moving to a new secret, and any member can stall the others. Each update replaces the account's commitment, so a member who keeps updating the account makes everyone else's pending transactions stale.
+Way around: A group secret gives shared private accounts, with three costs: every member sees everything, membership cannot shrink without moving to a new secret, and any member can stall the others, since each update replaces the account's commitment, so a member who keeps updating it makes everyone else's pending transactions stale.
 
 ## Whatever crosses to public is public
 
@@ -46,7 +46,7 @@ Way around: Route value through a private actor first, so the async message is s
 
 ## A reply from public to private is fixed at proving time
 
-When a public actor replies to a private one inside a private transaction, the proof commits to the exact reply. If the state the reply reads changes before the transaction lands, the reply differs and the transaction fails.
+When a public actor replies to a private one inside a private transaction, the proof commits to the exact reply. If the state it reads changes before the transaction lands, the reply differs and the transaction fails.
 
 Consequence: A private actor cannot reliably read fast-changing public state, such as the clock read at a fine granularity or a busy pool's reserves.
 
@@ -54,7 +54,7 @@ Way around: Read coarse or slow-moving values. Or do not read: assert a range an
 
 ## Collecting costs a proof
 
-The protocol lets one transaction collect several stored messages: one as its root, the others as claims queued ahead of it, within the zone's cap of eight private actions per transaction (`MAX_PRIVATE_ACTIONS`, `lez/programs/fee/core/src/market.rs`). The reference wallet claims only native credits this way, up to four into any private transaction it builds that authorizes or is paid by the receiving account, when it is synced to within 64 blocks of the head (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`), and collects any other message as the root of a transaction of its own. So with the reference wallet, draining N native credits takes about N/5 proofs, and N other messages take N.
+The protocol lets one transaction collect several stored messages: one as its root, the others as claims queued ahead of it, within the zone's cap of eight private actions per transaction (`MAX_PRIVATE_ACTIONS`, `lez/programs/fee/core/src/market.rs`). The reference wallet claims only native credits this way, up to four into a private transaction it builds for the receiving account ([Collecting](../build/private-accounts.md#collecting)), and collects any other message as the root of its own transaction. So with the reference wallet, draining N native credits takes about N/5 proofs, and N other messages take N.
 
 Consequence: Designs that send many small non-credit messages to a private actor are expensive for the receiver.
 

@@ -47,11 +47,11 @@ Message::Release { now } => {
 
 ## What to notice
 
-The handler does not read the time. The caller states `now` and the validity window confirms it. Reading the clock with `ReadTimestamp` would also work, at the cost of a reply. Stating an earlier time releases less. Stating a later time fails.
+The handler does not read the time: the caller states `now` and the validity window confirms it. Reading the clock with `ReadTimestamp` would also work, at the cost of a reply. Stating an earlier time releases less. Stating a later time fails.
 
-`Release` needs no authorization. The recipient sends it when they want their money. So can anyone else. The handler only ever does what the schedule allows, so it does not matter who asks.
+`Release` needs no authorization: the recipient sends it when they want their money, and so can anyone else. The handler only does what the schedule allows, so who asks does not matter.
 
-No account key can touch the funds. They sit on a PDA, and only this program can grant its seed, which it does only in `Release`, as long as the program is [immutable](../build/programs.md#upgrades).
+No account key can touch the funds: they sit on a PDA, and only this program can grant its seed, which it does only in `Release`, as long as the program is [immutable](../build/programs.md#upgrades).
 
 The payout is an AsyncMessage, so the handler is the same for a public or a private recipient.
 

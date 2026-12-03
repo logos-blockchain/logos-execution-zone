@@ -10,19 +10,19 @@ A `SyncMessage` is delivered inside the same transaction, and if anything in it 
 
 Handlers of public actors run on the sequencer. Handlers of private actors run on the owner's machine inside a zero-knowledge proof, and the sequencer checks the proof and runs the public side of the messages that crossed, without seeing the private state.
 
-A program is not told whether the accounts it was given are public or private, and the same bytecode runs either way. A program can only infer which from what it is given ([Public and private state](../build/actors.md#public-and-private-state)).
+A program is not told whether the accounts it was given are public or private, and the same bytecode runs either way; it can only infer which from what it is given ([Public and private state](../build/actors.md#public-and-private-state)).
 
 ## Properties
 
-Four properties follow, and they make the designs in [the catalog](../catalog/index.md) possible.
+Four properties follow, and the designs in [the catalog](../catalog/index.md) rest on them.
 
-Public and private actors work together. Because a program can serve both kinds of account, a public actor and a private actor of the same program can exchange messages: a private balance pays a public pool in one transaction, and a public treasury pays a private member at a registered address through a stored message, without a separate shielded pool or a bridge between the two.
+Public and private actors work together: since a program serves both kinds of account, its public and private actors can exchange messages. A private balance pays a public pool in one transaction, and a public treasury pays a private member at a registered address through a stored message, without a separate shielded pool or a bridge between the two.
 
 A program only reasons about itself, so you can audit a handler on its own, given which senders and reply formats it trusts.
 
-A message can wait. An `AsyncMessage` addressed to a stranger's private account sits on chain like a letter until its owner collects it, so a public program can pay a private person who is offline.
+A message can wait. An `AsyncMessage` addressed to a stranger's private account sits on chain until its owner collects it, so a public program can pay a private person who is offline.
 
-A private actor's message is backed by its code. When a private actor sends a message, the proof covers the handler that produced it, so a public actor of the same program can trust that message as a statement about state it cannot see.
+A private actor's message is backed by its code: the proof covers the handler that produced it, so a public actor of the same program can trust the message as a statement about state it cannot see.
 
 ## Where to go from here
 

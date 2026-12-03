@@ -13,8 +13,6 @@ Every piece of state a program keeps is an actor on some account. The kind of ac
 
 ## Choosing
 
-Ask four questions about each piece of state.
-
 Must anyone be able to move it forward? Then it is public. Pools, tallies, auctions, referees and anything with a deadline belong on a public PDA.
 
 Is it one person's secret? Then it is a private actor on their account. Balances, ballots, badges, hands of cards, a ship's position.
@@ -36,4 +34,4 @@ The same program can support both, if its members always speak by AsyncMessage a
 
 - Reading a public actor from off chain is free. Reading it from a program takes a request and a reply (pattern 5).
 - A private actor is read by the wallets that hold its viewing key: its owner's, or every member's for a group-owned PDA. Another program sees its state only when its handler sends it, as the native token's `ReadState` reply does (`lee/state_machine/core/src/native_token.rs`), and a reply to a public actor is public.
-- A sealed message is read by its recipient's wallet, before any handler runs. The protocol leaves the choice of what to collect to the recipient. The reference wallet also claims pending native credits on its own: up to four, into any privacy-preserving transaction it builds that authorizes or is paid by the receiving account, when it is synced to within 64 blocks of the head (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`).
+- A sealed message is read by its recipient's wallet, before any handler runs. The recipient chooses what to collect, though the reference wallet also claims pending native credits on its own ([Collecting](../build/private-accounts.md#collecting)).

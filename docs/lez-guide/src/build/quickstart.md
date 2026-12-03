@@ -14,17 +14,17 @@ Install the wallet from the repository root:
 cargo install --path lez/wallet --force --locked
 ```
 
-`--locked` builds against the repository's `Cargo.lock` rather than resolving every dependency afresh.
+`--locked` builds against the repository's `Cargo.lock`.
 
 ## Start a node
 
-The quickest node for writing programs is the sequencer alone, with no L1 and no indexer:
+The quickest node for writing programs is the sequencer alone, without L1 or indexer:
 
 ```bash
 just run-sequencer-standalone
 ```
 
-It produces a block every 15 seconds. [Running a node](../integrate/running-a-node.md) has the full stack, with an L1 node and the indexer, and says what standalone leaves out.
+It produces a block every 15 seconds. [Running a node](../integrate/running-a-node.md) has the full stack, with an L1 node and the indexer, and what standalone leaves out.
 
 ## Point the wallet at it
 
@@ -33,7 +33,7 @@ wallet change-network local
 wallet check-health
 ```
 
-Make `change-network` the first wallet command you run, or every command below goes to the public testnet rather than your node. On first run the wallet asks for a password twice; an empty one is fine for a local devnet. [Setting up the wallet](../use/wallet-setup.md) has the networks and the password rules.
+Run `change-network` first, or every command below goes to the public testnet rather than your node. On first run the wallet asks for a password twice; an empty one is fine for a local devnet. [Setting up the wallet](../use/wallet-setup.md) has the networks and the password rules.
 
 You should see `✅All looks good!`.
 
@@ -47,7 +47,7 @@ CARGO_TARGET_DIR=target/examples/program_deployment/methods \
 export EXAMPLES=$(pwd)/target/examples/program_deployment/methods/riscv32im-risc0-zkvm-elf/docker
 ```
 
-Both environment variables matter: the tag pins the builder image, which decides the image id, and the target directory is what makes the `EXAMPLES` path correct ([Building](toolchain.md#building)).
+Both variables matter: the tag pins the builder image, which decides the image id, and the target directory makes the `EXAMPLES` path correct ([Building](toolchain.md#building)).
 
 Each program lands at `$EXAMPLES/<name>.bin`. Run the rest from `examples/program_deployment`.
 
@@ -73,15 +73,11 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-Every program built with `actor_entrypoint!` has this shape, except that a `raw` handler takes no decoded message.
+Every program built with `actor_entrypoint!` has this shape, except that a `raw` handler takes no decoded message. The macro writes `main`, and the handler gets a `&ReceiveInput` and your message type, here `Vec<u8>`, decoded ([Handlers and messages](messages.md)). `input.pre_state` is this program's state on the receiving account and nothing else: not the balance, not another program's state.
 
-`actor_entrypoint!` expands to a `main` that reads the input, decodes your message type, calls your function and writes the response back. You do not need to write `main`.
+A `Response` is returned, not mutated. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. The handler can write nowhere else: the model's one rule.
 
-The handler takes a `&ReceiveInput` and your own message type, here `Vec<u8>`, decoded for you. `input.pre_state` is this program's state on the receiving account, and nothing else: not the balance, not another program's state.
-
-A `Response` is returned, not mutated. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. There is no way to write anywhere else, which is the model's one rule.
-
-Its manifest needs three dependencies, `lee_core`, `borsh` and `risc0-zkvm`, and nothing else. [Toolchain](toolchain.md#a-program-crate) shows them for a crate outside this repository.
+Its manifest needs only `lee_core`, `borsh` and `risc0-zkvm` ([Toolchain](toolchain.md#a-program-crate) shows them for a crate outside this repository).
 
 ## Two accounts
 
@@ -97,7 +93,7 @@ The payer has to hold native tokens already: a fresh account cannot pay for its 
 wallet account import public --secret <one of the two secrets in that recipe>
 ```
 
-Take the secrets from the recipe rather than from here, because they change with the devnet's genesis.
+Take them from the recipe: they change with the devnet's genesis.
 
 New accounts start uninitialized. Confirm it:
 
@@ -113,7 +109,7 @@ It prints `Account is Uninitialized`. The `Public/` prefix tells the wallet whic
 cargo run --bin run_hello_world $EXAMPLES/hello_world.bin <first account id> <payer account id>
 ```
 
-The runner deploys the program and then sends it a message, in that order, so there is no separate deploy step. It returns once the sequencer has accepted the message, not once a block includes it, so wait for the next block (up to 15 seconds locally) before reading the account or running another command that pays from the same account. Run too soon and the read says `Account is Uninitialized`, or the next send is refused because the payer's nonce is already pending. Watch the sequencer's terminal to see the block land.
+The runner deploys the program and then sends it a message, so there is no separate deploy step. It returns once the sequencer has accepted the message, not once a block includes it, so wait for the next block (up to 15 seconds locally) before reading the account or running another command that pays from the same account. Run too soon and the read says `Account is Uninitialized`, or the next send is refused because the payer's nonce is already pending. Watch the sequencer's terminal to see the block land.
 
 Then read the account back:
 
@@ -130,7 +126,7 @@ wallet account get --raw --scope all --account-id Public/<first account id>
 }
 ```
 
-`actor_states` maps a program account id to that program's state on this account. The command prints a `Label:` line above the JSON when the account has one, so the output does not pipe straight into `jq`. Decode the value:
+`actor_states` maps each program account id to that program's state here. The command prints a `Label:` line above the JSON when the account has one, so the output does not pipe straight into `jq`. Decode the value:
 
 ```bash
 echo 486f6c61206d756e646f21 | xxd -r -p
@@ -150,16 +146,16 @@ cargo run --bin run_hello_world_private $EXAMPLES/hello_world.bin <private accou
 
 The payer pays to deploy, but a private execution pays its fee from inside the proof, out of a private account, and the new one holds nothing: without the transfer the runner fails with `Fee reserve of … fails` (unless the wallet owns another private account that holds the fee, which then pays it). The public sender pays for the transfer, and one billion covers every private run in this guide's examples.
 
-This takes minutes rather than seconds (ten on a laptop is not unusual), because your machine executes and proves the program instead of the sequencer executing it. The bytecode is identical; only the account's privacy differs.
+This takes minutes rather than seconds (ten on a laptop is not unusual): your machine executes and proves the program instead of the sequencer executing it.
 
-Reading it back needs one extra step, because the chain holds only a commitment and an encrypted note:
+Reading it back needs a sync first, because the chain holds only a commitment and an encrypted note:
 
 ```bash
 wallet account sync-private
 wallet account get --raw --scope all --account-id Private/<private account id>
 ```
 
-Before the sync the wallet still shows only the balance the transfer left, with no `hello_world` state, because it has not yet scanned the chain for notes it can decrypt. After it, the state reads the same `Hola mundo!` as the public run, and the nonce is a large number rather than 0: a private account's nonce is a hash chain, not a counter.
+Before the sync the wallet shows only the balance the transfer left, with no `hello_world` state, since it has not scanned the chain for notes it can decrypt. After it, the state reads the same `Hola mundo!` as the public run, and the nonce is a large number rather than 0: a private account's nonce is a hash chain, not a counter.
 
 ## What just happened
 
@@ -169,7 +165,7 @@ The same binary served both runs, because a program is not told whether its acco
 
 ## Deploying without a runner
 
-The runners deploy by calling `deploy_program` (`examples/program_deployment/src/lib.rs`), which creates the header and segment accounts, chunks the ELF, and marks the program immutable. To do it yourself, create the accounts first and use the loader directly:
+The runners call `deploy_program` (`examples/program_deployment/src/lib.rs`), which creates the header and segment accounts, chunks the ELF, and marks the program immutable. To do it yourself, create the accounts, then use the loader:
 
 ```bash
 wallet account new public --label my-header

@@ -18,7 +18,7 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-The second parameter can be any type that implements `BorshDeserialize`. In practice it is an enum of the messages the program accepts.
+The second parameter can be any type that implements `BorshDeserialize`, in practice an enum of the messages the program accepts.
 
 A guest crate outside this repository depends on `lee_core` by git, pinned to the release your node runs:
 
@@ -43,9 +43,9 @@ CARGO_TARGET_DIR=target/<methods dir> \
 
 The output is one `.bin` file per binary in the guest crate, under `target/<methods dir>/riscv32im-risc0-zkvm-elf/docker/`.
 
-Two caps apply to the program's own memory layout rather than to its size on chain, and the loader checks both when it computes the image id in the header transaction, so a deployment that exceeds either fails there, after its segments are already written and paid for: at most 8 loadable segments (`MAX_LOAD_SEGMENTS`), and at most 4 MiB of loadable memory (`MAX_LOADABLE_MEMORY`). Large static arrays and a big `.bss` are what hit them. The 20-segment limit is separate: it bounds the bytecode chain the loader writes.
+Two caps bound the program's memory layout, not its size on chain: at most 8 loadable segments (`MAX_LOAD_SEGMENTS`) and at most 4 MiB of loadable memory (`MAX_LOADABLE_MEMORY`). The loader checks both when it computes the image id in the header transaction, so a deployment exceeding either fails there, after its segments are already written and paid for. Large static arrays and a big `.bss` hit them. The 20-segment limit is separate: it bounds the bytecode chain the loader writes.
 
-Pin the image tag: the image decides the image id, so a different builder gives a different id for identical source, and without the tag you get the default image of your installed `cargo-risczero`, which changes between its releases. A default older than the pin can fail outright: `cargo-risczero` 3.0.5 defaults to `r0.1.88.0`, whose rustc 1.88 is too old for dependencies of this workspace's guests, so its build stops before producing a `.bin`. `CARGO_TARGET_DIR` keeps each guest crate's output apart and puts it under `target/<methods dir>` at the workspace root, as the path above assumes; without it the output lands in the target directory of the guest crate's workspace (`target/riscv32im-risc0-zkvm-elf/docker/` at the root, for a guest inside this repository), shared with every other guest built there. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
+Pin the image tag: the image decides the image id, so a different builder gives a different id for identical source. Without the tag you get your installed `cargo-risczero`'s default image, which changes between its releases, and a default older than the pin can fail outright: `cargo-risczero` 3.0.5 defaults to `r0.1.88.0`, whose rustc 1.88 is too old for dependencies of this workspace's guests, so the build stops before producing a `.bin`. `CARGO_TARGET_DIR` keeps each guest crate's output apart, under `target/<methods dir>` at the workspace root as the path above assumes; without it the output lands in the guest crate's workspace target directory (`target/riscv32im-risc0-zkvm-elf/docker/` at the root, for a guest inside this repository), shared with every other guest built there. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
 
 ## Deploying
 
@@ -57,7 +57,7 @@ wallet program-loader deploy --elf path/to/hello_world.bin \
   --payer Public/<funded account>
 ```
 
-`deploy` takes no positional path. The accounts must exist already with an empty `program_loader` state, and the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF inside the `.bin` (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
+`deploy` takes no positional path. The accounts must already exist with an empty `program_loader` state; the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF inside the `.bin` (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
 
 ## Accounts
 
@@ -99,7 +99,7 @@ wallet pending receive --position <n>
 
 ## Testing a handler
 
-A handler is an ordinary function. Test it without a prover, a chain or a wallet by building the input by hand. The clock program's tests show the shape (`lez/programs/clock/src/main.rs`):
+A handler is an ordinary function: test it without a prover, chain or wallet by building the input by hand. The clock program's tests show the shape (`lez/programs/clock/src/main.rs`):
 
 ```rust
 const CLOCK: AccountId = AccountId::new([1; 32]);
@@ -139,11 +139,11 @@ Test each message as three questions:
 2. With the wrong sender, is it refused?
 3. Without authorization, is it refused?
 
-Because a handler sees only its own state and its input, these tests cover each handler on its own. What they do not cover is the conversation between actors. For that, run a local sequencer and the wallet, as the integration tests under `integration_tests/` do.
+Because a handler sees only its own state and its input, these tests cover each handler on its own, but not the conversation between actors. For that, run a local sequencer and the wallet, as the integration tests under `integration_tests/` do.
 
 ## Proving in development
 
-Set `RISC0_DEV_MODE=1` to skip real proving while developing. Private transactions then build in seconds. The proofs are fakes, so the sequencer accepts them only if it runs with `RISC0_DEV_MODE=1` too; otherwise it refuses them with `Invalid privacy preserving execution circuit proof`. Never use it on a real network.
+Set `RISC0_DEV_MODE=1` to skip real proving while developing; private transactions then build in seconds. The proofs are fakes, so the sequencer accepts them only if it runs with `RISC0_DEV_MODE=1` too; otherwise it refuses them with `Invalid privacy preserving execution circuit proof`. Never use it on a real network.
 
 ## Versioning
 

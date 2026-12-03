@@ -4,7 +4,7 @@ Shows: the owner check (4) · the proof-carrying message (7) · pseudonym (8) ·
 
 ## Goal
 
-A space game. Every player commands a ship whose position and cargo are hidden from everyone else. Stations are public places. Players talk by radio, and radio can carry cargo.
+A space game. Every player commands a ship whose position and cargo are hidden from everyone else. Stations are public places. Players talk by radio, which can carry cargo.
 
 Each game mechanic is a protocol feature under another name:
 
@@ -59,7 +59,7 @@ Command::Move { to, now } => {
 }
 ```
 
-Observers see a private transaction, not the move. A move that breaks the speed limit cannot be proven, so it cannot happen.
+Observers see a private transaction, not the move. A move that breaks the speed limit cannot be proven, so cannot happen.
 
 Every command checks that it comes from the captain and from nobody else. `is_authorized()` alone is not enough: if the captain marks the ship in a call to another program, that program holds the ship's grant and can attach it to its own `Command::Radio { to: thief, cargo: everything }`. A stranger's command collected from the mailbox fails the check anyway, because a stored message arrives with no grant.
 
@@ -88,12 +88,10 @@ Internal::Signal { cargo, .. } => {
 Different ways to use the same two arms:
 
 - Encrypted, ship to ship. The sender is private and seals the AsyncMessage, which needs the recipient's keys, and the factor behind its address when that address is blinded. Only the recipient reads it, and observers cannot tell who is talking to whom.
-- Call signs. The ship sends under a blinded address. Observers and stations see a call sign and cannot link two call signs of one ship. The protocol lets a ship reuse a call sign; the reference wallet draws a fresh one for every message, so a stable call sign (for a station's records or a combat challenge) needs a wallet that can reuse one. A ship that wants a *reply* must give the other captain its keys and the factor behind the call sign, and that captain then knows which ship it is. Call signs hide a ship from the galaxy, not from the ships it chooses to talk with.
+- Call signs. The ship sends under a blinded address: observers and stations see a call sign and cannot link two call signs of one ship. The protocol lets a ship reuse a call sign; the reference wallet draws a fresh one for every message, so a stable call sign (for a station's records or a combat challenge) needs a wallet that can reuse one. A ship that wants a *reply* must give the other captain its keys and the factor behind the call sign, and that captain then knows which ship it is: call signs hide a ship from the galaxy, not from the ships it talks with.
 - Distress call. A `Signal` under a call sign that is never used again.
 - Cargo pod. A `Signal` with cargo. The sender's hold shrinks when it is sent, and the receiver's grows when it is collected. Uncollected cargo drifts in space.
-- Listening is free, answering is a choice. The captain's wallet reads every message sent to the ship. The ship only changes when the captain collects one.
-
-A radio message is addressed to the ship, and the ship's own handler receives it.
+- Listening is free, answering is a choice. The captain's wallet reads every message sent to the ship; the ship only changes when the captain collects one.
 
 ## Docking: proving where you are
 
@@ -115,7 +113,7 @@ Internal::Docking { at } => {
 }
 ```
 
-The station is public. It learns that a real ship is at its dock, under a call sign. It does not learn which ship, where it came from, or what it carries. The ship cannot lie about its position: `at` is read from its state by the game's own code, inside the proof.
+The station is public. It learns that a real ship is at its dock, under a call sign, but not which ship, where it came from, or what it carries. The ship cannot lie about its position: `at` is read from its state by the game's own code, inside the proof.
 
 Docking is the one moment a ship reveals where it is, and the player chooses it.
 
@@ -131,10 +129,10 @@ Docking is the one moment a ship reveals where it is, and the player chooses it.
 
 - Trading. An offer is a `Signal` that asks for something back. It records the offer and nothing more; the other captain accepts by sending their own call that marks whatever the trade has to move (pattern 10).
 - Broadcasts. A public beacon actor that logs what ships send it.
-- Combat. Nobody can make a ship collect a torpedo. So contested space needs a public referee holding bonds (pattern 12): a challenged call sign answers "hit" or "miss" in time, by a message its handler computes from the real position, or it loses the bond.
+- Combat. Nobody can make a ship collect a torpedo, so contested space needs a public referee holding bonds (pattern 12): a challenged call sign answers "hit" or "miss" in time, by a message its handler computes from the real position, or it loses the bond.
 - Fleets. A fleet is a private PDA owned by a group (pattern 18). Any officer holding the group's keys can run its handler. A PDA has no signing key, so a root call never authorizes it and the captain check always fails: the fleet takes orders from its officers' own ships instead, as a seat does (pattern 4).
 
 ## What does not work
 
-- Real time. Every action is a proof. The game suits minutes per move.
+- Real time. Every action is a proof, so the game suits minutes per move.
 - Automatic detection. Two ships at the same place do not know it until one of them acts.

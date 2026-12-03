@@ -1,6 +1,6 @@
 # Accounts and transfers
 
-The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and block heights will differ, and the heights here jump where the session paused. Three things are shortened: the `Transaction data is …` line every send prints (tens of thousands of characters; `SUPPRESS_VERBOSE_PRINTS` turns it off), viewing keys (1184 bytes, cut with `…`), and repeated account ids in commands (`7VDm7YRP...`). The first-run password prompts and recovery phrase are also left out.
+The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and heights will differ, and the heights here jump where the session paused. Three things are shortened: the `Transaction data is …` line every send prints (tens of thousands of characters; `SUPPRESS_VERBOSE_PRINTS` turns it off), viewing keys (1184 bytes, cut with `…`), and repeated account ids in commands (`7VDm7YRP...`). The first-run password prompts and recovery phrase are left out.
 
 The flags below are those of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
 
@@ -15,7 +15,7 @@ New wallet starts synced at block 22
 Imported public account Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 ```
 
-That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports. It changes with the devnet's genesis, so take it from the recipe rather than from here. On a local devnet it is where your first tokens come from: a fresh account cannot fund its own first transaction. Nothing before block 22 is scanned; [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
+That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports. It changes with the devnet's genesis, so take it from the recipe. On a local devnet it is where your first tokens come from: a fresh account cannot fund its own first transaction. Nothing before block 22 is scanned; [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
 
 ```
 $ wallet account new public --label alice
@@ -35,7 +35,7 @@ Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 /0 Private/YeJGB32itVaAGNBDWRCWsbYDgYkjuM8ck16SaRJDtKq [bob-private]
 ```
 
-The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and works in `--from`, `--to` and `--account-id`, but not in `--fee-payer`, which wants a prefixed id, or `--refund-to`, which wants a bare base58 id without the `Public/` prefix. A public account is created with an initial key, which is what admits it the first time it is used.
+The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and works in `--from`, `--to` and `--account-id`, but not in `--fee-payer` or `--refund-to`, which take ids ([global flags](wallet-setup.md#the-commands)). A public account is created with an initial key, which is what admits it the first time it is used.
 
 ## Sending
 
@@ -48,7 +48,7 @@ wallet auth-transfer send --from <account> --amount <n> <recipient flags>
 | Any public account, or a private one this wallet owns | `--to` | a base58 account id with its `Public/` or `Private/` prefix, or a label. A `Public/` id needs no ownership; a `Private/` one does, because the wallet has to witness it |
 | Someone else's private account | `--to-npk` and `--to-vpk` | the nullifier public key as 32-byte hex, and the ML-KEM-768 viewing key as hex, 1184 bytes |
 | Someone else's private account, from a file | `--to-keys` | a path to a keys file holding npk and vpk on separate lines. Replaces the two flags above |
-| A public account that has never been used | `--to-initial-key` | the recipient's initial key, which is what admits an account the first time it is used |
+| A public account that has never been used | `--to-initial-key` | the recipient's initial key |
 
 `--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-initial-key` conflicts with all the others, both enforced by the argument parser. That `--to` and the key pair are different patterns is checked when the recipient is resolved instead: use `--to` for an account this wallet owns, and the keys for anyone else's.
 
@@ -92,7 +92,7 @@ Alice's nonce stays 0 because only the accounts that signed advance it, and she 
 
 ## Shielding into a private account you own
 
-This is a privacy-preserving transaction, so it takes longer and costs more. Price it first, and name who pays:
+A privacy-preserving transaction takes longer and costs more. Price it first, and name who pays:
 
 ```
 $ wallet --dry-run auth-transfer send --from Public/7VDm7YRP... --to bob-private --amount 20000000 --fee-payer Public/7VDm7YRP...
@@ -108,11 +108,11 @@ Dry run: nothing sent
   action:           applies
 ```
 
-`--fee-payer` decides who pays, and it takes a prefixed id. Left out, the wallet chooses. An owned private account that holds the fee pays it, even one the transaction does not mention. When none does, the first owned private account the transaction mentions may pay out of what the transaction credits it, but not when the transaction has a public part that can fail, as a shield does, nor when that credit falls short; then the best funded public signer pays, if there is one. That is the payer this shield would get anyway, since `bob-private` is still empty and a shield's public part can fail; the commands here name it explicitly. Name the payer when it matters which.
+`--fee-payer` decides who pays, and takes a prefixed id. Left out, the wallet chooses: an owned private account that holds the fee pays it, even one the transaction does not mention. When none does, the first owned private account the transaction mentions may pay out of what the transaction credits it, but not when the transaction has a public part that can fail, as a shield does, nor when that credit falls short; then the best funded public signer pays, if there is one. That is the payer this shield would get anyway (`bob-private` is still empty and a shield's public part can fail); the commands here name it explicitly. Name the payer when it matters which.
 
-`Public/<id>` has the public signer declare and pay the fee. That is the easy case and usually what you want when shielding, because the private account you are paying into does not exist yet and so holds nothing.
+`Public/<id>` has the public signer declare and pay the fee, usually what you want when shielding: the private account you are paying into does not exist yet and holds nothing.
 
-`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee, because a shield's public part can fail, and the fee fallback that pays for that failure has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
+`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee: the fee fallback that pays if the shield's public part fails has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
 
 `fee at head` is the fee at the current base fees, `reserve at head` is the amount held, and `max fee` is the cap after headroom. `--fee-headroom` moves the cap, `--max-fee` sets it, and `--tip` adds to the fee.
 
@@ -131,15 +131,13 @@ Label: bob-private
 Balance 20000000, nonce 54714446476954508813235880172123505360
 ```
 
-The full 20,000,000 arrives, because the public signer paid the fee out of its own balance rather than out of the credit. Had a private account paid, the balance would be the amount less its reserve.
+The full 20,000,000 arrives because the public signer paid the fee from its own balance, not from the credit. Had a private account paid, the balance would be the amount less its reserve.
 
-Sync before reading a private account ([Reading the chain](reading-the-chain.md#a-private-account)). `--yes` is there because the sync asks first whenever there are blocks to scan. A script never blocks on that prompt: the confirmation returns true when it is not attached to a terminal.
-
-That nonce is a hash, not a counter, as [Reading the chain](reading-the-chain.md#a-private-account) explains.
+Sync before reading a private account, whose nonce is a hash, not a counter ([Reading the chain](reading-the-chain.md#a-private-account)). `--yes` answers the prompt the sync shows whenever there are blocks to scan; a script never blocks on it, because the confirmation returns true when not attached to a terminal.
 
 ## Paying a private account you do not own
 
-The recipient exports their keys, in their own wallet:
+The recipient exports their keys in their own wallet:
 
 ```
 $ wallet account show-keys --account-id Private/265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W
@@ -149,7 +147,7 @@ f0107e0a183184fac624394d3bf826c0b70e9ce23e84410244079e27778bcb48…
 
 Two lines, npk then vpk, 64 and 2368 hex characters. Redirect it to a file and send that file to whoever is paying you; it is what `--to-keys` takes. `show-keys` works only for private accounts.
 
-A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one regular private account. There is no identifier to choose.
+A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one regular private account, with no identifier to choose.
 
 The sender pays as before, with the public signer covering the fee:
 
@@ -159,7 +157,7 @@ Transaction hash is 52cad0d899c6df1dd4ebad96312dc3f48f318072427158f26b74dba28122
 Transaction is included in block 36
 ```
 
-The credit cannot be applied, because only a holder of the account's keys can produce the proof that advances it. So it is stored on chain and waits. The recipient collects it:
+Only a holder of the account's keys can produce the proof that advances it, so the credit is stored on chain ([Pending messages](pending-messages.md)). The recipient collects it:
 
 ```
 $ wallet pending list
@@ -183,7 +181,7 @@ Label: dave
 Balance 14829672, nonce 296197159399728484730127573470210145222
 ```
 
-Dave's account held nothing and still paid its own fee: 20,000,000 less its reserve of 5,170,328 is 14,829,672. The reserve is the fee at head here, because the wallet reserves no more than the payer held before the root (nothing) and never less than the fee at head; a surplus above `MIN_PRIVATE_REFUND` is refunded to the payer's bound alias, and a smaller or unrefundable one is kept as tip ([Private fees](../build/transactions.md#private-fees)). The fee runs after the transaction's root, here the collected message, so its credit is already in the account when the fee is assessed. A shield's credit is there by then too, but its public part can fail, so the wallet keeps a shield's reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
+Dave's account held nothing and still paid its own fee: 20,000,000 less its reserve of 5,170,328 is 14,829,672. The reserve is the fee at head here, because the wallet reserves no more than the payer held before the root (nothing) and never less than the fee at head; what happens to a surplus is in [Private fees](../build/transactions.md#private-fees). The fee runs after the transaction's root, here the collected message, so its credit is already in the account. A shield's credit is there too, but its public part can fail, so the wallet keeps its reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
 
 `--position` takes the number `pending list` prints, the message's leaf position in the commitment tree, shared with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours, or that you already collected, fails with `No pending message at this position`.
 

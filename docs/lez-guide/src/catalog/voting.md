@@ -4,7 +4,7 @@ Shows: the owner check (4) · the proof-carrying message (7) · pseudonym (8) ·
 
 ## Goal
 
-An election where the list of eligible voters is public, the running tally is public, and nobody can tell how any voter voted, or whether they voted at all, beyond what the tally itself shows (a unanimous result, or a vote from every ballot issued).
+An election where the eligible voters and the running tally are public, and nobody can tell how any voter voted, or whether they voted at all, beyond what the tally itself shows (a unanimous result, or a vote from every ballot issued).
 
 ## Actors
 
@@ -32,9 +32,9 @@ enum Message {
 
 ![An election: private voter](../diagrams/voting-anonymous.svg)
 
-1. Open. The organiser sends `Open` with the voters' addresses. The election is a PDA, so no signature authorizes `Open`: the empty-state check makes the first `Open` final, and whoever sends it first sets the voter list and deadline. Voters read both back before trusting the election. The election actor sends one `Ballot` to each as an async message. These are stored messages from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first (a public transaction cannot introduce one), or `Open` is charged and reverted with `UnboundAsyncDestination`.
+1. Open. The organiser sends `Open` with the voters' addresses. The election is a PDA, so no signature authorizes `Open`: the empty-state check makes the first `Open` final, and whoever sends it first sets the voter list and deadline. Voters read both back before trusting the election. The election actor sends one `Ballot` to each as an async message, stored from a public actor: everyone can see who is eligible. Each voter's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain first (a public transaction cannot introduce one), or `Open` is charged and reverted with `UnboundAsyncDestination`.
 
-2. Collect the ballot. Each voter collects their `Ballot`. Their private ballot actor checks that it comes from an actor of the voting program, and records the election.
+2. Collect the ballot. Each voter collects their `Ballot`; their private ballot actor checks that it comes from an actor of the voting program, and records the election.
 
 3. Vote. The voter sends `CastVote` to their ballot actor in a private transaction. The handler checks that the ballot is unused, marks it used, and sends `Vote` to the election under a fresh blinded address.
 
@@ -84,12 +84,12 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 ## Why a voter cannot cheat
 
-- Vote without a ballot. The ballot actor's state is empty, so `CastVote` fails. A ballot state can only be written by a `Ballot` from the voting program.
-- Vote twice. `used` is true after the first vote. The second run starts from that state, because the proof ties each run to the account's real, latest state.
-- Forge a `Vote` directly. The election accepts `Vote` only from an actor of the voting program. The only code path in the voting program that sends `Vote` is the one above.
-- Use someone else's ballot. A ballot is state on the voter's own private account. Nobody else can run its handler.
+- Vote without a ballot. The ballot actor's state is empty, so `CastVote` fails; only a `Ballot` from the voting program can write a ballot state.
+- Vote twice. `used` is true after the first vote, and the second run starts from that state, because the proof ties each run to the account's real, latest state.
+- Forge a `Vote` directly. The election accepts `Vote` only from an actor of the voting program, whose only code path that sends `Vote` is the one above.
+- Use someone else's ballot. A ballot is state on the voter's own private account; nobody else can run its handler.
 
-The election never checks a signature, a membership proof or a nullifier. All of that is done by the engine.
+The election never checks a signature, a membership proof or a nullifier: the engine does all of that.
 
 ## What leaks
 
@@ -111,7 +111,7 @@ Timing and the fee are the remaining risks. In a small election, a vote that app
 | Private | yes | as described |
 | Public | yes | their vote is public: the ballot actor is public state and the vote is a signed transaction |
 
-The program does not care. A voter who wants an open vote uses a public account.
+The program does not care: a voter who wants an open vote uses a public account.
 
 ![An election: public voter](../diagrams/voting-public-voter.svg)
 

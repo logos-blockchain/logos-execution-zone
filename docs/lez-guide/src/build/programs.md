@@ -2,7 +2,7 @@
 
 ## What a program is
 
-A program is a RISC Zero guest binary with one entry point: the handler. Its image id is a hash of the binary. Its account id is where it is deployed, and that is the id that appears in every `Actor`.
+A program is a RISC Zero guest binary with one entry point: the handler. Its image id is a hash of the binary; its account id is where it is deployed, the id that appears in every `Actor`.
 
 The same binary can be deployed at several addresses, and each deployment is a separate program: separate actors, separate PDAs.
 
@@ -23,11 +23,11 @@ pub struct ProgramHeader {
 
 A program has at most 20 segments (`MAX_PROGRAM_SEGMENTS`). The wallet splits the user ELF at 96 KiB per segment (`MAX_SEGMENT_DATA_LEN`), but that is a client chunk size (the constant's own doc comment says so), not a limit the loader enforces: a segment is bounded only by the per-transaction cap of `max_block_size` less the block overhead. [Deploying](toolchain.md#deploying) has the commands, the account rules and the errors.
 
-Loader messages are allowed only in transactions that carry no proof. A code change must never land in the middle of a transaction whose proof already committed to specific program images.
+Loader messages are allowed only in transactions that carry no proof, so a code change never lands inside a transaction whose proof already committed to specific program images.
 
 ## Upgrades
 
-A header that is not immutable can be pointed at new bytecode. Two things follow for the author.
+A header that is not immutable can be pointed at new bytecode. For the author this has two consequences.
 
 - State layout. The new code reads actor states written by the old code. Version the layout from the first release.
 - Old messages. An AsyncMessage sent by the old version may sit in a mailbox for months and be collected after the upgrade. The new handler must still decode and accept every message the old version could have sent.
@@ -42,7 +42,7 @@ Built-in system programs live at ids derived from fixed names, as public PDAs of
 AccountId::from_system_program_name(&SystemProgramName::new(b"clock"))
 ```
 
-They are listed in [System programs](system-programs.md). The native token is special: it has a reserved id and no bytecode. The engine and the privacy circuit compute it directly, which is why it needs no inner proof.
+They are listed in [System programs](system-programs.md). The native token has a reserved id and no bytecode: the engine and the privacy circuit compute it directly, so it needs no inner proof.
 
 ## Program identity in a private transaction
 
@@ -53,9 +53,9 @@ When a private handler runs, the proof must say which code it was. There are two
 | Disclosed | the program's account id and image id | that this image is deployed at this id |
 | Undisclosed | a root of the commitment tree | that the root is a known one |
 
-An undisclosed claim proves that the code is some immutable program, without saying which. It works because an immutable program's header is mirrored into the commitment tree, so membership can be proven in zero knowledge. Only immutable programs can run this way.
+An undisclosed claim proves that the code is some immutable program, without saying which. An immutable program's header is mirrored into the commitment tree, so membership can be proven in zero knowledge. Only immutable programs can run this way.
 
-The code also has a third form, a shadow program, identified by its image id alone and never deployed. This guide does not cover it.
+The code also has a third form, a shadow program (identified by its image id alone, never deployed), not covered here.
 
 Choosing between the first two is a privacy decision:
 
@@ -64,9 +64,9 @@ Choosing between the first two is a privacy decision:
 
 Every boundary entry names an `Actor` (`{ account_id, program_account_id }`), and blinding hides the account id but not the program account id (`lee/state_machine/core/src/execution_state.rs`). So a message across the boundary, in either direction, publishes the private actor's program account id, the image resolves from it, and the undisclosed claim hides nothing.
 
-Staying off the boundary is necessary but not sufficient. An undisclosed claim proves membership of the set of immutable programs, and every deployment is public, so the set an observer guesses from is only as large as the number of immutable programs on chain.
+Staying off the boundary is necessary but not sufficient. The claim proves membership of the set of immutable programs, and every deployment is public, so an observer guesses among only as many programs as are immutable on chain.
 
-Undisclosed is also not a property of the program. It is a choice each prover makes per transaction (`ProgramCatalog::with_undisclosed`, `lee/state_machine/src/privacy_preserving_transaction/circuit/mod.rs`), and the default is `Disclosed`. Any prover who keeps the default reveals that their transaction used this program, and the wallet CLI never selects `Undisclosed` (the C ABI lets a caller choose it per program, `FfiProgramKind`). Marking a program immutable is what makes undisclosed available to a prover who wants it; it does not keep the program hidden, and an author cannot make that choice on behalf of their users.
+Undisclosed is also not a property of the program but a choice each prover makes per transaction (`ProgramCatalog::with_undisclosed`, `lee/state_machine/src/privacy_preserving_transaction/circuit/mod.rs`), and the default is `Disclosed`, which reveals the program. The wallet CLI never selects `Undisclosed` (the C ABI lets a caller choose it per program, `FfiProgramKind`). Marking a program immutable makes undisclosed available to a prover who wants it; it does not hide the program, and an author cannot choose for their users.
 
 ## Where a program keeps its state
 

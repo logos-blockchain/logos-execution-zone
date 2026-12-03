@@ -1,6 +1,6 @@
 # Transactions, public and private
 
-A transaction delivers one [root](messages.md#order-of-execution) message and runs everything that message triggers. There are two forms. A public transaction is signed by its accounts and executed by the sequencer. A private transaction carries a proof that the private handlers ran correctly, and the sequencer executes only the public handlers.
+A transaction delivers one [root](messages.md#order-of-execution) message and runs everything that message triggers. A public transaction is signed by its accounts and executed by the sequencer. A private transaction carries a proof that the private handlers ran correctly, and the sequencer executes only the public handlers.
 
 ## Public transactions
 
@@ -19,20 +19,20 @@ The sequencer checks the signatures and nonces, reserves the fee, runs the root 
 
 ### Declaring actors
 
-The engine runs a public handler only for an actor the transaction declared. A SyncMessage to an undeclared actor fails the transaction. An AsyncMessage to an undeclared actor is stored for later if the address is private (a privacy-preserving transaction can instead deliver it at once, when it is one of the submitter's own private actors and the submitter promotes it), and fails if it is public, since there is nowhere to store it.
+The engine runs a public handler only for an actor the transaction declared. To an undeclared actor, a SyncMessage fails the transaction; an AsyncMessage is stored for later if the address is private (or, in a privacy-preserving transaction, delivered at once when it is one of the submitter's own private actors and the submitter promotes it, [AsyncMessage](messages.md#asyncmessage)), and fails if it is public, since there is nowhere to store it.
 
 So the builder of the transaction decides, by declaring or not, whether the destination is handled now.
 
 ### Admission
 
-Before any public actor receives a message, its account must be admitted, that is, shown to be one derived from a public key or a PDA. An account passes if one of these is true:
+Before any public actor receives a message, its account must be admitted: shown to derive from a public key or a PDA. It passes if one of these is true:
 
 - it already exists on chain;
 - it signed the transaction;
 - the transaction carries evidence for it: the public key or the program-and-seed that hashes to its id;
 - the sender granted a seed that derives it.
 
-Admission stops messages from creating state at ids nobody can ever control. Its practical effect: the first payment to a fresh public account must carry that account's public key. Without it, the transaction reverts and the payer is still charged. The reference wallet simulates first, so it refuses to send such a transfer (`declared public but not admitted`) unless given `--allow-revert`; `--to-initial-key` attaches the key.
+Admission stops messages from creating state at ids nobody can ever control. In practice, the first payment to a fresh public account must carry that account's public key, or the transaction reverts and the payer is still charged. The reference wallet simulates first, so it refuses to send such a transfer (`declared public but not admitted`) unless given `--allow-revert`; `--to-initial-key` attaches the key.
 
 ### Fees
 
@@ -58,18 +58,18 @@ It may also carry signatures, when a public account in it must be authorized, an
 
 ### Three runs of one engine
 
-The same execution engine runs three times, each with a different job.
+The same execution engine runs three times:
 
-1. Dry run, on the user's machine. All handlers run, public and private. The wallet learns which messages will cross from public to private.
-2. Private part, on the user's machine and inside the circuit. Only private handlers run. Each message that crosses to the public side is written to the boundary instead of being executed.
-3. Public part, on the sequencer. Only public handlers run. Each time a message crosses, the sequencer compares it with the next boundary entry. A mismatch fails the transaction.
+1. Dry run, on the user's machine. All handlers run, public and private, and the wallet learns which messages will cross from public to private.
+2. Private part, on the user's machine and inside the circuit. Only private handlers run; each message that crosses to the public side is written to the boundary instead of being executed.
+3. Public part, on the sequencer. Only public handlers run; each time a message crosses, the sequencer compares it with the next boundary entry, and a mismatch fails the transaction.
 
 The two halves check each other:
 
 - A message from private to public is a demand. The proof says "my handler sent exactly this", and the sequencer carries it out.
 - A message from public to private is an assumption. The proof says "I assumed the public side would send exactly this", and the sequencer confirms it did.
 
-A demand is carried out against live state, so transactions prepared against the same public balance compose at settlement: `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` prepares two against a recipient balance of 400 and settles the first against 400 and the second against 437.
+A demand runs against live state, so transactions prepared against the same public balance compose at settlement: `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` prepares two against a recipient balance of 400 and settles the first against 400 and the second against 437.
 
 ### An example
 
@@ -80,7 +80,7 @@ Alice pays 10 from her private balance to Bob's public balance.
 3. Boundary: one private-to-public entry holding the credit, plus the fee credit into the fee inbox ([Private fees](#private-fees)).
 4. On the sequencer: the proof verifies. Bob's handler runs with `Credit(10)` from the boundary and his balance grows.
 
-An observer sees Bob receive 10 from "some private balance actor" and a new commitment. They do not see Alice's account, her balance or her other activity.
+An observer sees Bob receive 10 from "some private balance actor" and a new commitment, but not Alice's account, her balance or her other activity.
 
 ### Collecting a stored message
 
@@ -90,8 +90,8 @@ A stored message is collected by a private transaction, as its root or as a clai
 
 The user's machine produces one inner proof per message delivered to a private actor, and one proof for the circuit that checks them all. Two things reduce the count:
 
-- Public handlers are never proven. The sequencer runs them.
-- The native token needs no inner proof. The circuit computes it directly.
+- Public handlers are never proven; the sequencer runs them.
+- The native token needs no inner proof; the circuit computes it directly.
 
 So collecting a native credit is one proof. A token transfer between two of your own private accounts is three when the credit is delivered in the same transaction: two handler runs and the circuit.
 

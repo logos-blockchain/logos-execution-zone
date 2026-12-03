@@ -6,7 +6,7 @@ Shows: the proof-carrying message (7) · the seat (4) · the public referee (12)
 
 Two players hide their fleets and take turns shooting. Each must say truthfully whether a shot hit.
 
-On most chains this needs a commitment at the start and a full reveal at the end, and a liar is only caught after the game. Here a player cannot answer falsely. The answer is computed by the game's handler from the player's real hidden fleet, inside a proof.
+On most chains this needs a commitment at the start and a full reveal at the end, and a liar is only caught after the game. Here a player cannot answer falsely: the game's handler computes the answer from the player's real hidden fleet, inside a proof.
 
 ## Actors
 
@@ -83,11 +83,11 @@ match message {
 
 1. Place. Each player places a fleet on their own board. The handler checks that it is legal, writes it once, and takes a seat at the match.
 2. Fire. The shooter's board sends `Shot` to the match.
-3. Answer. The defender's board asks the match what was fired, receives `Incoming`, and sends back `Result`. All in one private transaction.
+3. Answer. The defender's board asks the match what was fired, receives `Incoming`, and sends back `Result`, all in one private transaction.
 
 ## What to notice
 
-The player does not choose `hit`. The handler computes it from the stored fleet. A proof of any other answer does not exist.
+The player does not choose `hit`: the handler computes it from the stored fleet, and a proof of any other answer does not exist.
 
 The seat is what makes the fleet the same fleet. A player may own several private accounts, each with a different legal fleet. Without the pinned address, a defender could answer each shot from whichever board says "miss". The match accepts answers only from the address that joined, and the board behind that address wrote its fleet once.
 
@@ -95,21 +95,21 @@ The board must present the address it joined with every time, so this game needs
 
 The match never sees a fleet, and never needs a commitment to one.
 
-The answer is one transaction with a conversation inside it. The private board sends a SyncMessage to the public match, the match answers, the board sends again. The proof covers the board's two runs. The sequencer runs the match's two.
+The answer is one transaction with a conversation inside it: the private board sends a SyncMessage to the public match, the match answers, the board sends again. The proof covers the board's two runs; the sequencer runs the match's two.
 
-The defender must be the one to act. The match cannot push a shot into a private board. That is why the board *asks*.
+The defender must be the one to act: the match cannot push a shot into a private board. That is why the board *asks*.
 
 The match knows a board only by the address it joined with, which can be a pseudonym.
 
 ## What leaks
 
-Every shot and every result, as in the board game: whether each square fired at holds a ship. The two boards' addresses. The rest of each fleet, including the loser's surviving ships, stays hidden.
+Every shot and every result, as in the board game (whether each square fired at holds a ship), and the two boards' addresses. The rest of each fleet, including the loser's surviving ships, stays hidden.
 
 ## Going further
 
-- Deadlines. A defender who never answers stalls the game. Each player posts a bond with the match, and anyone can claim it for the other player once the answer is late.
+- Deadlines. A defender who never answers stalls the game, so each player posts a bond with the match, and anyone can claim it for the other player once the answer is late.
 - Other games, same recipe. A private actor per player for the secret, a public match as referee that pins each player's seat, every answer a message from that seat.
   - Card games: a card can only be played if it is in the hand, and only once. The hard part is dealing without a trusted dealer.
   - Wordle or Mastermind: the secret is written once before the first guess, so it cannot be adapted.
   - Strategy with fog of war: see [Deep Space Radio](radio.md).
-- What does not work: randomness from the chain. A handler is deterministic. Dice need a commit-and-reveal between the players.
+- What does not work: randomness from the chain. A handler is deterministic, so dice need a commit-and-reveal between the players.

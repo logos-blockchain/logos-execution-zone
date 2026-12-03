@@ -4,12 +4,12 @@ The guide describes the code on `dev`, last checked at commit `09ff4d0ca`.
 
 ## How it was checked
 
-- Run on a local devnet: [Setting up the wallet](../use/wallet-setup.md), [Accounts and transfers](../use/accounts-and-transfers.md), [Reading the chain](../use/reading-the-chain.md), the [quickstart](../build/quickstart.md), [the example programs](../build/examples.md), the [toolchain](../build/toolchain.md), the key record in [Keys, nonces and rotation](../build/keys-and-rotation.md), the channel parameter vote in [System programs](../build/system-programs.md), [Running a node](../integrate/running-a-node.md), [Reading state](../integrate/reading-state.md) and [Events](../integrate/events.md). The terminal output in those chapters was captured from those runs.
+- Run on a local devnet: [Setting up the wallet](../use/wallet-setup.md), [Accounts and transfers](../use/accounts-and-transfers.md), [Reading the chain](../use/reading-the-chain.md), the [quickstart](../build/quickstart.md), [the example programs](../build/examples.md), the [toolchain](../build/toolchain.md), the key record in [Keys, nonces and rotation](../build/keys-and-rotation.md), the channel parameter vote in [System programs](../build/system-programs.md), [Running a node](../integrate/running-a-node.md), [Reading state](../integrate/reading-state.md) and [Events](../integrate/events.md). Their terminal output was captured from those runs.
 - Built and linked from C: [The C ABI](../integrate/core-ffi.md), which says what that verified.
-- Read from the code: the model chapters in Parts I and III, the privacy chapters, and the reference. Each claim names the file it comes from.
-- Backed by tests: most claims in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) cite a named test in `lee` or `lee_core`, which `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs. Dev mode skips real proof generation, so these runs check the circuit's logic, not the cryptographic soundness of the proofs.
-- Designs, not programs: the catalog's programs are worked designs, so their snippets show the shape of a handler and are not compiled. Where an entry describes a real program, it says which repository holds it.
-- On every pull request, CI checks that each repository path the guide cites exists, that its links resolve, that the snippets marked verbatim still match their source, and that the diagrams regenerate unchanged.
+- Read from the code: the model chapters in Parts I and III, the privacy chapters, and the reference. Each claim names its source file.
+- Backed by tests: most claims in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) cite a named test in `lee` or `lee_core`, which `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs. Dev mode skips real proof generation, so these runs check the circuit's logic, not the proofs' cryptographic soundness.
+- Designs, not programs: the catalog's programs are worked designs; their snippets show a handler's shape and are not compiled. Where an entry describes a real program, it says which repository holds it.
+- On every pull request, CI checks that each repository path the guide cites exists, links resolve, snippets marked verbatim still match their source, and diagrams regenerate unchanged.
 
 ## In the repository
 

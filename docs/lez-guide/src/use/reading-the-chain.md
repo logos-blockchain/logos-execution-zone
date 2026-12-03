@@ -14,9 +14,9 @@ wallet account get --scope all --account-id Public/<id>
 | `all` | every program's state on the account |
 | `<program account id>` | one program's state |
 
-Prefer a single program's id once an account has accumulated state. A full read can exceed the RPC response limit (jsonrpsee's default 10 MiB, which neither the sequencer nor the wallet raises).
+Prefer a single program's id once an account has accumulated state: a full read can exceed the RPC response limit (jsonrpsee's default 10 MiB, which neither the sequencer nor the wallet raises).
 
-Add `--raw` to get the underlying bytes as hex instead of the wallet's decoding:
+`--raw` gives the underlying bytes as hex instead of the wallet's decoding:
 
 ```bash
 wallet account get --raw --scope all --account-id Public/<id>
@@ -29,7 +29,7 @@ wallet account get --raw --scope all --account-id Public/<id>
 }
 ```
 
-A `Label:` line per label precedes the JSON, so the output is not pure JSON. `actor_states` is keyed by program, because each program owns its own state on the account and cannot touch another's. Decode a value with whatever that program uses; for plain bytes, `echo <hex> | xxd -r -p`.
+A `Label:` line per label precedes the JSON, so the output is not pure JSON. `actor_states` is keyed by program, because each program owns its state on the account and cannot touch another's. Decode a value with whatever that program uses; for plain bytes, `echo <hex> | xxd -r -p`.
 
 Without `--raw` the wallet decodes only the native balance: it prints `Balance <n>, nonce <n>` (or `Balance not read` when the scope is another program), then each other program's non-empty state as hex under `Record of program <id>`.
 
@@ -42,7 +42,7 @@ wallet account sync-private
 wallet account get --scope all --account-id Private/<id>
 ```
 
-Read an account the wallet has not synced yet and it says `Account is Uninitialized`, even though it has state. The chain holds a commitment and an encrypted note, so the wallet has to scan for notes it can decrypt and build a local picture. `sync-private` is that scan. It asks before reading any blocks when run at a terminal; `--yes` skips the prompt.
+An account the wallet has not synced yet reads as `Account is Uninitialized`, even though it has state. The chain holds a commitment and an encrypted note, and `sync-private` is the scan for notes the wallet can decrypt. It asks before reading any blocks when run at a terminal; `--yes` skips the prompt.
 
 The server does not have the keys, so no query returns a private account's state, for you or anyone else.
 
@@ -56,7 +56,7 @@ A new wallet starts synced at the chain tip, so `sync-private` never reads the b
 wallet account sync-private --rescan
 ```
 
-It keeps every other record and the sync cursor. It fails with `History ends before block N` when the cursor is past the end of the chain, which is what a wallet set up against one network and then pointed at a younger one has; start a new wallet home for that chain.
+It keeps every other record and the sync cursor. It fails with `History ends before block N` when the cursor is past the end of the chain, as for a wallet set up against one network and then pointed at a younger one; start a new wallet home for that chain.
 
 ## The chain itself
 
@@ -70,7 +70,7 @@ wallet chain-info transaction --hash <32-byte hex>
 
 ## When something is missing
 
-A transaction you submitted and cannot find is usually one of three things.
+A submitted transaction you cannot find is usually one of three things.
 
 1. It has not been included yet. Wait for a block.
 2. It was refused, so nothing happened and there is nothing to find. A private transaction whose public part fails at settlement is refused if the failure is a malformed input or nothing pays for it. If its proof carries a fee fallback, or a public signer declares the fee, it is included instead: the public part reverts and the fee is still paid. Whenever the public part can fail, the wallet adds one of the two or stops before proving.

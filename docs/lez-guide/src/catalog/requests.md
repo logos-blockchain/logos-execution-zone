@@ -4,7 +4,7 @@ Shows: accept by answering (10)
 
 ## Goal
 
-Bob asks Alice for money. Alice sees the request, decides, and pays with one action.
+Bob asks Alice for money; Alice sees the request, decides, and pays with one action.
 
 A stored message [carries no authority](../build/authorization.md#what-a-grant-does-not-mean), so collecting a request can never pay it. Alice consents by answering the request with a transaction of her own, marking the one actor the payment needs.
 
@@ -85,9 +85,9 @@ The ask is removed from the mandate's state when paid, so it cannot be paid twic
 
 ## Why it works
 
-A `Transfer` needs a grant over the balance actor it debits. Only Alice's own transaction can mint that grant, by marking the actor. And her mandate can pass the grant on, because the root call handed it one.
+A `Transfer` needs a grant over the balance actor it debits. Only Alice's own transaction can mint that grant, by marking the actor, and her mandate can pass it on because the root call handed it one.
 
-So the authority to pay exists only once Alice makes it, and it reaches one actor: her native balance. The mandate cannot touch her token holdings, her other programs or her other accounts, because she did not mark them.
+So the authority to pay exists only once Alice makes it, and reaches one actor: her native balance. The mandate cannot touch her token holdings, other programs or other accounts, because she did not mark them.
 
 With the wallet CLI, a public Alice pays in one command, and the `:sign` marks are the consent. Both actors need one: the mandate because its own handler checks `is_authorized()`, and the balance because that is the grant it passes on. An unmarked actor gets `Authority::None` and no grant. `wallet program call` sends only public transactions, so a private Alice, as in the table above, needs a client that builds the private call.
 
@@ -107,10 +107,10 @@ The payment itself is a private transaction. If Bob is public, the credit to him
 
 ![A payment request: public requester](../diagrams/requests-public-requester.svg)
 
-A public payer can be asked this way too: the ask is a record, and the payer answers with a signed public transaction marking their mandate and their balance actor, as in the command above.
+A public payer can be asked this way too, and answers with a signed public transaction marking their mandate and balance actor, as in the command above.
 
 ## Going further
 
-- Limits on chain. Let the mandate accept an allowance: a sender and a maximum, set by Alice in an authorized call. It can then pay matching asks on a later root call without her reviewing each one, while still only ever spending through the grant her transaction supplies.
-- Requests for anything. The same move works for any message an owner might want to approve: a swap offer, a vote delegation, a multisig proposal. Record the ask, authorize the answer.
+- Limits on chain. Let the mandate accept an allowance: a sender and a maximum, set by Alice in an authorized call. It can then pay matching asks on a later root call without her reviewing each one, still spending only through the grant her transaction supplies.
+- Requests for anything. The same move works for anything an owner might approve: a swap offer, a vote delegation, a multisig proposal. Record the ask, authorize the answer.
 - What does not work: forcing payment. Nobody can make Alice answer.
