@@ -12,7 +12,7 @@ The account id is fixed for life, derived from the nonce-0 key alone:
 id = SHA256(prefix ‖ SHA256(type prefix ‖ commitment of the nonce-0 key))
 ```
 
-That is a double hash with a per-key-type prefix, `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Every stored key names its scheme, a `KeyType` (`lee/state_machine/core/src/signing_key.rs`): the list is append-only and holds only `Schnorr` today.
+That is a double hash with a per-key-type prefix, `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Every stored key names its scheme, a `KeyType` (`lee/state_machine/core/src/signing_key.rs`): the list is append-only and holds only `Schnorr` today, so more schemes can be added later.
 
 Because the id commits to the first key and nothing else, rotation changes what signs without changing where you are.
 

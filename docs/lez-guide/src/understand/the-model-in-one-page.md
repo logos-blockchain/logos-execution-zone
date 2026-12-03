@@ -16,7 +16,7 @@ A program is not told whether the accounts it was given are public or private, a
 
 Four properties follow, and the designs in [the catalog](../catalog/index.md) rest on them.
 
-Public and private actors work together: since a program serves both kinds of account, its public and private actors can exchange messages. A private balance pays a public pool in one transaction, and a public treasury pays a private member at a registered address through a stored message, without a separate shielded pool or a bridge between the two.
+Public and private actors work together: since a program can serve both kinds of account, its public and private actors can exchange messages. A private balance pays a public pool in one transaction, and a public treasury pays a private member at a registered address through a stored message, without a separate shielded pool or a bridge between the two.
 
 A program only reasons about itself, so you can audit a handler on its own, given which senders and reply formats it trusts.
 
