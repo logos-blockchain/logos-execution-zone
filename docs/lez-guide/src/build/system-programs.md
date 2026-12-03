@@ -124,12 +124,9 @@ It is also where system upgrades are approved. `system_upgrader` is the fifth bu
 
 `getSystemProposals` reports the threshold alongside the queue, and on a fresh devnet it answers `{"threshold":2,"proposals":[]}`. That 2 is a floor, not a count: the threshold is two thirds of the committee but never fewer than two, so a single-key committee cannot upgrade itself unilaterally. Channel params voting has no such floor, which is why a lone sequencer can change parameters but cannot approve a system change. Exercising it needs a second staked key.
 
-## Cross-zone messaging
-
-There is none: no program in the tree sends messages between zones, so a design that needs them has nothing to build on.
-
 ## What is not there
 
 - No randomness beacon.
 - No oracle program.
+- No cross-zone messaging: no program in the tree sends messages between zones.
 - No scheduler. Nothing runs unless a transaction delivers a message. Designs that need something to happen "at time T" rely on someone sending a transaction after T.

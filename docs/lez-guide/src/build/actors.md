@@ -45,7 +45,7 @@ Every message in the system is addressed to an actor. The program id says which 
 
 A handler reads and writes the state of the actor it is running for, and nothing else.
 
-It does not see the account's other entries. It does not see other accounts. It cannot be handed someone else's state as an input. If the token program needs Bob's holding to grow, Alice's token actor sends a message to Bob's token actor, and Bob's actor updates itself.
+It does not see the account's other entries or other accounts: the engine passes it no state but its own. Another actor's state can reach it only inside a message, as that sender's claim ([Replies](messages.md#replies)). If the token program needs Bob's holding to grow, Alice's token actor sends a message to Bob's token actor, and Bob's actor updates itself.
 
 This rule is what makes programs small. A handler has one state to validate and one state to produce.
 
@@ -59,7 +59,7 @@ An account id is 32 bytes. Where it comes from decides who controls the account.
 | Public PDA | a program's id and a seed | that program, by granting the seed |
 | Private, regular | a nullifier public key and a viewing public key | the holder of the secret keys |
 | Private PDA | a program's id, a seed, and the two public keys | the program for spending, the key holder for operating |
-| Builtin program | a fixed name | the protocol |
+| Builtin program | fixed by the protocol (a constant, or a name for system programs) | the protocol |
 
 The exact derivations are in [Account-id derivations](../reference/derivations.md). PDAs are explained in [Authorization](authorization.md).
 
@@ -70,9 +70,9 @@ A private account can also be named by a blinded address: a hash of the account 
 The two kinds of account hold the same `Account` structure, kept in different places.
 
 - Public. The chain stores the account in the clear. Anyone can read every actor state on it.
-- Private. The chain stores only a commitment to the account. The owner keeps the contents. Each update publishes a nullifier for the old commitment and a new commitment, and nobody can link the two.
+- Private. The chain stores only a commitment to the account. The owner keeps the contents. Each update publishes a nullifier for the old commitment and a new commitment.
 
-A program does not choose which kind it runs on. The user who builds the transaction decides, by using a public or a private account. The same handler code handles both.
+A program does not choose which kind it runs on, and is not told: the user who builds the transaction decides, by using a public or a private account, and the same handler code handles both. A program can still infer it where its inputs give it away. A client can say so in the message, and the program can route on it, such as forwarding only to actors the message names as public, though that is the sender's claim, not something the engine tells it. A program that knows a PDA's seed can compare the account's id with `AccountId::for_public_pda` of that seed, since a private PDA's id also derives from the owner's keys.
 
 ## What an account is not
 

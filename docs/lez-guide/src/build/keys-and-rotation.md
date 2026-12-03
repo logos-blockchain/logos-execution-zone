@@ -1,6 +1,6 @@
 # Keys, nonces and rotation
 
-A public account does not have a key. It has a sequence of them, one per nonce, and the chain remembers only the current one.
+A public account does not keep one key. Every transaction it signs names the key for its next nonce, the wallet derives a fresh one each time, and the chain keeps track of only the current one.
 
 ## What a public account is
 
@@ -12,7 +12,7 @@ The account id is fixed for life and is derived from the nonce-0 key alone:
 id = SHA256(prefix ‖ SHA256(type prefix ‖ key commitment of c₀))
 ```
 
-That is a double hash with a per-key-type prefix, `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Only `Schnorr` is allowed as an initial key type.
+That is a double hash with a per-key-type prefix, `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Only `Schnorr` is allowed as an initial key type. Every stored key names its scheme, a `KeyType` (`lee/state_machine/core/src/signing_key.rs`): that list is append-only and holds only `Schnorr` today, so more schemes can be added later.
 
 Because the id commits to the first key and nothing else, rotation changes what signs without changing where you are.
 

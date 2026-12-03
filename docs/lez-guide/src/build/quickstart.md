@@ -75,7 +75,7 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 
 Every program has this shape.
 
-`actor_entrypoint!` writes a `main` that reads the input, decodes your message type, calls your function and writes the response back. You never write `main`.
+`actor_entrypoint!` expands to a `main` that reads the input, decodes your message type, calls your function and writes the response back. You never write `main`.
 
 The handler takes a `&ReceiveInput` and your own message type, here `Vec<u8>`, decoded for you. `input.pre_state` is this program's state on the receiving account, and nothing else: not the balance, not another program's state.
 
@@ -179,7 +179,7 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 
 [Accounts, actors and state](actors.md) explains what an actor is, and [Handlers and messages](messages.md) what else a handler may return.
 
-The same binary served both runs, because a program never learns whether its account is public or private. The privacy model rests on that property; its limits are in [What a private transaction reveals](../privacy/what-leaks.md).
+The same binary served both runs, because a program is not told whether its account is public or private. The privacy model rests on that property; its limits are in [What a private transaction reveals](../privacy/what-leaks.md).
 
 ## Deploying without a runner
 

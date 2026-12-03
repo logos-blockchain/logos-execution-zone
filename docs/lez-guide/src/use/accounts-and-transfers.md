@@ -1,6 +1,6 @@
 # Accounts and transfers
 
-The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and block heights will differ, and the heights here jump where the session paused. Two things are elided and nothing else is changed: every send prints a third line, `Transaction data is <the whole transaction, Debug-formatted>`, which runs to tens of thousands of characters and can be suppressed with `SUPPRESS_VERBOSE_PRINTS`; and viewing keys, which are 1184 bytes, are cut short with `…`.
+The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and block heights will differ, and the heights here jump where the session paused. Two things are shortened and nothing else is changed: every send prints a third line, `Transaction data is <the whole transaction, Debug-formatted>`, which runs to tens of thousands of characters, is left out here, and can be suppressed with `SUPPRESS_VERBOSE_PRINTS`; and viewing keys, which are 1184 bytes, are cut short with `…`.
 
 The flags below are those of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
 

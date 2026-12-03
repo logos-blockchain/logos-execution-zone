@@ -1,6 +1,6 @@
 # Transactions, public and private
 
-A transaction delivers one root message and runs everything that message triggers. There are two forms. A public transaction is signed and executed by the sequencer. A private transaction carries a proof that the private handlers ran correctly, and the sequencer executes only the public handlers.
+A transaction delivers one [root](messages.md#order-of-execution) message and runs everything that message triggers. There are two forms. A public transaction is signed and executed by the sequencer. A private transaction carries a proof that the private handlers ran correctly, and the sequencer executes only the public handlers.
 
 ## Public transactions
 
@@ -25,7 +25,7 @@ So the builder of the transaction decides, by declaring or not, whether the dest
 
 ### Admission
 
-Before any public actor receives a message, its account must be admitted. An account passes if one of these is true:
+Before any public actor receives a message, its account must be admitted, that is, shown to be one derived from a public key or a PDA. An account passes if one of these is true:
 
 - it already exists on chain;
 - it signed the transaction;
@@ -83,7 +83,7 @@ An observer sees Bob receive 10 from "some private balance actor" and a new comm
 
 ### Collecting a stored message
 
-A stored message is collected by a private transaction whose root is that message. The proof shows that the message is in the chain's message tree and has not been collected before. Nothing crosses to the public side unless the handler sends something there.
+A stored message is collected by a private transaction, as its root or as a claim ([Order of execution](messages.md#order-of-execution)). The proof shows the message is in the chain's commitment tree and spends a nullifier only the receiver can derive, so it is collected at most once ([Collecting](private-accounts.md#collecting)). Nothing crosses to the public side unless the handler sends something there.
 
 ### Proving cost
 

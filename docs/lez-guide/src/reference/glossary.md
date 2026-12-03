@@ -58,7 +58,7 @@ Publication. A stored message: clear when the sender chose to publish it that wa
 
 Recovery binding. An on-chain record that registers an address and lets its owner recognise it.
 
-Root. The one message a transaction delivers first.
+Root. The message a transaction is built to deliver, at the top of its message tree ([Order of execution](../build/messages.md#order-of-execution)).
 
 Seat. A participant's own actor of a shared program, through which they speak to the program's shared actor.
 

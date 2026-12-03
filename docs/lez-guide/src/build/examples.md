@@ -119,7 +119,7 @@ cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_mo
 
 The sync before the move matters: the move builds on the private account's local state. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
 
-The program is identical in all three runs and never learns which accounts are public: the runner decides that when it builds the transaction. The privacy model rests on this ([Transactions, public and private](transactions.md)).
+The program is identical in all three runs and is not told which accounts are public: the runner decides that when it builds the transaction. The privacy model rests on this ([Transactions, public and private](transactions.md)).
 
 `MoveData` carries the data the caller claims the source holds, and the source refuses unless its state is exactly that. The caller's claim is pinned against the state that knows the truth rather than trusted, an idea that recurs throughout [the pattern language](../patterns/index.md).
 

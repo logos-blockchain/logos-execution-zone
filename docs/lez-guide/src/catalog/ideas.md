@@ -78,7 +78,7 @@ Reading someone's private balance with their permission. There is no view grant 
 
 Private recurring payments with the payer offline. A private account does nothing while its owner is away. Pre-fund a public stream.
 
-Refunding a stored credit automatically. A stored message [cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce), so the sender needs a return path in the program, enforced by a public actor.
+Refunding a stored credit automatically. A stored message [is never returned](../privacy/limits.md#a-stored-message-is-never-returned), so the sender needs a return path in the program, enforced by a public actor.
 
 A program that scans the mailbox. Handlers see one message. Scanning is done by wallets, off chain.
 

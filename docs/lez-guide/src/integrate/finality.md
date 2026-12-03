@@ -8,7 +8,7 @@ Only the third is irreversible, and only the third is what `getLastFinalizedBloc
 
 ## Where finality comes from
 
-LEZ does not decide its own finality. It is a channel on the Logos blockchain, and it inherits that chain's notion of immutability.
+LEZ does not decide its own finality. It is a channel on the Logos blockchain, and it inherits that chain's ordering, and so its notion of immutability.
 
 The L1 runs Cryptarchia, a proof-of-stake consensus whose finality is probabilistic rather than absolute. Its `Config` carries a `security_param`, documented in the code as "the `k` parameter in the Common Prefix property. Blocks deeper than k are generally considered stable and forks deeper than that trigger the additional fork selection rule, which is however only expected to be used during bootstrapping" (`logos-blockchain/logos-blockchain: consensus/cryptarchia-engine/src/config.rs`).
 
@@ -38,6 +38,12 @@ let last_finalized = irreversible.iter().map(|block| block.header.block_id).max(
 ```
 
 Because everything at or below that height is irreversible, finality is a single watermark rather than a per-block flag.
+
+## What final means today
+
+A final zone block has a fixed place in the channel. It has not been checked by the L1: the L1 orders the channel's inscriptions and does not execute them. Each inscription is signed by one accredited sequencer key, and every node re-executes final blocks itself. A final block that does not apply is skipped: the final tip stays at the last block that applied, the next valid block at the following height extends it, and where the block was the next entry past the tip and the fault is the producer's, its signer is reported for slashing (`lez/chain_state/src/chain.rs`, `lez/sequencer/core/src/faults.rs`). An invalid block in a final channel message therefore changes no state; it costs the zone that slot.
+
+Before the channel message is final, the zone's recent history can change. The L1 can settle on a different lineage of inscriptions, and zone blocks on the other one leave the head. The sequencer returns their user transactions to the mempool (`lez/sequencer/core/src/lib.rs`), so an included transaction can disappear and come back in a later block, or not come back.
 
 ## What a client should do
 

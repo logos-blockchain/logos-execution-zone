@@ -16,7 +16,7 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 
 The whole hello-world program (`examples/program_deployment/methods/guest/src/bin/hello_world.rs`) appends the message to its own state.
 
-`actor_entrypoint!` only writes the guest's `main`, which reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
+`actor_entrypoint!` only expands to the guest's `main`, which reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
 
 ## What the handler receives
 
@@ -60,7 +60,7 @@ To refuse a message, the handler panics. A panic fails the whole transaction.
 
 ## SyncMessage
 
-A SyncMessage is a message delivered immediately, inside the same transaction.
+A SyncMessage is delivered inside the transaction it was emitted in, or the transaction fails.
 
 - The receiver's handler runs before the transaction ends.
 - If it fails, everything fails, including the sender's state change.
@@ -85,13 +85,13 @@ An AsyncMessage is a message that is allowed to wait.
 | one of the submitter's own private actors, when the submitter asks for it | delivered in this transaction |
 | any other address | stored on chain for its owner to collect later |
 
-The sender's transaction completes and the message stays in a global mailbox. The owner of the destination later builds a transaction whose root is that stored message, and their handler runs then.
+The sender's transaction completes and the message stays in a global mailbox. The owner of the destination later builds a transaction whose [root](#order-of-execution) is that stored message, and their handler runs then.
 
 Rules for stored messages:
 
-- A public sender needs a registered address: its stored message is published in the clear with a recovery note, which only a binding on chain or one introduced by a privacy-preserving transaction provides. A private sender seals the message to the recipient's keys instead. See [Recovery bindings](private-accounts.md#recovery-bindings).
+- From a public sender, the destination needs a registered address: the stored message is published in the clear with a recovery note, which only a binding on chain or one introduced by a privacy-preserving transaction provides. A private sender seals the message to the recipient's keys instead. See [Recovery bindings](private-accounts.md#recovery-bindings).
 - Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction.
-- The sender cannot be told about failure, and nothing returns to it ([A stored message cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce)). Design receiving handlers so that a legitimate message always succeeds.
+- The sender cannot be told about failure, and nothing returns to it ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)). Design receiving handlers so that a legitimate message always succeeds.
 
 An AsyncMessage carries no PDA seeds and passes on no grants.
 
@@ -108,6 +108,8 @@ An AsyncMessage carries no PDA seeds and passes on no grants.
 The native token shows this. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
 
 ## Order of execution
+
+A transaction's messages form a tree. Its root is the message the transaction is built to deliver: a SyncMessage from its author, which arrives with `from` set to `None`, or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends that the transaction delivers is a child of the message that ran it. A message stored for later ends its branch here, and the transaction that collects it delivers it as its root or as a claim. Claims run before the root, each as an entry of its own.
 
 Messages are processed depth first. When a handler returns several messages, the first is delivered and everything it triggers completes before the second is delivered. SyncMessages go before the AsyncMessages of the same response that the transaction can run.
 

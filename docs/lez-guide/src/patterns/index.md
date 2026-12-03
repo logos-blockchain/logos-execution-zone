@@ -45,7 +45,7 @@ The shipped readers do not echo. The clock's `ReadTimestamp` replies `Reply::Tim
 
 ## 6. Receive without failing
 
-A handler that receives value by AsyncMessage must accept every legitimate message, because a stored message [cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce).
+A handler that receives value by AsyncMessage must accept every legitimate message, because a stored message [is never returned](../privacy/limits.md#a-stored-message-is-never-returned).
 
 *Example.* The native token's `Credit` reads an empty balance as zero, so the first credit creates the balance. It refuses only a credit that no native `Transfer` sent, and an overflow.
 

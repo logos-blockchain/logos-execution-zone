@@ -1,6 +1,6 @@
 # Public and private, in plain terms
 
-Every account on LEZ is one or the other, chosen when it is created. The difference is what everyone else can see, not what a program can do with it.
+Every account on LEZ is one or the other, chosen when it is created.
 
 ## A public account
 
@@ -10,13 +10,13 @@ Its contents are on chain in the clear, readable by anyone, forever. Its balance
 wallet account get --scope all --account-id Public/<id>
 ```
 
-Transactions touching it are executed by the sequencer and land in one block. The fee is charged per transaction rather than per account: a user public transaction declares its fee, and a privacy-preserving one pays from a reserve proven inside itself or through a public signer's declaration ([Private fees](../build/transactions.md#private-fees)). Omitting either is rejected, with `MissingFeeDeclaration` or `MissingPrivateFee`.
+Transactions touching it are executed by the sequencer. The fee is charged per transaction rather than per account: a user public transaction declares its fee, and a privacy-preserving one pays from a reserve proven inside itself or through a public signer's declaration ([Private fees](../build/transactions.md#private-fees)). Omitting either is rejected, with `MissingFeeDeclaration` or `MissingPrivateFee`.
 
 ## A private account
 
-The chain does not hold its contents. It holds a commitment, which is a hash, and an encrypted note that only the owner's keys can open.
+The chain does not hold its plaintext contents. It holds a commitment, which is a hash, and an encrypted note that only the owner's keys can open.
 
-Nobody can read it, including the sequencer, and you cannot read it directly either: your wallet scans the chain for notes it can decrypt and builds a local picture:
+Since the chain holds no plaintext, your wallet does not read the account directly: it scans the chain for notes it can decrypt and builds a local picture:
 
 ```
 wallet account sync-private
@@ -25,17 +25,17 @@ wallet account get --scope all --account-id Private/<id>
 
 Run them the other way round and the account looks uninitialized, because the wallet has not looked yet ([Reading the chain](../use/reading-the-chain.md#a-private-account)).
 
-Transactions touching a private account are executed on your own machine and proved there. The sequencer verifies the proof without learning what it proved.
+Transactions touching a private account are executed on your own machine and proved there. The sequencer verifies the proof without learning the private information used in the proof.
 
 ## What a private transaction still shows
 
-[What a private transaction reveals](../privacy/what-leaks.md) goes field by field; in summary:
+[What a private transaction reveals](../privacy/what-leaks.md) takes each published field of a private transaction in turn; in summary:
 
 | Hidden | Published |
 |---|---|
 | the contents of a private account | that a transaction happened, and when |
 | the ids of private accounts, unless a sender presents canonically or a payer is handed a canonical address | every effect on a public account, in full: amounts, recipients, the lot |
-| which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for each stored message collected or claimed and one for a fee payer brought in from outside, padded to seven ([Private actions](../privacy/what-leaks.md#private-actions)) |
+| which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for each stored message collected or claimed and one for a fee payer brought in from outside, padded ([Private actions](../privacy/what-leaks.md#private-actions)) |
 | the inputs and responses of private handlers | which programs ran, unless proven [undisclosed](../build/programs.md#program-identity-in-a-private-transaction), which is not the default |
 | messages between private actors delivered inside the transaction | the validity window the handler set |
 | events emitted by private handlers, which are dropped entirely | a stored message's destination binding, so it can be collected |
@@ -52,7 +52,7 @@ These limits are structural; no implementation work removes them.
 
 Nobody can make a private actor act. Advancing a private account needs a proof, and only the owner can produce one. A program cannot reach into a private account on a schedule, on a trigger, or on anyone else's transaction.
 
-A message to a stranger's private actor must be stored rather than delivered. The sender cannot run the recipient's handler, so the message waits on chain until the owner collects it, in their own transaction, with their own proof. If the recipient never collects it, nothing returns ([A stored message cannot bounce](../privacy/limits.md#a-stored-message-cannot-bounce)).
+A message to a stranger's private actor must be stored rather than delivered. The sender cannot run the recipient's handler, so the message waits on chain until the owner collects it, in their own transaction, with their own proof. If the recipient never collects it, nothing goes back to the sender ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)).
 
 One transaction can collect several stored messages: one as its root, the rest as claims queued ahead of it. The reference wallet claims only native credits, at most four per send, so a proof clears up to five credits, and any other kind of message still costs a proof of its own.
 
@@ -60,6 +60,6 @@ Events from private handlers are dropped, so if anything off chain must learn a 
 
 ## The mistake to avoid
 
-"Is this program private?" is not a question with an answer. The same program serves both kinds of account, so privacy is decided per transaction, by which accounts it touches, and by the client that builds it.
+"Is this program private?" is not a question with an answer. The same program can serve both kinds of account, so privacy is decided per transaction, by which accounts it touches, and by the client that builds it.
 
 A design can hold all its state privately and still leak everything through its shape. The common failure is deriving an address deterministically from a value that some specific party already knows, then treating the address as private. The issuer of a credential knows which accounts it issued to. The organizer of a vote knows the option keys they published. In both cases a deterministic derivation turns "private" into "readable by exactly the party the design was hiding from".

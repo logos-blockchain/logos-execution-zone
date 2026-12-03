@@ -60,9 +60,9 @@ Consequence: Designs that send many small non-credit messages to a private actor
 
 Way around: Accumulate on the public side and send one message. Or let the sender batch.
 
-## A stored message cannot bounce
+## A stored message is never returned
 
-If the recipient never collects a stored message, or its handler refuses it, nothing returns to the sender: the protocol has no refund, and the sender's transaction finished long before.
+A stored message is not delivered in the transaction that sent it, so nothing that happens to it later can change that transaction. If the recipient never collects it, or its handler refuses it, the protocol returns nothing to the sender.
 
 Way around: Receiving handlers for value must accept every legitimate message, or offer the owner a repair path. A sender who may want value back needs a return path in the program: a deadline after which they may reclaim, enforced by a public actor.
 
