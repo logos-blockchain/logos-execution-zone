@@ -2,7 +2,7 @@
 
 The Logos Execution Zone is a programmable chain with two kinds of account, public and private, that programs treat identically: privacy is a property of the transaction, not of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
 
-> Which version this describes. This guide documents the actor program interface, which `v0.4.1` and the live testnet run. The `v0.3.x` releases ran the earlier plan/apply interface, and two legacy deployments run an older one still. Parts III to V and VII describe actors, and so does everything elsewhere about messages, the mailbox and `wallet pending`, none of which plan/apply has. Read [Which interface you are writing for](understand/which-interface.md) first: it tells you whether the rest of this guide is about the chain you are building on.
+This guide describes the `v0.4.x` releases.
 
 | Part | For | What it gives you |
 |---|---|---|
@@ -32,4 +32,4 @@ Amounts are `u128` unless a program says otherwise. Timestamps are Unix millisec
 
 ## Where this guide came from
 
-It unifies two earlier books; [Sources](reference/sources.md#where-this-guide-came-from) says which.
+It grew out of an earlier book on the actor interface ([Sources](reference/sources.md#where-this-guide-came-from)).

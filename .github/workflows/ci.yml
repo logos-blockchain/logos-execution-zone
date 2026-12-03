@@ -49,7 +49,7 @@ jobs:
             --jq '.[].filename')"
 
           # An empty list means the API told us nothing, so assume code.
-          # docs/ holds only documentation, including the books' .toml, .py and .svg files.
+          # docs/ holds only documentation, including the guide's .toml, .py and .svg files.
           if [[ -n "$files" && -z "$(sed -e '/\.md$/d' -e '\|^docs/|d' <<< "$files")" ]]; then
             echo "Documentation-only pull request; skipping the code jobs."
             echo "code=false" >> "$GITHUB_OUTPUT"
@@ -673,7 +673,7 @@ jobs:
           fi
           echo "✅ Dashboards are up to date"
 
-  # Not gated on `changes`: moving a cited file breaks the books without touching
+  # Not gated on `changes`: moving a cited file breaks the guide without touching
   # docs/. It lives in this workflow because a path-filtered workflow cannot be a
   # required check.
   books:
@@ -694,32 +694,20 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # create-missing = false makes a SUMMARY entry without a file fail the build.
-      - name: Build both books
-        run: |
-          for book in docs/lez-guide docs/program-development-book; do
-            echo "::group::$book"
-            mdbook build "$book"
-            echo "::endgroup::"
-          done
+      - name: Build the guide
+        run: mdbook build docs/lez-guide
 
       - name: Check cited repository paths
-        run: |
-          git fetch --no-tags --depth=1 origin refs/tags/v0.3.1:refs/tags/v0.3.1 2a0957050d0df17ca4e438233d0a39e6e6f8cf86
-          python3 docs/ci/check_book_paths.py
+        run: python3 docs/ci/check_book_paths.py
 
       - name: Check verbatim snippets still match their source
         run: python3 docs/ci/check_snippets.py
 
       - name: Check diagrams reproduce from their generator
         run: |
-          for pair in "docs/lez-guide render_sequences" "docs/program-development-book render_diagrams"; do
-            set -- $pair
-            echo "::group::$1"
-            work=$(mktemp -d)
-            python3 "docs/ci/$2.py" "$1" --out "$work"
-            diff -r "$work" "$1/src/diagrams"
-            echo "::endgroup::"
-          done
+          work=$(mktemp -d)
+          python3 docs/ci/render_sequences.py docs/lez-guide --out "$work"
+          diff -r "$work" docs/lez-guide/src/diagrams
 
   # The one required status check: `always()` so it reports even when `changes`
   # skipped everything. A skipped job reports nothing and would block forever.

@@ -1,12 +1,12 @@
 # Automated market maker
 
-A constant-product pool over a token program. It is a real deployed program, written against neither the actor interface nor plan/apply.
+A constant-product pool over a token program. It is a real deployed program, but not an actor program.
 
 ## Where it is
 
-`logos-blockchain/lez-programs: programs/amm`, deployed on the legacy testnet with a published image id, alongside `programs/token`, `programs/twap_oracle` and `programs/token_mint_authority`. The repository also holds `programs/ata` and `programs/stablecoin`, which its deployment record does not list.
+`logos-blockchain/lez-programs: programs/amm`, deployed on the legacy testnet, which runs the `v0.2.4` line, with a published image id, alongside `programs/token`, `programs/twap_oracle` and `programs/token_mint_authority`. The repository also holds `programs/ata` and `programs/stablecoin`, which its deployment record does not list.
 
-It uses `ChainedCall`, `AccountStateDiff` and `lee_core::account::Data`, the whole-account interface LEZ ran before `v0.3.0`. So it runs on the legacy testnet but is not an example of the model in Part III, nor of plan/apply. See [Which interface you are writing for](../understand/which-interface.md) for the translation.
+It uses `ChainedCall`, `AccountStateDiff` and `lee_core::account::Data`, the whole-account interface of the `v0.2.x` releases. So it runs on the legacy testnet but is not an example of the model in Part III.
 
 ## The accounts
 

@@ -22,7 +22,7 @@ The guide was first written from the code of pull request 935, "transactional ac
 
 ## Outside the repository
 
-- `logos-co/logos-lez-rln` on GitHub: the Logos RLN membership registry, a plan/apply program. The [RLN entry](../catalog/rln.md) is a toy version of it. Read: its README, instruction set, effect types and registration logic. Not read: its Merkle program in full, and the off-chain modules that make and verify the proofs.
+- `logos-co/logos-lez-rln` on GitHub: the Logos RLN membership registry, an actor program. The [RLN entry](../catalog/rln.md) is a toy version of it. Read: its README, instruction set, message types and registration logic. Not read: its Merkle program in full, and the off-chain modules that make and verify the proofs.
 
 ## What was not examined
 
@@ -42,6 +42,6 @@ Dev mode skips real proof generation, so these runs exercise the circuit's logic
 
 ## Where this guide came from
 
-This guide unifies two earlier books, both by Sergio Chouhy. One documented the actor interface against pull request 935 before it merged; its chapters form Parts III to V here, and it has been removed. The other documented the plan/apply interface, and is kept at `docs/program-development-book/` because plan/apply is what the `v0.3.x` releases run. [Which interface you are writing for](../understand/which-interface.md) says which applies to you.
+This guide grew out of an earlier book by Sergio Chouhy that documented the actor interface against pull request 935 before it merged. Its chapters form Parts III to V here.
 
-Both predate the merge of 935, and their names map to the shipped code as follows: `Call` is `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, `WholeTransaction` is `WholeExecution`, and `Scope` is `Mode`.
+It predates the merge of 935, and its names map to the shipped code as follows: `Call` is `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, `WholeTransaction` is `WholeExecution`, and `Scope` is `Mode`.

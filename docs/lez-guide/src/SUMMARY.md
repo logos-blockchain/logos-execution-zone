@@ -6,7 +6,6 @@
 
 - [What LEZ is](understand/what-lez-is.md)
 - [The model in one page](understand/the-model-in-one-page.md)
-- [Which interface you are writing for](understand/which-interface.md)
 - [Public and private, in plain terms](understand/public-and-private.md)
 
 # Part II: Use LEZ
