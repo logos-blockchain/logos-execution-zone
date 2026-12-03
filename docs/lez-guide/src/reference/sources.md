@@ -1,6 +1,6 @@
 # Sources
 
-The guide describes the code on `dev`, last checked at commit `09ff4d0ca`.
+The guide describes the code on `dev` at commit `09ff4d0ca`: the `v0.4.1` release plus eight later changes no release carries yet, which harden the sequencer's block building, admission and size caps, charge a transaction that breaks a system-account guard, refuse a deposit mint the node has not seen on L1, let only an injected deposit write bridge state, refuse composite receipts, keep the genesis salt in the sequencer home, and add shared accounts to the C ABI. The live testnet may not have them. One wallet fix described in [Setting up the wallet](../use/wallet-setup.md), a first `change-network` applied before setup, is not on `dev` yet.
 
 ## How it was checked
 
@@ -36,9 +36,8 @@ The guide describes the code on `dev`, last checked at commit `09ff4d0ca`.
 ## Not covered
 
 - The AMM and the associated-token-account program under the actor model.
-- Shadow programs.
 - Performance: proving times and proof counts in this guide are not benchmarks.
 
 ## Where this guide came from
 
-This guide grew out of an earlier book on the actor interface, written before it shipped. Its chapters form Parts III to V here. That book used earlier names: `Call` is now `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, `WholeTransaction` is `WholeExecution`, and `Scope` is `Mode`.
+This guide grew out of an earlier book on the actor interface, written before it shipped. Its chapters form Parts III to V here. That book used earlier names: `Call` is now `SyncMessage`, `Cast` is `AsyncMessage`, `Response::call` and `Response::cast` are `send_sync` and `send_async`, `define_actor_logic!` is `actor_entrypoint!`, and `WholeTransaction` is `WholeExecution`.

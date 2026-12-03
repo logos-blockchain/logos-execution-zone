@@ -10,16 +10,16 @@ Only the engine mints one (`Executor::root_grants`, `authorize` and `queue_fee`,
 
 | Source | Grants | Reaches |
 |---|---|---|
-| A signer mark | each declared actor marked `Authority::Signer` whose account signed | the transaction's sync [root](messages.md#order-of-execution) call only |
-| A witness's marks | the actors an authorized private witness lists in `signer_programs` (for a public root, only those the transaction declares in `private_signers`) | the sync root call only |
+| A signer mark | each [declared](transactions.md#declaring-actors) actor marked `Authority::Signer` whose account signed | the transaction's sync [root](messages.md#order-of-execution) call only |
+| A private witness's marks | the actors an authorized [private witness](transactions.md#private-transactions) lists in `signer_programs` (for a public root, only those the transaction declares in `private_signers`) | the sync root call only |
 | A PDA seed | the destination actor of the seeded message | that one message |
 | The fee entry | the payer's native balance actor | the fee delivery only |
 
 A program cannot mint a grant, only pass on one it holds: by naming it on an outgoing sync message with `with_grants`, or by handing back the one it was lent with `with_lent_grant`. Attaching a grant the sender does not hold fails the transaction with `UnheldGrant`.
 
-A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit, with no fixed hop limit: gas bounds the hops of the public part. `grant_relay` in `test_guest_core/src/guests.rs` is that rule as working code, and `integration_tests/tests/private_grants.rs` exercises it across a router and a pool. An `AsyncMessage` never carries a grant, and neither does a claim, an async transaction root, or a promoted async message.
+A grant reaches a callee only because the caller attached it, and each hop must hold what it attaches, so a chain is explicit, with no fixed hop limit: gas bounds the hops of the public part. `grant_relay` ([test programs](examples.md#the-protocols-own-test-programs)) is that rule as working code. An `AsyncMessage` never carries a grant, and neither does a claim, a stored message collected as the root, or a promoted async message ([AsyncMessage](messages.md#asyncmessage)).
 
-In the wallet CLI an actor authorizes only when it is written `:sign`, and the root program can pass on everything it is handed ([rules](#what-a-grant-does-not-mean)).
+In the wallet CLI an actor authorizes only when it is written `:sign`, as in `wallet program call --program <id> --to <account>:sign ...` ([Sending a message](toolchain.md#sending-a-message)), and the root program can pass on everything it is handed ([rules](#what-a-grant-does-not-mean)).
 
 ## Program-derived accounts
 
@@ -45,7 +45,7 @@ fn handle_message(input: &ReceiveInput, callee: AccountId) -> Response {
 
 Abbreviated from `examples/program_deployment/methods/guest/src/bin/tail_call_with_pda.rs`. The engine checks that the seed, hashed with the sending program's id, gives the receiving account; if so, the receiver sees `is_authorized == true`.
 
-A private PDA works the same way, at a different address: `AccountId::for_private_pda` uses its own prefix and also hashes the holder's public keys, so the public and private PDA of one program and seed differ, and several groups can each have their own private PDA for the same program and seed.
+A private PDA works the same way, at a different address: `AccountId::for_private_pda` uses its own prefix and also hashes the holder's public keys, so the public and private PDA of one program and seed differ, and several [groups](private-accounts.md#shared-private-accounts) can each have their own private PDA for the same program and seed.
 
 ## Custody
 
@@ -58,7 +58,7 @@ pub fn custody_transfer(from: AccountId, seed: PdaSeed, to: AccountId, amount: B
 }
 ```
 
-The bridge pays deposits this way (`lez/programs/bridge/src/main.rs`). No key can sign for those funds: they move only through the program's code, and the sequencer committee can replace the bridge's code, as it can that of any system program not made immutable.
+The bridge pays deposits this way (`lez/programs/bridge/src/main.rs`). No key can sign for those funds: they move only through the program's code, and the [sequencer committee](system-programs.md#sequencer-stake) can replace the bridge's code, as it can that of any system program not made immutable.
 
 When several users share one program, derive the seed from something that identifies the instance, or one user's instance could grant the seed of another's.
 
@@ -94,7 +94,7 @@ A program you handed a grant to: Alice signs a transaction marking her balance a
 
 A grant you lend is spendable before it comes back. If the root hands a counterparty a grant for a round trip, the counterparty can use it meanwhile, and it returns on the callback only if the counterparty chooses to attach it.
 
-A stored message carries no authority. A claim, an async root and a promoted async message all arrive with an empty grant set, so a collected message cannot debit its recipient even if the recipient marks the account: a `Transfer { to: mallory, .. }` stored at Alice's private balance actor cannot move her funds, however she collects it. Collecting consumes a message; it does not consent to it. Consent is marking an actor and sending a root call yourself.
+A stored message carries no authority. A claim, a stored message collected as the root and a promoted async message all arrive with an empty grant set, so a collected message cannot debit its recipient even if the recipient marks the account: a `Transfer { to: mallory, .. }` stored at Alice's private balance actor cannot move her funds, however she collects it. Collecting consumes a message; it does not consent to it. Consent is marking an actor and sending a root call yourself.
 
 Rules that follow:
 

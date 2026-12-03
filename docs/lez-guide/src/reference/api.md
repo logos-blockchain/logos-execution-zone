@@ -55,9 +55,11 @@ PdaSeed::new([u8; 32])
 Response::keep_state()
 Response::set_state(bytes)                 // anything Into<ActorState>
 
-    .send_sync(to, &message)                    // SyncMessage, message Borsh-encoded
-    .send_async(to, &message)                    // AsyncMessage, message Borsh-encoded
+    .send_sync(to, &message)                                     // SyncMessage, message Borsh-encoded
+    .send_async(to, &message)                                    // AsyncMessage, message Borsh-encoded
     .send(SyncMessage::new(to, &message).with_pda_seeds([seed]))
+    .send(SyncMessage::new(to, &message).with_grants([actor]))   // pass on a grant you hold
+    .send(SyncMessage::new(to, &message).with_lent_grant(input)) // pass on your grant over `to`, if any
     .send(AsyncMessage { to, message: raw_bytes })
 
     .event(ProgramEvent { selector, data })

@@ -14,7 +14,7 @@ A vault that pays out only when `k` of its `n` members approve. The same program
 
 3. Seats speak by AsyncMessage. An AsyncMessage to a public vault the transaction declares is delivered at once; one to a hidden vault is stored for a member to collect. The seat's code is the same either way (pattern 9).
 
-A hidden member is a seat at a blinded address. For a hidden vault, only the member who operates it writes its state.
+A hidden member is a seat at a blinded address. For a hidden vault, only the member who [operates](../build/actors.md#account-ids) it writes its state.
 
 ## Actors
 
@@ -76,7 +76,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 The vault's settings (`seats`, `threshold`, `seed`) are written once when it is created. That first write must check that the seed derives the vault's own account, or no payout could ever be made. For a hidden vault the derivation also takes the group's npk and vpk (`AccountId::for_private_pda`), so the settings store them too.
 
-A seat is recognised by its address, so a member must speak to a vault from the same address every time. A private actor chooses the address it presents with each message, so a private member's wallet must reuse the blinding factor it registered with. The reference wallet does not: it presents a private account under a fresh blinded address for each message (`WalletPresenter`, `lez/wallet/src/account_manager.rs`). So with today's wallet only public members can approve, and a private member needs a client that keeps the registered factor.
+A seat is recognised by its address, so a private member's wallet must present the address it registered with every time, reusing its blinding factor. The reference wallet does not, and cannot create a deployed program's group PDA, so private members and a hidden vault both need a client of your own ([What works with the reference wallet today](index.md#what-works-with-the-reference-wallet-today)).
 
 The payout is the native token's `Transfer`, which sends the credit to the recipient as an async message. So the recipient can be public or private too, with no extra code, provided it can be reached: a public recipient must be declared by the paying transaction, a public vault's credit to a private recipient is published in the clear and needs the address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, and a hidden vault's credit is sealed, which needs the recipient's keys and factor in the operating member's wallet (`Approved` carries only the address).
 
@@ -112,7 +112,7 @@ This works but is the weak combination. The vault's address needs a [recovery bi
 
 ## What the group secret does and does not give
 
-Every member of a hidden vault holds the same keys for it. That lets any of them operate the vault (read its state and collect its messages), not spend. A PDA has no spending key, and the program grants the seed only when the threshold is met. This holds while the program cannot be changed: whoever can authorize a [mutable](../build/programs.md#upgrades) program's header account can replace its code (`UpdateHeader`, `lee/program_loader/src/lib.rs`).
+Every member of a hidden vault holds the same keys for it. That lets any of them [operate](../build/actors.md#account-ids) the vault, not spend from it. A PDA has no spending key, and the program grants the seed only when the threshold is met. This holds while the program cannot be changed: whoever can authorize a [mutable](../build/programs.md#upgrades) program's header account can replace its code (`UpdateHeader`, `lee/program_loader/src/lib.rs`).
 
 So the shared secret is a liveness tool, not a trust assumption about funds.
 
@@ -127,7 +127,7 @@ So the shared secret is a liveness tool, not a trust assumption about funds.
 
 ## Costs
 
-A hidden vault's payment that needs `k` approvals takes `k` private transactions from members, and, with today's wallet, `k` collecting transactions by whoever operates the vault. Each is a proof.
+A hidden vault's payment that needs `k` approvals takes `k` private transactions from members, and, with the reference wallet, `k` collecting transactions by whoever operates the vault. Each is a proof.
 
 Two members who advance the vault at the same moment both spend the same state: one transaction lands, the other fails and must be rebuilt. A hostile member can do this on purpose: the group secret cannot take funds, but it can stall the vault.
 

@@ -83,9 +83,9 @@ wallet program call --program <program id> --message-hex <hex> \
   --to <account>[:sign] --payer Public/<funded account>
 ```
 
-The program id is the header account id that `program-loader deploy` prints. `--to` is the actor the message goes to, and `:sign` makes the signature authorize it, which is what `input.is_authorized()` sees. Repeat `--actor` for every other actor the call touches. `wallet program call --help` gives the full actor syntax, including PDAs; a PDA seed is 32 bytes, as base58 or as `0x` and 64 hex digits. To declare an account's native balance, use `<account>@11111111111111111111111111111111`, the native token's id (32 zero bytes) in base58. For the hello world program the message is a `Vec<u8>`, so `Hola` is its four-byte little-endian length then the bytes: `04000000486f6c61`.
+The program id is the header account id that `program-loader deploy` prints. `--to` is the actor the message goes to, and `:sign` makes the signature authorize it, which is what `input.is_authorized()` sees. Repeat `--actor` for every other actor the call touches. An actor is `<account>[@program][:sign]`, with `@program` defaulting to `--program`, so `--actor Public/<id>@11111111111111111111111111111111` declares that account's native balance (that is the native token's id, 32 zero bytes, which base58 writes as 32 ones). `wallet program call --help` gives the rest of the syntax, including PDAs; a PDA seed is 32 bytes, as base58 or as `0x` and 64 hex digits. For the hello world program the message is a `Vec<u8>`, so `Hola` is its four-byte little-endian length then the bytes: `04000000486f6c61`.
 
-A private call, or a client of your own, needs code. Each example has a small runner that loads the wallet, deploys the program (some can instead reuse one they are given), selects the program's actor on an account, and submits a transaction:
+A private call, or a client of your own, needs code ([What works with the reference wallet today](../catalog/index.md#what-works-with-the-reference-wallet-today)). Each example has a small runner that loads the wallet, deploys the program (some can instead reuse one they are given), selects the program's actor on an account, and submits a transaction:
 
 ```text
 cargo run --bin run_hello_world -- ...
@@ -96,10 +96,7 @@ The program is the same; the public runner builds and signs a `PublicTransaction
 
 ## Receiving stored messages
 
-```text
-wallet pending list
-wallet pending receive --position <n>
-```
+[Pending messages](../use/pending-messages.md) collects what other actors stored for your private accounts.
 
 ## Testing a handler
 

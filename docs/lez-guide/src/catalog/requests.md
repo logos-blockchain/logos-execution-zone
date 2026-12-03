@@ -89,7 +89,7 @@ A `Transfer` needs a grant over the balance actor it debits. Only Alice's own tr
 
 So the authority to pay exists only once Alice makes it, and reaches one actor: her native balance. The mandate cannot touch her token holdings, other programs or other accounts, because she did not mark them.
 
-With the wallet CLI, a public Alice pays in one command, and the `:sign` marks are the consent. Both actors need one: the mandate because its own handler checks `is_authorized()`, and the balance because that is the grant it passes on. An unmarked actor gets `Authority::None` and no grant. `wallet program call` sends only public transactions, so a private Alice, as in the table above, needs a client that builds the private call.
+With the wallet CLI, a public Alice pays in one command, and the `:sign` marks are the consent. Both actors need one: the mandate because its own handler checks `is_authorized()`, and the balance because that is the grant it passes on. An unmarked actor gets `Authority::None` and no grant. With no `--payer`, a signing account pays the fee. A private Alice, as in the table above, needs a client of her own ([What works with the reference wallet today](index.md#what-works-with-the-reference-wallet-today)).
 
 ```bash
 wallet program call --program <mandate> --to alice:sign \

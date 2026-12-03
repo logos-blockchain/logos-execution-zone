@@ -19,24 +19,44 @@ Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src
 | `LoaderOutsidePublicExecution` | a message to the program loader inside a private transaction |
 | `UnboundAsyncDestination` | an `AsyncMessage` from a public actor to an address with no recovery binding on chain and none introduced by the same transaction, so it cannot be stored; this includes any undeclared public account. Raised at settlement, so it is a `LeeError`, not an `ExecutionError` |
 | `UnadmittedPublicActor` | a public actor the transaction touched without admitting it: a message to a public account that does not exist and came with no evidence |
-| `MissingFeeDeclaration` (`ClassifyError`, as are the next four) | a user public transaction built with the fee-exempt `try_new` instead of `try_new_with_fees` |
+| `MissingFeeDeclaration` (`ClassifyError`, as are the next four) | a user public transaction whose `lee::public_transaction::Message` was built with the fee-exempt `Message::try_new` instead of `Message::try_new_with_fees` |
 | `MissingPrivateFee` | a privacy-preserving transaction with no fee reserve crossing to the fee inbox |
 | `TooManyPrivateActions` | more than eight private actions in one transaction |
 | `InvalidFeeFallback` | the fallback a proof names does not pay exactly the reserve priced for it |
 | `InvalidRefundTarget` | a refund aimed at a restricted account: the clock, the fee state, escrow or inbox account, or the bridge |
 | `OutOfGas` | the transaction exceeded its declared `gas_limit` |
 | `OutOfValidityWindow` | the block or timestamp fell outside the window the handler set, or two handlers' windows do not overlap (`EmptyValidityWindowIntersection`, which a caller sees as this) |
-| `UnknownProgram` | a message in public execution to a program the sequencer cannot load, such as a shadow program's public effect. Named at the transaction root it is refused uncharged; reached later it is chargeable, so it reverts and pays wherever the transaction can revert ([Where an error surfaces](#where-an-error-surfaces)) |
+| `UnknownProgram` | a message in public execution to a program the sequencer cannot load, such as a [shadow program](glossary.md)'s public effect. Named at the transaction root it is refused uncharged; reached later it is chargeable, so it reverts and pays wherever the transaction can revert ([Where an error surfaces](#where-an-error-surfaces)) |
 | `MaxAccountNonceReached` | an account's nonce is exhausted |
 | `InvalidPrivacyPreservingProof` | a disclosed program image no longer matches the program deployed at that account id (it was upgraded after proving), or the proof did not verify against the journal the sequencer rebuilt: a proof for other inputs, a journal altered after proving, a receipt that is not succinct, or a dev-mode receipt at a sequencer not running in dev mode |
 
 ## Engine errors in full
 
-`PublicActorStateUnavailable`, `DuplicateWitness`, `FamilyBindingConflict`, `PublicFamilyMemberDeclared`, `AliasCollision`, `MissingSenderPresentation`, `LoaderOutsidePublicExecution`, `UndeclaredActor`, `UnadmittedPublicActor`, `UnreachedPromotion`, `TransitionInputMismatch`, `EmptyValidityWindowIntersection`, `PublicAndPrivate`, `MissingPredictedCrossMessages`, `UnmarkedPrivateSigner`, `UnheldGrant`, `UnusedPredictedCrossMessages`, `UnwitnessedFeePayer`, `FeePayerWithoutAuthorization`, `UndeclaredCrossMessageSender`, `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary`.
+| Error | Meaning |
+|---|---|
+| `PublicActorStateUnavailable` | the engine was asked to run a public actor's handler where no public state is supplied, as inside the proof (below) |
+| `DuplicateWitness` | two private witnesses derive the same account |
+| `FamilyBindingConflict` | two different accounts resolve under the same program and PDA seed in one transaction |
+| `PublicFamilyMemberDeclared` | the transaction uses a private PDA and declares the public PDA of the same program and seed |
+| `AliasCollision` | a blinded address is also a declared account, or names two different accounts |
+| `MissingSenderPresentation` | no presentation (plain or blinded) was supplied for a private sender |
+| `LoaderOutsidePublicExecution` | the program loader reached in a private or mixed transaction |
+| `UndeclaredActor` | a delivery to an actor that is neither declared public nor private |
+| `UnadmittedPublicActor` | a delivery to a declared public account that was not admitted |
+| `UnreachedPromotion` | a promotion selects an async message the execution never sent |
+| `TransitionInputMismatch` | a handler echoed an input it was not given |
+| `EmptyValidityWindowIntersection` | the handlers' validity windows do not overlap |
+| `PublicAndPrivate` | an account is declared public and also has a private witness |
+| `MissingPredictedCrossMessages`, `UnusedPredictedCrossMessages` | the prover's predicted messages from the public side are missing for a public segment, or supplied for one the execution never entered |
+| `UndeclaredCrossMessageSender` | a predicted message comes from an actor that is not declared public |
+| `UnmarkedPrivateSigner` | a declared private signer that no authorized witness marks |
+| `UnheldGrant` | a sync message attaches a grant its sender does not hold |
+| `UnwitnessedFeePayer`, `FeePayerWithoutAuthorization` | the fee payer is not a witnessed private account, or its witness lacks the authorization key |
+| `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary` | a boundary step, or the message at it, does not match the execution, or the execution did not consume the boundary exactly |
 
-Several concern the boundary between public and private execution and mean the prover and the sequencer disagree about what crossed it, usually because a client built the transaction by hand rather than through the wallet.
+The predicted message and boundary errors (`MissingPredictedCrossMessages`, `UnusedPredictedCrossMessages`, `UndeclaredCrossMessageSender`, `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary`) mean the prover and the sequencer disagree about what crossed, usually because a client built the transaction by hand rather than through the wallet.
 
-`PublicActorStateUnavailable` is not a bug: inside a proof a public account's actor state is unreadable by construction, so any read of one surfaces as this. Assert against the public state at settlement instead of reading it while proving ([What you cannot do privately](../privacy/limits.md)).
+`PublicActorStateUnavailable` means an execution holding no public state, such as the prover's, reached a public actor's handler. A correctly built private transaction never does: the proof holds no public actor state and runs no public handler. A message to a public actor crosses the boundary, and what the public side sends back is predicted at proving time and checked by the sequencer at settlement against live state ([A reply from public to private is fixed at proving time](../privacy/limits.md#a-reply-from-public-to-private-is-fixed-at-proving-time), [The boundary](../internals/execution-engine.md#the-boundary)).
 
 ## `LeeError` in full
 

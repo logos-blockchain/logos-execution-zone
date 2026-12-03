@@ -1,6 +1,6 @@
 # Battleship: players who cannot lie
 
-Shows: the proof-carrying message (7) · the seat (4) · the public referee (12) · reply with an echo (5)
+Shows: the proof-carrying message (7) · the seat (4) · the public referee (12)
 
 ## Goal
 
@@ -91,11 +91,11 @@ The player does not choose `hit`: the handler computes it from the stored fleet,
 
 The seat is what makes the fleet the same fleet. A player may own several private accounts, each with a different legal fleet. Without the pinned address, a defender could answer each shot from whichever board says "miss". The match accepts answers only from the address that joined, and the board behind that address wrote its fleet once.
 
-The board must present the address it joined with every time, so this game needs a client that reuses one blinding factor for the whole game (the protocol allows it, as it allows presenting the canonical address, which names the account); the reference wallet does neither for a message: it presents a fresh blinded address each time ([Multisig](multisig.md#handler)).
+The board must present the address it joined with every time, which the protocol allows and the reference wallet does not ([What works with the reference wallet today](index.md#what-works-with-the-reference-wallet-today)).
 
 The match never sees a fleet, and never needs a commitment to one.
 
-The answer is one transaction with a conversation inside it: the private board sends a SyncMessage to the public match, the match answers, the board sends again. The proof covers the board's two runs; the sequencer runs the match's two.
+The answer is one transaction with a conversation inside it: the private board sends a SyncMessage to the public match, the match [replies](../build/messages.md#replies), the board sends again. The proof covers the board's two runs; the sequencer runs the match's two.
 
 The defender must be the one to act: the match cannot push a shot into a private board. That is why the board *asks*.
 

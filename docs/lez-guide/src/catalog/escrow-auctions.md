@@ -21,7 +21,7 @@ Alice pays Bob for a delivery. Bob is paid when Alice confirms; if she never doe
 
 ```rust
 enum Message {
-    /// Once, by the buyer, who then funds the deal's account.
+    /// Once, by whoever sends it first. The buyer checks it, then funds the deal's account.
     Open { buyer: AccountId, seller: AccountId, arbiter: AccountId, amount: u128, seed: PdaSeed },
     /// A party tells their own seat what they want. The seat tells the deal.
     Release { deal: AccountId },
@@ -69,7 +69,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 
 The deal identifies a party by a seat of its own program, never by an account id alone, which [identifies nobody](../build/authorization.md#knowing-who-sent-a-message). The seat checks the owner's authorization, and `from_own_program()` proves the sender was a seat.
 
-A private party stays hidden: their seat presents a blinded address, the one `Open` recorded. The seat must present that same address every time, which the reference wallet does not: it picks a fresh blinded address per message (see [Multisig](multisig.md#handler)).
+A private party stays hidden: their seat presents a blinded address, the one `Open` recorded. The seat must present that same address every time, which the reference wallet does not ([What works with the reference wallet today](index.md#what-works-with-the-reference-wallet-today)).
 
 Payouts are AsyncMessages to those same addresses. The deal is public, so a payout to a private party is published in the clear and needs that address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, unless the paying transaction is a private one that introduces it.
 
@@ -106,7 +106,7 @@ Bidders submit bids nobody can see. After the deadline every bid is revealed and
 
 1. Bid. The bidder tells their paddle an amount. The paddle stores it, once, and sends the auction `Joined` under a blinded address.
 2. Reveal. After the deadline, the bidder tells the paddle to reveal. The paddle sends `Reveal { amount }` with the amount it stored.
-3. Settle. Anyone pokes the auction; the highest revealed amount wins.
+3. Settle. Anyone pokes the auction; the highest revealed amount wins. This sketch only names the winner. To make the winner pay, every bidder deposits the same amount at `Joined`, at least the largest allowed bid, so the deposit says nothing about the bid; settlement pays the seller from the winner's deposit and refunds the rest.
 
 ### The paddle's handler
 
@@ -123,7 +123,7 @@ Message::RevealBid => {
 }
 ```
 
-The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program. It must also accept a `Reveal` only from an address that sent `Joined`, or a bidder could skip `Joined` and reveal an amount chosen after seeing the others. So a paddle must present the same blinded address for both messages, and, as with a private escrow party, a private bidder needs a client that reuses one factor for the whole auction. The reference wallet picks a fresh blinded address per message (`lez/wallet/src/account_manager.rs`, see [Multisig](multisig.md#handler)), so its `Reveal` would come from an address the auction never saw join.
+The auction accepts `Joined` before the deadline and `Reveal` after it, both only from its own program. It must also accept a `Reveal` only from an address that sent `Joined`, or a bidder could skip `Joined` and reveal an amount chosen after seeing the others. So a paddle must present the same blinded address for both messages, which the reference wallet does not ([What works with the reference wallet today](index.md#what-works-with-the-reference-wallet-today)).
 
 ### What to notice
 

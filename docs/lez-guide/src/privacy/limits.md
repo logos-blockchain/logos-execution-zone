@@ -46,7 +46,7 @@ Way around: Route value through a private actor first, so the async message is s
 
 ## A reply from public to private is fixed at proving time
 
-When a public actor replies to a private one inside a private transaction, the proof commits to the exact reply. If the state it reads changes before the transaction lands, the reply differs and the transaction fails.
+The prover never reads public state. When a public actor replies to a private one inside a private transaction, the wallet predicts the reply from the public state it reads while building, the proof commits to that prediction, and settlement checks the live reply against it ([The boundary](../internals/execution-engine.md#the-boundary)). If the state the reply depends on changes before the transaction lands, the reply differs and the transaction fails.
 
 Consequence: A private actor cannot reliably read fast-changing public state, such as the clock read at a fine granularity or a busy pool's reserves.
 
@@ -74,7 +74,7 @@ Way around: If an indexer must see something, send it to a public actor that emi
 
 ## No randomness, no oracles
 
-A handler is deterministic and sees only its input (the message, its own state on the receiving account, the sender and its grants) and the replies it gets. There is no randomness beacon and no price feed; the only outside value a handler can ask a built-in program for is the time, from the clock (its block id and timestamp).
+A handler is deterministic and sees only its input (the message, its own state on the receiving account, the sender and its grants) and the replies it gets. There is no randomness beacon and no price feed. Built-in programs answer two questions: the clock gives the block id and timestamp (`ReadBlockId`, `ReadTimestamp`), and the native token gives an account's balance (`ReadState`). Neither brings in anything from outside the chain.
 
 Way around: Commit-reveal between participants for randomness. A public actor fed by a trusted signer for external data.
 

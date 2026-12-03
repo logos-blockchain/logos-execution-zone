@@ -6,7 +6,7 @@ Values read from the code on `dev` at commit `09ff4d0ca`. Check them against you
 |---|---|---|
 | Program segments per program | at most 20 | `MAX_PROGRAM_SEGMENTS`, `lee/program_loader/src/lib.rs` |
 | Bytecode per segment account | 96 KiB, the wallet's chunk size, not a limit the loader enforces | `MAX_SEGMENT_DATA_LEN`, same file |
-| Execution budget of a public transaction | its declared `gas_limit`, at most 10M cycles, which also caps a whole block's execution | `MAX_GAS_EXEC`, `lez/programs/fee/core/src/market.rs` |
+| Execution budget of a public transaction | its declared `gas_limit`, at most 10M cycles. The same 10M caps a whole block: the sequencer adds a transaction only while its declared `gas_limit` fits in what the gas charged to the block's earlier transactions left | `MAX_GAS_EXEC`, `lez/programs/fee/core/src/market.rs` |
 | Default public cycle budget in LEE, used on execution paths that carry no transaction budget (the private dry-run simulator among them) | 32M cycles (32 × 2^20) | `DEFAULT_PUBLIC_CYCLE_BUDGET`, `lee/state_machine/src/program/mod.rs` |
 | Private actions per wallet-built private transaction | padded to 7 | `PADDED_PRIVATE_ACTIONS`, `lez/wallet/src/account_manager.rs` |
 | Note padding | 512 bytes | `CIPHERTEXT_PAD_SIZE`, same file |

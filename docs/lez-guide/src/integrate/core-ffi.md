@@ -14,7 +14,7 @@ It has two independent halves: `sequencer_ffi_*` runs a node in your process, an
 
 ## Building and linking it
 
-`cargo build --release -p core_ffi` compiles the L1 stack, risc0, the zone SDK and the sequencer, because this crate exposes a node as well as a wallet. Expect tens of minutes cold, and a 568 MB `libcore_ffi.a` or a 94 MB `libcore_ffi.dylib`. A caller that only sends transactions still builds all of it.
+`cargo build --release -p core_ffi` compiles the L1 stack, risc0, the L1's zone SDK (`logos-blockchain-zone-sdk`) and the sequencer, because this crate exposes a node as well as a wallet. Expect tens of minutes cold, and a 568 MB `libcore_ffi.a` or a 94 MB `libcore_ffi.dylib`. A caller that only sends transactions still builds all of it.
 
 Linking on macOS needs extra frameworks, because the prover pulls in Metal:
 

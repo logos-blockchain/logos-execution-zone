@@ -38,6 +38,17 @@ Read the receipt rather than inferring an outcome. `success` is false for a reve
 
 Call `getSchema` during development rather than transcribing shapes from this page: it is generated from the server's own types, so it cannot drift.
 
+## A first request
+
+A local indexer listens on port 8779 ([Running a node](running-a-node.md#starting-clean)). A call is a JSON-RPC POST; parameters can be positional, and an account id is bare base58, without the wallet's `Public/` prefix:
+
+```bash
+curl -s http://127.0.0.1:8779 -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"getAccount","params":["7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain"]}'
+```
+
+The account id above is a sample; use one of yours. The answer is under `result`, `null` for an account that does not exist, in [the shape below](#the-shape-an-account-comes-back-in); a failure is still HTTP 200, with an `error` member instead. This repository publishes no testnet indexer endpoint: the wallet's `testnet` network names only the sequencer, `https://testnet.lez.logos.co`.
+
 ## The sequencer's own RPC
 
 The indexer is for history; the sequencer answers about now. A client writing directly against it rather than through the wallet library needs these, none of which the indexer has:
@@ -56,7 +67,20 @@ The indexer is for history; the sequencer answers about now. A client writing di
 | `getSystemProposals()`, `submitSystemApproval(..)` | the system upgrade queue and a committee approval |
 | `getSequencerStatus()` | whether the sequencer is still bootstrapping from the channel or online |
 
-A submission is refused before it reaches the mempool when any of these holds: the decoded size its base64 implies would exceed 1,835,008 (the largest block size any chain can set); it is malformed or calls a sequencer-only program; it would not fit in a block under this chain's `max_block_size`; its fee fails the fee screen; a signer's nonce is below its account's, or a signer fails authentication at the head or against a pending transaction; a slot it claims is already pending, or a signer is at its pending limit; or a private transaction's commitment, nullifier or recovery binding is already in the head. These come back as `InvalidParams` (`-32602`) with the cause in the message, except the size cap, which fails while the parameters decode and so carries the message `Invalid params` with the cause, `payload of up to N bytes exceeds 1835008`, in the error's `data`. A full mempool answers `-31900`, a private fee reserve the head base fee has outgrown answers `-31901` (price it again and resubmit), and a sequencer that is not online yet answers `-31902`.
+A submission can be refused before it reaches the mempool:
+
+| Condition | Answer |
+|---|---|
+| the decoded size its base64 implies exceeds 1,835,008 (the largest block size any chain can set) | `-32602`, message `Invalid params`, with `payload of up to N bytes exceeds 1835008` in the error's `data`, since it fails while the parameters decode |
+| it is malformed or calls a sequencer-only program | `InvalidParams` (`-32602`), the cause in the message |
+| it would not fit in a block under this chain's `max_block_size` | the same |
+| its fee fails the fee screen | the same |
+| a signer's nonce is below its account's, or a signer fails authentication at the head or against a pending transaction | the same |
+| a slot it claims is already pending, or a signer is at its pending limit | the same |
+| a private transaction's commitment, nullifier or recovery binding is already in the head | the same |
+| the mempool is full | `-31900` |
+| a private fee reserve the head base fee has outgrown | `-31901`: price it again and resubmit |
+| the sequencer is not online yet | `-31902` |
 
 It also answers reads at its head, so a client needing only current state can talk to one service: `getAccount`, `getAccountView`, `getAccountBalance`, `getAccountsNonces`, `getBlock(block_id)`, `getBlockRange(start, end)`, `getLastBlockId`, `getTransaction(hash)` (the transaction and its block id), and `getTransactionReceipt(hash)`, plus `checkHealth`. The code marks all but `checkHealth` for removal once the wallet reads through the indexer. Blocks and transactions come back as base64 of their borsh bytes, not JSON, so reading them takes the Rust types.
 
@@ -79,7 +103,7 @@ Prefer `getAccountSummary` or `getAccountView` for list views: a full read of an
 
 It cannot read private accounts. The chain holds only a commitment and an encrypted note, and the server does not have the keys, so no RPC method returns a private account's state. The only path is a client holding them: the wallet library ([Building on the wallet library](wallet-sdk.md)) and its `sync-private` scan.
 
-It cannot tell you about a refused transaction, because there is nothing to query. A private transaction whose public part fails at settlement is refused when the failure is not chargeable or nothing pays for it; with a fee fallback in its proof, or a fee a public signer declares, it is included as a paid revert ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). A client polling for one it submitted must treat "not found" as a possible terminal state, not "not yet", and distinguish them by block height.
+It cannot tell you about a refused transaction, because there is nothing to query. A private transaction whose public part fails at settlement is refused when the failure is not chargeable or nothing pays for it; with a fee fallback in its proof, or a fee a public signer declares, it is included as a paid revert ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). A client polling for one it submitted must treat "not found" as a possible terminal state, not "not yet": nothing records the refusal, and a transaction still waiting in the mempool looks the same, so the client decides how long to wait before treating it as refused. The wallet's poller gives up after a fixed number of timed polls, not blocks ([It lags the sequencer](#it-lags-the-sequencer)).
 
 ## It lags the sequencer
 
@@ -89,4 +113,4 @@ The division that works: submit and confirm through the wallet library, display 
 
 ## The explorer
 
-`lez/explorer_service` is a Leptos front end over the same RPC surface, run as [Running a node](running-a-node.md#manually) shows, and a worked example of the read path (it calls `get_last_finalized_block_id`, among others). Whether it is a supported integration surface or an internal tool is undecided.
+`lez/explorer_service` is a Leptos front end over the same RPC surface, run as [Running a node](running-a-node.md#manually) shows, and a worked example of the read path (it calls `get_last_finalized_block_id`, among others). It is not a stable integration surface and may change or go away.

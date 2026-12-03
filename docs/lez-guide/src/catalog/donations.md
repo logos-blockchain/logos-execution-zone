@@ -6,7 +6,7 @@ Shows: the mailbox · async message for strangers (9) · pseudonym (8)
 
 A cause publishes one address that anyone can donate to, from a public or a private account. Nobody can see who runs the cause, what it holds, or when it spends. Donors who give from a private account hide who they are, and hide the amount too when they can seal the gift.
 
-No new program is needed: only the native token and the mailbox.
+No new program is needed: only the native token and the mailbox. The reference CLI has no command to register the address or to pay it, so today the cause and its donors need a client built on the wallet library ([What works with the reference wallet today](index.md#what-works-with-the-reference-wallet-today)).
 
 ## Actors
 
@@ -34,7 +34,7 @@ Only the native token's own:
 
 A public donor sends a plain signed transfer, with no proof.
 
-The reference wallet has no CLI command to register an address or to pay one it does not hold. A library caller pays it with `NativeTokenTransfer::transfer_clear` (`lez/wallet/src/program_facades/native_token_transfer/mod.rs`), which leaves the address undeclared. From a public donor, `wallet auth-transfer send --to Public/<address>` instead declares the address as a public account. No key or seed derives a blinded address, so it cannot be admitted: the simulation reverts with `declared public but not admitted` and the wallet refuses to send, unless given `--allow-revert`, in which case the transaction is included, reverts and still pays its fee. Either way nothing is stored for the cause.
+A library caller pays the address with `NativeTokenTransfer::transfer_clear` (`lez/wallet/src/program_facades/native_token_transfer/mod.rs`), which leaves it undeclared. `wallet auth-transfer send --to Public/<address>` does not work: it declares the address as a public account, which no key or seed admits, so the simulation reverts with `declared public but not admitted` and nothing is stored for the cause (with `--allow-revert` the transaction is included, reverts and still pays its fee).
 
 ## Placements
 

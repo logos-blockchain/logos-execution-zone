@@ -24,7 +24,7 @@ The functions without a file are in `lee/state_machine/core/src/program/mod.rs`,
 | `NATIVE_TOKEN_PROGRAM_ID` | 32 zero bytes | the native token |
 | `PROGRAM_LOADER_ACCOUNT_ID` | 32 bytes of `0xFE` | the program loader |
 | `SYSTEM_UPGRADER_ACCOUNT_ID` | 32 bytes of `0xFD` | `system_upgrader`, the owner every system program's id derives from |
-| `CLOCK_PROGRAM_ACCOUNT_ID` | `/LEZ/ClockProgramAccount/0000000` | the clock. One account; a read picks its own granularity |
+| `CLOCK_PROGRAM_ACCOUNT_ID` | `/LEZ/ClockProgramAccount/0000000` | the account the clock's actor lives on, not the clock program's id, which derives from its name. One account; a read picks its own granularity |
 
 ## What follows from the derivations
 

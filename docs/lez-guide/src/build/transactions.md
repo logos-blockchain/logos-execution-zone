@@ -9,15 +9,15 @@ A public transaction contains:
 | Part | Content |
 |---|---|
 | Root | the actor to deliver to, and the message bytes |
-| Declared actors | every public actor the execution may reach |
+| Declared actors | every public actor the execution may reach, each marked `Authority::Signer` (a grant at the root when its account signs, see [Authorization](authorization.md)) or `Authority::None` |
 | Authorized accounts | the accounts that sign |
-| Nonces and witnesses | one witness entry per public signer, in `nonces` order: its authentication data and the account's next key. See [Keys, nonces and rotation](keys-and-rotation.md) |
-| Fee declaration | payer, gas limit, tip, maximum fee |
+| Nonces and witnesses | one witness entry per signer, in `nonces` order: its signature data and a commitment to the account's next key. See [Keys, nonces and rotation](keys-and-rotation.md) |
+| Fee declaration | payer, gas limit, tip, maximum fee ([How fees are priced](#how-fees-are-priced)) |
 | Admission evidence | proof that a not-yet-existing account id is a real public address |
 
 The sequencer checks the signatures and nonces, reserves the fee, runs the root and everything it triggers, and applies the result. If execution fails, or its effects would write system state a user transaction may not (the clock, the fee accounts, the bridge account other than a rise in its balance, bridge state on any account, or the system upgrader's registry), the state changes are dropped, but the payer still pays and every signer's nonce still advances. A transaction malformed before execution (a bad signature, an undeclared root) is refused instead and pays nothing.
 
-A failed execution is charged the full gas limit, except `UnboundAsyncDestination` and a nonzero guest exit code, which pay the cycles that ran (`charged_cycles`, `lee/state_machine/src/validated_state_diff/mod.rs`); a revert for writing system state also pays only the cycles that ran. The reference wallet declares the simulated cycles plus a margin, so a revert its simulation missed, such as a validity window, pays the simulated cycles plus that margin (25% by default), and a guest panic sent with `--allow-revert` pays the configured limit. The receipt says only `success: false` and the fee, not why.
+A failed execution is charged the full gas limit, except `UnboundAsyncDestination` and a nonzero guest exit code, which pay the cycles that ran (`charged_cycles`, `lee/state_machine/src/validated_state_diff/mod.rs`); a revert for writing system state also pays only the cycles that ran. The reference wallet declares the simulated cycles plus a margin, so a revert its simulation missed, such as a validity window, pays the simulated cycles plus that margin (25% by default), and a guest panic sent with `--allow-revert` pays the configured limit. The transaction receipt says only `success: false` and the fee, not why.
 
 ### Declaring actors
 
@@ -32,17 +32,19 @@ Before any public actor receives a message, its account must be admitted: shown 
 - it already exists on chain;
 - it signed the transaction;
 - the transaction carries evidence for it: the public key or the program-and-seed that hashes to its id;
-- the sender granted a seed that derives it.
+- the sender granted a seed that derives it (a [program-derived account](authorization.md#program-derived-accounts), PDA).
 
 Admission stops messages from creating state at ids nobody can ever control. In practice, the first payment to a fresh public account must carry that account's public key, or the transaction reverts and the payer is still charged. The reference wallet simulates first, so it refuses to send such a transfer (`declared public but not admitted`) unless given `--allow-revert`; `--to-initial-key` attaches the key.
 
 ### Fees
 
-A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after. Exempt shapes: genesis transactions, sequencer injections with an empty witness set, meaning bridge deposits and system upgrades, and sequencer-stake operations. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
+A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after ([How fees are priced](#how-fees-are-priced)). Exempt shapes: genesis transactions, sequencer injections with an empty witness set, meaning bridge deposits and system upgrades, and sequencer-stake operations. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
 
 ## Private transactions
 
-A private transaction involves at least one private account. Its public part is:
+A private transaction involves at least one private account. For each one, its owner hands the prover a private witness: the account's keys and what is needed to spend its current version (`PrivateWitness`, `lee/state_machine/core/src/circuit_io.rs`). It stays on the machine that proves, which for the reference wallet is the owner's. This is a different thing from a public witness entry, which is published signature data. An authorized private witness can mark actors of its account, listed in `signer_programs`, for a grant at the root ([Authorization](authorization.md#where-a-grant-comes-from)).
+
+A private transaction's public part is:
 
 | Part | Content |
 |---|---|
@@ -54,7 +56,7 @@ A private transaction involves at least one private account. Its public part is:
 | Public root | the root message, if it targets a public actor |
 | Validity windows | the intersection of its private handlers' windows; public handlers' are checked at settlement |
 | Program claims | which program images the proof relied on |
-| Proven fee | the fee's tip, refund target and, when the payer's pre-state covers the fee alone, fallback, when the proof pays the fee |
+| Proven fee | when the proof pays the fee: its tip, its refund target, and optionally a fee fallback ([Private fees](#private-fees)) |
 
 It may also carry signatures, when a public account in it must be authorized, and a signer can then pay through a fee declaration in place of the proven fee ([Private fees](#private-fees)).
 
@@ -62,7 +64,7 @@ It may also carry signatures, when a public account in it must be authorized, an
 
 The same execution engine runs three times:
 
-1. Dry run, on the user's machine. All handlers run, public and private, and the wallet learns which messages will cross from public to private.
+1. Dry run, on the user's machine. All handlers run, public and private, and the wallet learns which messages will cross between public and private actors.
 2. Private part, on the user's machine and inside the circuit. Only private handlers run; each message that crosses to the public side is written to the boundary instead of being executed.
 3. Public part, on the sequencer. Only public handlers run; each time a message crosses, the sequencer compares it with the next boundary entry, and a mismatch fails the transaction.
 
@@ -71,7 +73,7 @@ The two halves check each other:
 - A message from private to public is a demand. The proof says "my handler sent exactly this", and the sequencer carries it out.
 - A message from public to private is an assumption. The proof says "I assumed the public side would send exactly this", and the sequencer confirms it did.
 
-A demand runs against live state, so transactions prepared against the same public balance compose at settlement: `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` prepares two against a recipient balance of 400 and settles the first against 400 and the second against 437.
+A demand runs against live state, so transactions prepared against the same public balance compose at settlement: two transfers prepared against a recipient balance of 400 settle, the first against 400 and the second against 437.
 
 The dry run meters the public part against `DEFAULT_PUBLIC_CYCLE_BUDGET` (32M cycles), but settlement allows at most `MAX_GAS_EXEC` (10M), so a public part between the two passes the dry run and fails at settlement out of gas, charged or dropped as any failure is ([What the handler returns](messages.md#what-the-handler-returns)).
 
@@ -101,7 +103,20 @@ So collecting a native credit is one proof. A token transfer between two of your
 
 ### Private fees
 
-A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded to the proof's refund target, or else to the payer's bound alias, and a smaller or unrefundable one is kept as tip (`lez/chain_state/src/apply.rs`). A refund to the payer's alias is a stored credit, collected like any other ([Collecting](private-accounts.md#collecting)); a refund target is a public account and is credited at once. A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
+A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded to the proof's refund target, or else to the payer's alias (the blinded address the payer presents) when a recovery binding for it is on chain, and a smaller or unrefundable one is kept as tip (`lez/chain_state/src/apply.rs`). A refund to the payer's alias is a stored credit, collected like any other ([Collecting](private-accounts.md#collecting)); a refund target is a public account and is credited at once. A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
+
+A proof can also carry a fee fallback: the payer's private state after the fee transfer alone, which it can build only when the payer's pre-state covers the reserve by itself (`ProvenFee`, `FeeFallback`, `lee/state_machine/core/src/circuit_io.rs`). If the public part then fails, settlement applies the fallback instead of the private actions, so the transaction reverts and still pays. A proof without one has no such revert: unless a public signer declares the fee, its failure drops the transaction unpaid.
+
+## How fees are priced
+
+Two resources are priced: execution gas, the cycles public handlers run, and storage gas, the transaction's serialized bytes, with a private transaction's proof always counted as `PROOF_BYTES` (223,047). Each has a base fee per unit, held by the fee program; a dry run prints both on its `base fees:` line, as `exec 8 / stor 8`, and 8 is the floor of each (`BASE_FEE_EXEC_MIN`, `BASE_FEE_STOR_MIN`, `lez/programs/fee/core/src/market.rs`). After every block each base fee moves toward a target use per block, 5M cycles and 500,000 bytes: up when the block used more, down when it used less, by at most an eighth per block (`next_base_fee`, `market.rs`; `FeeState::apply_block`, `lez/programs/fee/core/src/state.rs`). A block holds at most twice the target, `MAX_GAS_EXEC` (10M cycles) and `MAX_GAS_STOR` (1M bytes).
+
+A fee is `execution gas × exec base fee + bytes × stor base fee + tip`, at the base fees the block opens with (`fee_for`, `lez/programs/fee/core/src/assess.rs`). The tip goes to the block's producer, the rest to the fee escrow ([Fee](system-programs.md#fee)).
+
+- Public. The reserve prices the declared gas limit. The transaction is invalid if that reserve exceeds its maximum fee or the gas limit exceeds `MAX_GAS_EXEC` (`validate_static_tx`, `lez/programs/fee/core/src/validity.rs`). It is charged for the cycles that ran, at most its gas limit, or the whole limit on most failures ([Public transactions](#public-transactions)), and the rest of the reserve is refunded.
+- Private, paid in the proof. Execution gas is a fixed proof verification charge (`PRIVATE_VERIFY_GAS`, 409,764) plus the public part's cycles, and the public part may run only as many cycles as the reserve pays for past the tip and the block has left. Paid by a signer's declaration, it is priced as a public one.
+
+Base fees can rise between pricing and inclusion. The reference wallet reads the quote (the head's base fees) and prices at the base fees after `--fee-headroom` blocks (5 by default) of the steepest climb, every block full: about 80% above the quote, 62.5% from the floor of 8, where the steps round down (`base_fee_ceilings`, `lez/wallet/src/lib.rs`). For a public transaction that sets the default `--max-fee`; for a private one it sets the reserve, clamped to the payer's balance. Either way the fee is charged at the block's base fees; a private transaction also loses a surplus too small to refund ([Private fees](#private-fees)). The flags are in [Setting up the wallet](../use/wallet-setup.md#the-commands).
 
 ## Choosing the form
 

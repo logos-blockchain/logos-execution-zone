@@ -26,7 +26,7 @@ A transaction is not "public" or "private" as a whole: it is a sequence of segme
 
 A work stack, processed depth first, in the order [Order of execution](../build/messages.md#order-of-execution) gives.
 
-`a_parents_async_messages_precede_its_childrens_and_never_run_their_recipients` states the async ordering: a parent's async messages come before its children's, and an async message does not run its recipient inside the sending transaction. On the private side, `a_promoted_private_async_message_keeps_its_own_presentation_and_crosses_after_the_calls` asserts async crosses the boundary after the calls, not with them.
+`a_parents_async_messages_precede_its_childrens_and_never_run_their_recipients` states the async ordering for recipients the transaction does not declare: a parent's async messages come before its children's, and each is stored rather than run. An async message to a declared public actor, or one the submitter promotes, is delivered in the transaction instead, carrying no grant, and its failure fails the transaction ([AsyncMessage](../build/messages.md#asyncmessage)). On the private side, `a_promoted_private_async_message_keeps_its_own_presentation_and_crosses_after_the_calls` asserts async crosses the boundary after the calls, not with them.
 
 A handler that sends two messages cannot assume they interleave: the first subtree finishes entirely first. `a_failing_descendant_of_c1_stops_the_transaction_before_c2` asserts the consequence: a failure deep inside the first subtree stops the transaction before the second message is delivered.
 
@@ -39,11 +39,16 @@ The engine bounds neither the message tree's depth nor its fan-out. What bounds 
 | Execution | Bound |
 |---|---|
 | Public | the transaction's declared `gas_limit`, at most `MAX_GAS_EXEC` (10M cycles, also the cap on a whole block), shared across every transition in the transaction |
-| Private | prover time for the private part; the public part is metered at settlement, against its declared `gas_limit` less the proof's verification cost when a public signer pays the fee, otherwise against what the block has left of `MAX_GAS_EXEC` and no more than the fee reserve pays for past the tip. Sequencer RPC and gossip validation also refuse a submitted private transaction whose boundary (or fee fallback boundary) has more than `MAX_BOUNDARY_STEPS` (1024) steps, bounding the messages that cross between the halves |
+| Private | prover time for the private part, and the settlement budget below for the public part. Sequencer RPC and gossip validation also refuse a submitted private transaction whose boundary (or fee fallback boundary) has more than `MAX_BOUNDARY_STEPS` (1024) steps, bounding the messages that cross between the halves |
+
+A private transaction's public part is metered at settlement:
+
+- when a public signer pays the fee, against its declared `gas_limit` less the proof's verification cost;
+- otherwise, against what the block has left of `MAX_GAS_EXEC`, and no more than the fee reserve pays for past the tip.
 
 `a_long_self_send_chain_completes_in_every_part` asserts a chain of 128 self-sends on a public actor runs all 129 invocations both whole and in the public part of the split run, and `a_long_self_send_chain_fits_the_public_budget` (`lee/state_machine/src/state/tests/chained_calls.rs`) asserts a root plus 64 self-sends fits LEE's default public budget, `DEFAULT_PUBLIC_CYCLE_BUDGET` (32M cycles), which is larger than the 10M a LEZ transaction may declare. `transitions_share_one_budget` (`lee/state_machine/src/validated_state_diff/tests.rs`) confirms the budget is shared across every transition, not granted per handler.
 
-The missing cap is one of the [limits that are missing](../reference/constants.md#limits-that-are-missing) and may be closed before release.
+The missing cap is one of the [limits that are missing](../reference/constants.md#limits-that-are-missing) and may be added in a later release.
 
 ## The boundary
 

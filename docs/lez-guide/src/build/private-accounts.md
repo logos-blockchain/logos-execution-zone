@@ -16,9 +16,9 @@ An update spends the old version (publishing its nullifier) and creates a new on
 |---|---|
 | Nullifier secret key (`nsk`) | spend a version, so update the account and collect messages |
 | Viewing key | decrypt notes, so read the account and find incoming messages |
-| Authorization secret key (`ask`) | supply an authorized witness, which can then mark the actors it authorizes |
+| Authorization secret key (`ask`) | supply an authorized [private witness](transactions.md#private-transactions), which can then mark the actors it authorizes |
 
-The commands that make these: `wallet account new private` for a regular one, `wallet account new private-gms` for a shared one, either shared-regular with `--derivation-id` or a group PDA with `--pda --seed --program-id` (the wallet derives the PDA from the program id as a builtin program's address, so it matches the chain only for builtin programs), and `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id.
+The commands that make these: `wallet account new private` for a regular one, `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id, and `wallet account new private-gms` for a shared one ([Shared private accounts](#shared-private-accounts)).
 
 The witness a user supplies for a regular private account comes in three strengths (`lee/state_machine/core/src/circuit_io.rs`):
 
@@ -35,7 +35,7 @@ Only `Authorized` lets the witness mark actors, which then hold grants at the sy
 ## Kinds of private account
 
 - Regular. Id derived from the public keys. Authorized by `ask`.
-- Private PDA. Id derived from a program, a seed and the holder's public keys. It has no `ask`: only a seed grant from the program authorizes it. The holder can operate it but cannot spend from it alone.
+- Private PDA. Id derived from a program, a seed and the holder's public keys. It has no `ask`: only a seed grant from the program authorizes it. The holder can [operate](actors.md#account-ids) it but cannot spend from it alone.
 
 ## Addresses and pseudonyms
 
@@ -59,7 +59,7 @@ Who a blinded address hides you from depends on who writes to it:
 - Observers and public senders see only the address, and a public sender needs nothing else.
 - A private sender seals the message to you, and for that it needs your public keys and the factor (`seal_message`, `lee/state_machine/core/src/sealing.rs`). Those keys give your account id, so a private counterparty you hand an address to knows which account it is, and can link every address of yours it was given.
 
-So a blinded address hides you from the public, not from private senders. The wallet CLI seals to a blinded address only for an account it holds the keys of (`--seal-destination` with `--address-opening` on `wallet pending receive`), and to a counterparty given by its npk and vpk it seals at the plain account id. The C ABI takes openings for any mention, a foreign one included (`FfiAccountMention`).
+So a blinded address hides you from the public, not from private senders. The wallet CLI seals to a blinded address only for an account it holds the keys of, when a handler run by a collection sends a message onward (`--seal-destination` with `--address-opening` on `wallet pending receive`), and to a counterparty given by its npk and vpk it seals at the plain account id. The C ABI takes openings (the factors that open an address) for any mention (an actor the client lists for the transaction), a foreign one included (`FfiAccountMention`).
 
 ## Recovery bindings
 
@@ -74,7 +74,12 @@ pub struct RecoveryBinding {
 
 The note, encrypted to the owner's viewing key, tells the owner which of their accounts the address belongs to and with which factor. This is how a wallet restored from a seed finds the messages sent to its addresses.
 
-The binding is created from the recipient's public keys and factor, so the recipient or anyone holding those can publish it, in a private transaction, and once on chain it is reused. A sender holding the recipient's keys can introduce it in the same transaction and needs no prior registration, but only a privacy-preserving transaction can carry one (`PublicExecution` holds only the root call). So a wallet sending from a public account to a key pair whose address has no binding on chain yet builds a privacy-preserving transaction and pays for a proof, rather than failing. A clear publication to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination` on the terms of [any failure](messages.md#what-the-handler-returns), and when charged pays only the cycles that ran. The reference wallet checks the destinations it is given: it introduces the binding when it holds the recipient's keys and otherwise refuses to build; its simulation does not check a publication a handler makes to any other address. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
+The binding is created from the recipient's public keys and factor, so the recipient or anyone holding those can publish it, in a private transaction, and once on chain it is reused.
+
+- A sender holding the recipient's keys can introduce the binding in the same transaction and needs no prior registration, but only a privacy-preserving transaction can carry one (`PublicExecution` holds only the root call). So a wallet sending from a public account to a key pair whose address has no binding on chain yet builds a privacy-preserving transaction and pays for a proof, rather than failing.
+- A clear publication to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination` on the terms of [any failure](messages.md#what-the-handler-returns), and when charged pays only the cycles that ran.
+- The reference wallet checks the destinations it is given: it introduces the binding when it holds the recipient's keys and otherwise refuses to build. Its simulation does not check a publication a handler makes to any other address.
+- A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
 
 ## The mailbox
 
@@ -105,7 +110,7 @@ Collecting is a private transaction whose [root](messages.md#order-of-execution)
 
 - Collection is voluntary: a message never collected has no effect, and it never expires.
 - One message is the root. A transaction may claim others before it. The reference wallet sweeps up to four pending native credits into any privacy-preserving transaction it builds, for the private accounts it authorizes and its fee payer, fewer when the transaction's own accounts and root leave fewer of its padded action slots, and none when it is synced more than 64 blocks behind the head (`MAX_SWEPT_CLAIMS`, `MAX_SWEEP_SCAN_BLOCKS`, `lez/wallet/src/lib.rs`).
-- The owner sees the message first. `wallet pending list` shows each message's destination, sender and size, and `wallet pending receive` runs the message through whatever program its destination declares.
+- The owner sees the message first. `wallet pending list` shows each message's destination, sender and size, and `wallet pending receive` runs the message through the destination actor's program.
 - Collecting never authorizes: a claim arrives with no grants, so a collected message cannot debit its recipient whatever keys the collection used ([Authorization](authorization.md#what-a-grant-does-not-mean)).
 
 ## Shared private accounts
@@ -115,7 +120,9 @@ A group can own private accounts together (`lee/key_protocol/src/key_management/
 - a shared regular account, which every member can spend;
 - a private PDA of a given program and seed, which every member can operate and only the program can authorize. The keys are derived from the program's image id, so they stay the same wherever that program is deployed.
 
-The secret is passed to a new member encrypted to their sealing key (`wallet group` commands). The second form is the basis of hidden shared vaults: see [Multisig](../catalog/multisig.md).
+The secret is passed to a new member sealed to their sealing key, a separate key pair of the viewing key's kind that `wallet group new-sealing-key` makes once per wallet. The member shares its public half, the inviter runs `wallet group invite --key`, and the member runs `wallet group join --sealed` (`SealingSecretKey`, `group_key_holder.rs`).
+
+`wallet account new private-gms` makes either form: a shared regular account with `--derivation-id` (a value every co-owner must supply to derive the same account; random if omitted), or a group PDA with `--pda --seed --program-id`. A group PDA's keys come from the program's image id and the seed, but its account id from the program's account id, the seed and those keys. The CLI takes only the image id and assumes the program sits at the image id's own bytes (`AccountId::from_builtin_program`, `lez/wallet/src/lib.rs`), where only programs seeded into test states sit, so for a deployed program the account id it derives does not match the chain ([What works with the reference wallet today](../catalog/index.md#what-works-with-the-reference-wallet-today)). The second form is the basis of hidden shared vaults: see [Multisig](../catalog/multisig.md).
 
 Two limits: every member sees everything in a shared account, and a member cannot be removed without moving to a new group secret.
 

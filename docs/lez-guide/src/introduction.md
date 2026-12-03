@@ -2,7 +2,7 @@
 
 The Logos Execution Zone is a programmable chain with two kinds of account, public and private. A program is not told which kind it was given, so privacy is normally a property of the account and the transaction rather than of the program ([What LEZ is](understand/what-lez-is.md#the-unusual-part)).
 
-This guide describes the `v0.4.x` releases, which the live testnet runs.
+This guide follows the `dev` branch at the commit named in [Sources](reference/sources.md). That commit is after the `v0.4.1` release, so the guide covers the `v0.4.x` line the live testnet runs plus a few changes not yet released. A legacy testnet still runs the `v0.2.4` line and its older whole-account interface; the [automated market maker](catalog/amm.md) catalog entry describes a program deployed there.
 
 | Part | For | What it gives you |
 |---|---|---|

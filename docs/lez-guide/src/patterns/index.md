@@ -28,7 +28,7 @@ A seat: when a shared actor needs to know *which participant* is speaking, each 
 
 *Why a seat.* A sender's account id proves nothing by itself: any program can be run on any public account without its owner. A seat is a sender whose code you wrote.
 
-## 5. Reply with an echo
+## 5. Reply with context
 
 To read another actor's value, send a request that carries your own context, and have the other actor reply with the value and the context back.
 
@@ -39,9 +39,9 @@ enum Request { Query { payload: Vec<u8> } }
 enum Reply { Answer { value: u64, payload: Vec<u8> } }
 ```
 
-The asking handler runs twice: once to ask, once to continue. The echoed payload saves it from storing intermediate state. Always check that the reply's sender is the actor you asked.
+The asking handler runs twice: once to ask, once to continue. The returned context saves it from storing intermediate state. Always check that the reply's sender is the actor you asked.
 
-The shipped readers do not echo. The clock's `ReadTimestamp` replies `Reply::Timestamp(ms)` (`lez/programs/clock/core/src/lib.rs`) and the native token's `ReadState` replies `StateReply { state }`, so a handler that reads them keeps its context in its own state.
+The shipped readers do not return context. The clock's `ReadTimestamp` replies `Reply::Timestamp(ms)` (`lez/programs/clock/core/src/lib.rs`) and the native token's `ReadState` replies `StateReply { state }`, so a handler that reads them keeps its context in its own state.
 
 ## 6. Receive without failing
 
@@ -94,7 +94,7 @@ Use it for games, disputes, and any protocol with a "your move" step.
 
 ## 13. Seed-authorized custody
 
-Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If a caller supplies the seed and it is stored, check on that first write that it derives the actor's own account (for a private PDA the derivation also takes the npk and vpk). A stored seed that does not permanently locks the funds: every later payout fails.
+Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If a caller supplies the seed and it is stored, check on that first write that it derives the actor's own account (for a private PDA the derivation also takes the npk and vpk). A stored seed that does not derive the account locks the funds permanently: every later payout fails.
 
 ## 14. The receipt actor
 
@@ -116,7 +116,7 @@ A handler that depends on time passing either carries a validity window (pattern
 
 ## 18. Group-owned private PDA
 
-Shared hidden state: a private PDA whose keys come from a group secret. Any member can operate it; only the program can authorize spending from it. Combine with pattern 13 for a hidden vault.
+Shared hidden state: a private PDA whose keys come from a group secret. Any member can [operate](../build/actors.md#account-ids) it; only the program can authorize spending from it. Combine with pattern 13 for a hidden vault.
 
 ## Anti-patterns
 

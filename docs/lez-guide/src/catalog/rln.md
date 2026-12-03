@@ -26,6 +26,8 @@ y  = a0 + a1 · x             // one point on that line
 nullifier = H(a1)            // the same for every message that uses this slot
 ```
 
+This nullifier is RLN's own, unrelated to the nullifiers that spend LEZ private accounts.
+
 The proof shows that the sender's leaf is under the on-chain root, that `slot` is below the registered limit, and that the point and the nullifier were computed honestly. It does not show which member.
 
 Sending more than `rate_limit` messages in an epoch forces a slot to be used twice. Two messages in one slot give two points on one line, and two points give `a0`. The network notices because the two messages carry the same nullifier.
