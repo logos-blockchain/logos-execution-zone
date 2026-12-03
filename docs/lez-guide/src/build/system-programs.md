@@ -66,7 +66,7 @@ Reading costs validity. A private transaction that read the clock stays valid on
 
 ### Gating on time without reading
 
-Most deadlines need no read. A response can carry a validity window, and the block being built either satisfies it or the transaction's effects do not apply: a public transaction outside its window is reverted with `OutOfValidityWindow` and still pays its fee, and a private one whose proven window excludes the block cannot be included, so the sequencer drops it. `test_programs/guest/src/bin/time_locked_transfer.rs`, without its doc comment and imports:
+Most deadlines need no read. A response can carry a validity window, and the block being built either satisfies it or the transaction's effects do not apply: a public transaction outside its window is reverted with `OutOfValidityWindow` and still pays its fee. A private transaction's proof carries its private handlers' windows, checked before anything runs: if they exclude the block, the sequencer skips the transaction and it pays nothing. Its public handlers' windows are checked at settlement and fail like a public handler's panic ([What the handler returns](messages.md#what-the-handler-returns)): reverted and charged when the proof carries a fee fallback or a public signer declares the fee, dropped unpaid otherwise. The reference wallet's simulation does not check windows, so it will send a transaction that is not yet or no longer valid. `test_programs/guest/src/bin/time_locked_transfer.rs`, without its doc comment and imports:
 
 <!-- verbatim: test_programs/guest/src/bin/time_locked_transfer.rs -->
 ```rust

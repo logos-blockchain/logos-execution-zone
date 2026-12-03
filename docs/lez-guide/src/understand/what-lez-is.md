@@ -22,7 +22,7 @@ Privacy also limits what anyone can do with private accounts they do not own. A 
 
 LEZ is a zone on the Logos blockchain, which describes itself as "a privacy-preserving, censorship-resistant blockchain for decentralized network states".
 
-A zone is a channel on that chain. The LEZ sequencer produces zone blocks and inscribes them into its channel. Deposits cross through the same channel. Withdrawals are disabled in this version: the bridge program rejects them. [Finality](../integrate/finality.md) says when a zone block becomes final.
+A zone is a channel on that chain. The LEZ sequencer produces zone blocks and inscribes them into its channel. Deposits cross through the same channel. Withdrawals are disabled in this version: the bridge program rejects them. A zone block is final once the L1 channel message carrying it is immutable; until then the L1 can settle on another lineage, and an included transaction can leave the chain and come back in a later block, or not ([Finality](../integrate/finality.md#what-final-means-today)).
 
 LEE, the Logos Execution Environment, is the state machine, the program interface and the privacy circuit: the part that decides what a program is and what a proof must show. LEZ is the zone built on it: the sequencer, the wallet, the indexer, and most of the builtin programs. Three builtins sit in LEE instead, because the engine itself needs them: the native token (`lee/state_machine/core/src/native_token.rs`), the program loader (`lee/program_loader`), and the signature program, which has no handler and holds a commitment to each account's signing key (`lee/state_machine/core/src/signing_key.rs`). Program authors work almost entirely with LEE types, from the `lee_core` crate.
 

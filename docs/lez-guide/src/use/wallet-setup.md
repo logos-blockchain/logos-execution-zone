@@ -8,13 +8,19 @@ Install it from the repository root:
 cargo install --path lez/wallet --force --locked
 ```
 
+The wallet keeps its configuration (`wallet_config.json`) and keys (`storage.json`) in the directory `LEE_WALLET_HOME_DIR` names, or in `~/.lee/wallet` when it is unset. Give each network its own home:
+
+```bash
+export LEE_WALLET_HOME_DIR=~/lez-wallets/devnet
+```
+
 Make pointing it at a node the first wallet command you run. With no configuration it writes one pointing at `https://testnet.lez.logos.co`, right for the public testnet and wrong for a local devnet:
 
 ```bash
 wallet change-network local
 ```
 
-`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. `just run-wallet <args>` instead uses the repository's debug configuration in `lez/wallet/configs/debug`, which already points at the local node. A new wallet starts its private sync at the tip of the network it is set up against; run first, `change-network` is applied before that setup, so the cursor starts at the tip of the node you named. On an existing wallet `change-network` does not move that cursor, which stays at the old network's height; [Reading the chain](reading-the-chain.md#scanning-from-genesis) says how to scan again. Then check it can reach the node:
+`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. `just run-wallet <args>` instead sets `LEE_WALLET_HOME_DIR` to the repository's debug configuration in `lez/wallet/configs/debug`, which already points at the local node. A new wallet starts its private sync at the tip of the network it is set up against; run first, `change-network` is applied before that setup, so the cursor starts at the tip of the node you named. On an existing wallet `change-network` does not move that cursor, which stays at the old network's height; [Reading the chain](reading-the-chain.md#scanning-from-genesis) says how to scan again. Then check it can reach the node:
 
 ```bash
 wallet check-health
@@ -45,14 +51,14 @@ Eight flags are global and work on any subcommand:
 
 | Flag | What it does |
 |---|---|
-| `--dry-run` | simulate the transaction the command would send and report its cost instead of sending it |
+| `--dry-run` | simulate the transaction the command would send and report its cost instead of sending it ([what it checks](accounts-and-transfers.md#pricing-it-first)) |
 | `--gas-limit GAS` | declare this execution gas limit on a public transaction, instead of the cycles a simulation measures plus the configured margin |
 | `--max-fee AMOUNT` | cap a public transaction's fee, instead of its reserve at the headroom's base fees. The sequencer rejects a cap below what a dry run reports |
 | `--tip AMOUNT` | tip on top of the base fees, declared on a public transaction or paid inside a proof |
 | `--fee-headroom BLOCKS` | price the fee at the base fees this many blocks of the steepest climb past the quote, instead of the configured headroom |
 | `--fee-payer ACCOUNT_ID_WITH_PRIVACY` | pay a private transaction's fee from this account: `Private/<id>` for an owned private account, whether or not the transaction mentions it, or `Public/<id>` for a public account the transaction already signs with |
 | `--refund-to ACCOUNT_ID` | refund the surplus to this public account instead of the payer's blinded alias |
-| `--allow-revert` | send a public transaction even though its simulation reverts; it still pays its fee |
+| `--allow-revert` | send a public transaction even though its simulation reverts; it still pays its fee. The simulation misses validity windows |
 
 `--fee-payer` needs the privacy prefix (`Public/` or `Private/`), while `--refund-to` takes a bare base58 public id without one. `--refund-to` is meant for a transaction that already credits that account publicly, such as a deshield: any other target links the transaction to it, which the wallet logs as a warning (shown only with `RUST_LOG=warn` or a more verbose level, since the wallet logs errors alone by default).
 
