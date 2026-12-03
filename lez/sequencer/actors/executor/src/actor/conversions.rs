@@ -41,6 +41,7 @@ impl From<protocol::GetAccountTransactions>
             account_id: value.account_id,
             offset: value.offset,
             limit: value.limit,
+            newest_first: value.newest_first,
         }
     }
 }

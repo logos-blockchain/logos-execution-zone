@@ -213,4 +213,6 @@ pub struct GetAccountTransactions {
     pub account_id: AccountId,
     pub offset: u64,
     pub limit: u64,
+    /// Whether the page starts at the account's latest transaction rather than its first.
+    pub newest_first: bool,
 }

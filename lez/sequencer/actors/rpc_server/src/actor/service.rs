@@ -204,6 +204,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         account_id: AccountId,
         offset: u64,
         limit: u64,
+        newest_first: bool,
     ) -> Result<Vec<LeeTransaction>, ErrorObjectOwned> {
         if offset > sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET {
             return Err(ErrorObjectOwned::owned(
@@ -220,6 +221,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                 account_id,
                 offset,
                 limit,
+                newest_first,
             })
             .await
             .map(Option::unwrap_or_default)
@@ -574,6 +576,7 @@ mod tests {
                 AccountId::new([0; 32]),
                 sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET.saturating_add(1),
                 1,
+                true,
             )
             .await
             .expect_err("an offset above the maximum must be refused");

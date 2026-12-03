@@ -334,7 +334,8 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
             sequencer_ffi,
             owner_id.into(),
             0,
-            common
+            common,
+            false,
         )
     };
 

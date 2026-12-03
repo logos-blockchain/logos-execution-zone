@@ -563,6 +563,7 @@ impl StorageActor {
         account_id: AccountId,
         offset: u64,
         limit: u64,
+        newest_first: bool,
     ) -> Result<Option<Vec<LeeTransaction>>> {
         let meta_acc_opt: Option<entities::AccountIdToBlockIdMetaLen> =
             self.db()
@@ -580,7 +581,12 @@ impl StorageActor {
         let mut local_offset = 0;
         let mut local_limit = 0;
 
-        'outer: for i in 0..meta_acc_data.length {
+        'outer: for step in 0..meta_acc_data.length {
+            let i = if newest_first {
+                meta_acc_data.length.saturating_sub(1).saturating_sub(step)
+            } else {
+                step
+            };
             let mapping_key = entities::AccountIdToBlockIdKey::new(account_id, i);
 
             let block_id = self
@@ -591,7 +597,7 @@ impl StorageActor {
                 )))?
                 .block_id;
 
-            let affecting_transactions = self
+            let mut affecting_transactions: Vec<_> = self
                 .db()
                 .get::<entities::Block>(&encoding::BigEndian::new(&block_id))?
                 .ok_or(Error::DatabaseError(anyhow::anyhow!(
@@ -601,7 +607,11 @@ impl StorageActor {
                 .body
                 .transactions
                 .into_iter()
-                .filter(|tx| tx.affected_public_account_ids().contains(&account_id));
+                .filter(|tx| tx.affected_public_account_ids().contains(&account_id))
+                .collect();
+            if newest_first {
+                affecting_transactions.reverse();
+            }
 
             for aff_tx in affecting_transactions {
                 if local_offset >= offset {
@@ -1169,10 +1179,11 @@ impl Message<GetAccountTransactions> for StorageActor {
             account_id,
             offset,
             limit,
+            newest_first,
         }: GetAccountTransactions,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.get_affecting_txs_for_account_id(account_id, offset, limit)
+        self.get_affecting_txs_for_account_id(account_id, offset, limit, newest_first)
     }
 }
 

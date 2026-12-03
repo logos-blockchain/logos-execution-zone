@@ -92,6 +92,7 @@ unsafe extern "C" {
         account_id: FfiAccountId,
         offset: u64,
         limit: u64,
+        newest_first: bool,
     ) -> PointerResult<FfiVec<FfiTransaction>, FfiOperationError>;
 
     pub unsafe fn sequencer_ffi_query_events(

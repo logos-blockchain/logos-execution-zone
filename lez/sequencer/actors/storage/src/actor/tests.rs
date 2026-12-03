@@ -514,6 +514,7 @@ async fn net_shortening_reorg_drops_acc_maps() {
                 account_id: clock_acc,
                 offset: 0,
                 limit: 3,
+                newest_first: false,
             })
             .await
             .expect("Failed to get block id by map"),
@@ -535,6 +536,7 @@ async fn net_shortening_reorg_drops_acc_maps() {
                 account_id: clock_acc,
                 offset: 0,
                 limit: 3,
+                newest_first: false,
             })
             .await
             .expect("Failed to get block id by map"),
@@ -1038,6 +1040,7 @@ async fn the_first_block_written_starts_the_chain() {
                 account_id: clock_acc,
                 offset: 0,
                 limit: 100,
+                newest_first: false,
             })
             .await
             .expect("Failed to get block id by map"),
@@ -1085,6 +1088,7 @@ async fn the_first_block_written_starts_the_chain() {
                 account_id: clock_acc,
                 offset: 0,
                 limit: 100,
+                newest_first: false,
             })
             .await
             .expect("Failed to get block id by map"),
@@ -1147,6 +1151,7 @@ async fn acc_id_to_tx_map_corectness() {
                 account_id: clock_acc,
                 offset: 0,
                 limit: 2,
+                newest_first: false,
             })
             .await
             .expect("Failed to get block id by map"),
@@ -1162,6 +1167,7 @@ async fn acc_id_to_tx_map_corectness() {
                 account_id: clock_acc,
                 offset: 1,
                 limit: 2,
+                newest_first: false,
             })
             .await
             .expect("Failed to get block id by map"),
@@ -1176,7 +1182,24 @@ async fn acc_id_to_tx_map_corectness() {
             .ask(GetAccountTransactions {
                 account_id: clock_acc,
                 offset: 1,
+                limit: 2,
+                newest_first: true,
+            })
+            .await
+            .expect("Failed to get block id by map"),
+        Some(vec![
+            block_3_clock_tx.clone().into(),
+            block_2_clock_tx.clone().into()
+        ])
+    );
+
+    assert_eq!(
+        storage_ref
+            .ask(GetAccountTransactions {
+                account_id: clock_acc,
+                offset: 1,
                 limit: 3,
+                newest_first: false,
             })
             .await
             .expect("Failed to get block id by map"),
@@ -1291,6 +1314,7 @@ async fn an_account_page_is_empty_at_limit_zero_and_capped_above_the_page() {
                 account_id,
                 offset: 0,
                 limit,
+                newest_first: false,
             })
             .await
             .expect("Failed to read the account's transactions")
@@ -1321,6 +1345,7 @@ async fn an_account_lists_each_transaction_of_a_block_once() {
                 account_id,
                 offset: 0,
                 limit: 10,
+                newest_first: false,
             })
             .await
             .expect("Failed to read the account's transactions")
@@ -1365,6 +1390,7 @@ async fn a_block_replaced_at_its_height_leaves_the_account_index() {
             account_id,
             offset: 0,
             limit: 10,
+            newest_first: false,
         })
         .await
         .expect("Failed to read the account's transactions");
@@ -1400,6 +1426,7 @@ async fn an_account_untouched_by_a_replacing_block_keeps_no_entry_for_it() {
             account_id,
             offset: 0,
             limit: 10,
+            newest_first: false,
         })
         .await
         .expect("Failed to read the account's transactions");

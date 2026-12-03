@@ -27,7 +27,7 @@ pub const PRIVATE_FEE_BELOW_HEAD_ERROR_CODE: i32 = -31901;
 pub const SEQUENCER_IS_NOT_ONLINE_ERROR_CODE: i32 = -31902;
 
 /// Largest `offset` `getTransactionsByAccount` accepts: the read walks the account's history
-/// from its start, a block per entry.
+/// from the end the page starts at, a block per entry.
 pub const MAX_ACCOUNT_TRANSACTIONS_OFFSET: u64 = 1000;
 
 /// Type alias for RPC client. Only available when `client` feature is enabled.
@@ -108,14 +108,16 @@ pub trait Rpc {
         tx_hash: HashType,
     ) -> Result<Option<TransactionReceipt>, ErrorObjectOwned>;
 
-    /// A page of the transactions affecting `account_id`, oldest first; empty for an account
-    /// none affected. `offset` may be at most [`MAX_ACCOUNT_TRANSACTIONS_OFFSET`].
+    /// A page of the transactions affecting `account_id`, from its latest back if `newest_first`
+    /// and from its first on otherwise; empty for an account none affected. `offset` may be at
+    /// most [`MAX_ACCOUNT_TRANSACTIONS_OFFSET`].
     #[method(name = "getTransactionsByAccount")]
     async fn get_transactions_by_account(
         &self,
         account_id: AccountId,
         offset: u64,
         limit: u64,
+        newest_first: bool,
     ) -> Result<Vec<LeeTransaction>, ErrorObjectOwned>;
 
     #[method(name = "getAccountsNonces")]

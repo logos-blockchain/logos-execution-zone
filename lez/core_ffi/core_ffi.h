@@ -1833,6 +1833,8 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
  * - `offset`: `u64` - first tx id of query
  * - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
  *   `InvalidArgument`
+ * - `newest_first`: `bool` - whether the page starts at the account's latest transaction rather
+ *   than its first
  *
  * # Returns
  *
@@ -1846,7 +1848,8 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
 struct PointerResult_FfiVec_FfiTransaction_____FfiOperationError sequencer_ffi_query_transactions_by_account(const struct SequencerServiceFFI *sequencer,
                                                                                                              FfiAccountId account_id,
                                                                                                              uint64_t offset,
-                                                                                                             uint64_t limit);
+                                                                                                             uint64_t limit,
+                                                                                                             bool newest_first);
 
 /**
  * Query the block id by transaction hash from sequencer.

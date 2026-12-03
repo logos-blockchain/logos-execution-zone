@@ -570,6 +570,8 @@ pub unsafe extern "C" fn sequencer_ffi_query_block_vec(
 /// - `offset`: `u64` - first tx id of query
 /// - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
 ///   `InvalidArgument`
+/// - `newest_first`: `bool` - whether the page starts at the account's latest transaction rather
+///   than its first
 ///
 /// # Returns
 ///
@@ -585,6 +587,7 @@ pub unsafe extern "C" fn sequencer_ffi_query_transactions_by_account(
     account_id: FfiAccountId,
     offset: u64,
     limit: u64,
+    newest_first: bool,
 ) -> PointerResult<FfiVec<FfiTransaction>, FfiOperationError> {
     if limit > MAX_ACCOUNT_TRANSACTIONS_PAGE {
         tracing::error!(
@@ -607,6 +610,7 @@ pub unsafe extern "C" fn sequencer_ffi_query_transactions_by_account(
                 account_id: account_id.into(),
                 offset,
                 limit,
+                newest_first,
             })
             .send(),
     );

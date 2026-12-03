@@ -177,7 +177,7 @@ pub async fn get_blocks(before: Option<BlockId>, limit: u64) -> Result<Vec<Block
     Ok(blocks)
 }
 
-/// Get transactions by account
+/// Get transactions by account, newest first.
 #[server]
 pub async fn get_transactions_by_account(
     account_id: AccountId,
@@ -185,7 +185,7 @@ pub async fn get_transactions_by_account(
     limit: u64,
 ) -> Result<Vec<Transaction>, ServerFnError> {
     Ok(expect_context::<SequencerClient>()
-        .get_transactions_by_account(account_id.into(), offset, limit)
+        .get_transactions_by_account(account_id.into(), offset, limit, true)
         .await
         .map_err(rpc_error)?
         .into_iter()
