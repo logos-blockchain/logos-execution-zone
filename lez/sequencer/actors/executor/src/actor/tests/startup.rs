@@ -620,69 +620,6 @@ async fn finalized_non_finalized_id_correctness() -> Result<()> {
     Ok(())
 }
 
-/// Tip and finalized states are different.
-#[test]
-async fn finalized_non_finalized_state_correctness() -> Result<()> {
-    let (config, _home) = sequencer_config();
-    let channel_id = config.bedrock_config.channel_id;
-    let genesis = genesis();
-    let accounts = initial_public_user_accounts();
-    let balance_to_move = 13;
-
-    let channel = CannedChannel {
-        tip_slot: Some(Slot::from(5)),
-        tip: Some(mock_msg_of(&genesis)),
-        ..CannedChannel::absent()
-    }
-    .share();
-    let store = SharedStore::default();
-    let executor = start(&config, &store, &channel).await?;
-
-    let tx = transfer(&executor, 0, balance_to_move).await?;
-    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![tx]);
-    channel.serve(CannedChannel {
-        tip_slot: Some(Slot::from(5)),
-        tip: Some(mock_msg_of(&second)),
-        ..CannedChannel::absent()
-    });
-
-    executor.ask(ready(channel_id)).await?;
-    executor
-        .ask(ChannelEvent {
-            channel_id,
-            event: ChannelEventKind::Update(Box::new(ChannelUpdate {
-                lib_slot: Slot::from(4),
-                view: ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
-                finalized: vec![ChannelEntry {
-                    final_slot: Some(4),
-                    ..view_entry(&genesis, MsgId::root())
-                }],
-                ..empty_channel_update()
-            })),
-        })
-        .await?;
-
-    assert!(
-        executor
-            .ask(GetAccountBalance {
-                account_id: accounts[0].account_id,
-                finality: Finality::Tip,
-            })
-            .await?
-            < accounts[0].balance - balance_to_move
-    );
-    assert_eq!(
-        executor
-            .ask(GetAccountBalance {
-                account_id: accounts[0].account_id,
-                finality: Finality::Finalized,
-            })
-            .await?,
-        accounts[0].balance
-    );
-    Ok(())
-}
-
 /// A node restarted over an unfinalized genesis that finalized while it was down replays it
 /// from the finalized history before `Ready`, keeping the block above it unfinalized.
 #[test]

@@ -3482,7 +3482,8 @@ mod tests {
 
     use bip39::Mnemonic;
     use common::{
-        PageLimit, block::Block, test_utils::produce_dummy_block, transaction::LeeTransaction,
+        Finality, PageLimit, block::Block, test_utils::produce_dummy_block,
+        transaction::LeeTransaction,
     };
     use jsonrpsee::{
         RpcModule,
@@ -4047,19 +4048,25 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getAccount", move |params, _, _| {
-                let account_id = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let account_id = params.next::<AccountId>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>((account_id == public).then(Account::default))
             })
             .unwrap();
         sequencer
             .register_method("getRecoveryBinding", move |params, _, _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
         sequencer
             .register_method("getAccountView", move |params, _, _| {
-                let actor = params.one::<Actor>()?;
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>((actor.account_id == ownership).then(|| staked.clone()))
             })
             .unwrap();
@@ -4135,13 +4142,17 @@ mod tests {
         let mut sequencer = RpcModule::new(Arc::clone(&submitted));
         sequencer
             .register_method("getRecoveryBinding", move |params, _, _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
         sequencer
             .register_method("getAccountView", move |params, _, _| {
-                let actor = params.one::<Actor>()?;
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>(
                     (actor.account_id == sender).then(|| Account::funded(100)),
                 )
@@ -4223,7 +4234,9 @@ mod tests {
         let mut sequencer = RpcModule::new(());
         sequencer
             .register_method("getRecoveryBinding", move |params, (), _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
@@ -4516,7 +4529,8 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getPublications", |params, served, _| {
-                let (from_position, limit) = params.parse::<(CommitmentPosition, PageLimit)>()?;
+                let (from_position, limit, _finality) =
+                    params.parse::<(CommitmentPosition, PageLimit, Finality)>()?;
                 let served = served.lock().unwrap();
                 Ok::<_, ErrorObjectOwned>(PublicationsPage {
                     publications: served
@@ -4532,7 +4546,9 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getRecoveryBinding", |params, served, _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>(
                     served
                         .lock()
@@ -4545,7 +4561,9 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getAccountView", |params, served, _| {
-                let actor = params.one::<Actor>()?;
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Finality>()?;
                 Ok::<_, ErrorObjectOwned>(
                     served
                         .lock()
@@ -4573,8 +4591,8 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getProofsAndRoot", |params, served, _| {
-                let (commitments, positions) =
-                    params.parse::<(Vec<Commitment>, Vec<CommitmentPosition>)>()?;
+                let (commitments, positions, _finality) =
+                    params.parse::<(Vec<Commitment>, Vec<CommitmentPosition>, Finality)>()?;
                 // One message path is served, under a root computed from it.
                 let paths: Vec<Option<MembershipProof>> = positions
                     .iter()
