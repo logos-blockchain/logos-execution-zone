@@ -165,7 +165,9 @@ impl SharedChannel {
         });
         mock.expect_handle_create_channel().returning({
             let channel = self.clone();
-            move |CreateChannel { genesis, .. }, _ctx| channel.land(&genesis, None, Vec::new())
+            move |CreateChannel { genesis, .. }, _ctx| {
+                channel.land(&genesis, None, Vec::new(), Vec::new())
+            }
         });
         mock.expect_handle_publish_block().returning({
             let channel = self.clone();
@@ -176,7 +178,12 @@ impl SharedChannel {
                       parent,
                   },
                   _ctx| {
-                let outcome = channel.publish(&block, parent, mock_released_notes(&withdrawals))?;
+                let outcome = channel.publish(
+                    &block,
+                    parent,
+                    mock_released_notes(&withdrawals),
+                    Vec::new(),
+                )?;
                 channel.record_pin(Vec::new());
                 Ok(outcome)
             }
@@ -235,7 +242,8 @@ impl SharedChannel {
                         block.header.block_id
                     )));
                 }
-                let outcome = channel.publish(&block, Some(pin.parent()), Vec::new())?;
+                let outcome =
+                    channel.publish(&block, Some(pin.parent()), Vec::new(), notes.clone())?;
                 channel.record_pin(notes);
                 Ok(outcome)
             }
@@ -250,6 +258,7 @@ impl SharedChannel {
         block: &Block,
         parent: Option<MsgId>,
         released_notes: Vec<NoteId>,
+        pinned_notes: Vec<NoteId>,
     ) -> Result<PublishOutcome> {
         let current = self.lock().tip;
         if let Some(parent) = parent
@@ -260,7 +269,7 @@ impl SharedChannel {
                 block.header.block_id
             )));
         }
-        self.land(block, parent, released_notes)
+        self.land(block, parent, released_notes, pinned_notes)
     }
 
     /// Records the deposit notes a landed publish pinned.
@@ -276,6 +285,7 @@ impl SharedChannel {
         block: &Block,
         parent: Option<MsgId>,
         released_notes: Vec<NoteId>,
+        pinned_notes: Vec<NoteId>,
     ) -> Result<PublishOutcome> {
         let mut channel = self.lock();
         if channel.publish_fails {
@@ -293,6 +303,7 @@ impl SharedChannel {
             this_msg,
             parent,
             released_notes,
+            pinned_notes,
         })
     }
 

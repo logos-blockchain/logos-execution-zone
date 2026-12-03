@@ -390,14 +390,10 @@ impl ValidatedStateDiff {
             LeeError::OutOfValidityWindow
         );
 
-        // 4. Commitment freshness
-        state.check_commitments_are_new(&commitments)?;
+        // 4. Commitment, nullifier and recovery binding freshness
+        tx.check_unspent(state)?;
 
-        // 5. Nullifier uniqueness
-        state.check_nullifiers_are_valid(&nullifiers)?;
-        state.check_recovery_bindings_are_new(&execution.recovery_bindings)?;
-
-        // 6. Proof verification, after the state lookups a replayed transaction fails
+        // 5. Proof verification, after the state lookups a replayed transaction fails
         check_privacy_preserving_circuit_proof_is_valid(
             state,
             &tx.witness_set.proof,
@@ -405,7 +401,7 @@ impl ValidatedStateDiff {
             execution,
         )?;
 
-        // 7. Entry: the public part runs a public root; a privately received message is spent by
+        // 6. Entry: the public part runs a public root; a privately received message is spent by
         // its private action alone.
         let request = PublicPart::new(
             message.public_context.clone(),
@@ -517,6 +513,16 @@ impl ValidatedStateDiff {
     #[must_use]
     pub const fn public_diff(&self) -> &HashMap<AccountId, Account> {
         &self.0.public_diff
+    }
+
+    /// The diff reverted: only the signers' nonce advances and key rotations, as a chargeable
+    /// failure keeps.
+    #[must_use]
+    pub fn into_signers_only(self) -> Self {
+        Self(StateDiff {
+            signers: self.0.signers,
+            ..StateDiff::default()
+        })
     }
 
     pub(crate) fn into_state_diff(self) -> StateDiff {

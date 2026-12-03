@@ -268,7 +268,7 @@ impl AccountId {
         bytes[32..64].copy_from_slice(account_id.as_ref());
         bytes[64..96].copy_from_slice(&seed.0);
         bytes[96..128].copy_from_slice(&npk.to_byte_array());
-        bytes[128..].copy_from_slice(vpk.to_bytes());
+        bytes[128..].copy_from_slice(&vpk.to_bytes());
         Self::new(
             Impl::hash_bytes(&bytes)
                 .as_bytes()

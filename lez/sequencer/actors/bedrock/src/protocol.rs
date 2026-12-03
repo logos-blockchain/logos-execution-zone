@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, num::NonZero, time::Duration};
 
-pub use chain_state::ChannelEntry;
+pub use chain_state::{ChannelEntry, L1Order};
 use common::block::Block;
 use kameo::{Reply, actor::ReplyRecipient};
 pub use logos_blockchain_zone_sdk::{
@@ -82,8 +82,8 @@ pub struct ChannelUpdate {
     pub view: ViewChange,
     /// Message-lineage entries whose L1 block reached finality, in channel order.
     pub finalized: Vec<ChannelEntry>,
-    /// Finalized Bedrock deposit events, to record and mint on L2.
-    pub deposits: Vec<DepositInfo>,
+    /// Finalized Bedrock deposit events, each with its place on final L1.
+    pub deposits: Vec<(L1Order, DepositInfo)>,
     /// Deposits seen in L1 blocks before finality. Observations, not view: a reorg can drop one
     /// or deliver it again.
     pub pending_deposits: Vec<DepositInfo>,
@@ -336,6 +336,8 @@ pub struct PublishOutcome {
     /// Channel notes the bundled withdrawals release, empty for a plain
     /// publish.
     pub released_notes: Vec<NoteId>,
+    /// Channel notes the bundle spends to pin deposits, empty unless it pins.
+    pub pinned_notes: Vec<NoteId>,
 }
 
 /// Fund a channel config moving the channel to the config described here, ready to be signed.

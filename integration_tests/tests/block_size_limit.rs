@@ -12,12 +12,12 @@ use integration_tests::{TIME_TO_WAIT_FOR_BLOCK_SECONDS, config::SequencerPartial
 use lee::{AccountId, Actor, test_utils::TestSigner};
 use lee_core::account::Nonce;
 use sequencer_core::config::ChannelParams;
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
 };
 use testnet_initial_state::initial_pub_accounts_private_keys;
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 #[test]
 async fn reject_oversized_transaction() -> Result<()> {
@@ -36,9 +36,9 @@ async fn reject_oversized_transaction() -> Result<()> {
         .build()
         .await?;
 
-    // Larger than any block Bedrock can carry. The size check runs before the fee check, so a
-    // signed but unfunded `WriteSegment` is enough to exercise it.
-    let oversized_binary = vec![0_u8; 1900 * 1024];
+    // Over the default 1 MiB block but under the ingress cap, so the executor refuses it. The size
+    // check runs before the fee check, so a signed but unfunded `WriteSegment` is enough.
+    let oversized_binary = vec![0_u8; 1500 * 1024];
     let segment_signer = TestSigner::new(220);
     let segment_id = segment_signer.account_id();
     let segment = Actor::new(segment_id, lee_core::program::PROGRAM_LOADER_ACCOUNT_ID);

@@ -139,6 +139,9 @@ pub enum IngestVerdict {
     Refused(String),
     /// Can never be valid, whatever the head: not forwarded, and its sender is penalized.
     Invalid(String),
+    /// Already applied at the head, a replay: not forwarded, and its sender is not penalized
+    /// since the head may be reorged.
+    AlreadySeen(String),
 }
 
 impl IngestVerdict {
@@ -149,6 +152,7 @@ impl IngestVerdict {
             Self::Admitted => (gossipsub::MessageAcceptance::Accept, true),
             Self::Refused(_) => (gossipsub::MessageAcceptance::Accept, false),
             Self::Invalid(_) => (gossipsub::MessageAcceptance::Reject, true),
+            Self::AlreadySeen(_) => (gossipsub::MessageAcceptance::Ignore, false),
         }
     }
 }
@@ -202,15 +206,7 @@ impl GossipActor {
             {
                 return default_message_id(msg);
             }
-            // Undecodable messages still need a message-id, but it must be a
-            // deterministic digest, not the attacker-controlled bytes
-            // themselves and not a process-local hash (`DefaultHasher`):
-            // every peer has to derive the same id from the same data.
-            let id = borsh::from_slice::<LeeTransaction>(&msg.data).map_or_else(
-                |_| common::block::OwnHasher::hash(&msg.data).0.to_vec(),
-                |tx| tx.hash().0.to_vec(),
-            );
-            gossipsub::MessageId::from(id)
+            transaction_message_id(&msg.data)
         };
         // A constant, so no node drops at the codec a frame its peers send, sized
         // for the largest L2 transaction or channel-signing draft (one Bedrock transaction).
@@ -544,6 +540,10 @@ impl GossipActor {
                 tracing::debug!(%source, %reason, "Rejecting gossiped tx");
                 gossipsub::MessageAcceptance::Reject
             }
+            TxEvaluation::Ignore(reason) => {
+                tracing::debug!(%source, %reason, "Ignoring gossiped tx");
+                gossipsub::MessageAcceptance::Ignore
+            }
             TxEvaluation::Accept(tx) => {
                 let hash = tx.hash();
                 if self.seen.contains(&hash) {
@@ -552,12 +552,13 @@ impl GossipActor {
                     // Through the admission door (fee screen, authentication,
                     // mempool push). A refusal is advisory: the tx is forwarded,
                     // and stays unseen so a rebroadcast can retry once e.g. its
-                    // payer is funded or the mempool has room. An invalid tx is
-                    // neither forwarded nor checked again.
+                    // payer is funded or the mempool has room. A replay is not
+                    // forwarded. An invalid tx is neither forwarded nor checked
+                    // again.
                     let verdict = (self.submit)(*tx).await;
                     match &verdict {
                         IngestVerdict::Admitted => {}
-                        IngestVerdict::Refused(reason) => {
+                        IngestVerdict::Refused(reason) | IngestVerdict::AlreadySeen(reason) => {
                             tracing::debug!(tx_hash = %hash, %reason, "Not admitting gossiped tx");
                         }
                         IngestVerdict::Invalid(reason) => {
@@ -984,6 +985,12 @@ fn is_unspecified(addr: &Multiaddr) -> bool {
         Protocol::Ip6(ip) => ip.is_unspecified(),
         _ => false,
     })
+}
+
+/// A digest of the whole payload, so no other payload, decodable or not, can take a transaction's
+/// id.
+fn transaction_message_id(data: &[u8]) -> gossipsub::MessageId {
+    gossipsub::MessageId::from(common::block::OwnHasher::hash(data).0.to_vec())
 }
 
 /// Gossipsub's own default id: publisher plus a fresh per-publish sequence number.

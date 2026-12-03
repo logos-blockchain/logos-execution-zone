@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use common::transaction::LeeTransaction;
+use common::transaction::{LeeTransaction, SubmittedTransaction};
 use jsonrpsee::{
     core::async_trait,
     types::{ErrorCode, ErrorObjectOwned},
@@ -37,7 +37,10 @@ impl<E: ExecutorActorTrait> Service<E> {
 
 #[async_trait]
 impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
-    async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, ErrorObjectOwned> {
+    async fn send_transaction(
+        &self,
+        SubmittedTransaction(tx): SubmittedTransaction,
+    ) -> Result<HashType, ErrorObjectOwned> {
         sequencer_rpc_server_actor_metrics::increment_submitted_transactions_total();
 
         let tx_hash = tx.hash();
@@ -421,6 +424,7 @@ fn map_executor_error<M>(
             | sequencer_executor_actor::error::Error::TransactionTooLarge { .. }
             | sequencer_executor_actor::error::Error::InvalidTransaction(_)
             | sequencer_executor_actor::error::Error::RefusedAtHead(_)
+            | sequencer_executor_actor::error::Error::AlreadySeen(_)
             | sequencer_executor_actor::error::Error::PendingAuthentication(_)
             | sequencer_executor_actor::error::Error::PendingSlot(_)) => {
                 // With its cause, which the sender is shown.
