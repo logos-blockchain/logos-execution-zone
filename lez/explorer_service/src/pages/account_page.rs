@@ -13,10 +13,9 @@ use crate::{
 #[component]
 pub fn AccountPage() -> impl IntoView {
     let params = use_params_map();
-    let (tx_offset, set_tx_offset) = signal(0_u64);
     let (all_transactions, set_all_transactions) = signal(Vec::new());
     let (is_loading, set_is_loading) = signal(false);
-    let (has_more, set_has_more) = signal(true);
+    let (next_cursor, set_next_cursor) = signal(None);
     let tx_limit = 10_u64;
 
     // Parse account ID from URL params
@@ -38,7 +37,7 @@ pub fn AccountPage() -> impl IntoView {
     // Load initial transactions
     let transactions_resource = Resource::new(account_id, move |acc_id_opt| async move {
         match acc_id_opt {
-            Some(acc_id) => api::get_transactions_by_account(acc_id, 0, tx_limit).await,
+            Some(acc_id) => api::get_transactions_by_account(acc_id, None, tx_limit).await,
             None => Err(leptos::prelude::ServerFnError::ServerError(
                 "Invalid account ID".to_owned(),
             )),
@@ -47,40 +46,29 @@ pub fn AccountPage() -> impl IntoView {
 
     // Update all_transactions when initial load completes
     Effect::new(move || {
-        if let Some(Ok(txs)) = transactions_resource.get() {
-            set_all_transactions.set(txs.clone());
-            set_has_more.set(
-                u64::try_from(txs.len()).expect("Transaction count should fit in u64") == tx_limit,
-            );
+        if let Some(Ok(page)) = transactions_resource.get() {
+            set_all_transactions.set(page.transactions);
+            set_next_cursor.set(page.next_cursor);
         }
     });
 
     // Load more transactions handler
     let load_more = move |_| {
-        let Some(acc_id) = account_id() else {
+        let (Some(acc_id), Some(cursor)) = (account_id(), next_cursor.get()) else {
             return;
         };
 
         set_is_loading.set(true);
-        let current_offset = tx_offset.get().saturating_add(tx_limit);
-        set_tx_offset.set(current_offset);
 
         leptos::task::spawn_local(async move {
-            match api::get_transactions_by_account(acc_id, current_offset, tx_limit).await {
-                Ok(mut new_txs) => {
-                    let txs_count =
-                        u64::try_from(new_txs.len()).expect("Transaction count should fit in u64");
-                    set_all_transactions.update(|txs| {
-                        // A transaction landing between pages shifts the offset, repeating rows.
-                        new_txs.retain(|tx| txs.iter().all(|seen| seen.hash() != tx.hash()));
-                        txs.extend(new_txs);
-                    });
-                    set_has_more.set(txs_count == tx_limit);
+            match api::get_transactions_by_account(acc_id, Some(cursor), tx_limit).await {
+                Ok(page) => {
+                    set_all_transactions.update(|txs| txs.extend(page.transactions));
+                    set_next_cursor.set(page.next_cursor);
                 }
                 Err(e) => {
                     tracing::error!(error = %e, "Failed to load more transactions");
-                    // Also where the sequencer stops serving an account's history.
-                    set_has_more.set(false);
+                    set_next_cursor.set(None);
                 }
             }
             set_is_loading.set(false);
@@ -192,7 +180,7 @@ pub fn AccountPage() -> impl IntoView {
                                                                                     .collect::<Vec<_>>()}
                                                                             </div>
                                                                             {move || {
-                                                                                if has_more.get() {
+                                                                                if next_cursor.get().is_some() {
                                                                                     view! {
                                                                                         <button
                                                                                             class="load-more-button"

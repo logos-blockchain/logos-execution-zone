@@ -5,10 +5,10 @@ pub use jsonrpsee::types::ErrorObjectOwned;
 #[cfg(feature = "client")]
 pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
 use sequencer_service_protocol::{
-    Account, AccountId, AccountSummary, Actor, Block, BlockId, ChannelId, Commitment,
-    CommitmentPosition, CommitmentSetDigest, EncryptedNote, HashType, LeeTransaction,
-    MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage, SequencerStatus,
-    SubmittedTransaction, SystemProposalReport, TransactionReceipt, ZoneId,
+    Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
+    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
+    HashType, LeeTransaction, MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage,
+    SequencerStatus, SubmittedTransaction, SystemProposalReport, TransactionReceipt, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
 
@@ -25,10 +25,6 @@ pub const PRIVATE_FEE_BELOW_HEAD_ERROR_CODE: i32 = -31901;
 /// Error code the sequencer replies with while it is not online yet, e.g. still bootstrapping
 /// from the channel.
 pub const SEQUENCER_IS_NOT_ONLINE_ERROR_CODE: i32 = -31902;
-
-/// Largest `offset` `getTransactionsByAccount` accepts: the read walks the account's history
-/// from the end the page starts at, a block per entry.
-pub const MAX_ACCOUNT_TRANSACTIONS_OFFSET: u64 = 1000;
 
 /// Type alias for RPC client. Only available when `client` feature is enabled.
 ///
@@ -109,16 +105,17 @@ pub trait Rpc {
     ) -> Result<Option<TransactionReceipt>, ErrorObjectOwned>;
 
     /// A page of the transactions affecting `account_id`, from its latest back if `newest_first`
-    /// and from its first on otherwise; empty for an account none affected. `offset` may be at
-    /// most [`MAX_ACCOUNT_TRANSACTIONS_OFFSET`].
+    /// and from its first on otherwise; empty for an account none affected. `cursor` is the
+    /// `next_cursor` of the page before, asked with the same `newest_first`, and `None` for the
+    /// first page.
     #[method(name = "getTransactionsByAccount")]
     async fn get_transactions_by_account(
         &self,
         account_id: AccountId,
-        offset: u64,
+        cursor: Option<AccountTransactionsCursor>,
         limit: u64,
         newest_first: bool,
-    ) -> Result<Vec<LeeTransaction>, ErrorObjectOwned>;
+    ) -> Result<AccountTransactionsPage, ErrorObjectOwned>;
 
     #[method(name = "getAccountsNonces")]
     async fn get_accounts_nonces(

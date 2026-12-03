@@ -12,11 +12,11 @@ use kameo::{
 use sequencer_executor_actor::ExecutorActorTrait;
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
-    Account, AccountId, AccountSummary, Actor, Block, BlockId, ChannelId, Commitment,
-    CommitmentPosition, CommitmentSetDigest, EncryptedNote, FeeStateQuote, HashType, HexBytes,
-    MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage, SequencerPublicKey,
-    SequencerStatus, SystemProposal, SystemProposalApproval, SystemProposalReport,
-    TransactionReceipt, ZoneId,
+    Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
+    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
+    FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce, PageLimit, ProgramId,
+    PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
+    SystemProposalReport, TransactionReceipt, ZoneId,
 };
 use tracing::debug;
 
@@ -202,29 +202,38 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_transactions_by_account(
         &self,
         account_id: AccountId,
-        offset: u64,
+        cursor: Option<AccountTransactionsCursor>,
         limit: u64,
         newest_first: bool,
-    ) -> Result<Vec<LeeTransaction>, ErrorObjectOwned> {
-        if offset > sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET {
-            return Err(ErrorObjectOwned::owned(
-                ErrorCode::InvalidParams.code(),
-                format!(
-                    "Offset {offset} is above the maximum of {}",
-                    sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET
-                ),
-                None::<()>,
-            ));
-        }
+    ) -> Result<AccountTransactionsPage, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetAccountTransactions {
                 account_id,
-                offset,
+                cursor: cursor.map(|cursor| {
+                    sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                        entry: cursor.entry,
+                        tx: cursor.tx,
+                    }
+                }),
                 limit,
                 newest_first,
             })
             .await
-            .map(Option::unwrap_or_default)
+            .map(|page| {
+                page.map_or_else(
+                    || AccountTransactionsPage {
+                        transactions: Vec::new(),
+                        next_cursor: None,
+                    },
+                    |page| AccountTransactionsPage {
+                        transactions: page.transactions,
+                        next_cursor: page.next_cursor.map(|next| AccountTransactionsCursor {
+                            entry: next.entry,
+                            tx: next.tx,
+                        }),
+                    },
+                )
+            })
             .map_err(map_executor_error)
     }
 
@@ -567,20 +576,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_account_transactions_offset_above_the_maximum_is_refused() {
-        // No expectation set: the executor must not be asked.
-        let service = Service::new(MockExecutorActor::spawn(MockExecutorActor::new()), None);
+    async fn an_account_transactions_cursor_goes_to_the_executor_and_the_next_one_comes_back() {
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_account_transactions()
+            .withf(|msg, _| {
+                msg.cursor
+                    == Some(
+                        sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                            entry: 4,
+                            tx: 2,
+                        },
+                    )
+            })
+            .returning(|_, _| {
+                Ok(Some(
+                    sequencer_executor_actor::protocol::AccountTransactionsPage {
+                        transactions: Vec::new(),
+                        next_cursor: Some(
+                            sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                                entry: 3,
+                                tx: 0,
+                            },
+                        ),
+                    },
+                ))
+            });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
 
-        let refused = service
+        let page = service
             .get_transactions_by_account(
                 AccountId::new([0; 32]),
-                sequencer_service_rpc::MAX_ACCOUNT_TRANSACTIONS_OFFSET.saturating_add(1),
+                Some(AccountTransactionsCursor { entry: 4, tx: 2 }),
                 1,
                 true,
             )
             .await
-            .expect_err("an offset above the maximum must be refused");
-        assert_eq!(refused.code(), ErrorCode::InvalidParams.code());
+            .expect("the page read must succeed");
+        assert_eq!(
+            page.next_cursor,
+            Some(AccountTransactionsCursor { entry: 3, tx: 0 })
+        );
     }
 
     #[tokio::test]

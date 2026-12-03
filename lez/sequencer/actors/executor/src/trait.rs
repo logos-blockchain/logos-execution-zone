@@ -14,12 +14,13 @@ use crate::{
     Result,
     error::Error,
     protocol::{
-        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
-        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
-        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath,
-        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
-        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
+        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
+        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
+        GetLastBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
+        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
+        SubmitSystemApproval, Transaction,
     },
 };
 
@@ -30,7 +31,7 @@ pub trait ExecutorActorTrait:
     + Message<GetBlock, Reply = Result<Option<Block>>>
     + Message<GetBlockRange, Reply = DelegatedReply<Result<Vec<Block>>>>
     + Message<GetBlockByHash, Reply = Result<Option<BlockId>>>
-    + Message<GetAccountTransactions, Reply = Result<Option<Vec<LeeTransaction>>>>
+    + Message<GetAccountTransactions, Reply = Result<Option<AccountTransactionsPage>>>
     + Message<GetLastBlockId, Reply = Result<BlockId>>
     + Message<GetAccountBalance, Reply = Result<Balance>>
     + Message<GetTransaction, Reply = Result<Option<(LeeTransaction, BlockId)>>>

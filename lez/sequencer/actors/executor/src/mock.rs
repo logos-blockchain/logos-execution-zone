@@ -25,12 +25,13 @@ use crate::{
     ExecutorActorTrait, Result,
     error::Error,
     protocol::{
-        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
-        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
-        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath,
-        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
-        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
+        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
+        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
+        GetLastBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
+        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
+        SubmitSystemApproval, Transaction,
     },
 };
 
@@ -63,8 +64,8 @@ mockall::mock! {
         pub fn handle_get_account_transactions(
             &mut self,
             msg: GetAccountTransactions,
-            ctx: &mut Context<Self, Result<Option<Vec<LeeTransaction>>>>
-        ) -> Result<Option<Vec<LeeTransaction>>>;
+            ctx: &mut Context<Self, Result<Option<AccountTransactionsPage>>>
+        ) -> Result<Option<AccountTransactionsPage>>;
 
         pub fn handle_get_block_range(
             &mut self,
@@ -263,7 +264,7 @@ impl Message<GetBlockByHash> for MockExecutorActor {
 }
 
 impl Message<GetAccountTransactions> for MockExecutorActor {
-    type Reply = Result<Option<Vec<LeeTransaction>>>;
+    type Reply = Result<Option<AccountTransactionsPage>>;
 
     async fn handle(
         &mut self,

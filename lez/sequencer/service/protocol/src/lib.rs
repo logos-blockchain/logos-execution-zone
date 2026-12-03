@@ -40,6 +40,20 @@ pub struct AccountSummary {
     pub actor_state_lens: BTreeMap<AccountId, u64>,
 }
 
+/// A place in an account's transactions, as `getTransactionsByAccount` handed it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTransactionsCursor {
+    pub entry: u64,
+    pub tx: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTransactionsPage {
+    pub transactions: Vec<LeeTransaction>,
+    /// What to ask the next page with; [`None`] once there is none.
+    pub next_cursor: Option<AccountTransactionsCursor>,
+}
+
 /// The fee market priced off the head state: what a public transaction sizes
 /// its `max_fee` against, and what a private transaction prices its in-proof
 /// fee at.

@@ -8,6 +8,7 @@ use lee_core::{
     account::{AccountId, Actor, Balance, Nonce},
 };
 pub use sequencer_bedrock_actor::protocol::{ChannelId, MsgId, Slot};
+pub use sequencer_storage_actor::protocol::{AccountTransactionsCursor, AccountTransactionsPage};
 
 /// The widest range a [`GetBlockRange`] may span.
 pub const MAX_BLOCK_RANGE_LEN: usize = 1024;
@@ -211,8 +212,11 @@ pub struct GetBlockByHash {
 
 pub struct GetAccountTransactions {
     pub account_id: AccountId,
-    pub offset: u64,
+    /// Where the page starts, as a previous page's `next_cursor` of the same direction; [`None`]
+    /// for the first page.
+    pub cursor: Option<AccountTransactionsCursor>,
     pub limit: u64,
-    /// Whether the page starts at the account's latest transaction rather than its first.
+    /// Whether the pages go from the account's latest transaction back rather than from its
+    /// first on.
     pub newest_first: bool,
 }

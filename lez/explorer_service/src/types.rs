@@ -72,6 +72,20 @@ pub struct AccountSummary {
     pub actor_states: Vec<ActorStateSummary>,
 }
 
+/// A place in an account's transactions, as the sequencer handed it out.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTransactionsCursor {
+    pub entry: u64,
+    pub tx: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTransactionsPage {
+    pub transactions: Vec<Transaction>,
+    /// `None` once there is no next page.
+    pub next_cursor: Option<AccountTransactionsCursor>,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActorStateSummary {
     pub program_account_id: AccountId,

@@ -41,12 +41,13 @@ use crate::{
     actor::state::State,
     error::Error,
     protocol::{
-        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
-        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
-        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath,
-        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
-        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
+        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
+        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
+        GetLastBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
+        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
+        SubmitSystemApproval, Transaction,
     },
 };
 
@@ -788,7 +789,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockByHash> for Exe
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountTransactions>
     for ExecutorActor<S, B>
 {
-    type Reply = Result<Option<Vec<LeeTransaction>>>;
+    type Reply = Result<Option<AccountTransactionsPage>>;
 
     async fn handle(
         &mut self,

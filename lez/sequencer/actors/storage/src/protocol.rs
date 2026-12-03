@@ -6,7 +6,7 @@ use std::{
 use common::{
     HashType,
     block::{Block, BlockMeta},
-    transaction::TxEvents,
+    transaction::{LeeTransaction, TxEvents},
 };
 use lee::{AccountId, V03State};
 use lee_core::BlockId;
@@ -96,10 +96,28 @@ pub struct GetTxHashToBlockIdMapItem {
 
 pub struct GetAccountTransactions {
     pub account_id: AccountId,
-    pub offset: u64,
+    /// Where the page starts, as a previous page's `next_cursor` of the same direction; [`None`]
+    /// for the first page.
+    pub cursor: Option<AccountTransactionsCursor>,
     pub limit: u64,
-    /// Whether the page starts at the account's latest transaction rather than its first.
+    /// Whether the pages go from the account's latest transaction back rather than from its
+    /// first on.
     pub newest_first: bool,
+}
+
+/// A place in an account's transactions: an entry of its block index and how many of that
+/// block's transactions were already read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountTransactionsCursor {
+    pub entry: u64,
+    pub tx: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountTransactionsPage {
+    pub transactions: Vec<LeeTransaction>,
+    /// [`None`] once the page reached the end of the account's transactions.
+    pub next_cursor: Option<AccountTransactionsCursor>,
 }
 
 pub struct GetBlockEvents {

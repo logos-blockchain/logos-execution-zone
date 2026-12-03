@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 use lee_core::execution_state;
 
 use super::{
-    AccountId, AccountSummary, Actor, ActorStateSummary, Authority, BedrockStatus, Block,
-    BlockBody, BlockHeader, BoundaryStep, DeclaredActor, FeeDeclaration, FeeReceipt, HashType,
-    KeyType, Nonce, PrivacyPreservingMessage, PrivacyPreservingTransaction, ProvenFee,
-    PublicExecutionContext, PublicMessage, PublicTransaction, RootCall, SigningKeyState,
-    Transaction, TransactionReceipt, ValidityWindow, WitnessEntry, WitnessSet,
+    AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
+    ActorStateSummary, Authority, BedrockStatus, Block, BlockBody, BlockHeader, BoundaryStep,
+    DeclaredActor, FeeDeclaration, FeeReceipt, HashType, KeyType, Nonce, PrivacyPreservingMessage,
+    PrivacyPreservingTransaction, ProvenFee, PublicExecutionContext, PublicMessage,
+    PublicTransaction, RootCall, SigningKeyState, Transaction, TransactionReceipt, ValidityWindow,
+    WitnessEntry, WitnessSet,
 };
 
 impl From<lee_core::account::AccountId> for AccountId {
@@ -51,6 +52,27 @@ impl From<sequencer_service_protocol::AccountSummary> for AccountSummary {
                     len,
                 })
                 .collect(),
+        }
+    }
+}
+
+impl From<AccountTransactionsCursor> for sequencer_service_protocol::AccountTransactionsCursor {
+    fn from(cursor: AccountTransactionsCursor) -> Self {
+        Self {
+            entry: cursor.entry,
+            tx: cursor.tx,
+        }
+    }
+}
+
+impl From<sequencer_service_protocol::AccountTransactionsPage> for AccountTransactionsPage {
+    fn from(page: sequencer_service_protocol::AccountTransactionsPage) -> Self {
+        Self {
+            transactions: page.transactions.into_iter().map(Into::into).collect(),
+            next_cursor: page.next_cursor.map(|cursor| AccountTransactionsCursor {
+                entry: cursor.entry,
+                tx: cursor.tx,
+            }),
         }
     }
 }

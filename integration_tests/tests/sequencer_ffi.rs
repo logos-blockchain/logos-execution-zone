@@ -14,10 +14,13 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use core_ffi::primitives::types::{
-    FfiOption,
-    actor::FfiDeclaredActor,
-    transaction::{FfiTransaction, FfiTransactionKind},
+use core_ffi::{
+    primitives::types::{
+        FfiOption,
+        actor::FfiDeclaredActor,
+        transaction::{FfiTransaction, FfiTransactionKind},
+    },
+    sequencer::api::query::FfiAccountTransactionsCursor,
 };
 use integration_tests::{
     ffi_helpers::{primitives as primitives_ffi_helpers, sequencer as sequencer_ffi_helpers},
@@ -333,9 +336,14 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
         sequencer_ffi_helpers::sequencer_ffi_query_transactions_by_account(
             sequencer_ffi,
             owner_id.into(),
-            0,
+            FfiAccountTransactionsCursor {
+                entry: 0,
+                tx: 0,
+                is_some: false,
+            },
             common,
             false,
+            std::ptr::null_mut(),
         )
     };
 

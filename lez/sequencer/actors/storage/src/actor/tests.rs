@@ -15,11 +15,11 @@ use lee_core::program::{ProgramEvent, TransactionEvent};
 use crate::{
     StorageActor,
     protocol::{
-        AtomicUpdate, GetAccountTransactions, GetBlock, GetBlockByHash, GetBlockEvents,
-        GetChannelViewBytes, GetFinalSnapshot, GetFirstBlockId, GetLastBlockId, GetLatestBlockMeta,
-        GetLeeState, GetPendingDepositEvents, GetTransactionByHash, GetTransactionReceiptByHash,
-        GetZoneCheckpoint, MAX_ACCOUNT_TRANSACTIONS_PAGE, PendingDepositEventRecord,
-        UpdateZoneCheckpoint, WithdrawalReconciliationKey,
+        AccountTransactionsCursor, AtomicUpdate, GetAccountTransactions, GetBlock, GetBlockByHash,
+        GetBlockEvents, GetChannelViewBytes, GetFinalSnapshot, GetFirstBlockId, GetLastBlockId,
+        GetLatestBlockMeta, GetLeeState, GetPendingDepositEvents, GetTransactionByHash,
+        GetTransactionReceiptByHash, GetZoneCheckpoint, MAX_ACCOUNT_TRANSACTIONS_PAGE,
+        PendingDepositEventRecord, UpdateZoneCheckpoint, WithdrawalReconciliationKey,
     },
 };
 /// An update that touches no block, for filling in one bookkeeping field.
@@ -512,12 +512,13 @@ async fn net_shortening_reorg_drops_acc_maps() {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id: clock_acc,
-                offset: 0,
+                cursor: None,
                 limit: 3,
                 newest_first: false,
             })
             .await
-            .expect("Failed to get block id by map"),
+            .expect("Failed to get block id by map")
+            .map(|page| page.transactions),
         Some(vec![
             genesis_clock_tx.clone().into(),
             block_1a_clock_tx.clone().into(),
@@ -534,12 +535,13 @@ async fn net_shortening_reorg_drops_acc_maps() {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id: clock_acc,
-                offset: 0,
+                cursor: None,
                 limit: 3,
                 newest_first: false,
             })
             .await
-            .expect("Failed to get block id by map"),
+            .expect("Failed to get block id by map")
+            .map(|page| page.transactions),
         Some(vec![
             genesis_clock_tx.clone().into(),
             block_1b_clock_tx.clone().into(),
@@ -1038,12 +1040,13 @@ async fn the_first_block_written_starts_the_chain() {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id: clock_acc,
-                offset: 0,
+                cursor: None,
                 limit: 100,
                 newest_first: false,
             })
             .await
-            .expect("Failed to get block id by map"),
+            .expect("Failed to get block id by map")
+            .map(|page| page.transactions),
         Some(vec![block_1_clock_tx.clone().into()])
     );
 
@@ -1086,12 +1089,13 @@ async fn the_first_block_written_starts_the_chain() {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id: clock_acc,
-                offset: 0,
+                cursor: None,
                 limit: 100,
                 newest_first: false,
             })
             .await
-            .expect("Failed to get block id by map"),
+            .expect("Failed to get block id by map")
+            .map(|page| page.transactions),
         Some(vec![block_1_clock_tx.into(), block_2_clock_tx.into()])
     );
 }
@@ -1149,66 +1153,50 @@ async fn acc_id_to_tx_map_corectness() {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id: clock_acc,
-                offset: 0,
+                cursor: None,
                 limit: 2,
                 newest_first: false,
             })
             .await
-            .expect("Failed to get block id by map"),
+            .expect("Failed to get block id by map")
+            .map(|page| page.transactions),
         Some(vec![
             block_1_clock_tx.clone().into(),
             block_2_clock_tx.clone().into()
         ])
     );
 
-    assert_eq!(
-        storage_ref
-            .ask(GetAccountTransactions {
-                account_id: clock_acc,
-                offset: 1,
-                limit: 2,
-                newest_first: false,
-            })
-            .await
-            .expect("Failed to get block id by map"),
-        Some(vec![
-            block_2_clock_tx.clone().into(),
-            block_3_clock_tx.clone().into()
-        ])
-    );
+    // Each page's cursor leads to the next one, in either direction.
+    let oldest_first: [common::transaction::LeeTransaction; 4] = [
+        block_1_clock_tx.into(),
+        block_2_clock_tx.into(),
+        block_3_clock_tx.into(),
+        block_4_clock_tx.into(),
+    ];
+    let mut latest_first = oldest_first.clone();
+    latest_first.reverse();
+    for (newest_first, expected) in [(false, oldest_first), (true, latest_first)] {
+        let page = async |cursor| {
+            storage_ref
+                .ask(GetAccountTransactions {
+                    account_id: clock_acc,
+                    cursor,
+                    limit: 2,
+                    newest_first,
+                })
+                .await
+                .expect("Failed to get block id by map")
+                .expect("the account is indexed")
+        };
 
-    assert_eq!(
-        storage_ref
-            .ask(GetAccountTransactions {
-                account_id: clock_acc,
-                offset: 1,
-                limit: 2,
-                newest_first: true,
-            })
-            .await
-            .expect("Failed to get block id by map"),
-        Some(vec![
-            block_3_clock_tx.clone().into(),
-            block_2_clock_tx.clone().into()
-        ])
-    );
+        let first = page(None).await;
+        assert_eq!(first.transactions, expected[..2]);
+        assert!(first.next_cursor.is_some());
 
-    assert_eq!(
-        storage_ref
-            .ask(GetAccountTransactions {
-                account_id: clock_acc,
-                offset: 1,
-                limit: 3,
-                newest_first: false,
-            })
-            .await
-            .expect("Failed to get block id by map"),
-        Some(vec![
-            block_2_clock_tx.into(),
-            block_3_clock_tx.into(),
-            block_4_clock_tx.into()
-        ])
-    );
+        let second = page(first.next_cursor).await;
+        assert_eq!(second.transactions, expected[2..]);
+        assert_eq!(second.next_cursor, None);
+    }
 }
 
 /// A record goes by its own op id, never because some other deposit finalized.
@@ -1312,18 +1300,41 @@ async fn an_account_page_is_empty_at_limit_zero_and_capped_above_the_page() {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id,
-                offset: 0,
+                cursor: None,
                 limit,
                 newest_first: false,
             })
             .await
             .expect("Failed to read the account's transactions")
             .expect("the account is indexed")
+            .transactions
             .len()
     };
 
     assert_eq!(page_len(0).await, 0);
     assert_eq!(page_len(u64::MAX).await, page);
+
+    // A page ending inside a block is resumed there.
+    let pages = async |cursor| {
+        storage_ref
+            .ask(GetAccountTransactions {
+                account_id,
+                cursor,
+                limit: u64::MAX,
+                newest_first: true,
+            })
+            .await
+            .expect("Failed to read the account's transactions")
+            .expect("the account is indexed")
+    };
+    let first = pages(None).await;
+    let rest = pages(first.next_cursor).await;
+    assert_eq!(
+        first.next_cursor,
+        Some(AccountTransactionsCursor { entry: 0, tx: 100 })
+    );
+    assert_eq!(rest.transactions.len(), 1);
+    assert_eq!(rest.next_cursor, None);
 }
 
 /// Restaging a block must not index its transactions again.
@@ -1343,12 +1354,13 @@ async fn an_account_lists_each_transaction_of_a_block_once() {
         storage_ref
             .ask(GetAccountTransactions {
                 account_id,
-                offset: 0,
+                cursor: None,
                 limit: 10,
                 newest_first: false,
             })
             .await
             .expect("Failed to read the account's transactions")
+            .map(|page| page.transactions)
     };
 
     assert_eq!(
@@ -1388,12 +1400,13 @@ async fn a_block_replaced_at_its_height_leaves_the_account_index() {
     let account_transactions = storage_ref
         .ask(GetAccountTransactions {
             account_id,
-            offset: 0,
+            cursor: None,
             limit: 10,
             newest_first: false,
         })
         .await
-        .expect("Failed to read the account's transactions");
+        .expect("Failed to read the account's transactions")
+        .map(|page| page.transactions);
     assert_eq!(account_transactions, Some(vec![tx]));
 }
 
@@ -1424,11 +1437,12 @@ async fn an_account_untouched_by_a_replacing_block_keeps_no_entry_for_it() {
     let account_transactions = storage_ref
         .ask(GetAccountTransactions {
             account_id,
-            offset: 0,
+            cursor: None,
             limit: 10,
             newest_first: false,
         })
         .await
-        .expect("Failed to read the account's transactions");
+        .expect("Failed to read the account's transactions")
+        .map(|page| page.transactions);
     assert_eq!(account_transactions, Some(vec![]));
 }

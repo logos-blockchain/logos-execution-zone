@@ -1,5 +1,6 @@
 use sequencer_executor_actor::protocol::{
-    ExecutorStatus, GetAccountTransactions, GetBlockByHash, GetStatus, MAX_BLOCK_RANGE_LEN, Slot,
+    AccountTransactionsCursor, ExecutorStatus, GetAccountTransactions, GetBlockByHash, GetStatus,
+    MAX_BLOCK_RANGE_LEN, Slot,
 };
 use sequencer_storage_actor::{
     actor::event_filter::{EventRecord, MAX_EVENT_QUERY_RESPONSE_BYTES, Selector, record_charge},
@@ -73,6 +74,18 @@ pub enum FfiExecutorState {
     Bootstrapping = 0x0,
     /// Following the channel and producing blocks on its turns.
     Online,
+}
+
+/// A place in an account's transactions, passed and returned **inline**.
+///
+/// `entry` and `tx` are only meaningful when `is_some` is `true`. Without it the cursor is the
+/// start of the transactions when passed, and their end when returned.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiAccountTransactionsCursor {
+    pub entry: u64,
+    pub tx: u64,
+    pub is_some: bool,
 }
 
 /// Result of [`sequencer_ffi_query_executor_status`], returned **inline** (no
@@ -567,11 +580,14 @@ pub unsafe extern "C" fn sequencer_ffi_query_block_vec(
 ///
 /// - `sequencer`: A pointer to the [`SequencerServiceFFI`] instance to be queried.
 /// - `account_id`: `FfiAccountId` - id of queried account
-/// - `offset`: `u64` - first tx id of query
-/// - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
-///   `InvalidArgument`
-/// - `newest_first`: `bool` - whether the page starts at the account's latest transaction rather
-///   than its first
+/// - `cursor`: `FfiAccountTransactionsCursor` - where the page starts: the `next_cursor` of the
+///   page before, queried with the same `newest_first`, or one with `is_some == false` for the
+///   first page
+/// - `limit`: `u64` - number of transactions to query, at most 100; more returns `InvalidArgument`
+/// - `newest_first`: `bool` - whether the pages go from the account's latest transaction back
+///   rather than from its first on
+/// - `next_cursor`: where to write the cursor of the next page, with `is_some == false` if there is
+///   none; may be null
 ///
 /// # Returns
 ///
@@ -581,13 +597,15 @@ pub unsafe extern "C" fn sequencer_ffi_query_block_vec(
 ///
 /// The caller must ensure that:
 /// - `sequencer` is a valid pointer to a [`SequencerServiceFFI`] instance.
+/// - `next_cursor` is null or valid to write a [`FfiAccountTransactionsCursor`] to.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sequencer_ffi_query_transactions_by_account(
     sequencer: *const SequencerServiceFFI,
     account_id: FfiAccountId,
-    offset: u64,
+    cursor: FfiAccountTransactionsCursor,
     limit: u64,
     newest_first: bool,
+    next_cursor: *mut FfiAccountTransactionsCursor,
 ) -> PointerResult<FfiVec<FfiTransaction>, FfiOperationError> {
     if limit > MAX_ACCOUNT_TRANSACTIONS_PAGE {
         tracing::error!(
@@ -608,7 +626,10 @@ pub unsafe extern "C" fn sequencer_ffi_query_transactions_by_account(
             .executor_ref()
             .ask(GetAccountTransactions {
                 account_id: account_id.into(),
-                offset,
+                cursor: cursor.is_some.then_some(AccountTransactionsCursor {
+                    entry: cursor.entry,
+                    tx: cursor.tx,
+                }),
                 limit,
                 newest_first,
             })
@@ -621,9 +642,27 @@ pub unsafe extern "C" fn sequencer_ffi_query_transactions_by_account(
                 tracing::error!("Account not found for account to block id map");
                 PointerResult::from_error(FfiOperationError::QueryError)
             },
-            |tx_range| {
+            |page| {
+                if !next_cursor.is_null() {
+                    let next = page.next_cursor.map_or(
+                        FfiAccountTransactionsCursor {
+                            entry: 0,
+                            tx: 0,
+                            is_some: false,
+                        },
+                        |following| FfiAccountTransactionsCursor {
+                            entry: following.entry,
+                            tx: following.tx,
+                            is_some: true,
+                        },
+                    );
+                    // SAFETY: the caller guarantees a non-null `next_cursor` is valid to write.
+                    unsafe {
+                        next_cursor.write(next);
+                    }
+                }
                 PointerResult::from_value(
-                    tx_range
+                    page.transactions
                         .into_iter()
                         .map(Into::into)
                         .collect::<Vec<_>>()

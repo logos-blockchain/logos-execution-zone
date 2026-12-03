@@ -39,7 +39,7 @@ impl From<protocol::GetAccountTransactions>
     fn from(value: protocol::GetAccountTransactions) -> Self {
         Self {
             account_id: value.account_id,
-            offset: value.offset,
+            cursor: value.cursor,
             limit: value.limit,
             newest_first: value.newest_first,
         }

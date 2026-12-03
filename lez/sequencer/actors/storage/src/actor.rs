@@ -27,15 +27,15 @@ use crate::{
     actor::tx_index::TransactionIndex,
     error::Error,
     protocol::{
-        AtomicUpdate, DbDump, DeleteBlock, DeleteZoneCheckpoint, DumpDb, EventFilter,
-        GetAccountTransactions, GetAllBlocks, GetBlock, GetBlockByHash, GetBlockEvents,
-        GetChannelViewBytes, GetEventFilter, GetFinalConfigsBytes, GetFinalSnapshot,
-        GetFirstBlockId, GetLastBlockId, GetLatestBlockMeta, GetLeeState, GetPendingDepositEvents,
-        GetSlashRecordBytes, GetSystemApprovalsBytes, GetTransactionByHash,
-        GetTransactionReceiptByHash, GetTxHashToBlockIdMapItem, GetZoneAnchor, GetZoneCheckpoint,
-        MAX_ACCOUNT_TRANSACTIONS_PAGE, PendingDepositEventRecord, PutFinalConfigsBytes,
-        PutSlashRecordBytes, PutSystemApprovalsBytes, SetZoneAnchor, StoreUpdateOutcome,
-        UpdateZoneCheckpoint, WithdrawalReconciliationKey, ZoneAnchorRecord,
+        AccountTransactionsCursor, AccountTransactionsPage, AtomicUpdate, DbDump, DeleteBlock,
+        DeleteZoneCheckpoint, DumpDb, EventFilter, GetAccountTransactions, GetAllBlocks, GetBlock,
+        GetBlockByHash, GetBlockEvents, GetChannelViewBytes, GetEventFilter, GetFinalConfigsBytes,
+        GetFinalSnapshot, GetFirstBlockId, GetLastBlockId, GetLatestBlockMeta, GetLeeState,
+        GetPendingDepositEvents, GetSlashRecordBytes, GetSystemApprovalsBytes,
+        GetTransactionByHash, GetTransactionReceiptByHash, GetTxHashToBlockIdMapItem,
+        GetZoneAnchor, GetZoneCheckpoint, MAX_ACCOUNT_TRANSACTIONS_PAGE, PendingDepositEventRecord,
+        PutFinalConfigsBytes, PutSlashRecordBytes, PutSystemApprovalsBytes, SetZoneAnchor,
+        StoreUpdateOutcome, UpdateZoneCheckpoint, WithdrawalReconciliationKey, ZoneAnchorRecord,
     },
 };
 
@@ -561,32 +561,30 @@ impl StorageActor {
     fn get_affecting_txs_for_account_id(
         &self,
         account_id: AccountId,
-        offset: u64,
+        cursor: Option<AccountTransactionsCursor>,
         limit: u64,
         newest_first: bool,
-    ) -> Result<Option<Vec<LeeTransaction>>> {
+    ) -> Result<Option<AccountTransactionsPage>> {
         let meta_acc_opt: Option<entities::AccountIdToBlockIdMetaLen> =
             self.db()
                 .get::<entities::AccountIdToBlockIdMetaLen>(&account_id)?;
 
-        let Some(meta_acc_data) = meta_acc_opt else {
+        let Some(entities::AccountIdToBlockIdMetaLen { length }) = meta_acc_opt else {
             return Ok(None);
         };
-        let limit = limit.min(MAX_ACCOUNT_TRANSACTIONS_PAGE);
-        if limit == 0 {
-            return Ok(Some(Vec::new()));
-        }
+        let limit = usize::try_from(limit.min(MAX_ACCOUNT_TRANSACTIONS_PAGE)).unwrap_or(usize::MAX);
 
-        let mut affecting_txs = vec![];
-        let mut local_offset = 0;
-        let mut local_limit = 0;
+        let mut transactions = vec![];
+        let mut next_cursor = None;
+        let mut entry = match cursor {
+            Some(cursor) => Some(cursor.entry),
+            None if newest_first => length.checked_sub(1),
+            None => Some(0),
+        };
+        let mut skip = cursor.map_or(0, |cursor| cursor.tx);
 
-        'outer: for step in 0..meta_acc_data.length {
-            let i = if newest_first {
-                meta_acc_data.length.saturating_sub(1).saturating_sub(step)
-            } else {
-                step
-            };
+        // An entry past the index, as of a cursor into blocks since replaced, ends the pages.
+        while let Some(i) = entry.filter(|i| *i < length) {
             let mapping_key = entities::AccountIdToBlockIdKey::new(account_id, i);
 
             let block_id = self
@@ -613,23 +611,38 @@ impl StorageActor {
                 affecting_transactions.reverse();
             }
 
-            for aff_tx in affecting_transactions {
-                if local_offset >= offset {
-                    if local_limit < limit {
-                        affecting_txs.push(aff_tx);
-                        local_limit = local_limit.saturating_add(1);
-
-                        if local_limit >= limit {
-                            break 'outer;
-                        }
-                    }
-                } else {
-                    local_offset = local_offset.saturating_add(1);
-                }
+            let following = if newest_first {
+                i.checked_sub(1)
+            } else {
+                i.checked_add(1).filter(|following| *following < length)
+            };
+            let mut unread = affecting_transactions
+                .into_iter()
+                .skip(usize::try_from(skip).unwrap_or(usize::MAX));
+            let mut read = skip;
+            while transactions.len() < limit
+                && let Some(tx) = unread.next()
+            {
+                transactions.push(tx);
+                read = read.saturating_add(1);
             }
+
+            if transactions.len() >= limit {
+                next_cursor = if unread.next().is_some() {
+                    Some(AccountTransactionsCursor { entry: i, tx: read })
+                } else {
+                    following.map(|next| AccountTransactionsCursor { entry: next, tx: 0 })
+                };
+                break;
+            }
+            skip = 0;
+            entry = following;
         }
 
-        Ok(Some(affecting_txs))
+        Ok(Some(AccountTransactionsPage {
+            transactions,
+            next_cursor,
+        }))
     }
 
     fn update_events(
@@ -1171,19 +1184,19 @@ impl Message<GetTxHashToBlockIdMapItem> for StorageActor {
 }
 
 impl Message<GetAccountTransactions> for StorageActor {
-    type Reply = Result<Option<Vec<LeeTransaction>>>;
+    type Reply = Result<Option<AccountTransactionsPage>>;
 
     async fn handle(
         &mut self,
         GetAccountTransactions {
             account_id,
-            offset,
+            cursor,
             limit,
             newest_first,
         }: GetAccountTransactions,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.get_affecting_txs_for_account_id(account_id, offset, limit, newest_first)
+        self.get_affecting_txs_for_account_id(account_id, cursor, limit, newest_first)
     }
 }
 

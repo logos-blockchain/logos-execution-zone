@@ -4,8 +4,8 @@ use sequencer_service_rpc::{RpcClient as _, SequencerClient};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    AccountId, AccountSummary, Block, BlockId, HashType, SyncStatus, Transaction,
-    TransactionReceipt,
+    AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Block, BlockId,
+    HashType, SyncStatus, Transaction, TransactionReceipt,
 };
 
 /// Most blocks one page of the recent-blocks list may ask for; within what the sequencer serves
@@ -177,20 +177,19 @@ pub async fn get_blocks(before: Option<BlockId>, limit: u64) -> Result<Vec<Block
     Ok(blocks)
 }
 
-/// Get transactions by account, newest first.
+/// Get a page of an account's transactions, newest first; `cursor` is the page before's
+/// `next_cursor`.
 #[server]
 pub async fn get_transactions_by_account(
     account_id: AccountId,
-    offset: u64,
+    cursor: Option<AccountTransactionsCursor>,
     limit: u64,
-) -> Result<Vec<Transaction>, ServerFnError> {
+) -> Result<AccountTransactionsPage, ServerFnError> {
     Ok(expect_context::<SequencerClient>()
-        .get_transactions_by_account(account_id.into(), offset, limit, true)
+        .get_transactions_by_account(account_id.into(), cursor.map(Into::into), limit, true)
         .await
         .map_err(rpc_error)?
-        .into_iter()
-        .map(Into::into)
-        .collect())
+        .into())
 }
 
 /// How far the sequencer has followed the channel.
