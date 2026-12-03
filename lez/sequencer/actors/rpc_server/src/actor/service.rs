@@ -583,6 +583,51 @@ mod tests {
         assert_eq!(refused.code(), ErrorCode::InvalidParams.code());
     }
 
+    #[tokio::test]
+    async fn an_account_summary_carries_what_the_executor_replied() {
+        let program = AccountId::new([1; 32]);
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_account_summary()
+            .returning(move |_, _| {
+                Ok(Some(sequencer_executor_actor::protocol::AccountSummary {
+                    nonce: Nonce(7),
+                    balance: Some(5),
+                    actor_state_lens: BTreeMap::from([(program, 3)]),
+                }))
+            });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let summary = service
+            .get_account_summary(AccountId::new([0; 32]))
+            .await
+            .expect("the summary read must succeed");
+        assert_eq!(
+            summary,
+            Some(AccountSummary {
+                nonce: Nonce(7),
+                balance: Some(5),
+                actor_state_lens: BTreeMap::from([(program, 3)]),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_block_of_an_unknown_hash_is_none() {
+        // No `GetBlock` expectation: with no id to look up, the executor is not asked again.
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_block_by_hash()
+            .returning(|_, _| Ok(None));
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let block = service
+            .get_block_by_hash(HashType([0; 32]))
+            .await
+            .expect("the hash read must succeed");
+        assert!(block.is_none());
+    }
+
     #[test]
     fn a_reserve_below_the_head_fee_gets_the_reprice_code() {
         let below = map_executor_error(SendError::<(), _>::HandlerError(

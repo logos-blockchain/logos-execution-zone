@@ -67,10 +67,14 @@ pub fn AccountPage() -> impl IntoView {
 
         leptos::task::spawn_local(async move {
             match api::get_transactions_by_account(acc_id, current_offset, tx_limit).await {
-                Ok(new_txs) => {
+                Ok(mut new_txs) => {
                     let txs_count =
                         u64::try_from(new_txs.len()).expect("Transaction count should fit in u64");
-                    set_all_transactions.update(|txs| txs.extend(new_txs));
+                    set_all_transactions.update(|txs| {
+                        // A transaction landing between pages shifts the offset, repeating rows.
+                        new_txs.retain(|tx| txs.iter().all(|seen| seen.hash() != tx.hash()));
+                        txs.extend(new_txs);
+                    });
                     set_has_more.set(txs_count == tx_limit);
                 }
                 Err(e) => {
