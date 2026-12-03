@@ -1,10 +1,10 @@
 # The example programs
 
-Five programs, each adding one idea to the one before, each with its full source (program 2 shows only the function that changes) so you can type it into a crate of your own.
+Five programs, each adding one idea to the one before, with full source (program 2 shows only the function that changes) to type into a crate of your own.
 
 They live at `examples/program_deployment/methods/guest/src/bin/`, with a runner each under `src/bin/`. Run everything from `examples/program_deployment`, with `EXAMPLES` exported as in the [quickstart](quickstart.md).
 
-The runners of programs 1 and 2 end with the same two arguments: the account to send to, and a funded public account to pay the fee. Program 4's runner takes the same two and an optional program id after them, and the runners of programs 3 and 5 differ, as their sections show. Each private run also pays its fee from a funded private account, so fund one first as in the [quickstart](quickstart.md#the-same-program-privately). Each runner returns once the sequencer accepts its transaction, so wait a block before the next command.
+The runners of programs 1 and 2 end with two arguments: the account to send to, and a funded public account to pay the fee. Program 4's runner adds an optional program id after them; those of programs 3 and 5 differ, as their sections show. Each private run also pays its fee from a funded private account, so fund one first as in the [quickstart](quickstart.md#the-same-program-privately). Each runner returns once the sequencer accepts its transaction, so wait a block before the next command.
 
 ## 1. hello_world
 
@@ -55,7 +55,7 @@ Point the unauthorized runner at it:
 cargo run --bin run_hello_world $EXAMPLES/hello_world_with_authorization.bin <account> <payer>
 ```
 
-The sequencer's terminal shows the guest's own panic, `panicked at …/hello_world_with_authorization.rs:15:5:` followed by `Missing required authorization`, and the transaction is still included and still pays its fee, with no change to the account.
+The sequencer's terminal shows the guest's own panic, `panicked at …/hello_world_with_authorization.rs:15:5:` followed by `Missing required authorization`, and the transaction is still included and pays its fee, with no change to the account.
 
 ## 3. hello_world_with_move_function
 
@@ -117,13 +117,13 @@ cargo run --bin run_hello_world_with_move_function $EXAMPLES/hello_world_with_mo
   <payer> --program-id <program id> move-data-public-to-private <public account> <private account>
 ```
 
-The sync before the move matters: the move builds on the private account's local state. The runner returns once the sequencer accepts `write-private`, so wait for its block before syncing. A move built on the state from before it spends a nullifier `write-private` already spent: the sequencer drops it from the block (`Transaction failed settlement, skipping it` in its log) while the runner still returns, or refuses it outright with `Nullifier already seen` once that spend is in the head. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
+The sync matters, since the move builds on the private account's local state, and must wait for the block holding `write-private`. A move built on the state from before it spends a nullifier `write-private` already spent: the sequencer drops it from the block (`Transaction failed settlement, skipping it` in its log) while the runner still returns, or refuses it outright with `Nullifier already seen` once that spend is in the head. Afterwards the public account's state is empty and, after another sync, the private one reads `Holamundo!`.
 
 The program is identical in all three runs and is not told which accounts are public: the runner decides when it builds the transaction ([why this matters](quickstart.md#what-just-happened), [Transactions, public and private](transactions.md)).
 
-`MoveData` carries the data the caller claims the source holds, and the source refuses unless its state is exactly that. The caller's claim is pinned against the state that knows the truth rather than trusted, an idea that recurs throughout [the pattern language](../patterns/index.md).
+`MoveData` carries the data the caller claims the source holds, and the source refuses unless its state is exactly that. The claim is pinned against the state rather than trusted, an idea that recurs throughout [the pattern language](../patterns/index.md).
 
-`Append` guards with `input.from_own_program()`, so `Append` runs only on a move from this program. `Write` and `MoveData` have no authorization check, so in this example anyone can append to or empty this program's state on any public account; a real program would check `is_authorized()` there. Routing on the sender is pattern 2.
+`Append` guards with `input.from_own_program()`, so it runs only on a move from this program. `Write` and `MoveData` have no authorization check, so in this example anyone can append to or empty this program's state on any public account; a real program would check `is_authorized()` there. Routing on the sender is pattern 2.
 
 ## 4. simple_tail_call
 
@@ -149,7 +149,7 @@ cargo run --bin run_hello_world_through_tail_call \
   $EXAMPLES/simple_tail_call.bin $EXAMPLES/hello_world.bin <account> <payer>
 ```
 
-`keep_state()` because it changes nothing of its own; it exists only to send. The callee arrives in the message rather than being a constant, because a program's address is not known until it is deployed.
+`keep_state()` because it changes nothing of its own; it exists only to send. The callee arrives in the message rather than as a constant, because a program's address is not known until it is deployed.
 
 The private form takes the same arguments, and your machine executes and proves both programs:
 
@@ -192,9 +192,9 @@ cargo run --bin run_hello_world_with_authorization_through_tail_call_with_pda \
   $EXAMPLES/tail_call_with_pda.bin $EXAMPLES/hello_world_with_authorization.bin <payer>
 ```
 
-It prints the derived account id, which you can then read like any other account.
+It prints the derived account id, readable like any other account.
 
-The program expects to receive at an account derived from its own deployed address and `PDA_SEED`, via `AccountId::for_public_pda`. By attaching that seed with `with_pda_seeds`, it tells the protocol to treat the account as authorized for the message it is sending, and the protocol does so only when the account id equals `for_public_pda` of the sending program's account id and that seed. The callee is `hello_world_with_authorization`, which refuses without authorization: the seed grant is what makes it succeed.
+The program expects to receive at an account derived from its own deployed address and `PDA_SEED`, via `AccountId::for_public_pda`. Attaching that seed with `with_pda_seeds` asks the protocol to treat the account as authorized for the outgoing message, which it does only when the account id equals `for_public_pda` of the sending program's account id and that seed. The callee is `hello_world_with_authorization`, which refuses without authorization: the seed grant is what makes it succeed.
 
 This is how a program controls funds: a vault is an account whose authority is a program and a seed rather than a key. Covered by [Authorization](authorization.md).
 
@@ -205,14 +205,14 @@ Under `test_programs/guest/src/bin/`, built with `risc0_build::embed_methods()` 
 | Program | Mechanism | Chapter |
 |---|---|---|
 | `cooldown.rs` | refuses to run until a cooldown has elapsed, by reading the clock and recognising its reply by the sender | [System programs](system-programs.md) |
-| `time_locked_transfer.rs` | the deadline travels in the message and becomes a `timestamp_window` on the response, so the transfer can only land in a block at or past it, with no clock message at all | [System programs](system-programs.md) |
+| `time_locked_transfer.rs` | the deadline in the message becomes a `timestamp_window` on the response, so the transfer can only land in a block at or past it, with no clock message | [System programs](system-programs.md) |
 | `live_payout.rs` | reads another actor's live native balance by asking for it and handling the reply, then pays a tenth of it | pattern 5, [The pattern language](../patterns/index.md) |
 | `clock_reader.rs` | the smallest clock reader: forwards whatever it is sent to the clock and stores the reply as its state | [System programs](system-programs.md) |
 | `grant_relay.rs` | forwards a grant along a chain of programs, re-attaching it at each hop, and spends it only at the end | [Authorization](authorization.md) |
 | `listener.rs` | the `raw` form of `actor_entrypoint!`, where the handler takes only `ReceiveInput` and decodes nothing | [Handlers and messages](messages.md) |
-| `scripted.rs` | a handler driven by a `Script` value, used to drive arbitrary sequences in protocol tests | [Handlers and messages](messages.md) |
+| `scripted.rs` | a handler driven by a `Script` value, for arbitrary sequences in protocol tests | [Handlers and messages](messages.md) |
 
-For time, `time_locked_transfer.rs` shows a validity window, for when the program only needs a deadline, and `cooldown.rs` a read with a reply, for when it has to store or branch on the time.
+For time, `time_locked_transfer.rs` shows a validity window (only a deadline needed) and `cooldown.rs` a read with a reply (the time must be stored or branched on).
 
 For authority, read `grant_relay`: the guest is a one-line wrapper, and a function in `test_guest_core/src/guests.rs` holds the whole forwarding rule. It re-attaches every grant in `input.grants` on each hop, and at the last hop spends the native ones.
 

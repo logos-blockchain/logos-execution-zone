@@ -2,7 +2,7 @@
 
 ## What is on chain
 
-For a private account the chain holds no plaintext contents. It holds:
+For a private account the chain holds no plaintext contents, only:
 
 - commitments: one per version of the account, a hash of the account id and its contents;
 - nullifiers: one per version that has been replaced;
@@ -30,16 +30,16 @@ pub enum RegularKey {
 }
 ```
 
-Only `Authorized` lets the witness mark actors, which then hold grants at the sync root. `Nullifying` can update the account and collect messages but authorizes nothing. Receiving needs only `Nullifying`.
+Only `Authorized` lets the witness mark actors, which then hold grants at the sync root. `Nullifying` can update the account and collect messages, so it suffices for receiving, but authorizes nothing.
 
 ## Kinds of private account
 
 - Regular. Id derived from the public keys. Authorized by `ask`.
-- Private PDA. Id derived from a program, a seed and the holder's public keys. It has no `ask`. Only a seed grant from the program authorizes it. The holder can operate it but cannot spend from it alone.
+- Private PDA. Id derived from a program, a seed and the holder's public keys. It has no `ask`: only a seed grant from the program authorizes it. The holder can operate it but cannot spend from it alone.
 
 ## Addresses and pseudonyms
 
-A private account does not have to be known by its account id. It can receive at a blinded address:
+A private account can receive at a blinded address instead of its account id:
 
 ```rust
 account_id.blinded(&factor)   // a hash of the id and a 32-byte secret factor
@@ -50,16 +50,16 @@ Each factor gives a different address. From the addresses alone, an observer can
 Blinded addresses work in both directions:
 
 - Receiving. An async message sent to the address is collected by the account behind it.
-- Sending. A private actor can present an address instead of its account id as the sender. The receiver sees a stable pseudonym and can reply to it.
+- Sending. A private actor can present an address instead of its account id as the sender; the receiver sees a stable pseudonym and can reply to it.
 
 Use a fresh address per counterparty, per campaign or per conversation.
 
 Who a blinded address hides you from depends on who writes to it:
 
-- Observers and public senders see only the address. A public sender needs nothing else.
-- A private sender seals the message to you, and for that it needs your public keys and the factor (`seal_message`, `lee/state_machine/core/src/sealing.rs`). Those keys give your account id. So a private counterparty you hand an address to knows which account it is, and can link every address of yours it was given.
+- Observers and public senders see only the address, and a public sender needs nothing else.
+- A private sender seals the message to you, and for that it needs your public keys and the factor (`seal_message`, `lee/state_machine/core/src/sealing.rs`). Those keys give your account id, so a private counterparty you hand an address to knows which account it is, and can link every address of yours it was given.
 
-A blinded address is a pseudonym toward the public, not toward the private parties who write to it. The wallet CLI seals to a blinded address only for an account it holds the keys of (`--seal-destination` with `--address-opening` on `wallet pending receive`), and to a counterparty given by its npk and vpk it seals at the plain account id. The C ABI takes openings for any mention, a foreign one included (`FfiAccountMention`).
+So a blinded address hides you from the public, not from private senders. The wallet CLI seals to a blinded address only for an account it holds the keys of (`--seal-destination` with `--address-opening` on `wallet pending receive`), and to a counterparty given by its npk and vpk it seals at the plain account id. The C ABI takes openings for any mention, a foreign one included (`FfiAccountMention`).
 
 ## Recovery bindings
 
@@ -72,9 +72,9 @@ pub struct RecoveryBinding {
 }
 ```
 
-The note is encrypted to the owner's viewing key. It tells the owner which of their accounts the address belongs to and with which factor. This is how a wallet restored from a seed finds the messages sent to its addresses.
+The note, encrypted to the owner's viewing key, tells the owner which of their accounts the address belongs to and with which factor. This is how a wallet restored from a seed finds the messages sent to its addresses.
 
-The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding introduced by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but only a privacy-preserving transaction can carry one (`PublicExecution` holds only the root call). So a wallet sending from a public account to a key pair whose address has no binding on chain yet builds a privacy-preserving transaction and pays for a proof, rather than failing. A clear publication to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
+The binding is created from the recipient's public keys and factor, so the recipient or anyone holding those can publish it, in a private transaction, and once on chain it is reused. A sender holding the recipient's keys can introduce it in the same transaction and needs no prior registration, but only a privacy-preserving transaction can carry one (`PublicExecution` holds only the root call). So a wallet sending from a public account to a key pair whose address has no binding on chain yet builds a privacy-preserving transaction and pays for a proof, rather than failing. A clear publication to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
 
 ## The mailbox
 
@@ -88,7 +88,7 @@ pub enum Publication {
 ```
 
 - Clear. Sent by a public actor, which always publishes in the clear, or by a private one that chose to. Sender, destination address and message bytes are readable by everyone. The owner finds it through the address's recovery binding.
-- Sealed. The sender was a private actor. The chain holds a commitment and an encrypted note that only the recipient (and the sender, who wrote it) can read.
+- Sealed. Sent by a private actor. The chain holds a commitment and an encrypted note that only the recipient (and the sender, who wrote it) can read.
 
 Every publication is added to the chain's commitment tree.
 
@@ -103,14 +103,14 @@ wallet pending receive --position <n>
 
 Collecting is a private transaction whose [root](messages.md#order-of-execution) is the stored message. The handler of the receiving actor runs with `from` set to the original sender. The proof publishes a nullifier for the message, a hash of the receiver's nullifier secret key, the message's commitment and its position (`Nullifier::for_message`, `lee/state_machine/core/src/nullifier.rs`), and settlement refuses one already spent, so it cannot be collected twice.
 
-- Collection is voluntary. A message that is never collected has no effect.
-- One message is the root. A transaction collects one message as its root and may claim others before it. The reference wallet sweeps up to four pending native credits into any privacy-preserving transaction it builds, for the private accounts it authorizes and its fee payer, fewer when the transaction's own accounts and root leave fewer of its padded action slots, and none when it is synced more than 64 blocks behind the head (`MAX_SWEPT_CLAIMS`, `MAX_SWEEP_SCAN_BLOCKS`, `lez/wallet/src/lib.rs`).
+- Collection is voluntary: a message never collected has no effect.
+- One message is the root. A transaction may claim others before it. The reference wallet sweeps up to four pending native credits into any privacy-preserving transaction it builds, for the private accounts it authorizes and its fee payer, fewer when the transaction's own accounts and root leave fewer of its padded action slots, and none when it is synced more than 64 blocks behind the head (`MAX_SWEPT_CLAIMS`, `MAX_SWEEP_SCAN_BLOCKS`, `lez/wallet/src/lib.rs`).
 - The owner sees the message first. `wallet pending list` shows each message's destination, sender and size, and `wallet pending receive` runs the message through whatever program its destination declares.
-- Collecting never authorizes. A claim arrives with no grants at all, so a collected message cannot debit its recipient whatever keys the collection used. See [Authorization](authorization.md).
+- Collecting never authorizes: a claim arrives with no grants, so a collected message cannot debit its recipient whatever keys the collection used ([Authorization](authorization.md#what-a-grant-does-not-mean)).
 
 ## Shared private accounts
 
-A group can own private accounts together (`lee/key_protocol/src/key_management/group_key_holder.rs`). The group shares one 32-byte secret, the Group Master Secret. From it every member derives the same keys for:
+A group can own private accounts together (`lee/key_protocol/src/key_management/group_key_holder.rs`). The group shares one 32-byte secret, the Group Master Secret, from which every member derives the same keys for:
 
 - a shared regular account, which every member can spend;
 - a private PDA of a given program and seed, which every member can operate and only the program can authorize. The keys are derived from the program's image id, so they stay the same wherever that program is deployed.

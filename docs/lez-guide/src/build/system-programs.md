@@ -27,7 +27,7 @@ There is one actor per account: `Actor::native_balance(account_id)`. A program t
 
 ## Clock
 
-The clock program is one actor at a fixed account (`lez/programs/clock`), `CLOCK_PROGRAM_ACCOUNT_ID`, holding `{ block_id, timestamp }`. The sequencer sends it `Tick` as the last transaction of every block, so every other transaction in block N sees block N-1's time.
+The clock program (`lez/programs/clock`) is one actor at a fixed account, `CLOCK_PROGRAM_ACCOUNT_ID`, holding `{ block_id, timestamp }`. The sequencer sends it `Tick` as the last transaction of every block, so every other transaction in block N sees block N-1's time.
 
 A program reads it, and the read is rounded down:
 
@@ -38,9 +38,9 @@ A program reads it, and the read is rounded down:
 
 With a granularity of 50 at block 57 you are told 50: the reader chooses the coarseness per read.
 
-Two constraints come with reading. Only an actor can read the clock, so a transaction whose root goes straight to it fails. And the reply arrives as a message, which means the reader needs `actor_entrypoint!(raw ..)`: the typed entrypoint would try to decode the reply as the reader's own message type.
+Reading has two constraints. Only an actor can read the clock, so a transaction whose root goes straight to it fails. And the reply arrives as a message, so the reader needs `actor_entrypoint!(raw ..)`: the typed entrypoint would try to decode the reply as the reader's own message type.
 
-`test_programs/guest/src/bin/cooldown.rs` is the pattern, abbreviated here to its control flow. It sends a read to the clock, recognises the reply by its sender, and only then does its work:
+`test_programs/guest/src/bin/cooldown.rs`, abbreviated to its control flow, sends a read to the clock, recognises the reply by its sender, and only then does its work:
 
 ```rust
 lee_core::actor_entrypoint!(raw handle_message);
@@ -60,13 +60,13 @@ fn handle_message(input: &ReceiveInput) -> Response {
 }
 ```
 
-Checking the sender matters: `Reply::from_message` decodes without verifying who sent it, so a program that skips the `input.from` check will accept a forged reply from anything that can reach it.
+`Reply::from_message` decodes without verifying who sent it, so a program that skips the `input.from` check accepts a forged reply from anything that can reach it.
 
-Reading costs validity. A private transaction that read the clock stays valid only while the rounded value is still the one it read. A granularity of 1 expires almost immediately; a coarse one lasts until the rounded value changes.
+Reading costs validity. A private transaction that read the clock stays valid only while the rounded value is still the one it read. A granularity of 1 expires almost immediately.
 
 ### Gating on time without reading
 
-Most deadlines do not need a read at all. A response can carry a validity window, and the block being built either satisfies it or the transaction's effects do not apply: a public transaction outside its window is reverted with `OutOfValidityWindow` and still pays its fee, and a private one whose proven window excludes the block cannot be included, so the sequencer drops it. `test_programs/guest/src/bin/time_locked_transfer.rs`, without its doc comment and imports:
+Most deadlines need no read. A response can carry a validity window, and the block being built either satisfies it or the transaction's effects do not apply: a public transaction outside its window is reverted with `OutOfValidityWindow` and still pays its fee, and a private one whose proven window excludes the block cannot be included, so the sequencer drops it. `test_programs/guest/src/bin/time_locked_transfer.rs`, without its doc comment and imports:
 
 <!-- verbatim: test_programs/guest/src/bin/time_locked_transfer.rs -->
 ```rust
@@ -90,11 +90,11 @@ fn handle_message(
 }
 ```
 
-It keeps no state and never learns the time. The deadline arrives in the message, and `timestamp_window(deadline..)` says the transaction is only valid from that moment on.
+It keeps no state and never learns the time: the deadline arrives in the message, and `timestamp_window(deadline..)` makes the transaction valid only from that moment on.
 
-`Actor::native_balance(..)` addresses the native token program's state on an account, which is how a program moves balance: by sending to the balance actor rather than writing a number.
+`Actor::native_balance(..)` addresses the balance actor: a program moves balance by sending to it, not by writing a number.
 
-`.with_grants([payer])` is the program handing authority to the message it sends. [Authorization](authorization.md) covers it.
+`.with_grants([payer])` passes the grant over `payer` on to the message it sends ([Authorization](authorization.md)).
 
 A window is cheaper, needs no reply, and covers "not before" and "not after". Read the clock only when the program has to store the time or branch on it.
 
@@ -106,7 +106,7 @@ The fee program holds the fee market's state and distributes each block's fees: 
 
 The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per L1 deposit, once the deposit is final on L1 or in a block it pins on L1 to the deposit's notes. Other sequencers and the indexer rebuild each injected deposit from their own view of L1 and refuse a block whose deposit they cannot rebuild byte for byte (`check_injected_deposits`, `lez/chain_state/src/apply.rs`).
 
-Withdrawals are not available. `wallet bridge withdraw` exists as a command, but the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone and does not yet move back off it.
+Withdrawals are not available: `wallet bridge withdraw` exists, but the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone but not yet back off it.
 
 - The root goes to a receipt actor: a PDA derived from the deposit's id.
 - The handler requires the receipt to be empty, writes a marker, and pays the recipient from the bridge's custody PDA.
@@ -118,7 +118,7 @@ Because of [admission](transactions.md), a deposit names its recipient by eviden
 
 ## Sequencer stake
 
-The stake program holds the committee's stakes and the channel configuration. Staking, unstaking, slashing and channel parameter changes all go through it. When two thirds of the accredited keys hold a standing vote for the same values, those values replace the current ones in that transaction and every vote is cleared. A vote for the values already in force is refused, and only `finality_depth` is fixed at genesis. A key's stake is released once the configuration removing it is `finality_depth` L1 blocks deep, which is L1 depth rather than a count of zone blocks, so [Finality](../integrate/finality.md) is where that number comes from.
+The stake program holds the committee's stakes and the channel configuration. Staking, unstaking, slashing and channel parameter changes all go through it. When two thirds of the accredited keys hold a standing vote for the same values, those values replace the current ones in that transaction and every vote is cleared. A vote for the values already in force is refused, and only `finality_depth` is fixed at genesis. A key's stake is released once the configuration removing it is `finality_depth` L1 blocks deep, not zone blocks; [Finality](../integrate/finality.md) is where that number comes from.
 
 It is also where system upgrades are approved. `system_upgrader` is one of the five programs every zone seeds at genesis (`builtin_programs`, `lez/programs/src/lib.rs`), the only one seeded immutable, and every other system program's address is its PDA. Its messages are `Schedule`, `Apply`, `Cancel` and `Install`. All but `Apply` carry committee approvals; `Apply` carries none and is valid only in the block at the `activation_height` the approved `Schedule` set. The program is `lez/programs/system_upgrader`; the operator side is the `approve_system_change` binary (`lez/sequencer/service/src/bin/approve_system_change.rs`) and the `submitSystemApproval` and `getSystemProposals` RPCs.
 

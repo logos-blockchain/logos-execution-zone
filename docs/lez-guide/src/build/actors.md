@@ -15,9 +15,9 @@ pub struct AccountData {
 }
 ```
 
-The key of the map is a program's account id. The value is a byte string that only that program's handler is given and can change (the signature program, which has no handler, is written by the engine). An account on which three programs hold state has three entries.
+The key is a program's account id. The value is a byte string that only that program's handler is given and can change (the signature program, which has no handler, is written by the engine). Three programs holding state on an account make three entries.
 
-There is no balance field. The native balance of an account is the entry under the native token program (`NATIVE_TOKEN_PROGRAM_ID`). Money is ordinary actor state.
+There is no balance field: the native balance is the entry under the native token program (`NATIVE_TOKEN_PROGRAM_ID`), ordinary actor state.
 
 ## The actor
 
@@ -30,7 +30,7 @@ pub struct Actor {
 }
 ```
 
-Read it as "this program, on this account". Some examples:
+Read it as "this program, on this account":
 
 | Actor | Meaning |
 |---|---|
@@ -39,7 +39,7 @@ Read it as "this program, on this account". Some examples:
 | `(vault_pda, multisig)` | A multisig's configuration, on an account the multisig program controls. |
 | `(clock account, clock)` | The clock. `clock_core::clock_actor()` builds it. |
 
-Every message in the system is addressed to an actor. The program id says which code runs. The account id says which state it runs on.
+Every message is addressed to an actor: the program id says which code runs, the account id which state it runs on.
 
 ## The one rule
 
@@ -51,7 +51,7 @@ This rule keeps handlers small: each has one state to validate and one to produc
 
 ## Account ids
 
-An account id is 32 bytes. Where it comes from decides who controls the account.
+An account id is 32 bytes; its derivation decides who controls the account.
 
 | Kind | Derived from | Controlled by |
 |---|---|---|
@@ -63,19 +63,19 @@ An account id is 32 bytes. Where it comes from decides who controls the account.
 
 The exact derivations are in [Account-id derivations](../reference/derivations.md). PDAs are explained in [Authorization](authorization.md).
 
-A private account can also be named by a blinded address: a hash of the account id and a secret factor. Without the factor, the address alone does not reveal the account. Blinded addresses are how a private actor uses pseudonyms; see [Private accounts](private-accounts.md).
+A private account can also be named by a blinded address: a hash of the account id and a secret factor. Without the factor, the address alone does not reveal the account. Blinded addresses give a private actor pseudonyms; see [Private accounts](private-accounts.md).
 
 ## Public and private state
 
 The two kinds of account hold the same `Account` structure, kept in different places.
 
-- Public. The chain stores the account in the clear. Anyone can read every actor state on it.
-- Private. The chain stores only a commitment to the account. The owner keeps the contents. Each update publishes a nullifier for the old commitment and a new commitment.
+- Public. The chain stores the account in the clear; anyone can read every actor state on it.
+- Private. The chain stores only a commitment to the account; the owner keeps the contents. Each update publishes a nullifier for the old commitment and a new commitment.
 
-A program does not choose which kind it runs on, and is not told: the user who builds the transaction decides, by using a public or a private account, and the same handler code serves both. A program can still infer it where its inputs give it away. A message can say so and the program can route on it, but that is the sender's claim, not the engine's. A program that knows a PDA's seed can compare the account's id with `AccountId::for_public_pda` of its own program account id and that seed, since a private PDA's id also derives from the owner's keys.
+A program neither chooses nor is told which kind it runs on: the user building the transaction decides, by using a public or a private account, and the same handler serves both. It can still infer the kind where its inputs give it away. A message can say so and the program can route on it, but that is the sender's claim, not the engine's. A program that knows a PDA's seed can compare the account's id with `AccountId::for_public_pda` of its own program account id and that seed, since a private PDA's id also derives from the owner's keys.
 
 ## What an account is not
 
-- Not owned by a program. An account is a container. Many programs keep state on the same account.
+- Not owned by a program. It is a container on which many programs keep state.
 - Not a balance. The balance is one actor among several.
-- Not readable by other programs. A program that wants a value from another actor asks for it with a message and receives a reply. See [Handlers and messages](messages.md).
+- Not readable by other programs. They ask for a value with a message and receive a reply ([Handlers and messages](messages.md)).

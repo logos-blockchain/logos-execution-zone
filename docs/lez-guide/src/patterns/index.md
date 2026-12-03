@@ -1,6 +1,6 @@
 # The pattern language
 
-These are the recurring moves of actor programs on LEZ. The catalog refers to them by number. Patterns 1 to 6 are about writing a correct handler. Patterns 7 to 12 are where public and private actors meet. Patterns 13 to 18 are about time, custody and exactly-once.
+The recurring moves of actor programs on LEZ, which the catalog cites by number. Patterns 1 to 6 are about writing a correct handler. Patterns 7 to 12 are where public and private actors meet. Patterns 13 to 18 are about time, custody and exactly-once.
 
 ## 1. Tell, do not write
 
@@ -10,7 +10,7 @@ A handler changes only its own actor. To change another actor, send it a message
 
 ## 2. Route on the sender first
 
-Before decoding a message, look at `input.from`. Decide which messages this sender is allowed to send, then decode with that type.
+Before decoding a message, look at `input.from`, decide which messages this sender may send, then decode with that type.
 
 *Why.* Messages are untyped bytes. A reply format and a request format can collide. The sender is the one field a program cannot forge.
 
@@ -22,7 +22,7 @@ A message that only the program's own actors may send is guarded with `input.fro
 
 ## 4. Know who is speaking: the owner, or a seat
 
-The owner: an operation that only the account's owner may start checks two things: `input.is_authorized()` and `input.from.is_none()`. The flag alone says the owner's credential is in the transaction. It does not say the owner sent this message. See [Authorization](../build/authorization.md).
+The owner: an operation only the account's owner may start checks `input.is_authorized()` and `input.from.is_none()`. The flag alone says the owner's credential is in the transaction, not that the owner sent this message. See [Authorization](../build/authorization.md).
 
 A seat: when a shared actor needs to know *which participant* is speaking, each participant gets an actor of the same program on their own account. The participant talks to their seat, which does the owner check above. The seat talks to the shared actor, which checks `input.from_own_program()` and the seat's account id.
 
@@ -66,7 +66,7 @@ A private actor presents a blinded address as its sender. The public side sees a
 
 Pattern 7 says *what kind of actor* spoke. Pattern 8 says *which one, under a name of its choosing*.
 
-The name hides the account from observers and from public actors. It does not hide it from a private party who sends to that address: sealing a message needs the recipient's keys and blinding factor, which reveal the account. See [Private accounts](../build/private-accounts.md).
+The name hides the account from observers and public actors, but not from a private party who sends to that address: sealing a message needs the recipient's keys and blinding factor, which reveal the account. See [Private accounts](../build/private-accounts.md).
 
 ## 9. Async message for strangers
 
@@ -74,9 +74,9 @@ Send value and notifications to other people with an AsyncMessage, not a SyncMes
 
 ## 10. Accept by answering
 
-A request is an AsyncMessage that asks for something: pay this, sign that, swap these. It carries no authority and cannot act, so it is only a record. The recipient accepts by sending a transaction of their own that marks the actors the answer needs, and declines by doing nothing.
+A request is an AsyncMessage that asks for something: pay this, sign that, swap these. It carries no authority and cannot act. The recipient accepts by sending a transaction of their own that marks the actors the answer needs, and declines by doing nothing.
 
-The handler is written in two halves. The asking message is unauthenticated and does nothing but record it. The answering message arrives as a root call, so it checks `input.is_authorized() && input.from.is_none()` and then attaches the grant it was handed to whatever it has to send.
+The handler has two halves. The asking message is unauthenticated and only records the request. The answering message arrives as a root call, so it checks `input.is_authorized() && input.from.is_none()` and then attaches the grant it was handed to whatever it has to send.
 
 Collecting the request is [not consent](../build/authorization.md#what-a-grant-does-not-mean): a design that waits for collection to authorize something never receives that authority, so it fails without acting.
 
@@ -88,13 +88,13 @@ A public actor exposes a message that anyone can send and that only moves the ac
 
 ## 12. The public referee
 
-A private participant cannot be forced to act. So a public actor holds a bond and a deadline. The participant answers the challenge in time, with a proof-carrying message, or the referee pays the bond to the other side.
+A private participant cannot be forced to act, so a public actor holds a bond and a deadline. The participant answers the challenge in time, with a proof-carrying message, or the referee pays the bond to the other side.
 
 Use it for games, disputes, and any protocol with a "your move" step.
 
 ## 13. Seed-authorized custody
 
-Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If the seed is supplied by a caller and stored, check on that first write that it derives the actor's own account (for a private PDA the derivation also takes the npk and vpk). A stored seed that does not is a permanent lock on the funds: every later payout fails.
+Funds live in the balance actor of a PDA. Only the program can move them, by granting the seed on a SyncMessage. Derive the seed from the instance's identity so instances cannot spend each other's funds. If a caller supplies the seed and it is stored, check on that first write that it derives the actor's own account (for a private PDA the derivation also takes the npk and vpk). A stored seed that does not permanently locks the funds: every later payout fails.
 
 ## 14. The receipt actor
 
@@ -116,7 +116,7 @@ A handler that depends on time passing either carries a validity window (pattern
 
 ## 18. Group-owned private PDA
 
-Shared hidden state: a private PDA whose keys come from a group secret. Any member can operate it. Only the program can authorize spending from it. Combine with pattern 13 for a hidden vault.
+Shared hidden state: a private PDA whose keys come from a group secret. Any member can operate it; only the program can authorize spending from it. Combine with pattern 13 for a hidden vault.
 
 ## Anti-patterns
 

@@ -1,6 +1,6 @@
 # Errors
 
-Four error types matter to a reader. `ExecutionError` comes from the engine while a transaction executes, and reaches a caller wrapped in `LeeError::InvalidProgramBehavior` (except `EmptyValidityWindowIntersection`, which becomes `LeeError::OutOfValidityWindow`). `InvalidTransaction` comes from the checks made before execution, and reaches a caller as `LeeError::InvalidInput` carrying its message. `ClassifyError` comes from fee classification, before execution, and a client sees its message rather than its name. `LeeError` is everything else: proving, validation, serialization, settlement.
+Four error types matter to a caller. `ExecutionError` comes from the engine during execution and reaches a caller wrapped in `LeeError::InvalidProgramBehavior` (except `EmptyValidityWindowIntersection`, which becomes `LeeError::OutOfValidityWindow`). `InvalidTransaction` comes from the checks before execution and reaches a caller as `LeeError::InvalidInput` carrying its message. `ClassifyError` comes from fee classification, before execution; a client sees its message, not its name. `LeeError` is everything else: proving, validation, serialization, settlement.
 
 Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src/transaction_message.rs`, `lez/chain_state/src/classify.rs` and `lee/state_machine/src/error.rs`.
 
@@ -34,9 +34,9 @@ Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src
 
 `PublicActorStateUnavailable`, `DuplicateWitness`, `FamilyBindingConflict`, `PublicFamilyMemberDeclared`, `AliasCollision`, `MissingSenderPresentation`, `LoaderOutsidePublicExecution`, `UndeclaredActor`, `UnadmittedPublicActor`, `UnreachedPromotion`, `TransitionInputMismatch`, `EmptyValidityWindowIntersection`, `PublicAndPrivate`, `MissingPredictedCrossMessages`, `UnmarkedPrivateSigner`, `UnheldGrant`, `UnusedPredictedCrossMessages`, `UnwitnessedFeePayer`, `FeePayerWithoutAuthorization`, `UndeclaredCrossMessageSender`, `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary`.
 
-Several are about the boundary between public and private execution, and they mean the prover and the sequencer disagree about what crossed it. A client building transactions by hand rather than through the wallet is the usual cause.
+Several concern the boundary between public and private execution and mean the prover and the sequencer disagree about what crossed it, usually because a client built the transaction by hand rather than through the wallet.
 
-`PublicActorStateUnavailable` is not a bug. Inside a proof, a public account's actor state is unreadable by construction, so any attempt to read one surfaces as this. The design answer is to assert against the public state at settlement rather than read it while proving ([What you cannot do privately](../privacy/limits.md)).
+`PublicActorStateUnavailable` is not a bug: inside a proof a public account's actor state is unreadable by construction, so any read of one surfaces as this. Assert against the public state at settlement instead of reading it while proving ([What you cannot do privately](../privacy/limits.md)).
 
 ## `LeeError` in full
 
@@ -44,21 +44,19 @@ Several are about the boundary between public and private execution, and they me
 
 ## Tooling errors
 
-`Program bytecode splits into N segment(s) but M were supplied` (`SegmentChainError::CountMismatch`, in `lee/program_loader`) from a deploy whose `--segments` count does not match the chunk count. The wallet checks it before sending anything, and it reports the number expected. [Deploying](../build/toolchain.md#deploying) has the rest of the deploy rules.
+`Program bytecode splits into N segment(s) but M were supplied` (`SegmentChainError::CountMismatch`, in `lee/program_loader`) from a deploy whose `--segments` count does not match the chunk count. The wallet checks it before sending anything and reports the number expected. [Deploying](../build/toolchain.md#deploying) has the rest of the deploy rules.
 
 ## Where an error surfaces
 
-It depends on where the handler ran.
-
-For a public transaction the handler runs on the sequencer, so a panic appears in the sequencer's output, as the guest printed it:
+It depends on where the handler ran. For a public transaction it runs on the sequencer, so a panic appears in the sequencer's output as the guest printed it:
 
 ```
 thread 'main' (1) panicked at …/hello_world_with_authorization.rs:15:5:
 Missing required authorization
 ```
 
-The transaction is still included, and still pays its fee. So does one whose effects would change a guarded system account (the clock, a fee account, bridge state or the system registry, outside the system transactions that own them): it reverts rather than being refused.
+The transaction is still included and pays its fee. So does one whose effects would change a guarded system account (the clock, a fee account, bridge state or the system registry, outside the system transactions that own them): it reverts rather than being refused.
 
-For a private transaction the handler runs on your machine, so a panic comes back as a local error from the prover, before anything is submitted. This example does not show it privately: run with `run_hello_world_private` on a private account the wallet owns, `hello_world_with_authorization` succeeds, because the owner's witness authorizes the account. That is the faster loop, and it is why developing against a private account with `RISC0_DEV_MODE=1` is often quicker than against a public one.
+For a private transaction the handler runs on your machine, so a panic comes back as a local prover error before anything is submitted. This example does not show it privately: run with `run_hello_world_private` on a private account the wallet owns, `hello_world_with_authorization` succeeds, because the owner's witness authorizes the account. That is the faster loop, and why developing against a private account with `RISC0_DEV_MODE=1` is often quicker than against a public one.
 
-A private transaction refused before or at proof verification is not included. Nothing changed, nothing was charged, and it can be resubmitted. One whose proof verifies but whose public part then fails in a chargeable way is included as a revert and pays, through its proven fee fallback or its declared fee; with neither it is refused. Two failures after verification are refused even so: a public root naming a program the sequencer cannot load, and effects that would change a guarded system account in a transaction that pays inside its proof.
+A private transaction refused before or at proof verification is not included: nothing changed, nothing was charged, and it can be resubmitted. One whose proof verifies but whose public part then fails in a chargeable way is included as a revert and pays, through its proven fee fallback or its declared fee; with neither it is refused. Two failures after verification are still refused: a public root naming a program the sequencer cannot load, and effects that would change a guarded system account in a transaction that pays inside its proof.

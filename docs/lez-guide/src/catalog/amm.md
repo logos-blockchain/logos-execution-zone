@@ -1,12 +1,12 @@
 # Automated market maker
 
-A constant-product pool over a token program. It is a real deployed program, but not an actor program.
+A constant-product pool over a token program: a real deployed program, but not an actor program.
 
 ## Where it is
 
 `logos-blockchain/lez-programs: programs/amm`, deployed on the legacy testnet, which runs the `v0.2.4` line, with a published image id, alongside `programs/token`, `programs/twap_oracle` and `programs/token_mint_authority`. The repository also holds `programs/ata` and `programs/stablecoin`, which its deployment record does not list.
 
-It uses `ChainedCall`, `lee_core::account::Data` and whole-account outputs, the interface of the `v0.2.x` releases: `AccountPostState` in the deployed build (tag `v2.0.1`, built against `v0.2.4`), `AccountStateDiff` on the repository's main branch, which targets `v0.2.5-rc2`. So the deployed build runs on the legacy testnet, and neither is an example of the model in Part III.
+It uses `ChainedCall`, `lee_core::account::Data` and whole-account outputs, the interface of the `v0.2.x` releases: `AccountPostState` in the deployed build (tag `v2.0.1`, built against `v0.2.4`), `AccountStateDiff` on the repository's main branch, which targets `v0.2.5-rc2`. Neither is an example of the model in Part III.
 
 ## The accounts
 
@@ -21,15 +21,15 @@ It uses `ChainedCall`, `lee_core::account::Data` and whole-account outputs, the 
 | Current tick | public PDA of `programs/twap_oracle`, `compute_current_tick_account_pda` | the pool's spot price, refreshed by chained call on every swap and liquidity change |
 | Trader holdings | any: public or private token holdings | the trader's side |
 
-Every pool account is public. The pool's reserves, its price and every trade against it are on chain in the clear. A private transaction can hide which trader traded, never what was traded.
+Every pool account is public: the reserves, the price and every trade are on chain in the clear. A private transaction can hide which trader traded, never what was traded.
 
 ## The instructions
 
 `Initialize`, `UpdateConfig`, `CreatePriceObservations`, `CreateOraclePriceAccount`, `NewDefinition`, `AddLiquidity`, `RemoveLiquidity`, `SwapExactInput`, `SwapExactOutput`, `SyncReserves`, `WithdrawProtocolFees`.
 
-`SwapExactInput { swap_amount_in, min_amount_out, deadline }` computes the output at execution from live reserves, through `amm_core::swap_exact_in_amounts`. An off-chain client calls the same core function to preview a quote, so a preview matches settlement when the reserves have not moved. `SwapExactOutput { exact_amount_out, max_amount_in, deadline }` is the other direction, through `swap_exact_out_amounts`. The `deadline`, in milliseconds, becomes the transaction's validity window, so the swap is invalid from that time on.
+`SwapExactInput { swap_amount_in, min_amount_out, deadline }` computes the output at execution from live reserves, through `amm_core::swap_exact_in_amounts`. An off-chain client previews a quote with the same core function, so it matches settlement when the reserves have not moved. `SwapExactOutput { exact_amount_out, max_amount_in, deadline }` is the other direction, through `swap_exact_out_amounts`. The `deadline`, in milliseconds, becomes the transaction's validity window: the swap is invalid from then on.
 
-The swap fee is set once per AMM instance at `Initialize`, any value below `FEE_BPS_DENOMINATOR` (10,000 basis points), and applies to every pool of that instance. A share of the swap fee, `protocol_fee_bps` basis points of it (at most 10,000, the whole fee), accrues to the protocol fee account via `protocol_fee_amount`. `MINIMUM_LIQUIDITY` (1,000 LP units) is locked permanently on the first deposit (`NewDefinition`), in the LP lock holding, so the pool can never be fully drained and re-seeded at a manipulated price.
+The swap fee is set once per AMM instance at `Initialize`, any value below `FEE_BPS_DENOMINATOR` (10,000 basis points), and applies to every pool of that instance. A share of the swap fee, `protocol_fee_bps` basis points of it (at most 10,000, the whole fee), accrues to the protocol fee account via `protocol_fee_amount`. `MINIMUM_LIQUIDITY` (1,000 LP units) is locked permanently in the LP lock holding on the first deposit (`NewDefinition`), so the pool can never be fully drained and re-seeded at a manipulated price.
 
 The TWAP oracle lives in `programs/twap_oracle`: the AMM creates its price observation and oracle price accounts for a pool (`CreatePriceObservations`, `CreateOraclePriceAccount`) and feeds them through the current tick account. Other programs read the oracle price account, `programs/stablecoin` among them.
 

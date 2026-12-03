@@ -16,7 +16,7 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 
 The whole hello-world program (`examples/program_deployment/methods/guest/src/bin/hello_world.rs`) appends the message to its own state.
 
-`actor_entrypoint!` only expands to the guest's `main`, which reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
+`actor_entrypoint!` only expands to the guest's `main`: it reads the input, decodes the message with Borsh into the handler's second parameter, calls the handler, and commits the result. The form `actor_entrypoint!(raw handler)` skips the decoding and gives the handler only the input, for programs that decode differently depending on the sender.
 
 ## What the handler receives
 
@@ -30,8 +30,8 @@ pub struct ReceiveInput {
 }
 ```
 
-- `receiver` tells the handler which actor it is. One program serves many accounts, and some programs behave differently per account (the clock refuses every message outside its one fixed account).
-- `from` is filled in by the system. A program cannot forge it. A stored message keeps its original sender when it is collected.
+- `receiver` tells the handler which actor it is. One program serves many accounts, and some behave differently per account (the clock refuses every message outside its one fixed account).
+- `from` is filled in by the system; a program cannot forge it. A stored message keeps its original sender when it is collected.
 - `pre_state` is empty for an actor that has never been written.
 
 ## What the handler returns
@@ -46,7 +46,7 @@ pub struct Response {
 }
 ```
 
-It is built with a small chain of methods:
+Build it with chained methods:
 
 ```rust
 Response::set_state(new_bytes)      // or Response::keep_state()
@@ -66,14 +66,14 @@ A SyncMessage is delivered inside the transaction it was emitted in, or the tran
 - If it fails, everything fails, including the sender's state change.
 - A SyncMessage can carry PDA seeds, which authorize the receiver, and grants its sender holds (see [Authorization](authorization.md)).
 
-A SyncMessage does not return a value. If the sender needs an answer, the receiver sends a second message back, and the sender's handler runs again to receive it. See "Replies" below.
+A SyncMessage returns no value. For an answer, the receiver sends a second message back and the sender's handler runs again to receive it ([Replies](#replies)).
 
 Who can be reached by a SyncMessage:
 
 - any public actor the transaction declares (a public account that does not exist yet must also be admitted, see [Admission](transactions.md#admission));
 - a private actor whose owner is building this transaction.
 
-A SyncMessage to anyone else's private actor fails the transaction. Only the owner can run a private handler, and they are not here.
+A SyncMessage to anyone else's private actor fails the transaction: only the owner can run a private handler, and they are not here.
 
 ## AsyncMessage
 
@@ -85,11 +85,11 @@ An AsyncMessage is a message that is allowed to wait.
 | one of the submitter's own private actors, when the submitter asks for it | delivered in this transaction |
 | any other private address | stored on chain for its owner to collect later |
 
-The sender's transaction completes and the message stays in a global mailbox. The owner of the destination later builds a transaction whose [root](#order-of-execution) is that stored message, and their handler runs then.
+The sender's transaction completes and the message waits in a global mailbox until the destination's owner builds a transaction whose [root](#order-of-execution) is that stored message; their handler runs then.
 
 Rules for stored messages:
 
-- From a public sender, the stored message is published in the clear with a recovery note, so the destination needs a recovery binding: one already on chain, or one a privacy-preserving transaction introduces. A private sender seals the message to the recipient's keys instead and needs no binding, unless it chooses to publish in the clear, which needs the binding like a public sender. See [Recovery bindings](private-accounts.md#recovery-bindings).
+- A public sender's stored message is published in the clear with a recovery note, so the destination needs a recovery binding: one already on chain, or one a privacy-preserving transaction introduces. A private sender seals it to the recipient's keys and needs no binding, unless it chooses to publish in the clear. See [Recovery bindings](private-accounts.md#recovery-bindings).
 - Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction: in the clear it fails with `UnboundAsyncDestination`, and a seal cannot be addressed to it.
 - The sender cannot be told about failure, and nothing returns to it ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)). Design receiving handlers so that a legitimate message always succeeds.
 
@@ -105,19 +105,19 @@ An AsyncMessage carries no PDA seeds and passes on no grants.
 | the same code to work whether the receiver is public or private | AsyncMessage |
 | the receiver to be free to act later, or never | AsyncMessage |
 
-The native token shows this. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a declared public recipient the credit lands in the same transaction. For a private recipient it waits in their mailbox. The transfer code does not know which.
+The native token shows this. `Transfer` debits the sender and sends `Credit` to the recipient as an async message (`lee/state_machine/core/src/native_token.rs`). For a declared public recipient the credit lands in the same transaction; for a private recipient it waits in their mailbox. The transfer code does not know which.
 
 ## Order of execution
 
 A transaction's messages form a tree. The root is the message the transaction is built to deliver: a SyncMessage from its author (with `from` set to `None`), or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends and the transaction delivers is a child of the message that ran it. A stored message ends its branch; the transaction that collects it delivers it as its root or as a claim. Claims run before the root, each as its own entry.
 
-Messages are processed depth first. When a handler returns several messages, the first is delivered and everything it triggers completes before the second is delivered. Within one response, SyncMessages run before any AsyncMessages delivered in the same transaction.
+Messages are processed depth first: of several messages a handler returns, the first and everything it triggers complete before the second is delivered. Within one response, SyncMessages run before any AsyncMessages delivered in the same transaction.
 
-A handler can therefore be entered more than once in a transaction. The second time, `pre_state` is the state its first run wrote.
+A handler can therefore be entered more than once in a transaction; the second time, `pre_state` is the state its first run wrote.
 
 ## Replies
 
-There is no read access to another actor's state, so reading is done with two messages. The native token shows the shape:
+There is no read access to another actor's state, so reading takes two messages. The native token shows the shape:
 
 ```rust
 Message::ReadState => {
@@ -130,7 +130,7 @@ Message::ReadState => {
 }
 ```
 
-The asking actor sends `ReadState`. The balance actor answers with its state. The asking program must handle the reply, and it must check who sent it. The fee program does it this way (`lez/programs/fee/src/main.rs`):
+The asking actor sends `ReadState` and the balance actor answers with its state. The asking program must handle the reply and check who sent it. The fee program does it this way (`lez/programs/fee/src/main.rs`):
 
 ```rust
 if input
@@ -143,13 +143,13 @@ if input
 }
 ```
 
-It decodes a `StateReply` only when the sender is the native token program. Without the sender check anyone could send a forged reply.
+It decodes a `StateReply` only from the native token program; without that check anyone could forge a reply.
 
-A message submitted by the transaction's author has no sender, so nothing can reply to it. `ReadState` sent that way fails.
+A message submitted by the transaction's author has no sender, so nothing can reply to it: `ReadState` sent that way fails.
 
 ## Message types
 
-Messages are bytes. The receiver's program defines the format, and the sender must encode in it. A program therefore needs a handler for every message it can receive, not for those it sends.
+Messages are bytes in a format the receiver's program defines and the sender must use. A program therefore needs a handler for every message it can receive, not for those it sends.
 
 A layout that keeps handlers honest:
 
@@ -176,13 +176,13 @@ Response::keep_state().timestamp_window(deadline..)
 
 An open-ended range (`from..` or `..to`) goes to `block_window` or `timestamp_window`. A closed range can be empty, so it goes to `try_block_window` or `try_timestamp_window`, which return an error for an empty one.
 
-The windows of all handlers in a transaction are intersected. The sequencer checks the result against the block being built. A lower bound is inclusive and an upper bound is exclusive. An empty intersection fails the transaction.
+The windows of all handlers in a transaction are intersected, and the sequencer checks the result against the block being built. A lower bound is inclusive and an upper bound is exclusive. An empty intersection fails the transaction.
 
 ## Events
 
-A handler can emit events: an 8-byte selector and data. Events from public handlers are attached to the transaction for indexers. Events from private handlers are dropped.
+A handler can emit events: an 8-byte selector and data. Events from public handlers are attached to the transaction for indexers; those from private handlers are dropped.
 
 ## Small helpers
 
 - `input.from_own_program()`: true when the sender is an actor of the receiver's own program.
-- `write_once(pre_state, data)`: returns `data`, and panics if the state already holds something different. Use it for values that must be set once.
+- `write_once(pre_state, data)`: returns `data`, and panics if the state already holds something different, for values that must be set once.

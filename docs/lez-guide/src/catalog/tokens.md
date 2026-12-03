@@ -4,7 +4,7 @@ Shows: tell, do not write (1) · internal messages (3) · async message for stra
 
 ## Goal
 
-A token with balances and transfers, in one screen of code. It is the native token's design (`lee/state_machine/core/src/native_token.rs`) with minting added.
+A token with balances and transfers in one screen of code: the native token's design (`lee/state_machine/core/src/native_token.rs`) with minting added.
 
 ## Actors
 
@@ -63,9 +63,9 @@ The sender debits itself and tells the recipient. No handler ever touches two ba
 
 `Credit` trusts its sender, not a signature: `from_own_program()` is its only check on who sent it.
 
-The credit is an AsyncMessage. To a public recipient that the transaction declares, it lands in the same transaction. To a private recipient it waits in their mailbox. The handler does not know which.
+The credit is an AsyncMessage: to a public recipient the transaction declares, it lands in the same transaction; to a private recipient it waits in their mailbox. The handler does not know which.
 
-Receiving needs no setup. An empty state reads as zero, so the first credit creates the balance.
+Receiving needs no setup: an empty state reads as zero, so the first credit creates the balance.
 
 The sender does not need the recipient to be online. A private recipient needs no state yet, but a public sender's credit goes out in the clear, so the address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain or introduced by the same privacy-preserving transaction; a public recipient must be declared, and one that does not exist yet must also be [admitted](../build/transactions.md#admission).
 
@@ -80,7 +80,7 @@ The sender does not need the recipient to be online. A private recipient needs n
 | Private | Public | amount, recipient; the sender is hidden or a pseudonym |
 | Private | Private | a sealed message |
 
-The program has no code for any of these four cases. They come from which accounts the user picks.
+The program has no code for these cases: they come from which accounts the user picks.
 
 ## Going further
 

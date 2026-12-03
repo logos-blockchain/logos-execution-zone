@@ -1,29 +1,29 @@
 # What a private transaction reveals
 
-A private transaction hides what happens inside private actors. It does not hide everything. Each section below is a published part of a private transaction, from `ProvenExecution` (`lee/state_machine/core/src/circuit_io.rs`) or the message around it, and what an observer learns from it.
+A private transaction hides what happens inside private actors, not everything. Each section below is a published part, from `ProvenExecution` (`lee/state_machine/core/src/circuit_io.rs`) or the message around it, and what an observer learns from it.
 
 ## The boundary
 
-The boundary is the list of messages that crossed between private and public actors. Every entry is in the clear. For each crossing an observer sees:
+The list of messages that crossed between private and public actors, all in the clear. For each crossing an observer sees:
 
 - the destination actor;
 - the sender, at the address it presented;
 - the full message bytes;
 - the grants and PDA seeds that came with it.
 
-This is the main leak, and it is by design: the sequencer has to run the public handler, so it has to see the message.
+This is the main leak, by design: the sequencer runs the public handler, so it must see the message.
 
-What you control is the sender address. A private sender can present a blinded address. The public side then sees a pseudonym, not the account.
+You control the sender address: a private sender can present a blinded address, so the public side sees a pseudonym, not the account.
 
 Rule of thumb: anything a private actor says to a public actor is public. Only who said it can be hidden.
 
 ## The public context
 
-Published in full: the public actors the transaction declares, the accounts it authorizes, which AsyncMessages it asked to deliver in the transaction, and the presented private actors whose grants a public root holds. An observer learns which public actors a private transaction was prepared to touch, even if some were never reached.
+Published in full: the public actors the transaction declares, the accounts it authorizes, which AsyncMessages it asked to deliver in the transaction, and the presented private actors whose grants a public root holds. An observer learns which public actors the transaction was prepared to touch, even ones never reached.
 
 ## The public root
 
-If the root message targets a public actor, it is published. If it targets a private actor, it is not.
+Published if it targets a public actor, not if it targets a private one.
 
 ## Private actions
 
@@ -43,7 +43,7 @@ A stored message sent by a private actor is published as a commitment and an enc
 
 ## Clear publications
 
-A durable async message from a private actor is published sealed or in the clear, at the sender's choice; one from a public actor is always in the clear. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, and pays for it by publishing the body in full: destination, contents, and `from` as the sender presented it. The reference wallet presents a fresh blinded alias there, so the sender's canonical address stays hidden. The alias is fresh per message except for the fee payer, which keeps one alias per transaction: a sender that also pays the fee shows the same alias as the fee payment, so the two are linked. Settlement only requires that the destination is bound, on chain or by a recovery binding in the same transaction (`lee/state_machine/src/validated_state_diff/mod.rs`).
+A durable async message from a private actor is published sealed or in the clear, at the sender's choice; one from a public actor is always in the clear. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, at the cost of publishing the body in full: destination, contents, and `from` as the sender presented it. The reference wallet presents a fresh blinded alias there, hiding the sender's canonical address. The alias is fresh per message except for the fee payer, which keeps one alias per transaction, so a sender that also pays the fee is linked to the fee payment. Settlement only requires that the destination is bound, on chain or by a recovery binding in the same transaction (`lee/state_machine/src/validated_state_diff/mod.rs`).
 
 There is no CLI flag or FFI call for it, and the wallet never picks clear on its own: `async_destinations` only seals or adds recovery bindings. A library caller requests it, through `NativeTokenTransfer::transfer_clear` or by listing the message in `AsyncDelivery::clear_messages` (`lez/wallet/src/lib.rs`).
 
@@ -55,7 +55,7 @@ A newly registered receive address is published with its encrypted note. An obse
 
 ## Validity windows
 
-Published. A tight window narrows down when the transaction was built and can hint at what it does (a deadline, a vote period).
+Published. A tight window narrows when the transaction was built and can hint at what it does (a deadline, a vote period).
 
 ## Program claims
 
@@ -63,21 +63,21 @@ A disclosed claim names the program and its image. An undisclosed claim only say
 
 ## Signatures and nonces
 
-If a public account in the transaction is authorized by signature, its id and nonce are published. That account is then linked to everything else the transaction shows.
+A public account authorized by signature has its id and nonce published, which links it to everything else the transaction shows.
 
 ## What is not published
 
 - The contents and ids of private accounts.
 - Messages between private actors that were delivered inside the transaction.
 - The inputs and responses of private handlers.
-- Events emitted by private handlers. They are dropped.
+- Events emitted by private handlers, which are dropped.
 
 ## Metadata outside the transaction
 
 - Timing. When a transaction lands, and how it correlates with others.
 - Network. Who submitted it, unless the user takes care.
 - Patterns. A pseudonym used twice is linkable to itself.
-- Fees. A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee, since a surplus is refunded ([Private fees](../build/transactions.md#private-fees)). The refund target is published: by default the payer's blinded alias, or a public account the prover names (`--refund-to` in the wallet), which links that account to the transaction.
+- Fees. A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public. The payer is that crossing's sender, presented like any boundary sender: blinded by default, canonical if the prover chooses. The reserve is an upper bound, not the fee, since a surplus is refunded ([Private fees](../build/transactions.md#private-fees)). The refund target is published: by default the payer's blinded alias, or a public account the prover names (`--refund-to` in the wallet), which links that account to the transaction.
 
 ## Worked example: a private voter
 
@@ -90,7 +90,7 @@ Dana holds a ballot in a private actor and votes in a public election.
 | Program claim | the voting program, disclosed |
 | Signatures | none |
 
-They learn that a valid ballot voted Yes on proposal 7. They do not learn that it was Dana's.
+They learn that a valid ballot voted Yes on proposal 7, not that it was Dana's.
 
 ## Worked example: a public salary to a private employee
 
@@ -102,4 +102,4 @@ A public company account sends a native credit of 3,000 to an employee's address
 | The publication | the same, stored |
 | Later, a private transaction | seven entries that name no account; only timing ties it to the publication |
 
-They learn that the company paid 3,000 to an address. They do not learn who owns the address, or when or whether it was collected. To hide the amount too, the company pays from a private account, which seals the message.
+They learn that the company paid 3,000 to an address, not who owns it, or when or whether it was collected. To hide the amount too, the company pays from a private account, which seals the message.

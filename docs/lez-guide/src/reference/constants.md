@@ -5,7 +5,7 @@ Values read from the code on `dev` at commit `09ff4d0ca`. Check them against you
 | Constant | Value | Where |
 |---|---|---|
 | Program segments per program | at most 20 | `MAX_PROGRAM_SEGMENTS`, `lee/program_loader/src/lib.rs` |
-| Bytecode per segment account | 96 KiB, the wallet's chunk size rather than a limit the loader enforces | `MAX_SEGMENT_DATA_LEN`, same file |
+| Bytecode per segment account | 96 KiB, the wallet's chunk size, not a limit the loader enforces | `MAX_SEGMENT_DATA_LEN`, same file |
 | Execution budget of a public transaction | its declared `gas_limit`, at most 10M cycles, which also caps a whole block's execution | `MAX_GAS_EXEC`, `lez/programs/fee/core/src/market.rs` |
 | Default public cycle budget in LEE, used on execution paths that carry no transaction budget (the private dry-run simulator among them) | 32M cycles (32 × 2^20) | `DEFAULT_PUBLIC_CYCLE_BUDGET`, `lee/state_machine/src/program/mod.rs` |
 | Private actions per wallet-built private transaction | padded to 7 | `PADDED_PRIVATE_ACTIONS`, `lez/wallet/src/account_manager.rs` |
@@ -22,7 +22,7 @@ Values read from the code on `dev` at commit `09ff4d0ca`. Check them against you
 No constant caps these two, though both may change:
 
 - The size of an actor's state.
-- The number of messages one transaction may send. Execution is bounded by the cycle budget, not by a count; the only count is the submission check on a private transaction's boundary steps above, which bounds the messages crossing between private and public execution and nothing else.
+- The number of messages one transaction may send. Execution is bounded by the cycle budget, not by a count; the only count is the submission check on a private transaction's boundary steps above, which bounds only the messages crossing between private and public execution.
 
 Design as if both were capped: keep state small and bounded, and keep conversations short.
 
@@ -31,4 +31,4 @@ Design as if both were capped: keep state small and bounded, and keep conversati
 | Choice | Effect on a design |
 |---|---|
 | The wallet claims only pending native credits, at most four per send and only in the slots of the seven its private accounts and received root leave (`MAX_SWEPT_CLAIMS`, `lez/wallet/src/lib.rs`) | a proof clears up to five credits; any other stored message costs a proof of its own |
-| Padding to seven private actions | past seven the wallet pads with nothing and warns, so the transaction is still built but its exact count is not hidden |
+| Padding to seven private actions | past seven the wallet pads with nothing and warns: the transaction is built, but its exact count is not hidden |

@@ -4,9 +4,9 @@ Shows: the mailbox · async message for strangers (9) · pseudonym (8)
 
 ## Goal
 
-A cause publishes one address. Anyone can donate to it, from a public or a private account. Nobody can see who runs the cause, what it holds, or when it spends. Donors who give from a private account hide who they are, and hide the amount too when they can seal the gift.
+A cause publishes one address that anyone can donate to, from a public or a private account. Nobody can see who runs the cause, what it holds, or when it spends. Donors who give from a private account hide who they are, and hide the amount too when they can seal the gift.
 
-This needs no new program: only the native token and the mailbox.
+No new program is needed: only the native token and the mailbox.
 
 ## Actors
 
@@ -28,9 +28,9 @@ Only the native token's own:
 
 ![A donation to a private cause](../diagrams/donations-mailbox.svg)
 
-1. Donate. The donor sends `Transfer { to: cause_address, amount }`. Their balance actor debits and sends `Credit` as an async message. The address is not a declared public actor, so the credit is stored.
+1. Donate. The donor sends `Transfer { to: cause_address, amount }`; their balance actor debits and sends `Credit` as an async message. The address is not a declared public actor, so the credit is stored.
 2. Wait. The credit sits in the mailbox. The cause does not need to be online.
-3. Collect. The cause's wallet finds the credit, and collects it in a private transaction. Its balance grows inside a new commitment.
+3. Collect. The cause's wallet finds the credit and collects it in a private transaction; its balance grows inside a new commitment.
 
 A public donor sends a plain signed transfer, with no proof.
 
@@ -51,6 +51,6 @@ The reference wallet has no CLI command to register an address or to pay one it 
 
 ## Going further
 
-- One address per campaign. The cause publishes a different blinded address for each campaign. All pay into the same account, and observers cannot link the public totals. A donor who gives privately needs the cause's keys and the factor to seal the gift, so that donor can tell that two campaigns are the same cause.
+- One address per campaign. A different blinded address for each campaign, all paying into the same account; observers cannot link the public totals. A private donor who seals the gift needs the cause's keys and the factor, so they can tell that two campaigns are the same cause.
 - One address per donor, for donors who want a private relationship.
-- What does not work: automatic refunds, since a stored credit [is never returned](../privacy/limits.md#a-stored-message-is-never-returned). If a campaign fails, the cause has to send the money back itself.
+- What does not work: automatic refunds, since a stored credit [is never returned](../privacy/limits.md#a-stored-message-is-never-returned). If a campaign fails, the cause sends the money back itself.
