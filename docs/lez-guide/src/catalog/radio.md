@@ -32,6 +32,7 @@ Each game mechanic is a protocol feature under another name:
 ```rust
 /// From the player to their own ship.
 enum Command {
+    Spawn { now: Timestamp },
     Move { to: Position, now: Timestamp },
     Radio { to: AccountId, text: String, cargo: u64 },
     Dock { station: AccountId },
@@ -61,6 +62,19 @@ Command::Move { to, now } => {
 
 Observers see a private transaction, not the move. A move that breaks the speed limit cannot be proven, so cannot happen.
 
+Without a `Spawn`, a ship's first `Move` counts from time zero and may go anywhere. `Spawn` runs once and sets the first position (a fixed start) and `last_move`. Its window bounds the claimed time on both sides, since a lower bound alone would let a captain claim to have spawned long ago:
+
+```rust
+Command::Spawn { now } => {
+    assert!(input.is_authorized() && input.from.is_none(), "only the captain commands");
+    assert!(input.pre_state.is_empty(), "already spawned");
+    let ship = Ship { position: START, cargo: 0, last_move: now };
+    Response::set_state(ship.to_bytes())
+        .try_timestamp_window(now..now + SPAWN_SLACK)   // `now` is at most SPAWN_SLACK old
+        .expect("SPAWN_SLACK is not zero")
+}
+```
+
 Every command checks that it comes from the captain and from nobody else. `is_authorized()` alone is not enough: if the captain marks the ship in a call to another program, that program holds the ship's grant and can attach it to its own `Command::Radio { to: thief, cargo: everything }`. A stranger's command collected from the mailbox fails the check anyway, because a stored message arrives with no grant.
 
 ## Radio
@@ -88,7 +102,7 @@ Internal::Signal { cargo, .. } => {
 Different ways to use the same two arms:
 
 - Encrypted, ship to ship. The sender is private and seals the AsyncMessage, which needs the recipient's keys, and the factor behind its address when that address is blinded. Only the recipient reads it, and observers cannot tell who is talking to whom.
-- Call signs. The ship sends under a blinded address: observers and stations see a call sign and cannot link two call signs of one ship. The protocol lets a ship reuse a call sign; the reference wallet draws a fresh one for every message, so a stable call sign (for a station's records or a combat challenge) needs a wallet that can reuse one. A ship that wants a *reply* must give the other captain its keys and the factor behind the call sign, and that captain then knows which ship it is: call signs hide a ship from the galaxy, not from the ships it talks with.
+- Call signs. The ship sends under a blinded address: observers and stations see a call sign and cannot link two call signs of one ship. The protocol lets a ship reuse a call sign, for a station's records or a combat challenge; the reference wallet does not ([What works with the reference wallet today](index.md#what-works-with-the-reference-wallet-today)). A ship that wants a *reply* must give the other captain its keys and the factor behind the call sign, and that captain then knows which ship it is: call signs hide a ship from the galaxy, not from the ships it talks with.
 - Distress call. A `Signal` under a call sign that is never used again.
 - Cargo pod. A `Signal` with cargo. The sender's hold shrinks when it is sent, and the receiver's grows when it is collected. Uncollected cargo drifts in space.
 - Listening is free, answering is a choice. The captain's wallet reads every message sent to the ship; the ship only changes when the captain collects one.

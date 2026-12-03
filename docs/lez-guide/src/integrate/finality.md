@@ -19,11 +19,16 @@ The latest immutable block is computed from `security_param`: the engine walks f
 | Deployment | `security_param` |
 |---|---|
 | Node default | 30 |
+| Local stack (`just run-bedrock`, the root compose file) | 3 |
 | Testnet deployment template | 120 |
 
-Sources: `logos-blockchain/logos-blockchain: nodes/node/era/schedule/0.yaml` (era 0 of `nodes/node/standalone-deployment-config.yaml`) and `deployment/ceremony/genesis/testnet/deployment-template.yaml`.
+Sources: `logos-blockchain/logos-blockchain: nodes/node/era/schedule/0.yaml` (era 0 of `nodes/node/standalone-deployment-config.yaml`) and `deployment/ceremony/genesis/testnet/deployment-template.yaml`; for the local stack, `bedrock/deployment-settings.yaml` in this repository.
+
+The local stack has 4-second slots with a block expected in half of them (`slot_activation_coeff` 1/2), so a local block is final after about half a minute. This repository does not carry the testnet's slot timing.
 
 No L1 block becomes mathematically irreversible. Depth buys confidence, and `k` is the depth at which the node treats a block as immutable.
+
+The channel parameter `finality_depth` ([Voting channel parameters](running-a-node.md#voting-channel-parameters)) is a different number and does not decide when a zone block is final. It is how many L1 blocks must sit on top of the block where the stake program's configuration stopped listing a sequencer key before that key's whole stake can be released. Its doc comment says it must exceed `security_param`, which the code does not check; it is fixed at genesis: 35 in `local.json`, 180 in `devnet.json` and `testnet.json` (`lez/programs/sequencer_stake/core/src/lib.rs`).
 
 ## How a zone block becomes final
 
@@ -41,7 +46,7 @@ Everything at or below that height is irreversible, so finality is a single wate
 
 ## What final means today
 
-A final zone block has a fixed place in the channel but has not been checked by the L1, which orders the channel's inscriptions without executing them. Each inscription is signed by one accredited sequencer key, and every node re-executes final blocks itself. A node accepts a bridge deposit mint in one only if it is the mint the node rebuilt from a deposit it saw finalize on L1 and, where the node knows both positions on L1, one that finalized before that block's channel message. A final block that does not apply is skipped: the final tip stays at the last block that applied, the next valid block at the following height extends it, and where the block was the next entry past the tip and the fault is the producer's, its signer is reported for slashing (`lez/chain_state/src/chain.rs`, `lez/sequencer/core/src/faults.rs`). An invalid block in a final channel message therefore changes no state; it costs the zone that slot.
+A final zone block has a fixed place in the channel but has not been checked by the L1, which orders the channel's inscriptions without executing them. Each inscription is signed by one accredited sequencer key, and every node re-executes final blocks itself. A node accepts a bridge deposit mint in one only if it is the mint the node rebuilt from a deposit it saw finalize on L1 and, where the node knows both positions on L1, one that finalized before that block's channel message. A final block that does not apply is skipped: the final tip stays at the last block that applied, the next valid block at the following height extends it, and where the block was the next entry past the tip and the fault is the producer's, its signer is reported for slashing (`lez/chain_state/src/chain.rs`, `lez/sequencer/core/src/faults.rs`). An invalid block in a final channel message therefore changes no state; it wastes that channel message.
 
 Before the channel message is final, the zone's recent history can change. The L1 can settle on a different lineage of inscriptions, and zone blocks on the other one leave the head. The sequencer returns their user transactions to the mempool (`lez/sequencer/core/src/lib.rs`), so an included transaction can disappear and come back in a later block, or not.
 

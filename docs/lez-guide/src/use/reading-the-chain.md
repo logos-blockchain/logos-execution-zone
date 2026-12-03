@@ -42,7 +42,7 @@ wallet account sync-private
 wallet account get --scope all --account-id Private/<id>
 ```
 
-An account the wallet has not synced yet reads as `Account is Uninitialized`, even though it has state. The chain holds a commitment and an encrypted note, and `sync-private` is the scan for notes the wallet can decrypt. It asks before reading any blocks when run at a terminal; `--yes` skips the prompt.
+The chain holds only a commitment and an encrypted note, so the wallet shows a private account from its own record. Two things update that record: `sync-private`, which scans the chain for notes the wallet can decrypt, and the inclusion of a transaction the wallet CLI itself sent, for the accounts that transaction changed (`finish_transaction`, `lez/wallet/src/lib.rs`). A transaction sent any other way, such as by a client built on the [wallet library](../integrate/wallet-sdk.md), shows only after a sync. Until then the wallet prints its last record; for an account it holds keys for but has no state for yet, `--scope all` prints `Account is Uninitialized` and `--scope balance` prints `Balance 0, nonce 0`. `sync-private` asks before reading any blocks when run at a terminal; `--yes` skips the prompt.
 
 The server does not have the keys, so no query returns a private account's state, for you or anyone else.
 
@@ -50,13 +50,13 @@ A private account's nonce is a hash chain rather than a count, so it changes unp
 
 ## Scanning from genesis
 
-A new wallet starts synced at the chain tip, so `sync-private` never reads the blocks before it. That is right for keys the wallet just made, and wrong for anything older. Importing a private account, or adding a shared account of a group this wallet did not create, rewinds the sync cursor of a wallet that started at the tip, so the next `sync-private` reads from block 1. To rediscover every private account the wallet's keys open, from block 1:
+A new wallet starts synced at the chain tip, so `sync-private` never reads the blocks before it. That is right for keys the wallet just made, and wrong for anything older. Importing a private account, or adding a [shared account](../build/private-accounts.md#shared-private-accounts) of a group this wallet did not create, rewinds the sync cursor of a wallet that started at the tip, so the next `sync-private` reads from block 1. To rediscover every private account the wallet's keys open, from block 1:
 
 ```bash
 wallet account sync-private --rescan
 ```
 
-It keeps every other record and the sync cursor. It fails with `History ends before block N` when the cursor is past the end of the chain, as for a wallet set up against one network and then pointed at a younger one; start a new wallet home for that chain.
+It does not move the sync cursor and keeps every other record. It fails with `History ends before block N` when the cursor is past the end of the chain, as for a wallet set up against one network and then pointed at a younger one; start a new wallet home for that chain.
 
 ## The chain itself
 
@@ -73,7 +73,7 @@ wallet chain-info transaction --hash <32-byte hex>
 A submitted transaction you cannot find is usually one of three things.
 
 1. It has not been included yet. Wait for a block.
-2. It was refused, so nothing happened and there is nothing to find. A private transaction whose public part fails at settlement is refused if the failure is a malformed input or nothing pays for it. If its proof carries a fee fallback, or a public signer declares the fee, it is included instead: the public part reverts and the fee is still paid. Whenever the public part can fail, the wallet adds one of the two or stops before proving.
+2. It was refused, so nothing happened and there is nothing to find. A private transaction whose public part fails at [settlement](../understand/the-model-in-one-page.md#terms-used-throughout) is refused if the failure is a malformed input or nothing pays for it. If its proof carries a [fee fallback](../build/transactions.md#private-fees), or a public signer declares the fee, it is included instead: the public part reverts and the fee is still paid. Whenever the public part can fail, the wallet adds one of the two or stops before proving.
 3. It touched a private account and you have not synced.
 
 ## Programmatic access

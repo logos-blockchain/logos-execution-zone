@@ -1,8 +1,6 @@
 # Accounts and transfers
 
-The transcripts below were captured on a local devnet at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and heights will differ, and the heights here jump where the session paused. Three things are shortened: the `Transaction data is …` line every send prints (tens of thousands of characters; `SUPPRESS_VERBOSE_PRINTS` turns it off), viewing keys (1184 bytes, cut with `…`), and repeated account ids in commands (`7VDm7YRP...`). The first-run password prompts and recovery phrase are left out.
-
-The flags below are those of `lez/wallet/src/cli/programs/native_token_transfer.rs`.
+The transcripts below were captured on a local devnet ([Before you start](wallet-setup.md#before-you-start)) at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and heights will differ, and the heights here jump where the session paused. Three things are shortened: the `Transaction data is …` line every send prints (tens of thousands of characters; `SUPPRESS_VERBOSE_PRINTS` turns it off), viewing keys (1184 bytes, cut with `…`), and repeated account ids in commands (`7VDm7YRP...`). The first-run password prompts and recovery phrase are left out.
 
 ## Making accounts
 
@@ -15,7 +13,7 @@ New wallet starts synced at block 22
 Imported public account Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 ```
 
-That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports. It changes with the devnet's genesis, so take it from the recipe. On a local devnet it is where your first tokens come from: a fresh account cannot fund its own first transaction. Nothing before block 22 is scanned; [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
+That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports. It changes with the devnet's genesis, so take it from the recipe. On a local devnet it is where your first tokens come from. Nothing before block 22 is scanned; [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
 
 ```
 $ wallet account new public --label alice
@@ -35,7 +33,7 @@ Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
 /0 Private/YeJGB32itVaAGNBDWRCWsbYDgYkjuM8ck16SaRJDtKq [bob-private]
 ```
 
-The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and works in `--from`, `--to` and `--account-id`, but not in `--fee-payer` or `--refund-to`, which take ids ([global flags](wallet-setup.md#the-commands)). A public account is created with an initial key, which is what admits it the first time it is used.
+The leading token is the derivation path the account came from, blank for an imported key. A label is unique across the wallet and works in `--from`, `--to` and `--account-id`, but not in `--fee-payer` or `--refund-to`, which take ids ([global flags](wallet-setup.md#the-commands)). A public account's id is derived from its initial key, the key for nonce 0; the wallet signs each later nonce with a new key from the same secret ([Keys, nonces and rotation](../build/keys-and-rotation.md)). The first payment to an unused public account must carry that key: the wallet attaches it for an account it holds, and `--to-initial-key` attaches it for someone else's ([Admission](../build/transactions.md#admission)).
 
 ## Sending
 
@@ -45,14 +43,14 @@ wallet auth-transfer send --from <account> --amount <n> <recipient flags>
 
 | Recipient | Flag | What it takes |
 |---|---|---|
-| Any public account, or a private one this wallet owns | `--to` | a base58 account id with its `Public/` or `Private/` prefix, or a label. A `Public/` id needs no ownership; a `Private/` one does, because the wallet has to witness it |
+| Any public account, or a private one this wallet owns | `--to` | a base58 account id with its `Public/` or `Private/` prefix, or a label. A `Public/` id needs no ownership; a `Private/` one does, because the wallet has to prove the account's current state, which only its keys open |
 | Someone else's private account | `--to-npk` and `--to-vpk` | the nullifier public key as 32-byte hex, and the ML-KEM-768 viewing key as hex, 1184 bytes |
 | Someone else's private account, from a file | `--to-keys` | a path to a keys file holding npk and vpk on separate lines. Replaces the two flags above |
 | A public account that has never been used | `--to-initial-key` | the recipient's initial key |
 
-`--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-initial-key` conflicts with all the others, both enforced by the argument parser. That `--to` and the key pair are different patterns is checked when the recipient is resolved instead: use `--to` for an account this wallet owns, and the keys for anyone else's.
+`--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-initial-key` conflicts with all the others, both enforced by the argument parser. `--to` together with `--to-keys`, or with both `--to-npk` and `--to-vpk`, fails later, when the recipient is resolved: `Provide only one variant: either account account_id of receiver or their public keys`. Use `--to` for an account this wallet owns, and the keys for anyone else's.
 
-`--to` also accepts a BIP-32 key path, but only written with a leading `m/`; anything else is read as a label, so copying a `/0` out of `account list` fails with `` No account found for label `/0` ``. A key path names a Keycard account, and every command that takes one fails with `Keycard accounts are not supported: a Keycard key cannot rotate`.
+`--to` takes a value starting `m/` as a Keycard key path, which this version refuses, and anything that is not a prefixed id as a label, so a `/0` copied out of `account list` fails with `` No account found for label `/0` ``.
 
 ## Pricing it first
 
@@ -72,7 +70,7 @@ Dry run: nothing sent
   action:           applies
 ```
 
-`action` is the line to read: it says `applies`, or `REVERTS` with a reason, and a reverting transaction still pays. `--allow-revert` sends one anyway. Only a transaction a public signer pays gets the line. Every private send is first simulated in full against the head, and a public part that fails there ends the command with its error instead of a line. For a private transaction a public signer pays, the line comes from a second run with the reserve held from the payer, made when the payer's balance covers the reserve; a `--cross-messages` file replaces the simulation, and then nothing is checked. A private dry run that passes can still revert at settlement, which runs against live state under a lower cycle cap ([Three runs of one engine](../build/transactions.md#three-runs-of-one-engine)). `signer authority` names which actor the signature authorizes, under which program, which is the grant the transaction mints.
+`action` is the line to read: it says `applies`, or `REVERTS` with a reason, and a reverting transaction still pays. `--allow-revert` sends one anyway. Only a transaction a public signer pays gets the line; a private send whose public part fails in its simulation ends with that error instead. A private dry run that passes can still revert at [settlement](../understand/the-model-in-one-page.md#terms-used-throughout), which runs against live state under a lower cycle cap ([Three runs of one engine](../build/transactions.md#three-runs-of-one-engine)). `signer authority` names the actor the signature authorizes and its program: `11111111111111111111111111111111` is the native token's id (32 zero bytes in base58), so this is the payer's native balance.
 
 ## Public to public
 
@@ -92,7 +90,7 @@ Alice's nonce stays 0 because only the accounts that signed advance it, and she 
 
 ## Shielding into a private account you own
 
-A privacy-preserving transaction takes longer and costs more. Price it first, and name who pays:
+A shield moves tokens from a public account into a private one; a deshield moves them out of a private account into a public one. Both are privacy-preserving transactions, which take longer and cost more. Price it first, and name who pays:
 
 ```
 $ wallet --dry-run auth-transfer send --from Public/7VDm7YRP... --to bob-private --amount 20000000 --fee-payer Public/7VDm7YRP...
@@ -108,13 +106,19 @@ Dry run: nothing sent
   action:           applies
 ```
 
-`--fee-payer` decides who pays, and takes a prefixed id. Left out, the wallet chooses: an owned private account that holds the fee pays it, even one the transaction does not mention. When none does, the first owned private account the transaction mentions may pay out of what the transaction credits it, but not when the transaction has a public part that can fail, as a shield does, nor when that credit falls short; then the best funded public signer pays, if there is one. That is the payer this shield would get anyway (`bob-private` is still empty and a shield's public part can fail); the commands here name it explicitly. Name the payer when it matters which.
+`--fee-payer` decides who pays, and takes a prefixed id. Left out, the wallet takes the first of these that exists:
+
+1. an owned private account that holds the fee, whether the transaction mentions it or not;
+2. the first owned private account the transaction mentions, paying out of what the transaction credits it, unless the transaction has a public part that can fail (a shield does) or the credit falls short;
+3. the best funded public signer.
+
+This shield would get the public signer anyway (`bob-private` is still empty); the commands here name it explicitly. Name the payer when it matters which.
 
 `Public/<id>` has the public signer declare and pay the fee, usually what you want when shielding: the private account you are paying into does not exist yet and holds nothing.
 
-`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee: the fee fallback that pays if the shield's public part fails has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
+`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee: the [fee fallback](../build/transactions.md#private-fees) that pays if the shield's public part fails has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
 
-`fee at head` is the fee at the current base fees, `reserve at head` is the amount held, and `max fee` is the cap after headroom. `--fee-headroom` moves the cap, `--max-fee` sets it, and `--tip` adds to the fee.
+`fee at head` is the fee at the current base fees, `reserve at head` is the amount held, and `max fee` is the cap after headroom ([How fees are priced](../build/transactions.md#how-fees-are-priced)). `--fee-headroom` moves the cap, `--max-fee` sets it, and `--tip` adds to the fee.
 
 ```
 $ wallet auth-transfer send --from Public/7VDm7YRP... --to bob-private --amount 20000000 --fee-payer Public/7VDm7YRP...
@@ -147,7 +151,7 @@ f0107e0a183184fac624394d3bf826c0b70e9ce23e84410244079e27778bcb48…
 
 Two lines, npk then vpk, 64 and 2368 hex characters. Redirect it to a file and send that file to whoever is paying you; it is what `--to-keys` takes. `show-keys` works only for private accounts.
 
-A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one regular private account, with no identifier to choose.
+A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one [regular](../build/private-accounts.md#kinds-of-private-account) private account, with no identifier to choose.
 
 The sender pays as before, with the public signer covering the fee:
 

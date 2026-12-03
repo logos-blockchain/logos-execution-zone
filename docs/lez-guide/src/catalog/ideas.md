@@ -1,6 +1,6 @@
 # Idea catalog: more designs, and what does not work
 
-Each design names the patterns it uses in parentheses, numbered as in [The pattern language](../patterns/index.md), and its catch. The second half lists things that do not fit the model, with the reason.
+Each design names the patterns it uses in parentheses, numbered as in [The pattern language](../patterns/index.md), and its catch where it has one. The second half lists things that do not fit the model, with the reason.
 
 ## Money
 
@@ -38,9 +38,9 @@ Allow-listed token sale. The sale accepts purchases only with an `Attested` mess
 
 Anonymous forum karma. A forum sends karma badges to pseudonyms as async messages. Users collect them into their account and show a total under a new pseudonym. *(7, 8, 9)*
 
-Guest list with plus-ones. A transferable ticket that can be split once. *(7)*
+Guest list with plus-ones. A private ticket records its issuer and may send one more ticket, carrying that issuer, once, to a friend's address. The door admits a ticket of its own program only for an issuer it trusts, as the venue does in [Credentials](credentials.md). *(7, 15)*
 
-Private key rotation. A private actor that forwards everything it receives to a new address, written once. Old addresses keep working. *(15)*
+Address forwarding. A private actor that forwards everything it receives to a new address, written once. Old addresses keep working, but the old owner must still collect each message to forward it, so the old keys stay in use. *(15)*
 
 ## Coordination and games
 
@@ -64,7 +64,7 @@ Message board with expiry. A public actor that keeps the last N messages and dro
 
 Name registry. A public actor per name, derived from the name's hash (pattern 14), holding an address. Paying "alice" means reading the address and sending to it. A private owner updates the address under a pseudonym.
 
-Notification inbox. A user's private actor that accepts `Notify { topic, text }` from anyone and never acts on it. Wallets read notifications without collecting them. Programs get a standard way to tell a private user something.
+Notification inbox. A convention, not a handler: stored messages of a `Notify { topic, text }` type addressed to a user under an agreed notification program id, which wallets display and never collect. Programs get a standard way to tell a private user something.
 
 ## What does not work, and why
 

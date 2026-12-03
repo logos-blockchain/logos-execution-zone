@@ -19,7 +19,7 @@ Rule of thumb: anything a private actor says to a public actor is public. Only w
 
 ## The public context
 
-Published in full: the public actors the transaction declares, the accounts it authorizes, which AsyncMessages it asked to deliver in the transaction, and the presented private actors whose grants a public root holds. An observer learns which public actors the transaction was prepared to touch, even ones never reached.
+Published in full: the public actors the transaction declares, the accounts it authorizes, which AsyncMessages it asked to deliver in the transaction, and, when the root is public, the private actors it holds grants over, at the addresses they presented. An observer learns which public actors the transaction was prepared to touch, even ones never reached.
 
 ## The public root
 
@@ -45,9 +45,9 @@ A stored message sent by a private actor is published as a commitment and an enc
 
 ## Clear publications
 
-A durable async message from a private actor is published sealed or in the clear, at the sender's choice; one from a public actor is always in the clear. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, at the cost of publishing the body in full: destination, contents, and `from` as the sender presented it. The reference wallet presents a fresh blinded alias there, hiding the sender's canonical address. The alias is fresh per message except for the fee payer, which keeps one alias per transaction, so a sender that also pays the fee is linked to the fee payment. Settlement only requires that the destination is bound, on chain or by a recovery binding in the same transaction (`lee/state_machine/src/validated_state_diff/mod.rs`).
+A stored async message from a private actor is published sealed or in the clear, at the sender's choice; one from a public actor is always in the clear. A private sender that publishes in the clear can pay an address with a [recovery binding](../build/private-accounts.md#recovery-bindings) without holding the recipient's viewing keys, at the cost of publishing the body in full: destination, contents, and `from` as the sender presented it. The reference wallet presents a fresh blinded alias there, hiding the sender's canonical address. The alias is fresh per message except for the fee payer, which keeps one alias per transaction, so a sender that also pays the fee is linked to the fee payment. Settlement only requires that the destination is bound, on chain or by a recovery binding in the same transaction (`lee/state_machine/src/validated_state_diff/mod.rs`).
 
-There is no CLI flag or FFI call for it, and the wallet never picks clear on its own: `async_destinations` only seals or adds recovery bindings. A library caller requests it, through `NativeTokenTransfer::transfer_clear` or by listing the message in `AsyncDelivery::clear_messages` (`lez/wallet/src/lib.rs`).
+There is no CLI flag or FFI call for it, and the wallet never picks clear on its own: `async_destinations` only seals or adds recovery bindings. A [wallet library](../integrate/wallet-sdk.md) caller requests it, through `NativeTokenTransfer::transfer_clear` or by listing the message in `AsyncDelivery::clear_messages` (`lez/wallet/src/lib.rs`).
 
 When a public account pays a private one, everyone sees the amount and the destination address. Paid at its account id, the payment publishes that id. Paid at a fresh blinded address, it does not, but every payment to that address is linked. Either destination needs a [recovery binding](../build/private-accounts.md#recovery-bindings) when the payment is stored for later.
 
@@ -63,7 +63,7 @@ Published. A tight window narrows when the transaction was built and can hint at
 
 A disclosed claim names the program and its image. An undisclosed claim only says "some immutable program", but a private actor that messages a public one still shows its program as the sender's. See [Program identity](../build/programs.md#program-identity-in-a-private-transaction).
 
-The native token and the program loader run as protocol code and are never claimed (`lee/privacy_preserving_circuit/src/main.rs`), and the reference prover claims only the programs a proof ran (`lee/state_machine/src/privacy_preserving_transaction/circuit/mod.rs`). So a wallet-built proof with no claims ran only protocol code or a shadow program, which in practice marks a native send or collection.
+The native token and the program loader run as protocol code and are never claimed (`lee/privacy_preserving_circuit/src/main.rs`), and the reference prover claims only the programs a proof ran (`lee/state_machine/src/privacy_preserving_transaction/circuit/mod.rs`). So a wallet-built proof with no claims ran only protocol code or a shadow program, which in practice marks a native send or collection. A [shadow program](../build/programs.md#program-identity-in-a-private-transaction) is never deployed, and the proof publishes no claim for it.
 
 ## Signatures and nonces
 

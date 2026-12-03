@@ -30,7 +30,7 @@ wallet_core.find_pending_message(..).await?;
 
 // submitting
 wallet_core.send_pub_tx(..).await?;
-wallet_core.send_privacy_preserving_tx(accounts, root, message_bytes, &programs).await?;
+wallet_core.send_privacy_preserving_tx(mentions, root, message_bytes, &programs).await?;
 ```
 
 `store_persistent_data` is not optional: keys created in memory and not stored are lost, which is why the examples' `deploy_program` helper calls it after creating the header and segment accounts.
@@ -51,7 +51,7 @@ let (tx_hash, _) = NativeTokenTransfer(&wallet_core)
     .await?;
 ```
 
-`from` and `to` are `AccountId`s and `amount` a `u128`. Either side may be private, which makes it a private transaction proven in process; `CreditDelivery::DeferredPrivate` leaves a private recipient's credit in the mailbox; a `PrivateForeign` recipient's always waits there. `transfer` checks the sender's balance first and returns `InsufficientFundsError` without sending. It returns the hash and the shared secrets of any private outputs, not an outcome: wait for inclusion and read the receipt ([It lags the sequencer](reading-state.md#it-lags-the-sequencer)). When a private account took part, call `wallet_core.sync_to_latest_block().await?` after inclusion so the wallet records the spent and new notes; it also stores. `from_env` reads `LEE_WALLET_HOME_DIR` and, for an encrypted store, `LEE_WALLET_PASSWORD`, prompting on the terminal when it is unset.
+`from` and `to` are `AccountId`s and `amount` a `u128`. Either side may be private, which makes it a private transaction proven in process; `CreditDelivery::DeferredPrivate` leaves a private recipient's credit in the mailbox; a `PrivateForeign` recipient's always waits there. `transfer` checks the sender's balance first and returns `InsufficientFundsError` without sending. It returns the hash and, per private account, the shared secret (`SharedSecretKey`) its new note is encrypted under, not an outcome: wait for inclusion and read the receipt ([It lags the sequencer](reading-state.md#it-lags-the-sequencer)). When a private account took part, call `wallet_core.sync_to_latest_block().await?` after inclusion so the wallet records the spent and new notes; it also stores. `from_env` reads `LEE_WALLET_HOME_DIR` and, for an encrypted store, `LEE_WALLET_PASSWORD`, prompting on the terminal when it is unset.
 
 ## Depending on it from outside the repository
 
@@ -90,9 +90,9 @@ wallet_core
     .await?;
 ```
 
-`Program::serialize_message(msg)` is `borsh::to_vec(&msg)`, returned as a `MessageData` (a `Vec<u8>`) inside a `Result`, the encoding a guest decodes, so Borsh bytes from anywhere work. A mention from `select_program_actor_state` authorizes; call `.without_authorization()` on it for an account the transaction touches but does not authorize, such as a recipient (`PublicNoSign(id)` is the public shorthand).
+The first argument lists the transaction's account mentions: a mention is one account together with the program whose actor state it selects and whether it authorizes (`AccountMention`, a wallet type, not a protocol one). The second is the index in that list of the mention the root message goes to. `Program::serialize_message(msg)` is `borsh::to_vec(&msg)`, returned as a `MessageData` (a `Vec<u8>`) inside a `Result`, the encoding a guest decodes, so Borsh bytes from anywhere work. A mention from `select_program_actor_state` authorizes; call `.without_authorization()` on it for an account the transaction touches but does not authorize, such as a recipient (`PublicNoSign(id)` is the public shorthand).
 
-The `programs` argument must list every program the call graph may reach, keyed by deployed account id, each marked disclosed, undisclosed or shadow ([Programs, deployment and identity](../build/programs.md)). A program the execution dispatches to that was not supplied cannot be proven.
+The `programs` argument must list every program the call graph may reach, each marked disclosed, undisclosed or shadow ([Programs, deployment and identity](../build/programs.md)). A disclosed or undisclosed program is keyed by its deployed account id; a [shadow program](../build/programs.md#program-identity-in-a-private-transaction), never deployed, by `AccountId::for_shadow_program(&image_id)`, and a message reaching it in the public part fails with `UnknownProgram`. A program the execution dispatches to that was not supplied cannot be proven.
 
 Proving happens in process ([how long it takes](../understand/what-lez-is.md#what-it-costs)). `RISC0_DEV_MODE=1` skips real proving during development and must never be used against a real network.
 
@@ -112,13 +112,13 @@ pub async fn deploy_program<C: WalletSequencerClient>(
 
 `WalletCore` is generic over its sequencer client, so a function taking one needs that parameter and a struct holding one must name the client type. `WalletCore::from_env()` returns a `WalletCore<SequencerClient>`, the HTTP client. The helper decodes the `ProgramBinary`, computes the user ELF's length divided by `MAX_SEGMENT_DATA_LEN`, rounded up, creates a header account and that many segment accounts, and calls `ProgramLoader(wallet_core).deploy(header, &segments, bytecode, true, Some(payer))`, hardcoding immutable. `wallet program-loader deploy` creates none of the accounts, so the CLI needs them to exist first.
 
-`payer` must already be funded: a freshly claimed account cannot pay for its own claim.
+`payer` must already exist and hold funds: the new header and segment accounts cannot pay for their own creation.
 
 Source: `examples/program_deployment/src/lib.rs`.
 
 ## The zone a signature is for
 
-Every signature covers a zone id, a domain-separated SHA-256 of the channel id and genesis hash, so a transaction signed for one zone cannot be replayed on another. Each genesis gets its own zone from a salt: the configuration may set one (no shipped network config does), otherwise one is drawn on first use and kept at `<home>/genesis_salt`. A chain recreated on the same channel is therefore normally a different zone, and the old chain's signatures stop verifying. The trap: recreating from a kept home reuses that file, so when the rest of the genesis is fixed, as with a founding set's signed stake entries in the config, the zone id repeats and the old signatures replay. A solo sequencer that stakes itself at genesis signs that stake afresh each time, with fresh signing randomness, so its genesis hash and zone change even with the salt kept: a `local.json` chain recreated from a kept home came back with a new zone id. `setup --create-channel` refuses a kept salt whose store is gone, unless the config sets one; `start` does not check. Delete the file when you mean to start a new chain.
+Every signature covers a zone id, a domain-separated SHA-256 of the channel id and genesis hash, so a transaction signed for one zone cannot be replayed on another. Each genesis gets its own zone from a salt, so a chain recreated on the same channel is normally a different zone and the old chain's signatures stop verifying; [Starting clean](running-a-node.md#starting-clean) has the case where it is not.
 
 A client that pins `zone_id` in its wallet configuration is safe against being pointed at a different chain; one that leaves it unset trusts whatever its sequencer reports from `getZoneId`. Pin it for anything holding value.
 

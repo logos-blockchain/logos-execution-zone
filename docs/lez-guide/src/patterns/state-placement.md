@@ -4,8 +4,8 @@ Every piece of state a program keeps is an actor on some account. The kind of ac
 
 | Placement | Who reads | Who can run the handler | Who authorizes | Reached by |
 |---|---|---|---|---|
-| Public, key-owned | everyone | the sequencer, in any transaction that declares it | the owner's signature | SyncMessage or AsyncMessage, from anyone |
-| Public PDA | everyone | the sequencer | the program, by seed | SyncMessage or AsyncMessage, from anyone |
+| Public, key-owned | everyone | the sequencer, in any transaction that declares it | the owner's signature | SyncMessage or AsyncMessage, from any transaction that declares it |
+| Public PDA | everyone | the sequencer, in any transaction that declares it | the program, by seed | SyncMessage or AsyncMessage, from any transaction that declares it |
 | Private, regular | the owner | the owner, in their own proof | the owner's authorization key (`ask`) | SyncMessage from the owner's own transaction; AsyncMessage from anyone |
 | Private PDA | the key holder | the key holder | the program, by seed | same as private |
 | Group-owned private PDA | every group member | any group member | the program, by seed | same as private |
@@ -32,6 +32,6 @@ The same program can support both, if its members always speak by AsyncMessage a
 
 ## A note on "who can read"
 
-- Reading a public actor from off chain is free. Reading it from a program takes a request and a reply (pattern 5).
+- Reading a public actor from off chain is free. Reading it from a program takes a request and a [reply](../build/messages.md#replies).
 - A private actor is read by the wallets that hold its viewing key: its owner's, or every member's for a group-owned PDA. Another program sees its state only when its handler sends it, as the native token's `ReadState` reply does (`lee/state_machine/core/src/native_token.rs`), and a reply to a public actor is public.
 - A sealed message is read by its recipient's wallet, before any handler runs. The recipient chooses what to collect, though the reference wallet also claims pending native credits on its own ([Collecting](../build/private-accounts.md#collecting)).

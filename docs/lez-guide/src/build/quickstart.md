@@ -6,7 +6,7 @@ From an empty shell to a program you wrote changing an account, all on a local s
 
 ## What you need
 
-Rust (the workspace pins a toolchain in `rust-toolchain.toml`), the RISC Zero toolchain (`rzup install`), Docker for reproducible guest builds, and the system packages the repository's `README.md` lists: on Debian or Ubuntu `build-essential clang libclang-dev libssl-dev pkg-config`, on macOS `pkg-config openssl`.
+A clone of the repository ([Before you start](../use/wallet-setup.md#before-you-start)), Rust (the workspace pins a toolchain in `rust-toolchain.toml`), the RISC Zero toolchain at the version the workspace uses (`rzup install`, then `rzup install r0vm 3.1.0` and `rzup install cargo-risczero 3.1.0`; the wallet runs `r0vm` to prove private transactions and refuses one whose major and minor version differ from its `risc0-zkvm` crate), Docker for reproducible guest builds, and the system packages the repository's `README.md` lists: on Debian or Ubuntu `build-essential clang libclang-dev libssl-dev pkg-config`, on macOS `pkg-config openssl`.
 
 Install the wallet from the repository root:
 
@@ -73,9 +73,9 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-Every program built with `actor_entrypoint!` has this shape, except that a `raw` handler takes no decoded message. The macro expands to `main`, and the handler gets a `&ReceiveInput` and your message type, here `Vec<u8>`, decoded ([Handlers and messages](messages.md)). `input.pre_state` is this program's state on the receiving account and nothing else: not the balance, not another program's state.
+Every program built with `actor_entrypoint!` has this shape, except a `raw` handler, which decodes the message itself. The macro expands to `main`, and the handler gets a `&ReceiveInput` and your message type, here `Vec<u8>`, decoded ([Handlers and messages](messages.md)). `input.pre_state` is this program's state on the receiving account and nothing else: not the balance, not another program's state.
 
-A `Response` is returned, not mutated. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. The handler can write nowhere else: the model's one rule.
+A `Response` is returned, not mutated. `Response::set_state(bytes)` replaces this actor's state; `keep_state()` leaves it; both can carry messages to other actors. The handler can write nowhere else; that is the model's central rule ([The model in one page](../understand/the-model-in-one-page.md)).
 
 Its manifest needs only `lee_core`, `borsh` and `risc0-zkvm` ([Toolchain](toolchain.md#a-program-crate) shows them for a crate outside this repository).
 
@@ -87,7 +87,7 @@ You need an account for the program to write to, and a funded account to pay the
 wallet account new public --label first
 ```
 
-The payer has to hold native tokens already: a fresh account cannot pay for its own claim. On a local devnet, import one of the genesis-funded secrets the `wallet-import-test-accounts` recipe in the `Justfile` uses:
+The payer has to hold native tokens already, and a new account holds none. On a local devnet, import one of the genesis-funded secrets the `wallet-import-test-accounts` recipe in the `Justfile` uses:
 
 ```bash
 wallet account import public --secret <one of the two secrets in that recipe>
@@ -109,7 +109,7 @@ It prints `Account is Uninitialized`. The `Public/` prefix tells the wallet whic
 cargo run --bin run_hello_world $EXAMPLES/hello_world.bin <first account id> <payer account id>
 ```
 
-The runner deploys the program and then sends it a message, so there is no separate deploy step. It returns once the sequencer has accepted the message, not once a block includes it, so wait for the next block (up to 15 seconds locally) before reading the account or running another command that pays from the same account. Run too soon and the read says `Account is Uninitialized`, or the next send is refused because the payer's nonce is already pending. Watch the sequencer's terminal to see the block land.
+The runners take bare base58 ids, without the `Public/` or `Private/` prefix the wallet prints. The runner deploys the program and then sends it a message, so there is no separate deploy step. Each run deploys a new copy with its own program id, so a second run does not extend the first run's state (`deploy_program`, `examples/program_deployment/src/lib.rs`). It returns once the sequencer has accepted the message, not once a block includes it, so wait for the next block (up to 15 seconds locally) before reading the account or running another command that pays from the same account. Run too soon and the read says `Account is Uninitialized`, or the next send is refused because the payer's nonce is already pending. Watch the sequencer's terminal to see the block land.
 
 Then read the account back:
 
@@ -155,7 +155,7 @@ wallet account sync-private
 wallet account get --raw --scope all --account-id Private/<private account id>
 ```
 
-Before the sync the wallet shows only the balance the transfer left, with no `hello_world` state, since it has not scanned the chain for notes it can decrypt. After it, the state reads the same `Hola mundo!` as the public run, and the nonce is a large number rather than 0: a private account's nonce is a hash chain, not a counter.
+The wallet reads a private account from its own copy, which it updates when a sync finds a note for it or when a transaction the wallet CLI sent is included. So before the sync it shows the balance the `auth-transfer send` left, but no `hello_world` state: the runner sends through the wallet library and records nothing about the private account ([Reading the chain](../use/reading-the-chain.md#a-private-account)). After it, the state reads the same `Hola mundo!` as the public run, and the nonce is a large number rather than 0: a private account's nonce is a hash chain, not a counter.
 
 ## What just happened
 
@@ -178,7 +178,7 @@ wallet program-loader deploy \
   --payer Public/<payer account id>
 ```
 
-Create one segment account per 96 KiB of the guest ELF inside the `.bin` (the wallet splits only that part, `lez/wallet/src/program_facades/program_loader.rs`), and name a funded `--payer`; [Deploying](toolchain.md#deploying) has the rules and the errors.
+Program code is stored in accounts: a header and segments ([Deployment](programs.md#deployment)). Create one segment account per 96 KiB of the guest ELF inside the `.bin` (the wallet splits only that part, not the kernel the `.bin` also carries), and name a funded `--payer`; [Deploying](toolchain.md#deploying) has the rules and the errors.
 
 ## Next
 

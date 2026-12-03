@@ -19,7 +19,7 @@ The stream is public: anyone must be able to move it forward, and only a public 
 
 ```rust
 enum Message {
-    /// Once, by whoever funds the stream.
+    /// Once, by whoever sends it first. The payer checks it, then funds the stream.
     Open { recipient: AccountId, rate_per_ms: u128, start: Timestamp, seed: PdaSeed },
     /// By anyone, at any time.
     Release { now: Timestamp },
@@ -43,7 +43,7 @@ Message::Release { now } => {
 }
 ```
 
-`Open` writes the stream's settings once (`write_once`). It also checks that the seed is its own ([pattern 13](../patterns/index.md#13-seed-authorized-custody)): `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`. Funding is a plain transfer to the stream's account.
+`Open` writes the stream's settings once (`write_once`). It also checks that the seed is its own ([pattern 13](../patterns/index.md#13-seed-authorized-custody)): `AccountId::for_public_pda(&program, &seed) == input.receiver.account_id`. Funding is a plain transfer to the stream's account. `Open` needs no authorization, so whoever sends it first sets the stream: the payer reads the recorded settings before funding, as in [Payment channels](channels.md).
 
 ## What to notice
 
@@ -55,17 +55,19 @@ No account key can touch the funds: they sit on a PDA, and only this program can
 
 The payout is an AsyncMessage, so the handler is the same for a public or a private recipient.
 
+A `Release` whose `due` exceeds the stream's balance fails, since the custody transfer cannot debit it (`InsufficientBalance`); stating an earlier `now` releases at most what the stream holds.
+
 ## How it runs with a private recipient
 
 ![A stream: private recipient](../diagrams/streams-private-recipient.svg)
 
-With a public recipient there is no third step:
-
-![A stream: all public](../diagrams/streams-all-public.svg)
-
 1. The payer opens and funds the stream, naming the recipient's address. A private recipient's address needs its [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, because `Release` pays it in the clear from a public actor.
 2. Someone pokes `Release`. The credit is stored on chain.
 3. The recipient collects when convenient.
+
+With a public recipient there is no third step:
+
+![A stream: all public](../diagrams/streams-all-public.svg)
 
 ## Public and private
 

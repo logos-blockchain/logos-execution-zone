@@ -36,7 +36,7 @@ enum Message {
 
 2. Collect the ballot. Each voter collects their `Ballot`; their private ballot actor checks that it comes from an actor of the voting program, and records the election.
 
-3. Vote. The voter sends `CastVote` to their ballot actor in a private transaction. The handler checks that the ballot is unused, marks it used, and sends `Vote` to the election under a fresh blinded address.
+3. Vote. The voter sends `CastVote` to their ballot actor in a private transaction. The handler checks that the ballot is unused, marks it used, and sends `Vote` to the election. The wallet presents the ballot under a fresh blinded address.
 
 4. Tally. The election's handler checks `from_own_program()` and the deadline, and adds one to the chosen option.
 

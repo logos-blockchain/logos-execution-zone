@@ -56,7 +56,7 @@ Response::set_state(new_bytes)      // or Response::keep_state()
     .block_window(100..)            // only valid from block 100 on
 ```
 
-To refuse a message, the handler panics. A panic fails the whole transaction: when a public handler panics, the state changes are dropped but the payer is still charged (in a private transaction, only when the proof carries a fee fallback or a signer declares the fee; otherwise the transaction is dropped unpaid); when a private handler panics, no proof can be made, so there is no transaction to submit.
+To refuse a message, the handler panics. A panic fails the whole transaction: when a public handler panics, the state changes are dropped but the payer is still charged (in a private transaction, only when the proof carries a [fee fallback](transactions.md#private-fees) or a signer declares the fee; otherwise the transaction is dropped unpaid); when a private handler panics, no proof can be made, so there is no transaction to submit.
 
 ## SyncMessage
 
@@ -70,7 +70,7 @@ A SyncMessage returns no value. For an answer, the receiver sends a second messa
 
 Who can be reached by a SyncMessage:
 
-- any public actor the transaction declares (a public account that does not exist yet must also be admitted, see [Admission](transactions.md#admission));
+- any public actor the transaction declares, that is, lists among the actors it may reach ([Declaring actors](transactions.md#declaring-actors)); a public account that does not exist yet must also be admitted ([Admission](transactions.md#admission));
 - a private actor whose owner is building this transaction.
 
 A SyncMessage to anyone else's private actor fails the transaction: only the owner can run a private handler, and they are not here.
@@ -81,21 +81,21 @@ An AsyncMessage is a message that is allowed to wait.
 
 | Destination | What happens |
 |---|---|
-| a public actor the transaction declares | delivered in this transaction, like a SyncMessage |
-| one of the submitter's own private actors, when the submitter asks for it | delivered in this transaction |
+| a public actor the transaction declares | delivered in this transaction |
+| one of the submitter's own private actors, when the submitter promotes it (asks for it to run now) | delivered in this transaction |
 | any other private address | stored on chain for its owner to collect later |
 
-By default the reference wallet asks for every async message to a private account the transaction includes (`Promotions`, `lez/wallet/src/lib.rs`). So `wallet auth-transfer send` to your own private account credits it at once, and `wallet pending receive` also takes `--promote-public` and `--promote-private` indexes. `wallet program call` builds only public transactions, so delivering a program's message to your private actor at once needs the wallet library, with that account mentioned (it need not be authorized).
+An AsyncMessage delivered in this transaction fails like a SyncMessage: if its handler fails, the whole transaction fails, the sender's state change included. It differs in two ways: it carries no PDA seeds and no grants, and it runs after the SyncMessages of the same response and everything they trigger. Only a stored message leaves its sender unaffected: the sender's transaction completes whatever later happens to the message.
+
+By default the reference wallet promotes every async message to a private account the transaction includes, so `wallet auth-transfer send` to your own private account credits it at once. `wallet pending receive` can also promote chosen ones by index (`--promote-public`, `--promote-private`): the engine numbers, from 0, the async messages the transaction's handlers send to undeclared destinations, counting those from public and from private senders separately. `wallet program call` builds only public transactions, so delivering a program's message to your private actor at once needs the wallet library, with that account mentioned (it need not be authorized).
 
 For a stored message, the sender's transaction completes and the message waits in a global mailbox until the destination's owner builds a transaction whose [root](#order-of-execution) is that stored message; their handler runs then.
 
 Rules for stored messages:
 
-- A public sender's stored message is published in the clear with a recovery note, so the destination needs a recovery binding: one already on chain, or one a privacy-preserving transaction introduces. A private sender seals it to the recipient's keys and needs no binding, unless it chooses to publish in the clear. See [Recovery bindings](private-accounts.md#recovery-bindings).
+- A public sender's stored message is published in the clear with a recovery note, so the destination needs a recovery binding (an encrypted note on chain that tells the owner which of their accounts the address belongs to): one already on chain, or one a privacy-preserving transaction introduces. A private sender seals it (encrypts it to the recipient's keys) and needs no binding, unless it chooses to publish in the clear. See [Recovery bindings](private-accounts.md#recovery-bindings).
 - Only private addresses can hold stored messages. An AsyncMessage to a public account that the transaction did not declare cannot be stored and fails the transaction: in the clear it fails with `UnboundAsyncDestination`, and a seal cannot be addressed to it.
 - The sender cannot be told about failure, and nothing returns to it ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)). Design receiving handlers so that a legitimate message always succeeds.
-
-An AsyncMessage carries no PDA seeds and passes on no grants.
 
 ## Choosing between them
 
@@ -111,7 +111,7 @@ The native token shows this. `Transfer` debits the sender and sends `Credit` to 
 
 ## Order of execution
 
-A transaction's messages form a tree. The root is the message the transaction is built to deliver: a SyncMessage from its author (with `from` set to `None`), or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends and the transaction delivers is a child of the message that ran it. A stored message ends its branch; the transaction that collects it delivers it as its root or as a claim. Claims run before the root, each as its own entry, and a proven fee's transfer runs after the root's subtree.
+A transaction's messages form a tree. The root is the message the transaction is built to deliver: a SyncMessage from its author (with `from` set to `None`), or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends and the transaction delivers is a child of the message that ran it. A stored message ends its branch; the transaction that collects it delivers it as its root or as a claim (a further stored message swept into the same transaction, as [Pending messages](../use/pending-messages.md) describes for native credits). Claims run before the root, each as its own entry, and a proven fee's transfer runs after the root's subtree.
 
 Messages are processed depth first: of several messages a handler returns, the first and everything it triggers complete before the second is delivered. Within one response, SyncMessages run before any AsyncMessages delivered in the same transaction.
 

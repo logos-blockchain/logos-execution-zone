@@ -1,6 +1,6 @@
 # Running a node
 
-A local stack is three processes: a Logos blockchain node, the LEZ indexer and the LEZ sequencer. The sequencer needs a channel on the L1 node, which it creates once during setup.
+A local stack is three processes: a Logos blockchain node (Bedrock, the L1 node), the LEZ indexer and the LEZ sequencer. The sequencer needs a channel on the L1 node, which it creates once during setup.
 
 The canonical commands are in the repository `README.md` under "Run the sequencer and node".
 
@@ -97,15 +97,17 @@ Each `start` option also reads `SEQUENCER_<OPTION>`. A flag wins over its enviro
 
 `lez/sequencer/service/networks/` holds `local.json`, `devnet.json` and `testnet.json`, and you choose a network by pointing `setup --config` or `start --config` at one. There is no `--network` flag.
 
-Only `local.json` carries funded genesis accounts and a small minimum stake, so develop against it.
+Only `local.json` carries funded genesis accounts and a small minimum stake, so develop against it. The repository has no faucet and `testnet.json` funds no account; [Setting up the wallet](../use/wallet-setup.md#before-you-start) says where testnet tokens come from.
 
 ## Starting clean
 
 Three directories hold state, and leaving any of them behind gives a confusing half-restart:
 
 - the L1 node's state: a `state` directory in the `logos-blockchain` checkout for a native node, or for Docker the `bedrock_state` volume, which compose prefixes with the project name (by default the directory it runs from), so `just run-bedrock`, run from `bedrock/`, and the root compose file keep separate ones
-- `lez/sequencer/service/sequencer_home`, including `genesis_salt` inside it: keeping that file while recreating the chain can reuse the zone id and let the previous chain's signatures replay. `setup --create-channel` refuses a leftover salt whose store is gone, unless the config sets one; `start` does not check, and `just run-sequencer` skips `setup` when the home already has a `sequencer_config.json` ([The zone a signature is for](wallet-sdk.md#the-zone-a-signature-is-for))
+- `lez/sequencer/service/sequencer_home`, including `genesis_salt` inside it (below)
 - `rocksdb-<channel id>`, under the directory you started the indexer from, because `--data-dir` defaults to the working directory. The RPC port is the `--port` flag, 8779 by default; neither is a config file key, and the config rejects unknown fields, so a stray key makes the indexer refuse to start
+
+The genesis salt gives each genesis its own zone. The configuration may set it (no shipped network config does); otherwise one is drawn on first use and kept in the home. Recreating the chain from a kept home reuses it, so when the rest of the genesis is fixed, as with a founding set's signed stake entries in the config, the zone id repeats and the previous chain's signatures replay ([The zone a signature is for](wallet-sdk.md#the-zone-a-signature-is-for)). A solo sequencer that stakes itself at genesis signs that stake with fresh randomness each time, so its genesis hash and zone change even with the salt kept. `setup --create-channel` refuses a kept salt whose store is gone, unless the config sets one; `start` does not check, and `just run-sequencer` skips `setup` when the home already has a `sequencer_config.json`. Delete the file when you mean to start a new chain.
 
 `just clean` removes the LEZ side and also takes the Docker stack down with its volumes, resetting the Dockerised L1 chain too.
 
@@ -122,6 +124,6 @@ Included in block 273
 The channel params are now ChannelParams { ... max_block_size: 524288 ... }, by this vote or others that landed first
 ```
 
-On a one-sequencer devnet it carries at once, because one key is two thirds of a committee of one.
+On a one-sequencer devnet it carries at once, because one key is two thirds of a committee of one. The `finality_depth` it shows is not the depth at which zone blocks become final ([Finality](finality.md#where-finality-comes-from)), and a vote cannot change it.
 
 Parameters you leave out keep their current values, so a vote is a whole parameter set, not a delta. It is signed by the stake's ownership account, not the signing key passed to `--sequencer-key`: for a channel you created, that account comes from the home's `sequencer_stake_signing_key`, and the wallet must hold it or you get `The wallet holds no key for the stake's ownership account <id>; import it with wallet account import public`. `withdraw-params-vote` takes a standing vote back; a vote that already carried, as on a one-sequencer devnet, is no longer standing, and withdrawing it fails with `This channel signing key has no vote to withdraw`.

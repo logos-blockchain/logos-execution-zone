@@ -1,46 +1,21 @@
 # Automated market maker
 
-A constant-product pool over a token program: a real deployed program, but not an actor program.
+Shows: seed-authorized custody (13) · async message for strangers (9) · windows for expiry (16)
 
-## Where it is
+## What is deployed
 
-`logos-blockchain/lez-programs: programs/amm`, deployed on the legacy testnet, which runs the `v0.2.4` line, with a published image id, alongside `programs/token`, `programs/twap_oracle` and `programs/token_mint_authority`. The repository also holds `programs/ata` and `programs/stablecoin`, which its deployment record does not list.
+`logos-blockchain/lez-programs: programs/amm` is a constant-product pool deployed on the legacy testnet, which runs the `v0.2.4` line. It is not an actor program: it is written against the `v0.2.x` interface, where a program receives whole accounts, returns their new contents and calls other programs with `ChainedCall`. Read its repository for its accounts and instructions; nothing in this guide applies to it directly.
 
-It uses `ChainedCall`, `lee_core::account::Data` and whole-account outputs, the interface of the `v0.2.x` releases: `AccountPostState` in the deployed build (tag `v2.0.1`, built against `v0.2.4`), `AccountStateDiff` on the repository's main branch, which targets `v0.2.5-rc2`. Neither is an example of the model in Part III.
+## The same pool as actors
 
-## The accounts
+A sketch, not built:
 
-| Account | Placement | Holds |
-|---|---|---|
-| Config | public PDA, `compute_config_pda` | the AMM's own configuration and namespace, including the swap fee |
-| Pool | public PDA, `compute_pool_pda` | `PoolDefinition`: the pair, the vaults, the LP definition, reserves |
-| Vault A, Vault B | public PDAs, `compute_vault_pda` | token holdings spendable only by the AMM's seed |
-| LP definition | public PDA, `compute_liquidity_token_pda` | a token definition the AMM mints and burns by seed |
-| LP lock holding | public PDA, `compute_lp_lock_holding_pda` | the permanently locked minimum liquidity |
-| Protocol fee | public PDA, `compute_protocol_fee_pda`, one per instance and token | accrued protocol fees, withdrawable by the config's `authority` |
-| Current tick | public PDA of `programs/twap_oracle`, `compute_current_tick_account_pda` | the pool's spot price, refreshed by chained call on every swap and liquidity change |
-| Trader holdings | any: public or private token holdings | the trader's side |
-
-Every pool account is public: the reserves, the price and every trade are on chain in the clear. A private transaction can hide which trader traded, never what was traded.
-
-## The instructions
-
-`Initialize`, `UpdateConfig`, `CreatePriceObservations`, `CreateOraclePriceAccount`, `NewDefinition`, `AddLiquidity`, `RemoveLiquidity`, `SwapExactInput`, `SwapExactOutput`, `SyncReserves`, `WithdrawProtocolFees`.
-
-`SwapExactInput { swap_amount_in, min_amount_out, deadline }` computes the output at execution from live reserves, through `amm_core::swap_exact_in_amounts`. An off-chain client previews a quote with the same core function, so it matches settlement when the reserves have not moved. `SwapExactOutput { exact_amount_out, max_amount_in, deadline }` is the other direction, through `swap_exact_out_amounts`. The `deadline`, in milliseconds, becomes the transaction's validity window: the swap is invalid from then on.
-
-The swap fee is set once per AMM instance at `Initialize`, any value below `FEE_BPS_DENOMINATOR` (10,000 basis points), and applies to every pool of that instance. A share of the swap fee, `protocol_fee_bps` basis points of it (at most 10,000, the whole fee), accrues to the protocol fee account via `protocol_fee_amount`. `MINIMUM_LIQUIDITY` (1,000 LP units) is locked permanently in the LP lock holding on the first deposit (`NewDefinition`), so the pool can never be fully drained and re-seeded at a manipulated price.
-
-The TWAP oracle lives in `programs/twap_oracle`: the AMM creates its price observation and oracle price accounts for a pool (`CreatePriceObservations`, `CreateOraclePriceAccount`) and feeds them through the current tick account. Other programs read the oracle price account, `programs/stablecoin` among them.
+- The pool is a public PDA of the AMM program (pattern 13). Its AMM actor holds the pair and the reserves; its balance actors for the two tokens hold the funds, and only the AMM can move them, by granting the seed. It is public because traders need its price and anyone must be able to trade against it ([Where state lives](../patterns/state-placement.md)).
+- A trader swaps with a root call to the pool's AMM actor that marks the trader's input balance actor as a signer (`:sign` in the CLI). The AMM sends that balance actor a SyncMessage `Transfer` to the pool, carrying the grant, as the mandate does in [Payment requests](requests.md). It computes the output from its reserves and pays it out of the pool's other balance by seed (`custody_transfer` for the native token). The credit travels as an AsyncMessage, so a private trader receives it too (pattern 9): the trader's transaction can promote it to their own private balance at once, or leave it stored, published in the clear, in which case the transaction introduces the address's [recovery binding](../build/private-accounts.md#recovery-bindings).
+- A minimum output in the message limits slippage, and a validity window enforces the trader's deadline (pattern 16).
 
 ## What it leaks
 
-| Trader input | Trader output | Transaction | Chain sees |
-|---|---|---|---|
-| public holding | public holding | public | the trade and the trader |
-| private holding | private holding | private | the trade in full: pair, direction, size, price. Not the trader |
-| private holding | public holding | private | the trade, and the public recipient |
-
-The pool is public because traders need its price, so every swap publishes its size and direction. Swaps of an unusual amount can be linked to each other by that amount, without breaking any cryptography.
+Every pool actor is public, so each swap publishes its pair, direction and size, and the reserves after it. A private trader hides only who traded, behind a blinded address. Swaps of an unusual amount can be linked to each other by that amount.
 
 [The idea catalog](ideas.md) records the stronger version as a negative result: an AMM with hidden reserves does not work under this model.

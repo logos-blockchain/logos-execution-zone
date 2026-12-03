@@ -31,7 +31,7 @@ Most entries are the smallest program that shows their idea. A real token has fr
 | [Payment requests](requests.md) | why collecting a message is not consent, and what is |
 | [Multisig](multisig.md) | one program in every public/private combination |
 | [A minimal token](tokens.md) | each actor changes only itself |
-| [Automated market maker](amm.md) | a deployed program that predates the actor model |
+| [Automated market maker](amm.md) | a pool deployed on the legacy testnet, and how it fits the actor model |
 | [Payment streams](streams.md) | a public actor that anyone can move forward |
 | [Payment channels](channels.md) | many off-chain payments, two transactions |
 | [Private voting](voting.md) | a public tally that trusts hidden voters |
@@ -42,6 +42,15 @@ Most entries are the smallest program that shows their idea. A real token has fr
 | [Battleship](hidden-games.md) | a player who cannot lie about what they hide |
 | [Idea catalog](ideas.md) | many shorter designs, and what does not fit |
 
+## What works with the reference wallet today
+
+The protocol supports every design in the catalog except those the [Idea catalog](ideas.md) lists as not fitting the model. The reference wallet (`lez/wallet`) lacks four things some of them need, and those need a client built on the [wallet library](../integrate/wallet-sdk.md):
+
+- A stable blinded address. The wallet presents a private sender at a fresh blinded address for each message (`WalletPresenter`, `lez/wallet/src/account_manager.rs`; the fee payer keeps one alias per transaction). A design that recognises a private party by the address it registered (a multisig seat, an escrow party, an auction paddle, a Battleship board, a radio call sign) works with the wallet only for public parties.
+- Registering an address. No CLI command publishes a [recovery binding](../build/private-accounts.md#recovery-bindings) for an address on its own, and the CLI pays a private account only at an id it holds or by the recipient's keys, never at a bare blinded address.
+- Private calls. `wallet program call` sends only public transactions. The CLI runs a deployed program privately only to collect a stored message (`wallet pending receive`); `auth-transfer send` runs only the native token privately.
+- Group PDAs of a deployed program. `wallet account new private-gms --pda`, and the library's `create_shared_pda_account` behind it, take the program's account id to be its image id's bytes (`AccountId::from_builtin_program`), where only test programs sit, so for a deployed program the derived account does not match the chain. A client derives the id itself with `AccountId::for_private_pda` and the program's account id ([Shared private accounts](../build/private-accounts.md#shared-private-accounts)).
+
 ## A caution
 
-Privacy claims here assume the protocol as it is, including interim choices of the reference wallet: it pads every private transaction up to seven private actions, presents a fresh blinded address per message (the fee payer keeps one alias per transaction), and claims only native credits alongside a send. Re-check them against [What you cannot do privately](../privacy/limits.md) when those change.
+Privacy claims here assume the protocol as it is, including interim choices of the reference wallet: it pads every private transaction up to seven private actions, and claims only native credits alongside a send. Re-check them against [What you cannot do privately](../privacy/limits.md) when those change.

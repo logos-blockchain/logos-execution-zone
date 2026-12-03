@@ -2,7 +2,7 @@
 
 ## The problem
 
-A zero-knowledge receipt proves that some program ran and produced some output, not what it was given: a handler proven on a made-up balance, sender or grant set produces a valid receipt.
+A zero-knowledge receipt proves that some program ran and produced some output, not what it was given: a handler proven on a made-up balance, sender or [grant set](authorization.md) produces a valid receipt.
 
 In the public case this does not matter: the sequencer runs the handler itself and supplies the real input. In the private case the handler runs on the user's machine, and the user chooses the input.
 
@@ -17,7 +17,7 @@ pub struct Transition {
 }
 ```
 
-The guest commits the whole `Transition` to its journal. The program author does nothing: `actor_entrypoint!` reads the input, passes it to the handler, and commits it unchanged next to the handler's response. Only a guest that writes its own `main` must commit its input itself.
+The guest commits the whole `Transition` to its journal (the public output a RISC Zero receipt proves). The program author does nothing: `actor_entrypoint!` reads the input, passes it to the handler, and commits it unchanged next to the handler's response. Only a guest that writes its own `main` must commit its input itself.
 
 What must match, byte for byte, is the whole `ReceiveInput`: the receiver, the sender, the grant set, the starting state and the message. It is checked in two places.
 
@@ -52,7 +52,7 @@ So the proof of a private transaction says: this program, given this receiver, s
 
 The guest writes the echo, and nothing outside it can force it to be honest: a zkVM receipt binds a program to its journal, not to what the host fed it. A program with a hand-written `main` could read one input, compute a response from it, and commit a different input next to that response.
 
-So the guarantee is conditional: for a program whose code echoes faithfully, a prover cannot feed it a false input. Programs built with `actor_entrypoint!` echo faithfully by construction, and a prover cannot substitute other code, because the proof binds each program account to the image deployed there: the sequencer checks a disclosed claim against chain state, and the circuit checks an undisclosed one against the program's immutable header, whose mirrored commitment it proves a member of a commitment root the sequencer recognizes.
+So the guarantee is conditional: for a program whose code echoes faithfully, a prover cannot feed it a false input. Programs built with `actor_entrypoint!` echo faithfully by construction, and a prover cannot substitute other code, because the proof binds each program account to the image deployed there, or, for a shadow program, to the image its id is derived from ([Program identity in a private transaction](programs.md#program-identity-in-a-private-transaction)).
 
 A program that lies in its echo gains nothing beyond what any dishonest program already has.
 

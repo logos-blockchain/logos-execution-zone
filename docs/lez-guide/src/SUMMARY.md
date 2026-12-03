@@ -24,10 +24,10 @@
 
 - [Accounts, actors and state](build/actors.md)
 - [Handlers and messages](build/messages.md)
+- [Transactions, public and private](build/transactions.md)
 - [The input echo](build/echo.md)
 - [Authorization and program-derived accounts](build/authorization.md)
 - [Keys, nonces and rotation](build/keys-and-rotation.md)
-- [Transactions, public and private](build/transactions.md)
 - [Private accounts, addresses and the mailbox](build/private-accounts.md)
 - [Programs, deployment and identity](build/programs.md)
 - [System programs and the block](build/system-programs.md)

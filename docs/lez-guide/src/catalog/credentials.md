@@ -53,11 +53,13 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
 }
 ```
 
-The venue's side is one check:
+The venue's side is two checks. Anyone can run `Issue` on their own account and become an issuer, so the venue decides which issuers it trusts:
 
 ```rust
 let badge = input.from.expect("an attestation has a sender");
 assert_eq!(badge.program_account_id, BADGES_PROGRAM, "not from a badge");
+let Attested { issuer } = decode(&input.message);
+assert!(TRUSTED_ISSUERS.contains(&issuer), "not an issuer this venue trusts");
 ```
 
 ## How it runs

@@ -28,7 +28,7 @@ Four checks close holes a dishonest prover would otherwise have.
 
 Reserved accounts cannot claim guest bytecode. The native token program and the program loader run protocol code, and the circuit asserts no image witness names either: "A reserved program account has no deployable bytecode to claim". Tested by `a_guest_image_claim_for_the_reserved_id_is_refused` and `a_private_call_into_the_program_loader_is_refused`.
 
-An account cannot be claimed twice. If the same account id arrives in more than one image witness, program-image or shadow, the circuit panics.
+An account cannot be claimed twice. If the same account id arrives in more than one image witness, program-image or [shadow](../reference/glossary.md), the circuit panics.
 
 Claims are minimal and complete. `only_the_programs_the_private_part_runs_are_claimed` asserts nothing extra is claimed; `missing_responses_are_rejected_by_the_circuit` and `surplus_responses_are_rejected_by_the_circuit` assert the handler responses match the execution.
 
@@ -38,7 +38,7 @@ The circuit recomputes native token operations from protocol code rather than ve
 
 ## What it publishes
 
-`compute_circuit_output` builds the message.
+`compute_circuit_output` builds the message; [What a private transaction reveals](../privacy/what-leaks.md) reads it field by field.
 
 `obfuscate_output_ordering` sorts the published actions so their order carries nothing. Nullifiers and commitments are sorted separately, so you cannot tell which commitment replaced which nullifier.
 
@@ -55,7 +55,3 @@ Before verifying the proof against the published journal, settlement checks the 
 ## How this chapter was checked
 
 Most claims above cite a named test, run as [Sources](../reference/sources.md#how-it-was-checked) describes, which also says what dev mode leaves unproven. The circuit's own tests are in `lee/state_machine/src/privacy_preserving_transaction/circuit/tests.rs`, with the note and seal properties in `lee/state_machine/core/src/{sealing.rs,recovery.rs}`.
-
-## Keeping this chapter honest
-
-[What a private transaction reveals](../privacy/what-leaks.md) is written from the published object, field by field. If the circuit's output changes and that chapter does not, the guide starts lying about privacy, so a change to `circuit_io.rs` is the signal to review the two together.
