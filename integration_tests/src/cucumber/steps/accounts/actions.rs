@@ -1,4 +1,3 @@
-use common::Finality;
 use cucumber::{gherkin::Step, given};
 use sequencer_service_rpc::RpcClient as _;
 use tracing::warn;
@@ -15,11 +14,7 @@ async fn create_new_public_account(world: &mut CucumberWorld, step: &Step) -> St
     log_step(step);
     let context = world.lez()?;
     let account = context.new_public_account().await?;
-    match context
-        .sequencer_client()
-        .get_account(account, Finality::Tip)
-        .await
-    {
+    match context.sequencer_client().get_account(account, None).await {
         Ok(None) => {}
         Ok(Some(state)) => {
             warn!(target: TARGET,

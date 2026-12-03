@@ -4,7 +4,7 @@
 use std::{collections::HashMap, net::SocketAddr, path::Path, sync::LazyLock};
 
 use anyhow::{Context as _, Result};
-use common::{Finality, HashType, transaction::LeeTransaction};
+use common::{HashType, transaction::LeeTransaction};
 use futures::FutureExt as _;
 use indexer_service::{ChannelId, IndexerHandle};
 use kameo::actor::{ActorRef, Spawn as _};
@@ -1058,7 +1058,7 @@ pub async fn verify_commitment_is_in_state(
     seq_client: &SequencerClient,
 ) -> bool {
     seq_client
-        .get_proofs_and_root(vec![commitment], Vec::new(), Finality::Tip)
+        .get_proofs_and_root(vec![commitment], Vec::new(), None)
         .await
         .ok()
         .and_then(|(proofs, _, _)| proofs.into_iter().next().flatten())

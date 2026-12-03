@@ -29,9 +29,7 @@ pub struct Transaction {
     pub origin: TransactionOrigin,
 }
 
-pub struct GetFeeQuote {
-    pub finality: Finality,
-}
+pub struct GetFeeQuote;
 
 /// The fee market priced off the head state, for wallets sizing `max_fee`.
 #[derive(Reply)]
@@ -101,7 +99,7 @@ pub struct GetLastFinalizedBlockId;
 
 pub struct GetAccountBalance {
     pub account_id: AccountId,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetTransaction {
@@ -115,13 +113,13 @@ pub struct GetTransactionReceipt {
 
 pub struct GetAccountNonces {
     pub account_ids: Vec<AccountId>,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetProofsAndRoot {
     pub commitments: Vec<Commitment>,
     pub message_positions: Vec<CommitmentPosition>,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 #[derive(Reply)]
@@ -137,18 +135,18 @@ pub struct GetProofsAndRootReply {
 
 pub struct GetAccount {
     pub account_id: AccountId,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetAccountView {
     pub actor_state_selector: Actor,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetPublications {
     pub from_position: CommitmentPosition,
     pub limit: PageLimit,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 #[derive(Reply)]
@@ -158,12 +156,12 @@ pub struct GetPublicationsReply {
 
 pub struct GetMessagePath {
     pub position: CommitmentPosition,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetRecoveryBinding {
     pub address: AccountId,
-    pub finality: Finality,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetChannelId;

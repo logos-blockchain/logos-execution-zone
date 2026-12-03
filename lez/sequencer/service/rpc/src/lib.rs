@@ -55,10 +55,10 @@ pub trait Rpc {
         tx: SubmittedTransaction,
     ) -> Result<HashType, ErrorObjectOwned>;
 
-    /// The `finality` fee market: current base fees and the band the next block's
+    /// The head fee market: current base fees and the band the next block's
     /// can move within, for sizing `max_fee` at submission time.
     #[method(name = "getFeeState")]
-    async fn get_fee_state(&self, finality: Finality) -> Result<FeeStateQuote, ErrorObjectOwned>;
+    async fn get_fee_state(&self) -> Result<FeeStateQuote, ErrorObjectOwned>;
 
     // TODO: expand healthcheck response into some kind of report
     #[method(name = "checkHealth")]
@@ -77,14 +77,15 @@ pub trait Rpc {
     #[method(name = "getLastBlockId")]
     async fn get_last_block_id(&self) -> Result<BlockId, ErrorObjectOwned>;
 
-    #[method(name = "getLastFinalBlockId")]
+    /// Note: returns 0 in case if no blocks finalized yet.
+    #[method(name = "getLastFinalizedBlockId")]
     async fn get_last_final_block_id(&self) -> Result<BlockId, ErrorObjectOwned>;
 
     #[method(name = "getAccountBalance")]
     async fn get_account_balance(
         &self,
         account_id: AccountId,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<u128, ErrorObjectOwned>;
 
     #[method(name = "getTransaction")]
@@ -104,7 +105,7 @@ pub trait Rpc {
     async fn get_accounts_nonces(
         &self,
         account_ids: Vec<AccountId>,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<Vec<Nonce>, ErrorObjectOwned>;
 
     /// Returns the account's nonce and the selected actor state; its balance is the actor state at
@@ -113,7 +114,7 @@ pub trait Rpc {
     async fn get_account_view(
         &self,
         actor_state_selector: Actor,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<Option<Account>, ErrorObjectOwned>;
 
     #[method(name = "getPublications")]
@@ -121,21 +122,21 @@ pub trait Rpc {
         &self,
         from_position: CommitmentPosition,
         limit: PageLimit,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<PublicationsPage, ErrorObjectOwned>;
 
     #[method(name = "getMessagePath")]
     async fn get_message_path(
         &self,
         position: CommitmentPosition,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<Option<MembershipProof>, ErrorObjectOwned>;
 
     #[method(name = "getRecoveryBinding")]
     async fn get_recovery_binding(
         &self,
         address: AccountId,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<Option<EncryptedNote>, ErrorObjectOwned>;
 
     /// The membership paths of `commitments` and of the message leaves at `message_positions`,
@@ -145,7 +146,7 @@ pub trait Rpc {
         &self,
         commitments: Vec<Commitment>,
         message_positions: Vec<CommitmentPosition>,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<
         (
             Vec<Option<MembershipProof>>,
@@ -159,7 +160,7 @@ pub trait Rpc {
     async fn get_account(
         &self,
         account_id: AccountId,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> Result<Option<Account>, ErrorObjectOwned>;
 
     #[method(name = "getProgramIds")]

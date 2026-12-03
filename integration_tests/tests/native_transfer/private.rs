@@ -6,7 +6,6 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use anyhow::{Context as _, Result};
-use common::Finality;
 use integration_tests::{
     TIME_TO_WAIT_FOR_BLOCK_SECONDS, TestContext,
     config::{INITIAL_PRIVATE_BALANCES_FOR_WALLET, private_fee},
@@ -580,7 +579,7 @@ async fn init_with_dummy_commitment_root_produces_valid_root() -> Result<()> {
 
     let (_, _, expected_digest) = ctx
         .sequencer_client()
-        .get_proofs_and_root(vec![], Vec::new(), Finality::Tip)
+        .get_proofs_and_root(vec![], Vec::new(), None)
         .await?;
 
     let ask = lee_core::AuthorizationSecretKey([7; 32]);
@@ -610,7 +609,7 @@ async fn init_nullifier_digest_is_bound_to_commitment_root() -> Result<()> {
 
     let (_, _, expected_digest) = ctx
         .sequencer_client()
-        .get_proofs_and_root(vec![], Vec::new(), Finality::Tip)
+        .get_proofs_and_root(vec![], Vec::new(), None)
         .await?;
 
     let output_with_root = prove_init_with_commitment_root(&ctx, expected_digest)?;

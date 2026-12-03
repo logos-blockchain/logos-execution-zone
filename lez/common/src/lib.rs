@@ -90,8 +90,8 @@ impl From<HashType> for Vec<u8> {
     Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, BorshSerialize, BorshDeserialize,
 )]
 pub enum Finality {
-    Finalized,
-    Tip,
+    Head,
+    Final,
 }
 
 #[cfg(test)]

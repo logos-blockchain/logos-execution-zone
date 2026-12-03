@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use common::Finality;
 use kameo::error::SendError;
 use lee::Actor;
 use lee_core::CommitmentPosition;
@@ -94,7 +93,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .executor_ref()
             .ask(GetAccount {
                 account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .send()
             .await?)
@@ -106,7 +105,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .executor_ref()
             .ask(GetAccountBalance {
                 account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .send()
             .await?)
@@ -121,7 +120,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .executor_ref()
             .ask(GetAccountNonces {
                 account_ids,
-                finality: Finality::Tip,
+                finality: None,
             })
             .send()
             .await?)
@@ -232,7 +231,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .executor_ref()
             .ask(GetAccountView {
                 actor_state_selector,
-                finality: Finality::Tip,
+                finality: None,
             })
             .send()
             .await?)
@@ -268,7 +267,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .ask(GetProofsAndRoot {
                 commitments,
                 message_positions,
-                finality: Finality::Tip,
+                finality: None,
             })
             .send()
             .await?;
@@ -276,14 +275,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
     }
 
     async fn get_fee_state(&self) -> Result<wallet::FeeStateQuote, Self::Error> {
-        let quote = self
-            .0
-            .executor_ref()
-            .ask(GetFeeQuote {
-                finality: Finality::Tip,
-            })
-            .send()
-            .await?;
+        let quote = self.0.executor_ref().ask(GetFeeQuote).send().await?;
         Ok(wallet::FeeStateQuote {
             height: quote.height,
             base_fee_exec: quote.base_fee_exec,
@@ -308,7 +300,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .ask(GetPublications {
                 from_position,
                 limit,
-                finality: Finality::Tip,
+                finality: None,
             })
             .send()
             .await?
@@ -324,7 +316,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .executor_ref()
             .ask(GetRecoveryBinding {
                 address,
-                finality: Finality::Tip,
+                finality: None,
             })
             .send()
             .await?)

@@ -3,7 +3,6 @@
 #![expect(clippy::tests_outside_test_module, reason = "It's a tests module")]
 
 use anyhow::{Context as _, Result};
-use common::Finality;
 use lee::test_utils::TestSigner;
 use sequencer_service_rpc::RpcClient as _;
 use sequencer_stake_core::SequencerStakeConfig;
@@ -45,7 +44,7 @@ async fn assert_context_follows_config(ctx: &TestContext) -> Result<()> {
         let account_id = TestSigner::from(&private_key).account_id();
         let balance = ctx
             .sequencer_client()
-            .get_account_balance(account_id, Finality::Tip)
+            .get_account_balance(account_id, None)
             .await?;
         assert_eq!(
             balance, expected_balance,
@@ -58,7 +57,7 @@ async fn assert_context_follows_config(ctx: &TestContext) -> Result<()> {
     );
     let config_account = ctx
         .sequencer_client()
-        .get_account(config_id, Finality::Tip)
+        .get_account(config_id, None)
         .await?
         .context("the sequencer-stake config account")?;
     let channel_params = SequencerStakeConfig::from_bytes(
