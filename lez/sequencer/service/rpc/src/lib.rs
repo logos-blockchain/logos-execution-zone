@@ -81,6 +81,7 @@ pub trait Rpc {
     #[method(name = "getLastFinalizedBlockId")]
     async fn get_last_final_block_id(&self) -> Result<BlockId, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccountBalance")]
     async fn get_account_balance(
         &self,
@@ -101,6 +102,7 @@ pub trait Rpc {
         tx_hash: HashType,
     ) -> Result<Option<TransactionReceipt>, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccountsNonces")]
     async fn get_accounts_nonces(
         &self,
@@ -110,6 +112,8 @@ pub trait Rpc {
 
     /// Returns the account's nonce and the selected actor state; its balance is the actor state at
     /// the native token program.
+    ///
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccountView")]
     async fn get_account_view(
         &self,
@@ -117,6 +121,7 @@ pub trait Rpc {
         finality: Option<Finality>,
     ) -> Result<Option<Account>, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getPublications")]
     async fn get_publications(
         &self,
@@ -125,6 +130,7 @@ pub trait Rpc {
         finality: Option<Finality>,
     ) -> Result<PublicationsPage, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getMessagePath")]
     async fn get_message_path(
         &self,
@@ -132,6 +138,7 @@ pub trait Rpc {
         finality: Option<Finality>,
     ) -> Result<Option<MembershipProof>, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getRecoveryBinding")]
     async fn get_recovery_binding(
         &self,
@@ -141,6 +148,8 @@ pub trait Rpc {
 
     /// The membership paths of `commitments` and of the message leaves at `message_positions`,
     /// all under the root returned with them.
+    ///
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getProofsAndRoot")]
     async fn get_proofs_and_root(
         &self,
@@ -156,6 +165,7 @@ pub trait Rpc {
         ErrorObjectOwned,
     >;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccount")]
     async fn get_account(
         &self,

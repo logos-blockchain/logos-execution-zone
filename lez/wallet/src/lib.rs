@@ -4530,7 +4530,7 @@ mod tests {
         sequencer
             .register_method("getPublications", |params, served, _| {
                 let (from_position, limit, _finality) =
-                    params.parse::<(CommitmentPosition, PageLimit, Finality)>()?;
+                    params.parse::<(CommitmentPosition, PageLimit, Option<Finality>)>()?;
                 let served = served.lock().unwrap();
                 Ok::<_, ErrorObjectOwned>(PublicationsPage {
                     publications: served
@@ -4592,7 +4592,8 @@ mod tests {
         sequencer
             .register_method("getProofsAndRoot", |params, served, _| {
                 let (commitments, positions, _finality) =
-                    params.parse::<(Vec<Commitment>, Vec<CommitmentPosition>, Finality)>()?;
+                    params
+                        .parse::<(Vec<Commitment>, Vec<CommitmentPosition>, Option<Finality>)>()?;
                 // One message path is served, under a root computed from it.
                 let paths: Vec<Option<MembershipProof>> = positions
                     .iter()
