@@ -330,7 +330,8 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
     // indexed against it grows for as long as the node runs. `common` bounds it:
     // there is at most one such transaction per block.
 
-    // Set, so that a cursor the query left unwritten shows.
+    // Deliberately wrong to begin with: the query must overwrite it. If it doesn't, a short
+    // page still claims a next page, and the check below fails.
     let mut next_cursor = FfiAccountTransactionsCursor {
         entry: u64::MAX,
         tx: u64::MAX,
