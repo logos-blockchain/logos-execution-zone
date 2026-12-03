@@ -1791,11 +1791,11 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
     pub async fn with_state<R>(
         &self,
         f: impl FnOnce(&lee::V03State) -> R,
-        finality: Finality,
+        finality: Option<Finality>,
     ) -> R {
-        match finality {
-            Finality::Tip => f(self.chain.lock().await.head_state()),
-            Finality::Finalized => f(self.chain.lock().await.final_state()),
+        match finality.unwrap_or(Finality::Head) {
+            Finality::Head => f(self.chain.lock().await.head_state()),
+            Finality::Final => f(self.chain.lock().await.final_state()),
         }
     }
 

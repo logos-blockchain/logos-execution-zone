@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use common::Finality;
 use cucumber::{gherkin::Step, then};
 use indexer_service_rpc::RpcClient as IndexerRpcClient;
 use sequencer_service_rpc::RpcClient as SequencerRpcClient;
@@ -71,7 +70,7 @@ async fn assert_transferred_public_account_states_match(
     let accounts = [artifact.sender, artifact.receiver];
     for account in accounts {
         let sequencer_state =
-            SequencerRpcClient::get_account(context.sequencer_client(), account, Finality::Tip)
+            SequencerRpcClient::get_account(context.sequencer_client(), account, None)
                 .await
                 .map_err(StepError::query_failed)?;
         let indexer_state =

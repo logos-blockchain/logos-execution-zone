@@ -10,7 +10,7 @@ use std::{
 use bridge_core::{DepositMetadata, DepositRecipient};
 use chain_state::{ChainState, ChannelEntry};
 use common::{
-    Finality, HashType,
+    HashType,
     block::{BedrockStatus, Block, HashableBlockData},
     transaction::{FeePayee, LeeTransaction, clock_invocation, fee_invocation},
 };
@@ -408,7 +408,7 @@ async fn an_unsalted_genesis_records_the_salt_its_home_holds() {
     let (sequencer, _mempool_handle) = start_sequencer(unsalted_config_in(&home)).await;
 
     let salt = sequencer
-        .with_state(crate::committee_discovery::read_config, Finality::Tip)
+        .with_state(crate::committee_discovery::read_config, None)
         .await
         .expect("genesis records the committee")
         .salt;
@@ -522,9 +522,7 @@ fn create_signing_key_for_account2() -> TestSigner {
 
 /// The zone of `sequencer`'s head state, which its transactions must be signed for.
 async fn head_zone(sequencer: &SequencerCore<StorageActor, MockBedrockActor>) -> [u8; 32] {
-    sequencer
-        .with_state(lee::V03State::zone, Finality::Tip)
-        .await
+    sequencer.with_state(lee::V03State::zone, None).await
 }
 
 async fn common_setup() -> (
@@ -645,7 +643,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     let zone = head_zone(&sequencer).await;
     let forged = create_charged_bridge_deposit(&zone, op_id, recipient_id, 1, 0, &payer_key);
 
-    let mut state = sequencer.with_state(Clone::clone, Finality::Tip).await;
+    let mut state = sequencer.with_state(Clone::clone, None).await;
     let opening = chain_state::apply::opening_fee_state(&state);
     let (_, receipt) = chain_state::apply::settle_transaction(
         &forged,
@@ -683,10 +681,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     );
     assert!(
         !sequencer
-            .with_state(
-                |state| deposit_already_minted(state, HashType(op_id)),
-                Finality::Tip
-            )
+            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
             .await,
         "a dropped deposit must not mint the receipt PDA",
     );
@@ -776,10 +771,7 @@ async fn an_exempt_public_bridge_deposit_is_dropped_by_the_builder_bridge_guard(
     );
     assert!(
         !sequencer
-            .with_state(
-                |state| deposit_already_minted(state, HashType(op_id)),
-                Finality::Tip
-            )
+            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
             .await,
         "a dropped deposit must not mint the receipt PDA",
     );
@@ -1119,13 +1111,13 @@ async fn transaction_execute_native_transfer() {
     let bal_from = sequencer
         .with_state(
             |s| s.get_account_by_id(acc1).data.native_balance().unwrap(),
-            Finality::Tip,
+            None,
         )
         .await;
     let bal_to = sequencer
         .with_state(
             |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
-            Finality::Tip,
+            None,
         )
         .await;
 
@@ -1384,7 +1376,7 @@ async fn restart_from_storage() {
                     .native_balance()
                     .unwrap()
             },
-            Finality::Tip,
+            None,
         )
         .await;
     let balance_acc_2 = sequencer
@@ -1395,7 +1387,7 @@ async fn restart_from_storage() {
                     .native_balance()
                     .unwrap()
             },
-            Finality::Tip,
+            None,
         )
         .await;
 
@@ -1654,7 +1646,7 @@ async fn block_production_aborts_when_clock_account_data_is_corrupted() {
     let clock_program_id = programs::clock_account_id();
     let clock_account_id = system_accounts::clock_account_id();
     let mut corrupted = sequencer
-        .with_state(|s| s.get_account_by_id(clock_account_id), Finality::Tip)
+        .with_state(|s| s.get_account_by_id(clock_account_id), None)
         .await;
     corrupted
         .data
@@ -2983,7 +2975,7 @@ async fn native_balance(
                     .native_balance()
                     .unwrap()
             },
-            Finality::Tip,
+            None,
         )
         .await
 }
@@ -3043,7 +3035,7 @@ async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
         ([0x63; 32], fee_core::fee_escrow_seed()),
     ] {
         let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
-        let mut state = sequencer.with_state(Clone::clone, Finality::Tip).await;
+        let mut state = sequencer.with_state(Clone::clone, None).await;
         let recipient = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
             program: programs::fee_account_id(),
             seed,
@@ -3084,10 +3076,7 @@ async fn a_final_deposit_mints_in_the_next_block_and_not_again() {
     let first = sequencer.run_production_turn().await.unwrap();
     assert!(
         sequencer
-            .with_state(
-                |state| deposit_already_minted(state, HashType(op_id)),
-                Finality::Tip
-            )
+            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
             .await,
         "the receipt marks the deposit minted in head state"
     );
@@ -3228,10 +3217,7 @@ async fn an_orphaned_final_deposit_mint_is_minted_again_once() {
     assert_eq!(sequencer.chain_height().await, 1);
     assert!(
         !sequencer
-            .with_state(
-                |state| deposit_already_minted(state, HashType(op_id)),
-                Finality::Tip
-            )
+            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
             .await,
         "the receipt reverts with the orphaned block"
     );
@@ -3271,10 +3257,7 @@ async fn an_orphaned_pinned_deposit_is_minted_again_pinned_on_its_notes() {
     reorg_to_genesis(&mut sequencer, &shared, channel).await;
     assert!(
         !sequencer
-            .with_state(
-                |state| deposit_already_minted(state, HashType(op_id)),
-                Finality::Tip
-            )
+            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
             .await,
         "the receipt reverts with the orphaned block"
     );
@@ -3441,7 +3424,7 @@ async fn follow_adopted_peer_block_applies_and_persists() {
         &create_signing_key_for_account1(),
     );
     let peer_block = settled_peer_block(
-        &sequencer.with_state(Clone::clone, Finality::Tip).await,
+        &sequencer.with_state(Clone::clone, None).await,
         2,
         genesis_meta.hash,
         vec![tx],
@@ -3465,7 +3448,7 @@ async fn follow_adopted_peer_block_applies_and_persists() {
         sequencer
             .with_state(
                 |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
-                Finality::Tip
+                None
             )
             .await,
         initial_public_user_accounts()[1].balance + 10
@@ -3518,7 +3501,7 @@ async fn an_extension_repeating_our_own_entry_is_deduped() {
         sequencer
             .with_state(
                 |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
-                Finality::Tip
+                None
             )
             .await,
         initial_public_user_accounts()[1].balance + 10,
@@ -3564,7 +3547,7 @@ async fn a_conflict_dropping_our_block_reverts_it_and_requeues_its_user_txs() {
         sequencer
             .with_state(
                 |s| s.get_account_by_id(acc1).data.native_balance().unwrap(),
-                Finality::Tip
+                None
             )
             .await,
         initial_public_user_accounts()[0].balance,
@@ -3633,7 +3616,7 @@ async fn a_conflict_after_finalization_requeues_nothing() {
         sequencer
             .with_state(
                 |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
-                Finality::Tip
+                None
             )
             .await,
         initial_public_user_accounts()[1].balance + 10,
@@ -3775,7 +3758,7 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
         sequencer
             .with_state(
                 |s| s.get_account_by_id(acc1).data.native_balance().unwrap(),
-                Finality::Tip
+                None
             )
             .await,
         initial_public_user_accounts()[0].balance,
@@ -3982,13 +3965,13 @@ async fn follow_update_persists_blocks_meta_and_state_atomically() {
         &create_signing_key_for_account1(),
     );
     let block2 = settled_peer_block(
-        &sequencer.with_state(Clone::clone, Finality::Tip).await,
+        &sequencer.with_state(Clone::clone, None).await,
         2,
         genesis_meta.hash,
         vec![tx],
         bootstrap_stake_account_id(&config),
     );
-    let mut state_after_2 = sequencer.with_state(Clone::clone, Finality::Tip).await;
+    let mut state_after_2 = sequencer.with_state(Clone::clone, None).await;
     chain_state::apply::apply_block_to_state(&block2, &mut state_after_2).expect("block2 applies");
     let block3 = settled_peer_block(
         &state_after_2,
@@ -7066,7 +7049,7 @@ async fn a_turn_on_a_view_with_a_hole_is_skipped() {
         .unwrap()
         .expect("genesis meta is set");
     let producer = bootstrap_stake_account_id(&config);
-    let mut state = sequencer.with_state(Clone::clone, Finality::Tip).await;
+    let mut state = sequencer.with_state(Clone::clone, None).await;
     let block2 = settled_peer_block(&state, 2, genesis_meta.hash, vec![], producer);
     chain_state::apply_block_to_state(&block2, &mut state).unwrap();
     let block3 = settled_peer_block(&state, 3, block2.header.hash, vec![], producer);
@@ -7295,7 +7278,7 @@ async fn an_approved_change_has_room_in_a_full_block() {
     }
 
     let (channel_id, salt) = sequencer
-        .with_state(crate::committee_discovery::read_config, Finality::Tip)
+        .with_state(crate::committee_discovery::read_config, None)
         .await
         .and_then(|committee| Some((committee.channel_id?, committee.salt)))
         .expect("genesis sets the channel id");
@@ -7374,7 +7357,7 @@ async fn an_approved_change_has_room_in_a_full_block() {
         sequencer
             .with_state(
                 |state| common::system_upgrades::scheduled_upgrade(state, &programs::CLOCK_NAME),
-                Finality::Tip
+                None
             )
             .await,
         Ok(None)

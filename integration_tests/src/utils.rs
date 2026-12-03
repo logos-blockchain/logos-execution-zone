@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
-use common::{Finality, HashType};
+use common::HashType;
 use kameo::actor::ActorRef;
 use key_protocol::key_management::key_tree::chain_index::ChainIndex;
 use lee_core::{
@@ -219,7 +219,7 @@ pub fn private_balance(ctx: &TestContext, account_id: AccountId) -> Result<u128>
 pub async fn account_balance(ctx: &TestContext, account_id: AccountId) -> anyhow::Result<u128> {
     Ok(ctx
         .sequencer_client()
-        .get_account_balance(account_id, Finality::Tip)
+        .get_account_balance(account_id, None)
         .await?)
 }
 
@@ -227,7 +227,7 @@ pub async fn account_balance(ctx: &TestContext, account_id: AccountId) -> anyhow
 pub async fn get_account(ctx: &TestContext, account_id: AccountId) -> anyhow::Result<lee::Account> {
     Ok(ctx
         .sequencer_client()
-        .get_account(account_id, Finality::Tip)
+        .get_account(account_id, None)
         .await?
         .unwrap_or_default())
 }
@@ -238,7 +238,7 @@ pub async fn get_account_view(
 ) -> anyhow::Result<lee::Account> {
     Ok(ctx
         .sequencer_client()
-        .get_account_view(actor_state_selector, Finality::Tip)
+        .get_account_view(actor_state_selector, None)
         .await?
         .unwrap_or_default())
 }

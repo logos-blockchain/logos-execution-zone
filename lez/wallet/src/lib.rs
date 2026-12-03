@@ -20,7 +20,7 @@ pub use account_manager::{
 use anyhow::{Context as _, Result, ensure};
 use bip39::Mnemonic;
 use common::{
-    Finality, HashType, PageLimit,
+    HashType, PageLimit,
     block::{Block, TransactionReceipt},
     transaction::LeeTransaction,
 };
@@ -437,7 +437,7 @@ impl WalletSequencerClient for SequencerClient {
     }
 
     async fn get_account_balance(&self, account_id: AccountId) -> Result<u128, Self::Error> {
-        RpcClient::get_account_balance(self, account_id, Finality::Tip).await
+        RpcClient::get_account_balance(self, account_id, None).await
     }
 
     async fn get_transaction(
@@ -458,14 +458,14 @@ impl WalletSequencerClient for SequencerClient {
         &self,
         account_ids: Vec<AccountId>,
     ) -> Result<Vec<Nonce>, Self::Error> {
-        RpcClient::get_accounts_nonces(self, account_ids, Finality::Tip).await
+        RpcClient::get_accounts_nonces(self, account_ids, None).await
     }
 
     async fn get_account_view(
         &self,
         actor_state_selector: Actor,
     ) -> Result<Option<Account>, Self::Error> {
-        RpcClient::get_account_view(self, actor_state_selector, Finality::Tip).await
+        RpcClient::get_account_view(self, actor_state_selector, None).await
     }
 
     async fn get_proofs_and_root(
@@ -480,15 +480,15 @@ impl WalletSequencerClient for SequencerClient {
         ),
         Self::Error,
     > {
-        RpcClient::get_proofs_and_root(self, commitments, message_positions, Finality::Tip).await
+        RpcClient::get_proofs_and_root(self, commitments, message_positions, None).await
     }
 
     async fn get_fee_state(&self) -> Result<sequencer_service_rpc::FeeStateQuote, Self::Error> {
-        RpcClient::get_fee_state(self, Finality::Tip).await
+        RpcClient::get_fee_state(self).await
     }
 
     async fn get_account(&self, account_id: AccountId) -> Result<Option<Account>, Self::Error> {
-        RpcClient::get_account(self, account_id, Finality::Tip).await
+        RpcClient::get_account(self, account_id, None).await
     }
 
     async fn get_program_ids(&self) -> Result<BTreeMap<String, ProgramId>, Self::Error> {
@@ -500,14 +500,14 @@ impl WalletSequencerClient for SequencerClient {
         from_position: CommitmentPosition,
         limit: PageLimit,
     ) -> Result<PublicationsPage, Self::Error> {
-        RpcClient::get_publications(self, from_position, limit, Finality::Tip).await
+        RpcClient::get_publications(self, from_position, limit, None).await
     }
 
     async fn get_recovery_binding(
         &self,
         address: AccountId,
     ) -> Result<Option<EncryptedNote>, Self::Error> {
-        RpcClient::get_recovery_binding(self, address, Finality::Tip).await
+        RpcClient::get_recovery_binding(self, address, None).await
     }
 }
 
@@ -4050,7 +4050,7 @@ mod tests {
             .register_method("getAccount", move |params, _, _| {
                 let mut params = params.sequence();
                 let account_id = params.next::<AccountId>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((account_id == public).then(Account::default))
             })
             .unwrap();
@@ -4058,7 +4058,7 @@ mod tests {
             .register_method("getRecoveryBinding", move |params, _, _| {
                 let mut params = params.sequence();
                 let address = params.next::<AccountId>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
@@ -4066,7 +4066,7 @@ mod tests {
             .register_method("getAccountView", move |params, _, _| {
                 let mut params = params.sequence();
                 let actor = params.next::<Actor>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((actor.account_id == ownership).then(|| staked.clone()))
             })
             .unwrap();
@@ -4144,7 +4144,7 @@ mod tests {
             .register_method("getRecoveryBinding", move |params, _, _| {
                 let mut params = params.sequence();
                 let address = params.next::<AccountId>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
@@ -4152,7 +4152,7 @@ mod tests {
             .register_method("getAccountView", move |params, _, _| {
                 let mut params = params.sequence();
                 let actor = params.next::<Actor>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>(
                     (actor.account_id == sender).then(|| Account::funded(100)),
                 )
@@ -4236,7 +4236,7 @@ mod tests {
             .register_method("getRecoveryBinding", move |params, (), _| {
                 let mut params = params.sequence();
                 let address = params.next::<AccountId>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
@@ -4548,7 +4548,7 @@ mod tests {
             .register_method("getRecoveryBinding", |params, served, _| {
                 let mut params = params.sequence();
                 let address = params.next::<AccountId>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>(
                     served
                         .lock()
@@ -4563,7 +4563,7 @@ mod tests {
             .register_method("getAccountView", |params, served, _| {
                 let mut params = params.sequence();
                 let actor = params.next::<Actor>()?;
-                let _finality = params.next::<Finality>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>(
                     served
                         .lock()

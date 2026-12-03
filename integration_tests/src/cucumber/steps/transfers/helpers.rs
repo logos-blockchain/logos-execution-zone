@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use common::{Finality, transaction::LeeTransaction};
+use common::transaction::LeeTransaction;
 use lee::{AccountId, signature::initial_key, test_utils::TestSigner};
 use lee_core::{account::Nonce, signing_key::SigningKeyState};
 use sequencer_service_rpc::{RpcClient as _, SequencerClient};
@@ -129,7 +129,7 @@ pub(super) async fn assert_public_balance_delta(
     let observed_balance = world
         .lez()?
         .sequencer_client()
-        .get_account_balance(account, Finality::Tip)
+        .get_account_balance(account, None)
         .await
         .map_err(StepError::query_failed)?;
     if let Some(expected_balance) = expected_balance {
@@ -217,11 +217,11 @@ pub(super) async fn snapshot_public_sender(
     sender: AccountId,
 ) -> Result<(u128, Nonce), StepError> {
     let sender_balance = client
-        .get_account_balance(sender, Finality::Tip)
+        .get_account_balance(sender, None)
         .await
         .map_err(StepError::query_failed)?;
     let sender_nonce = client
-        .get_accounts_nonces(vec![sender], Finality::Tip)
+        .get_accounts_nonces(vec![sender], None)
         .await
         .map_err(StepError::query_failed)?
         .into_iter()
@@ -239,7 +239,7 @@ pub(super) async fn snapshot_public_transfer(
 ) -> Result<(u128, u128, Nonce), StepError> {
     let (sender_balance, sender_nonce) = snapshot_public_sender(client, sender).await?;
     let receiver_balance = client
-        .get_account_balance(receiver, Finality::Tip)
+        .get_account_balance(receiver, None)
         .await
         .map_err(StepError::query_failed)?;
     Ok((sender_balance, receiver_balance, sender_nonce))

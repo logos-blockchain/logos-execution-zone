@@ -167,7 +167,7 @@ async fn a_fresh_start_creates_the_channel_on_genesis() -> Result<()> {
         executor
             .ask(GetAccountBalance {
                 account_id: accounts[0].account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .await?,
         accounts[0].balance
@@ -176,7 +176,7 @@ async fn a_fresh_start_creates_the_channel_on_genesis() -> Result<()> {
         executor
             .ask(GetAccountBalance {
                 account_id: accounts[1].account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .await?,
         accounts[1].balance
@@ -620,6 +620,70 @@ async fn finalized_non_finalized_id_correctness() -> Result<()> {
     Ok(())
 }
 
+/// Tip and finalized states are different.
+#[test]
+async fn finalized_non_finalized_state_correctness() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let store = SharedStore::default();
+    let channel = CannedChannel::absent().share();
+    let accounts = initial_public_user_accounts();
+
+    // Produce block 2 (a user transfer), then stop before it finalizes.
+    let _tx = {
+        let executor = start(&config, &store, &channel).await?;
+        let tx = transfer(&executor, 0, 10).await?;
+        executor
+            .ask(Transaction {
+                transaction: tx.clone(),
+                origin: TransactionOrigin::User,
+            })
+            .await?;
+        executor.ask(ProduceBlock).await?;
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+        tx
+    };
+    let [genesis, _] =
+        <[Block; 2]>::try_from(store.blocks()).expect("genesis and block 2 are stored");
+
+    // Only genesis is on the channel, so block 2 must come back as *head*, not
+    // final.
+    channel.serve(CannedChannel {
+        tip: Some(mock_msg_of(&genesis)),
+        ..CannedChannel::empty()
+    });
+    let executor = start(&config, &store, &channel).await?;
+    replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
+
+    let last_block_id = executor.ask(GetLastBlockId).await?;
+
+    assert_eq!(last_block_id, 2);
+
+    let last_fin_block_id = executor.ask(GetLastFinalizedBlockId).await?;
+
+    assert_eq!(last_fin_block_id, 1);
+
+    assert!(
+        executor
+            .ask(GetAccountBalance {
+                account_id: accounts[0].account_id,
+                finality: None,
+            })
+            .await?
+            < accounts[0].balance - 10
+    );
+    assert_eq!(
+        executor
+            .ask(GetAccountBalance {
+                account_id: accounts[0].account_id,
+                finality: Some(Finality::Final),
+            })
+            .await?,
+        accounts[0].balance
+    );
+    Ok(())
+}
+
 /// A node restarted over an unfinalized genesis that finalized while it was down replays it
 /// from the finalized history before `Ready`, keeping the block above it unfinalized.
 #[test]
@@ -894,7 +958,7 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
         executor
             .ask(GetAccountBalance {
                 account_id: accounts[0].account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .await?
             < accounts[0].balance - balance_to_move
@@ -903,7 +967,7 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
         executor
             .ask(GetAccountBalance {
                 account_id: accounts[1].account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .await?,
         accounts[1].balance + balance_to_move
@@ -998,7 +1062,7 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
         executor
             .ask(GetAccountBalance {
                 account_id: recipient.account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .await?,
         recipient.balance + balance_to_move,
@@ -1140,7 +1204,7 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
         executor
             .ask(GetAccountBalance {
                 account_id: initial_public_user_accounts()[0].account_id,
-                finality: Finality::Tip,
+                finality: None,
             })
             .await?,
         initial_public_user_accounts()[0].balance,

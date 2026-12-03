@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use common::{Finality, transaction::LeeTransaction};
+use common::transaction::LeeTransaction;
 use integration_tests::{
     TIME_TO_WAIT_FOR_BLOCK_SECONDS, TestContext, public_mention,
     utils::{account_balance, get_account, new_account, send},
@@ -146,7 +146,7 @@ async fn a_foreign_recipient_named_by_its_initial_key_receives_its_first_credit(
     let recipient = TestSigner::from(&recipient_secret).account_id();
     assert!(
         ctx.sequencer_client()
-            .get_account(recipient, Finality::Tip)
+            .get_account(recipient, None)
             .await?
             .is_none()
     );
@@ -353,7 +353,7 @@ async fn fresh_account_cannot_pay_for_its_own_transaction() -> Result<()> {
     tracing::info!("Checking the account was never touched");
     assert!(
         ctx.sequencer_client()
-            .get_account(account_id, Finality::Tip)
+            .get_account(account_id, None)
             .await?
             .is_none()
     );

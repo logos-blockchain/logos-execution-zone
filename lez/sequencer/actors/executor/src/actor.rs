@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 
 use common::{
-    Finality, PageLimit,
+    PageLimit,
     block::{Block, TransactionReceipt},
     transaction::LeeTransaction,
 };
@@ -307,7 +307,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<Transaction> for Execut
         .expect("Transaction size should fit in u64");
         if let Some(max) = online
             .sequencer()
-            .with_state(sequencer_core::max_transaction_size, Finality::Tip)
+            .with_state(sequencer_core::max_transaction_size, None)
             .await
             && size > max
         {
@@ -452,14 +452,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetFeeQuote> for Execut
 
     async fn handle(
         &mut self,
-        GetFeeQuote { finality }: GetFeeQuote,
+        GetFeeQuote: GetFeeQuote,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(sequencer_core::fees::fee_quote, finality)
+            .with_state(sequencer_core::fees::fee_quote, None)
             .map(Into::into)
             .await)
     }
@@ -709,7 +709,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetZoneId> for Executor
             .state
             .online()?
             .sequencer()
-            .with_state(lee::V03State::zone, Finality::Tip)
+            .with_state(lee::V03State::zone, None)
             .await)
     }
 }
