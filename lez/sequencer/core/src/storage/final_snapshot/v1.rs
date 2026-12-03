@@ -23,3 +23,22 @@ impl Storable for FinalSnapshotRecord {
     const DATA_NAME: &'static str = "final_snapshot";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use common::block::BlockMeta;
+    use sequencer_storage_actor::{assert_layout, encoding::SingletonKey};
+
+    use super::FinalSnapshotRecord;
+    use crate::storage::samples::{full_block, state};
+
+    #[test]
+    fn layout() {
+        assert_layout!(
+            SingletonKey => FinalSnapshotRecord {
+                state: state(),
+                meta: BlockMeta::from(&full_block()),
+            },
+        );
+    }
+}

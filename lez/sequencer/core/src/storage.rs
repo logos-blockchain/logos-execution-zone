@@ -28,6 +28,9 @@ pub mod head_state;
 pub mod system_approvals;
 pub mod zone_anchor;
 
+#[cfg(test)]
+mod samples;
+
 /// Every type the sequencer core stores.
 pub const SCHEMA: Schema = Schema::new(&[
     StoredType::of::<SystemApprovalsRecord>(),
@@ -88,4 +91,12 @@ pub struct ReplayWrites {
     pub anchor: Option<Store<ZoneAnchorRecord>>,
     pub deposits: DepositWrites,
     pub withdrawals: WithdrawalWrites,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_stored_type_has_a_layout_test() {
+        sequencer_storage_actor::assert_every_layout_tested!(super::SCHEMA);
+    }
 }

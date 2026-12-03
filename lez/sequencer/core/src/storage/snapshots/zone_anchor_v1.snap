@@ -1,0 +1,10 @@
+---
+source: lez/sequencer/core/src/storage/zone_anchor/v1.rs
+---
+zone_anchor v1 in LongLived
+
+key, 13 bytes:
+  7a6f6e655f616e63686f720001
+value, 48 bytes:
+  0f00000000000000100000000000000011111111111111111111111111111111
+  11111111111111111111111111111111

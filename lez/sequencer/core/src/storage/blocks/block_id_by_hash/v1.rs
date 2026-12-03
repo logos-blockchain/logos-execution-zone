@@ -16,3 +16,16 @@ impl Storable for BlockIdByHashRecord {
     const DATA_NAME: &'static str = "block_id_by_hash";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use common::HashType;
+    use sequencer_storage_actor::assert_layout;
+
+    use super::BlockIdByHashRecord;
+
+    #[test]
+    fn layout() {
+        assert_layout!(HashType([4; 32]) => BlockIdByHashRecord { block_id: 5 });
+    }
+}

@@ -43,6 +43,11 @@ rand = { workspace = true, optional = true }
 mockall = { workspace = true, optional = true }
 
 [dev-dependencies]
-rand.workspace = true
+sequencer_storage_actor = { workspace = true, features = [
+  "mock",
+  "test-utils",
+] }
+
 tokio = { workspace = true, features = ["macros", "test-util"] }
-sequencer_storage_actor = { workspace = true, features = ["mock"] }
+ark-bn254.workspace = true
+rand.workspace = true

@@ -42,7 +42,7 @@ pub(crate) struct StagedWrite {
 
 impl StagedWrites {
     /// Stages every write of `writes`.
-    #[cfg(any(feature = "actor", feature = "mock"))]
+    #[cfg(any(feature = "actor", feature = "mock", feature = "test-utils"))]
     pub(crate) fn of(writes: &dyn Writes) -> Result<Self> {
         let mut staged = Self { writes: Vec::new() };
         writes.write_to(&mut staged)?;

@@ -15,3 +15,19 @@ impl Storable for SystemApprovalsRecord {
     const DATA_NAME: &'static str = "system_approvals";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use sequencer_storage_actor::{assert_layout, encoding::SingletonKey};
+
+    use super::SystemApprovalsRecord;
+
+    #[test]
+    fn layout() {
+        assert_layout!(
+            SingletonKey => SystemApprovalsRecord {
+                bytes: vec![20, 21],
+            },
+        );
+    }
+}

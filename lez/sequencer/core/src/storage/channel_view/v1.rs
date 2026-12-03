@@ -15,3 +15,19 @@ impl Storable for ChannelViewRecord {
     const DATA_NAME: &'static str = "channel_view";
     const VERSION: u8 = 1;
 }
+
+#[cfg(test)]
+mod tests {
+    use sequencer_storage_actor::{assert_layout, encoding::SingletonKey};
+
+    use super::ChannelViewRecord;
+
+    #[test]
+    fn layout() {
+        assert_layout!(
+            SingletonKey => ChannelViewRecord {
+                bytes: vec![18, 19],
+            },
+        );
+    }
+}
