@@ -54,7 +54,7 @@ The sequencer does not take the published journal on trust. It rebuilds the part
 
 ## How this chapter was checked
 
-Most claims above cite a named test, run as [Sources](../reference/sources.md#how-the-internals-chapters-were-checked) describes, which also says what dev mode leaves unproven. The circuit's own tests are in `lee/state_machine/src/privacy_preserving_transaction/circuit/tests.rs`, with the note and seal properties in `lee/state_machine/core/src/{sealing.rs,recovery.rs}`.
+Most claims above cite a named test, run as [Sources](../reference/sources.md#how-it-was-checked) describes, which also says what dev mode leaves unproven. The circuit's own tests are in `lee/state_machine/src/privacy_preserving_transaction/circuit/tests.rs`, with the note and seal properties in `lee/state_machine/core/src/{sealing.rs,recovery.rs}`.
 
 ## Keeping this chapter honest
 

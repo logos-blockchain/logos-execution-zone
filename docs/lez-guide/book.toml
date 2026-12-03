@@ -18,5 +18,9 @@ preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/logos-blockchain/logos-execution-zone"
 fold = { enable = true, level = 1 }
 
+# The snippets need this repository's crates, so the Rust Playground cannot run them.
+[output.html.playground]
+runnable = false
+
 [output.html.search]
 limit-results = 30
