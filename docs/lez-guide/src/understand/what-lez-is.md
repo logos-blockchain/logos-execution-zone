@@ -1,6 +1,6 @@
 # What LEZ is
 
-The Logos Execution Zone is a programmable chain where an account can be public or private, and a program is not told which.
+The Logos Execution Zone is a privacy-agnostic programmable chain where a program is by default oblivious to the privacy setting of an account it deals with.
 
 ## The unusual part
 
