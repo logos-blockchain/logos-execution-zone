@@ -40,10 +40,10 @@ What bounds a transaction instead:
 
 | Execution | Bound |
 |---|---|
-| Public | `DEFAULT_PUBLIC_CYCLE_BUDGET`, 32M RISC Zero cycles, shared across every transition in the transaction |
-| Private | prover time and the patience of whoever is waiting |
+| Public | the transaction's declared `gas_limit`, at most `MAX_GAS_EXEC` (10M cycles, also the cap on a whole block), shared across every transition in the transaction |
+| Private | prover time for the private part; the public part is metered at settlement, against its declared `gas_limit` less the proof's verification cost when a public signer pays the fee, otherwise against what the block has left of `MAX_GAS_EXEC` and no more than the fee reserve pays for |
 
-`a_long_self_send_chain_completes_in_every_part` builds a long chain of self-sends and asserts it completes in every part of a mixed transaction, and `a_long_self_send_chain_fits_the_public_budget` (`lee/state_machine/src/state/tests/chained_calls.rs`) asserts the same chain fits the public cycle budget. The budget is the bound, not a depth counter. `transitions_share_one_budget` (`lee/state_machine/src/validated_state_diff/tests.rs`) confirms the budget is shared across every transition rather than granted per handler.
+`a_long_self_send_chain_completes_in_every_part` builds a long chain of self-sends and asserts it completes in every part of a mixed transaction, and `a_long_self_send_chain_fits_the_public_budget` (`lee/state_machine/src/state/tests/chained_calls.rs`) asserts the same chain fits LEE's default public budget, `DEFAULT_PUBLIC_CYCLE_BUDGET` (32M cycles), which is larger than the 10M a LEZ transaction may declare. The budget is the bound, not a depth counter. `transitions_share_one_budget` (`lee/state_machine/src/validated_state_diff/tests.rs`) confirms the budget is shared across every transition rather than granted per handler.
 
 The missing cap is one of the [limits that are missing](../reference/constants.md#limits-that-are-missing), and may be closed before release.
 
@@ -57,7 +57,7 @@ The engine also predicts the messages that will cross, and the circuit checks th
 
 ## Settlement
 
-For a private transaction the sequencer does not re-run handlers. It verifies the proof and applies the effects that were deferred to public accounts, in the order the traversal emitted them, against live state.
+For a private transaction the sequencer does not re-run the private handlers. It verifies the proof, then runs the public part (the handlers of the public actors the transaction reaches) in the order the traversal emitted them, against live state.
 
 A prepared private transaction still settles later against public state that has since moved, because that state was never in the proof. And every guard on public state has to be strong on its own, because the sequencer will not re-derive the reasoning that produced it.
 
@@ -67,4 +67,4 @@ A prepared private transaction still settles later against public state that has
 
 ## How this chapter was checked
 
-Every claim above corresponds to a named test in the tree. [Sources](../reference/sources.md#how-the-internals-chapters-were-checked) says how to run them and what a pass does and does not prove.
+Most claims above cite a named test in the tree. [Sources](../reference/sources.md#how-the-internals-chapters-were-checked) says how to run them and what a pass does and does not prove.

@@ -28,7 +28,7 @@ Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src
 | `OutOfValidityWindow` | the block or timestamp fell outside the window the handler set, or two handlers' windows do not overlap (`EmptyValidityWindowIntersection`, which a caller sees as this) |
 | `UnknownProgram` | a deferred public effect naming a program the sequencer cannot load, which is what a shadow program's public effect does |
 | `MaxAccountNonceReached` | an account's nonce is exhausted |
-| `InvalidPrivacyPreservingProof` | the proof did not verify against the journal the sequencer rebuilt, which is what a prover that lied produces |
+| `InvalidPrivacyPreservingProof` | a disclosed program image no longer matches the program deployed at that account id (it was upgraded after proving), or the proof did not verify against the journal the sequencer rebuilt: a proof for other inputs, a prover that lied, a receipt that is not succinct, or a dev-mode receipt at a sequencer not running in dev mode |
 
 ## Engine errors in full
 

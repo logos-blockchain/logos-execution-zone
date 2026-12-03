@@ -59,7 +59,7 @@ Command::Move { to, now } => {
 }
 ```
 
-Nobody sees the move. A move that breaks the speed limit cannot be proven, so it cannot happen.
+Observers see a private transaction, not the move. A move that breaks the speed limit cannot be proven, so it cannot happen.
 
 Every command checks that it comes from the captain and from nobody else. Without that check, a stranger could send `Command::Radio { to: thief, cargo: everything }` to the ship and hope its captain collects it.
 
@@ -87,7 +87,7 @@ Internal::Signal { cargo, .. } => {
 
 Different ways to use the same two arms:
 
-- Encrypted, ship to ship. The sender is private, so the AsyncMessage is sealed. Only the recipient reads it, and nobody can tell who is talking to whom.
+- Encrypted, ship to ship. The sender is private and seals the AsyncMessage, which needs the recipient's keys, and the factor behind its address when that address is blinded. Only the recipient reads it, and observers cannot tell who is talking to whom.
 - Call signs. The ship sends under a blinded address. Observers and stations see a call sign and cannot link two call signs of one ship. A ship that wants a *reply* must give the other captain its keys and the factor behind the call sign, and that captain then knows which ship it is. Call signs hide a ship from the galaxy, not from the ships it chooses to talk with.
 - Distress call. A `Signal` under a call sign that is never used again.
 - Cargo pod. A `Signal` with cargo. The sender's hold shrinks when it is sent, and the receiver's grows when it is collected. Uncollected cargo drifts in space.

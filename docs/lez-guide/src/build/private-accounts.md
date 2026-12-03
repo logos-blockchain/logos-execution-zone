@@ -45,7 +45,7 @@ A private account does not have to be known by its account id. It can receive at
 account_id.blinded(&factor)   // a hash of the id and a 32-byte secret factor
 ```
 
-Each factor gives a different address. An observer cannot link two addresses of one account to each other or to the account. The owner proves in zero knowledge that an address opens to their account.
+Each factor gives a different address. From the addresses alone, an observer cannot link two of them to each other or to the account, though the program account id beside an address stays public. The owner proves in zero knowledge that an address opens to their account.
 
 Blinded addresses work in both directions:
 
@@ -74,7 +74,7 @@ pub struct RecoveryBinding {
 
 The note is encrypted to the owner's viewing key. It tells the owner which of their accounts the address belongs to and with which factor. This is how a wallet restored from a seed finds the messages sent to its addresses.
 
-The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding published by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but that transaction has to be a privacy-preserving one: a plain public transaction cannot carry a binding, because `PublicExecution` holds only the root call, with nowhere to put it. So a wallet sending from a public account to a key pair it has not sent to before escalates to the proven path and pays for a proof, rather than failing. An AsyncMessage from a public actor to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
+The binding is created from the recipient's public keys and factor, so the recipient or anyone who holds those can publish it, in a private transaction. Once on chain it is reused. A binding introduced by the same transaction also counts, so a sender holding the recipient's keys needs no prior registration, but only a privacy-preserving transaction can carry one (`PublicExecution` holds only the root call). So a wallet sending from a public account to a key pair it has not sent to before builds a privacy-preserving transaction and pays for a proof, rather than failing. An AsyncMessage from a public actor to an address with no binding, and none introduced alongside it, fails with `UnboundAsyncDestination`. A sealed message from a private sender needs no binding, because its own note tells the recipient which address it was for.
 
 ## The mailbox
 
@@ -87,8 +87,8 @@ pub enum Publication {
 }
 ```
 
-- Clear. The sender chose to publish in the clear. Sender, destination address and message bytes are readable by everyone. The owner finds it through the address's recovery binding.
-- Sealed. The sender was a private actor. The chain holds a commitment and an encrypted note. Only the recipient can read it.
+- Clear. Sent by a public actor, which always publishes in the clear, or by a private one that chose to. Sender, destination address and message bytes are readable by everyone. The owner finds it through the address's recovery binding.
+- Sealed. The sender was a private actor. The chain holds a commitment and an encrypted note that only the recipient (and the sender, who wrote it) can read.
 
 Every publication is added to the chain's commitment tree.
 
@@ -121,4 +121,4 @@ Two limits: every member sees everything in a shared account, and a member canno
 
 ## What the owner must keep
 
-The chain has the notes, so a wallet restored from its seed can find its accounts and its mailbox again by scanning. What cannot be recovered is the seed itself.
+The chain has the notes, so a wallet restored from its seed can find its own accounts and its mailbox again by scanning. Shared accounts are the exception: their keys come from the group secret, which is random rather than derived from the seed. Keep the seed and each group secret.

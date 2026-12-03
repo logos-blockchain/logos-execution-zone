@@ -4,7 +4,7 @@ Shows: the proof-carrying message (7) · pseudonym (8)
 
 ## Goal
 
-An issuer gives a person a badge. The person later shows a venue that they hold one. The venue learns that the badge is real, and nothing about who is showing it.
+An issuer gives a person a badge. The person later shows a venue that they hold one. The venue learns that the badge is real and which issuer gave it, and nothing else about who is showing it: the holder hides among everyone that issuer gave a badge to.
 
 ## Actors
 
@@ -42,11 +42,11 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
         }
         Message::Badge => {
             let issuer = input.from.filter(|_| input.from_own_program()).expect("not a badge");
-            Response::set_state(write_once(&input.pre_state, issuer.account_id.to_bytes()))
+            Response::set_state(write_once(&input.pre_state, encode(&issuer.account_id)))
         }
         Message::Show { venue } => {
             assert!(input.is_authorized() && input.from.is_none(), "only the holder shows");
-            let issuer = AccountId::from_bytes(&input.pre_state).expect("no badge here");
+            let issuer: AccountId = decode(&input.pre_state);
             Response::keep_state().send_sync(venue, &Attested { issuer })
         }
     }
@@ -71,7 +71,7 @@ assert_eq!(badge.program_account_id, BADGES_PROGRAM, "not from a badge");
 
 ## Why the venue can believe it
 
-The only code that sends `Attested` is the `Show` arm, and it sends the issuer it read from its own state. That state can only have been written by the `Badge` arm, which only accepts the badges program as sender. The whole chain ran inside proofs.
+The only code that sends `Attested` is the `Show` arm, and it sends the issuer it read from its own state. That state can only have been written by the `Badge` arm, which only accepts the badges program as sender. The issue ran publicly on the sequencer; for a private holder, the collection and the show ran inside the holder's proofs.
 
 The venue checked no signature and no membership proof. It checked which program spoke, so any program can accept badges without knowing how they are stored.
 
@@ -88,11 +88,11 @@ The venue checked no signature and no membership proof. It checked which program
 
 - At issue time: that the issuer gave a badge to an address.
 - At show time: the venue, the issuer, the time.
-- Never: which badge it was, or any link between two visits.
+- Not revealed: which badge it was, or a link between two visits, since each show comes from a fresh blinded address (timing aside).
 
 ## Going further
 
 - Tickets. Add a `used` flag to the badge state and set it in `Show`. The badge then works once.
 - Rate limits. Keep a counter per day in the badge state and refuse `Show` past the limit. Because every run starts from the account's real latest state, the limit cannot be exceeded, however the holder arranges their transactions. This limits actions that go through the chain. For messages that never touch it, see [Rate-limiting nullifiers](rln.md).
 - Attributes. Store a birth date in the badge and have `Show` send only `AgeAtLeast(18)`. The handler computes the answer inside the proof and sends only the answer.
-- What does not work: asking about someone else. A venue cannot query whether a person holds a badge. Only the holder can show it.
+- What does not work: asking about someone else. A venue cannot query whether a private holder holds a badge. Only the holder can show it.

@@ -8,11 +8,11 @@ Payroll. A company PDA holds the month's salaries. One public transaction sends 
 
 Tip jar. A creator publishes one blinded address per platform. Tips are plain transfers. *(9, 8)*
 
-Savings lock. A PDA vault that pays its owner's address only after a date. The owner cannot break it, because no key controls a PDA. *(13, 17)*
+Savings lock. A PDA vault that pays its owner's address only after a date. The owner cannot break it, because no key controls a PDA, as long as the vault program is immutable. *(13, 17)*
 
 Allowance for a child account. A mandate actor on the parent's account that accepts bills from one address up to a limit per period. See [Payment requests](requests.md). *(10)*
 
-Crowdfunding with a threshold. A public campaign PDA collects deposits under pseudonyms. At the deadline, anyone pokes it: if the goal is met it pays the creator, otherwise it sends each deposit back to the address it came from as an async message. A refund to a private backer is published in the clear, so that backer's address needs a recovery binding on chain. Backers stay hidden, the total is public. *(8, 11, 13)*
+Crowdfunding with a threshold. A public campaign PDA collects deposits under pseudonyms. At the deadline, anyone pokes it: if the goal is met it pays the creator, otherwise it sends each deposit back to the address it came from as an async message. A refund to a private backer is published in the clear, so that backer's address needs a recovery binding on chain. Private backers stay hidden; each deposit and the total are public. *(8, 11, 13)*
 
 Private lending between friends. A group-owned private ledger. No enforcement beyond the group. *(18)*
 
@@ -24,9 +24,9 @@ Anonymous feedback box. A public actor that accepts one message per badge per pe
 
 Petition. Signers are private. The petition counts proof-carrying signatures, one per badge. The count is public, the signers are not. *(7)*
 
-Council with secret ballots and public members. The council list is public. Votes go through private seats under fresh addresses. Everyone knows who may vote, nobody knows how each voted. *(7, 8)*
+Council with secret ballots and public members. The council list is public. Votes go through private seats under fresh addresses. Everyone knows who may vote; nobody knows how each voted, unless the tally gives it away (a unanimous vote). *(7, 8)*
 
-Whistleblower channel. A newsroom publishes its keys. A source sends a sealed message from a throwaway private account, with a bond. To be answered, the source includes that account's keys, so the newsroom can seal a reply to it. The newsroom learns one throwaway account and nothing else. *(8, 9)*
+Whistleblower channel. A newsroom publishes its keys. A source sends a sealed message from a throwaway private account, with a bond. To be answered, the source includes that account's keys, so the newsroom can seal a reply to it. The newsroom learns one throwaway account, which on chain links to the source only through its funding, its timing and its fee; fund it privately. *(8, 9)*
 
 Jury selection. Jurors hold badges. A case actor picks jurors by pseudonym from those who volunteered. Jurors vote under the same pseudonym for the case and are paid at it. *(7, 8, 12)*
 
@@ -72,7 +72,7 @@ An automated market maker with hidden reserves. Trading needs the reserves. Whoe
 
 A private order book matched by the chain. Matching compares two parties' secrets. No single transaction can run both parties' private handlers.
 
-Liquidating a private position. Nobody can run a private handler but its owner. Collateral that must be seizable has to sit in a public actor.
+Liquidating a private position. Only a holder of the account's keys can run its private handler. Collateral that must be seizable has to sit in a public actor.
 
 Reading someone's private balance with their permission. There is no view grant in the protocol. The owner can share their viewing key, which shows everything, or prove a specific claim about the balance with a badge-style program.
 
@@ -88,4 +88,4 @@ Randomness. No beacon exists. Two parties can produce a shared random value by c
 
 Hiding that you use a program. A disclosed program is named in every private transaction that runs it. Only immutable programs can run undisclosed.
 
-Unbounded fan-out to private recipients. Each recipient pays a proof per message. A design that sends a thousand people a message a day will be ignored by most of them.
+Unbounded fan-out to private recipients. Each recipient pays a proof per message collected (the reference wallet clears up to five native credits per proof, and any other message costs a proof of its own). A design that sends a thousand people a message a day will be ignored by most of them.

@@ -1,6 +1,6 @@
 # What a private transaction reveals
 
-A private transaction hides what happens inside private actors. It does not hide everything. Each section below is a published field of `ProvenExecution` (`lee/state_machine/core/src/circuit_io.rs`) and what an observer learns from it.
+A private transaction hides what happens inside private actors. It does not hide everything. Each section below is a published part of a private transaction, from `ProvenExecution` (`lee/state_machine/core/src/circuit_io.rs`) or the message around it, and what an observer learns from it.
 
 ## The boundary
 
@@ -9,7 +9,7 @@ The boundary is the list of messages that crossed between private and public act
 - the destination actor;
 - the sender, at the address it presented;
 - the full message bytes;
-- the grants that came with it.
+- the grants and PDA seeds that came with it.
 
 This is the main leak, and it is by design: the sequencer has to run the public handler, so it has to see the message.
 
@@ -17,11 +17,9 @@ What you control is the sender address. A private sender can present a blinded a
 
 Rule of thumb: anything a private actor says to a public actor is public. Only who said it can be hidden.
 
-Each entry also shows the PDA seeds attached to the message.
-
 ## The public context
 
-Published in full: the list of public actors the transaction declares, the accounts it authorizes, and which AsyncMessages it asked to deliver in the transaction. An observer learns which public actors a private transaction was prepared to touch, even if some were never reached.
+Published in full: the public actors the transaction declares, the accounts it authorizes, which AsyncMessages it asked to deliver in the transaction, and the presented private actors whose grants a public root holds. An observer learns which public actors a private transaction was prepared to touch, even if some were never reached.
 
 ## The public root
 
@@ -35,9 +33,9 @@ For each private account the transaction touched, one entry:
 - a commitment to the new version;
 - an encrypted note with the new contents.
 
-None of the three can be linked to an account or to earlier entries.
+None of the three names an account or links to earlier entries. Each action also carries the commitment-tree root it was proven against, which shows roughly when the proof was built.
 
-The wallet pads every private transaction to seven private actions and pads notes to a fixed size (`lez/wallet/src/account_manager.rs`). An observer cannot count how many private accounts really took part, up to seven: one and six are indistinguishable. Eight is the protocol's hard cap, rejected above it, so a count of eight is the only one that shows as itself. The count covers more than the accounts touched: a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
+The reference wallet pads every private transaction to seven private actions and every note to at least 512 bytes (`lez/wallet/src/account_manager.rs`); a note for a larger account ships at its own length. For transactions it builds, an observer cannot tell one private account from six. Eight is the protocol's hard cap, rejected above it, so a count of eight is the only one that shows as itself. The count covers more than the accounts touched: a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
 
 ## Sealed async messages
 
@@ -49,7 +47,7 @@ A durable async message is published either sealed or in the clear, and which on
 
 There is no CLI flag for it. The wallet decides, inside `async_destinations`, and reaches for clear when it is paying a certified alias it holds no viewing key for. So a user does not choose this per command; a library or FFI caller building its own `AsyncDelivery` does.
 
-So when a public account pays a private one, everyone sees the amount and the destination address. If the recipient gave a fresh blinded address, that address says nothing about them.
+When a public account pays a private one, everyone sees the amount and the destination address. A fresh blinded address does not identify the recipient, but every payment to it is linked.
 
 ## Recovery bindings
 
@@ -61,7 +59,7 @@ Published. A tight window narrows down when the transaction was built and can hi
 
 ## Program claims
 
-A disclosed claim names the program and its image. An undisclosed claim only says "some immutable program". See [Program identity](../build/programs.md).
+A disclosed claim names the program and its image. An undisclosed claim only says "some immutable program", but a private actor that messages a public one still shows its program as the sender's. See [Program identity](../build/programs.md).
 
 ## Signatures and nonces
 
@@ -88,7 +86,7 @@ Dana holds a ballot in a private actor and votes in a public election.
 | Field | What an observer sees |
 |---|---|
 | Boundary | one message to the public tally: `Vote { proposal: 7, choice: Yes }`, from a blinded address of the voting program |
-| Private actions | seven unlinkable entries |
+| Private actions | seven entries that name no account |
 | Program claim | the voting program, disclosed |
 | Signatures | none |
 
@@ -102,6 +100,6 @@ A public company account sends a native credit of 3,000 to an employee's address
 |---|---|
 | The public transaction | the company's account, the amount, the destination address |
 | The publication | the same, stored |
-| Later, a private transaction | seven unlinkable entries; nothing linking it to the publication |
+| Later, a private transaction | seven entries that name no account; only timing ties it to the publication |
 
 They learn that the company paid 3,000 to an address. They do not learn who owns the address, or when or whether it was collected. To hide the amount too, the company pays from a private account, which seals the message.

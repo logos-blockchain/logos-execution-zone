@@ -12,7 +12,6 @@ use lee_core::program::{ReceiveInput, Response};
 lee_core::actor_entrypoint!(handle_message);
 
 fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
-    assert!(input.is_authorized(), "Missing required authorization");
     let mut bytes = input.pre_state.to_vec();
     bytes.extend(greeting);
     Response::set_state(bytes)
@@ -30,7 +29,7 @@ borsh = { version = "1.5.7", features = ["derive"] }
 risc0-zkvm = { version = "3.1.0", default-features = false, features = ["std"] }
 ```
 
-The same three lines serve the guest build, a deploy and host unit tests.
+The same three lines serve the guest build and host unit tests.
 
 Put the message types in a separate `core` crate, as the shipped programs do (`lez/programs/clock/core`, or `logos-blockchain/lez-programs: programs/token/core`). Wallets, tests and other programs need the types without the guest code.
 
@@ -46,7 +45,7 @@ The output is one `.bin` file per binary in the guest crate, under `target/<meth
 
 Two caps apply to the program's own memory layout rather than to its size on chain, and both are checked when the image id is computed, so a deployment that exceeds either aborts: at most 8 loadable segments, and at most 4 MiB of loadable memory. Large static arrays and a big `.bss` are what hit them. The 20-segment limit is separate: it bounds the bytecode chain the loader writes.
 
-Pin the image tag. The image decides the image id, so a different builder gives a different id for identical source; `just build-artifact` pins this tag, and without it you get your local `cargo-risczero` default, an older image. Setting `CARGO_TARGET_DIR` keeps one guest crate's output away from another's, and is what puts the output under the methods directory rather than the workspace root, which the path above assumes. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
+Pin the image tag: the image decides the image id, so a different builder gives a different id for identical source, and without the tag you get your local `cargo-risczero` default, an older image. `CARGO_TARGET_DIR` keeps each guest crate's output apart and puts it under `target/<methods dir>` at the workspace root, as the path above assumes; without it the output lands in the guest crate's own `target`. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
 
 ## Deploying
 
@@ -82,14 +81,14 @@ wallet program call --program <program id> --message-hex <hex> \
 
 The program id is the header account id that `program-loader deploy` prints. `--to` is the actor the message goes to, and `:sign` makes the signature authorize it, which is what `input.is_authorized()` sees. Repeat `--actor` for every other actor the call touches. `wallet program call --help` gives the full actor syntax, including PDAs. For the hello world program the message is a `Vec<u8>`, so `Hola` is its four-byte little-endian length then the bytes: `04000000486f6c61`.
 
-A private call, or a client of your own, needs code. Each example has a small runner that loads the wallet, selects the program's actor on an account, and submits a transaction:
+A private call, or a client of your own, needs code. Each example has a small runner that loads the wallet, deploys the program (some can instead reuse one they are given), selects the program's actor on an account, and submits a transaction:
 
 ```text
 cargo run --bin run_hello_world -- ...
 cargo run --bin run_hello_world_private -- ...
 ```
 
-The two runners differ only in the account they are given; the program is the same. Read `examples/program_deployment/src/bin/` for the code; it is the template for your own client.
+The program is the same; the public runner builds and signs a `PublicTransaction` itself, and the private one hands a `ProgramCatalog` to the wallet's `send_privacy_preserving_tx`. Read `examples/program_deployment/src/bin/` for the code; it is the template for your own client.
 
 ## Receiving stored messages
 
@@ -140,7 +139,7 @@ Test each message as three questions:
 2. With the wrong sender, is it refused?
 3. Without authorization, is it refused?
 
-Because a handler sees only its own state, these tests cover the program. What they do not cover is the conversation between actors. For that, run a local sequencer and the wallet, as the integration tests under `integration_tests/` do.
+Because a handler sees only its own state and its input, these tests cover each handler on its own. What they do not cover is the conversation between actors. For that, run a local sequencer and the wallet, as the integration tests under `integration_tests/` do.
 
 ## Proving in development
 

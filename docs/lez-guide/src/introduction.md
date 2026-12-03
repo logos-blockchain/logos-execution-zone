@@ -12,13 +12,13 @@ This guide describes the `v0.4.x` releases, which the live testnet runs.
 | [IV. Privacy and patterns](privacy/what-leaks.md) | program authors | what a private transaction reveals, what cannot be done privately, and the patterns designs are built from |
 | [V. The catalog](catalog/index.md) | program authors | worked designs, and which public and private combinations each one supports |
 | [VI. Integrate with LEZ](integrate/reading-state.md) | client and service developers | the RPC surface, the wallet library, events, finality, running a node |
-| [VII. Reference and internals](reference/api.md) | anyone checking a fact | the guest API, every derivation and constant, and how the engine and circuit work |
+| [VII. Reference and internals](reference/api.md) | anyone checking a fact | the guest API, the derivations and constants, and how the engine and circuit work |
 
-If you have never seen LEZ, read Part I in order. If you are here to write a program, [the quickstart](build/quickstart.md) gets something running in about half an hour and Part III explains it afterwards. If you are checking a fact, Part VII has the tables.
+If you have never seen LEZ, read Part I in order. If you are here to write a program, [the quickstart](build/quickstart.md) gets something running, and Part III explains it afterwards. If you are checking a fact, Part VII has the tables.
 
 ## Read this before designing anything
 
-The [privacy chapters](privacy/what-leaks.md) say what a private transaction publishes and what cannot be done privately at all. Several of those limits are structural and shape every design in the catalog. Designs that ignore them fail in ways testing does not reveal.
+The [privacy chapters](privacy/what-leaks.md) say what a private transaction publishes and what cannot be done privately at all. Several of those limits are structural and shape the designs in the catalog. A design that ignores them can pass its tests and still leak or stall in use.
 
 ## Conventions
 

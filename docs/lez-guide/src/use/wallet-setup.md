@@ -14,13 +14,13 @@ Point it at a node first, and make that the first wallet command you run. A wall
 wallet change-network local
 ```
 
-`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. Alternatively, `just run-wallet <args>` uses the repository's debug configuration in `lez/wallet/configs/debug`, which already points at the local node. A new wallet starts its private sync at the tip of the network it is set up against, so on a wallet that already exists, `change-network` keeps a cursor from the old network; [Reading the chain](reading-the-chain.md#scanning-from-genesis) says how to scan again. Then check it can reach the node:
+`local` is `http://127.0.0.1:3040`, `testnet` is the public one, and anything else is taken as a sequencer URL. Alternatively, `just run-wallet <args>` uses the repository's debug configuration in `lez/wallet/configs/debug`, which already points at the local node. A new wallet starts its private sync at the tip of the network it is set up against, and on an existing wallet `change-network` does not move that cursor, which stays at the old network's height; [Reading the chain](reading-the-chain.md#scanning-from-genesis) says how to scan again. Then check it can reach the node:
 
 ```bash
 wallet check-health
 ```
 
-On first run it asks for a password twice. An empty password leaves the store unencrypted, which is fine for a local devnet. A non-empty one is required by every later command, or read from `LEE_WALLET_PASSWORD`.
+On first run it asks for a password twice and prints a recovery phrase, the only way to restore the wallet's own keys: write it down. A shared account's keys come from a random group secret instead, so keep each group secret too ([What the owner must keep](../build/private-accounts.md#what-the-owner-must-keep)). An empty password leaves the store unencrypted, which is fine for a local devnet. A non-empty one is required by every later command, or read from `LEE_WALLET_PASSWORD`.
 
 ## The commands
 
@@ -34,12 +34,12 @@ On first run it asks for a password twice. An empty password leaves the store un
 | `wallet program` | send one public transaction to any program, naming the actors it touches and which of them the signature authorizes |
 | `wallet bridge` | withdraw to L1. Withdrawals are disabled in this version: the bridge program panics with `Withdraws are disabled in the current version of LEZ` |
 | `wallet group` | group keys: create, new sealing key, invite, join |
-| `wallet keycard` | use a Keycard for signing instead of stored keys. Only present in a build with the `keycard` cfg flag set, which nothing in the repository sets. Signing through a Keycard is refused with `Keycard accounts are not supported: a Keycard key cannot rotate` (`lez/wallet/src/keycard_support.rs`): a Keycard holds one fixed key, and public accounts rotate theirs per nonce. The hardware and firmware steps are in `docs/LEZ testnet v0.1 tutorials/keycard.md` |
+| `wallet keycard` | Keycard signing, not usable: the command exists only in a build with the `keycard` cfg flag, which nothing in the repository sets, and Keycard signing is refused because a Keycard holds one fixed key while the wallet signs each nonce of a public account with a newly derived one (`lez/wallet/src/keycard_support.rs`). Hardware and firmware steps: `docs/LEZ testnet v0.1 tutorials/keycard.md` |
 | `wallet config` | `get` and `set` configuration |
 | `wallet change-network` | point the wallet at a different node |
 | `wallet set-password` | set, change or remove the storage password |
 | `wallet restore-keys` | restore keys from a mnemonic at a given depth |
-| `wallet check-health` | confirm the wallet is connected to a node |
+| `wallet check-health` | confirm the wallet reaches the node and its privacy circuit id matches the node's |
 
 Eight flags are global, so they work on any subcommand:
 

@@ -14,7 +14,7 @@ pub struct ProgramEvent {
 }
 ```
 
-A handler attaches one with `Response::event(..)`. The selector convention lets a consumer filter without decoding, and following it lets an indexer distinguish your events from another program's with the same name.
+A handler attaches one with `Response::event(..)`. The selector lets a consumer filter by event type without decoding the data; the record's `program_account_id` says which program emitted it.
 
 Source: `lee/state_machine/core/src/program/mod.rs`.
 

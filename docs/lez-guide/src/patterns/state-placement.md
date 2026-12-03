@@ -25,7 +25,7 @@ Is it in transit? Then it is a message. Value on its way to someone is a stored 
 
 ## Mixed placements in one program
 
-Most programs use two placements and connect them with messages.
+Many designs use two placements and connect them with messages.
 
 - Public hub, private spokes. A public actor holds the shared state. Each participant holds a private actor of the same program. Spokes speak to the hub with proof-carrying messages (pattern 7). The hub speaks to spokes with AsyncMessages (pattern 9). Voting, credentials and the space game have this shape.
 - Private hub, any spokes. A group-owned private PDA holds the shared state. Participants send it AsyncMessages. One member at a time collects them. The hidden multisig has this shape.
@@ -36,4 +36,4 @@ The same program can support both, if its members always speak by AsyncMessage a
 
 - Reading a public actor from off chain is free. Reading it from a program takes a request and a reply (pattern 5).
 - A private actor is read by its owner's wallet. No program other than its own handler ever sees it.
-- A sealed message is read by its recipient's wallet, before any handler runs. The wallet is the first line of defence against unwanted messages.
+- A sealed message is read by its recipient's wallet, before any handler runs. The wallet decides which messages to collect, except pending native credits, which it claims on its own during a private send.

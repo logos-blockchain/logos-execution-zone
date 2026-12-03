@@ -17,7 +17,7 @@ pub struct Transition {
 }
 ```
 
-The guest commits the whole `Transition` to its journal. The program author does nothing: `actor_entrypoint!` reads the input, lends it to the handler, and commits it back unchanged next to the handler's response. Only a guest that writes its own `main` has to take care to commit the input it was given.
+The guest commits the whole `Transition` to its journal. The program author does nothing: `actor_entrypoint!` reads the input, passes it to the handler, and commits it unchanged next to the handler's response. Only a guest that writes its own `main` has to take care to commit the input it was given.
 
 What must match, byte for byte, is the whole `ReceiveInput`: the receiver, the sender, the grant set, the starting state and the message. It is checked in two places.
 
@@ -52,7 +52,7 @@ So the proof of a private transaction says: this program, given this receiver, s
 
 The echo is written by the guest. Nothing outside the guest can force it to be honest: a zkVM receipt binds a program to its journal, not to what the host fed it. A program with a hand-written `main` could read one input, compute a response from it, and commit a different input next to that response.
 
-So the guarantee is conditional: for a program whose code echoes faithfully, a prover cannot feed it a false input. Programs built with `actor_entrypoint!` echo faithfully by construction, and a deployed program cannot be swapped, because the proof names its image.
+So the guarantee is conditional: for a program whose code echoes faithfully, a prover cannot feed it a false input. Programs built with `actor_entrypoint!` echo faithfully by construction, and a prover cannot substitute other code, because the proof binds each program account to the image deployed there: the sequencer checks a disclosed claim against chain state, and the circuit checks an undisclosed one against the immutable program's header.
 
 A program that lies in its echo gains nothing beyond what any dishonest program already has.
 

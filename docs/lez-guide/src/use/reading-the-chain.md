@@ -73,7 +73,7 @@ wallet chain-info transaction --hash <32-byte hex>
 A transaction you submitted and cannot find is usually one of three things.
 
 1. It has not been included yet. Wait for a block.
-2. It was refused, in which case nothing happened at all and there is nothing to find. A private transaction whose public part fails at settlement is refused when nothing pays for the failure, or when the failure is a malformed input rather than an execution failure. With a fee fallback in its proof, or a fee a public signer declares, it is included, its public part reverts, and it still pays its fee. When the public part can fail, the wallet sends one of the two or stops before proving.
+2. It was refused, so nothing happened and there is nothing to find. A private transaction whose public part fails at settlement is refused if the failure is a malformed input or nothing pays for it. If its proof carries a fee fallback, or a public signer declares the fee, it is included instead: the public part reverts and the fee is still paid. Whenever the public part can fail, the wallet adds one of the two or stops before proving.
 3. It touched a private account and you have not synced.
 
 ## Programmatic access

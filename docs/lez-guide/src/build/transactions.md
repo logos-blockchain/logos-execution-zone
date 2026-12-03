@@ -1,6 +1,6 @@
 # Transactions, public and private
 
-A transaction delivers one [root](messages.md#order-of-execution) message and runs everything that message triggers. There are two forms. A public transaction is signed and executed by the sequencer. A private transaction carries a proof that the private handlers ran correctly, and the sequencer executes only the public handlers.
+A transaction delivers one [root](messages.md#order-of-execution) message and runs everything that message triggers. There are two forms. A public transaction is signed by its accounts and executed by the sequencer. A private transaction carries a proof that the private handlers ran correctly, and the sequencer executes only the public handlers.
 
 ## Public transactions
 
@@ -11,7 +11,7 @@ A public transaction contains:
 | Root | the actor to deliver to, and the message bytes |
 | Declared actors | every public actor the execution may reach |
 | Authorized accounts | the accounts that sign |
-| Nonces and witnesses | one witness entry per public signer, in `nonces` order, each carrying its authentication data and the account's next key. Every signer signs over the transaction, all the next keys, and the zone id, so a signature cannot be replayed on another chain. See [Keys, nonces and rotation](keys-and-rotation.md) |
+| Nonces and witnesses | one witness entry per public signer, in `nonces` order: its authentication data and the account's next key. See [Keys, nonces and rotation](keys-and-rotation.md) |
 | Fee declaration | payer, gas limit, tip, maximum fee |
 | Admission evidence | proof that a not-yet-existing account id is a real public address |
 
@@ -96,7 +96,7 @@ So collecting a native credit is one proof. A token transfer between two of your
 
 ### Private fees
 
-A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded, and a smaller one is kept as tip (`lez/chain_state/src/apply.rs`). A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
+A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded to the proof's refund target, or else to the payer's bound alias, and a smaller or unrefundable one is kept as tip (`lez/chain_state/src/apply.rs`). A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
 
 ## Choosing the form
 

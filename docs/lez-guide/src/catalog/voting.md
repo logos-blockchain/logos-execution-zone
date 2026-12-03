@@ -4,7 +4,7 @@ Shows: the proof-carrying message (7) · pseudonym (8) · windows for expiry (16
 
 ## Goal
 
-An election where the list of eligible voters is public, the running tally is public, and nobody can tell how any voter voted, or whether they voted at all.
+An election where the list of eligible voters is public, the running tally is public, and nobody can tell how any voter voted, or whether they voted at all, beyond what the tally itself shows (a unanimous result, or a vote from every ballot issued).
 
 ## Actors
 
@@ -92,10 +92,10 @@ The election never checks a signature, a membership proof or a nullifier. All of
 | the tally, live | yes |
 | that some ballot voted for option X at time T | yes |
 | which voter that was | no |
-| whether a given voter has voted | no |
+| whether a given voter has voted | no, unless the number of votes is zero or reaches the number of ballots issued |
 | whether a given voter collected their ballot | no |
 
-Timing is the remaining risk. In a small election, a vote that appears seconds after one voter comes online is a strong hint.
+Timing and the fee are the remaining risks. In a small election, a vote that appears seconds after one voter comes online is a strong hint, and a fee declared by a public signer links that signer to the vote.
 
 ## Placements
 

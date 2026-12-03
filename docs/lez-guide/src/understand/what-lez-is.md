@@ -4,9 +4,9 @@ The Logos Execution Zone is a programmable chain where an account can be public 
 
 ## The unusual part
 
-On most chains, privacy is a feature of a particular application: a mixer, a shielded pool, a dedicated private token. The application is built for it, and nothing else on the chain can use it.
+On most chains, privacy is a feature of a particular application: a mixer, a shielded pool, a dedicated private token. The application is built for it, and other applications reach it only through that application.
 
-On LEZ, privacy is normally a property of the account and the transaction, not of the program. A program is a RISC Zero guest binary that receives a message, sees one account's state, and returns a new state. The same compiled binary runs on the sequencer when the account is public, and inside the owner's own prover when the account is private.
+On LEZ, privacy is normally a property of the account and the transaction, not of the program. A program is a RISC Zero guest binary that receives a message, sees its own state on one account, and returns a new state. The same compiled binary runs on the sequencer when the account is public, and inside the owner's own prover when the account is private.
 
 You write one program and it can serve both. A token that works for public balances may work for private ones. A multisig whose members are public may work with members who are hidden. The [catalog](../catalog/index.md) explores that property, including where it runs out.
 
@@ -30,7 +30,7 @@ Proofs are generated with RISC Zero. A deployed program is a RISC-V binary for t
 
 ## What this guide will not tell you
 
-Where this guide and the code disagree, the code is right, and Part VII names the file for every claim so you can check.
+Where this guide and the code disagree, the code is right; Part VII names the source files so you can check.
 
 It does not cover running validators, staking or the economics of the L1.
 

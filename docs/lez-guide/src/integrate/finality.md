@@ -1,10 +1,10 @@
 # Finality
 
-A LEZ transaction passes through three states, and a client that treats the first as the last will eventually show a user something that gets taken away.
+A LEZ transaction passes through two states, and a client that treats the first as the last will eventually show a user something that gets taken away.
 
-It is included when the sequencer puts it in a zone block. It is settled when the sequencer has applied its deferred public effects, which for a private transaction is a distinct event from inclusion. It is final when the Logos L1 channel carrying that zone block has itself become immutable.
+It is included when the sequencer settles it into a zone block: settlement runs its public part against live state. A failure that something pays for is included as a revert and still charged; one that nothing pays for, or a malformed transaction, is dropped ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). For a private transaction this can be long after it was proven. It is final when the Logos L1 channel carrying that zone block has itself become immutable.
 
-Only the third is irreversible, and only the third is what `getLastFinalizedBlockId` reports.
+Only the second is irreversible, and only the second is what `getLastFinalizedBlockId` reports.
 
 ## Where finality comes from
 
@@ -23,13 +23,13 @@ The latest immutable block is computed from that parameter. The engine walks fro
 
 Sources: `logos-blockchain/logos-blockchain: nodes/node/standalone-deployment-config.yaml` and `deployment/ceremony/genesis/testnet/deployment-template.yaml`.
 
-There is no point at which an L1 block becomes mathematically irreversible. Depth buys confidence, and `k` is the depth at which the protocol stops entertaining alternatives.
+There is no point at which an L1 block becomes mathematically irreversible. Depth buys confidence, and `k` is the depth at which the node treats a block as immutable.
 
 ## How a zone block becomes final
 
 A zone is a channel. The sequencer writes its blocks into that channel as inscriptions, each referencing the previous message by `MsgId`, so the channel is itself a chain (`logos-blockchain/logos-blockchain: core/src/mantle/ops/channel/{mod.rs,inscribe.rs}`). Deposits and withdrawals are operations on the same channel, though LEZ rejects withdrawals in this version.
 
-The sequencer then watches the channel. The code states the rule: the channel serving a block "is what makes it irreversible" (`lez/sequencer/core/src/lib.rs`). When the L1 finalizes channel messages, the zone blocks they carried move into a final tier. The sequencer collects the newly final blocks together with any re-delivered ones into a set it calls `irreversible`, and takes the highest block id among them:
+The sequencer then watches the channel. The code states the rule: the channel serving a block "is what makes it irreversible" (`lez/sequencer/actors/executor/src/actor/state/bootstrapping.rs`). When the L1 finalizes channel messages, the zone blocks they carried move into a final tier. The sequencer collects the newly final blocks together with any re-delivered ones into a set it calls `irreversible`, and takes the highest block id among them:
 
 ```rust
 // Every block at or below the highest finalized one is irreversible, so

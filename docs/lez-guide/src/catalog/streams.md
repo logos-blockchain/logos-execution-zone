@@ -51,9 +51,9 @@ The handler does not read the time. The caller states `now` and the validity win
 
 `Release` needs no authorization. The recipient sends it when they want their money. So can anyone else. The handler only ever does what the schedule allows, so it does not matter who asks.
 
-No key can touch the funds. They sit on a PDA, and only this handler grants the seed.
+No account key can touch the funds. They sit on a PDA, and only this handler grants the seed, as long as the program is [immutable](../build/programs.md#upgrades).
 
-The payout is an AsyncMessage, so the recipient's kind does not matter.
+The payout is an AsyncMessage, so the handler is the same for a public or a private recipient.
 
 ## How it runs with a private recipient
 
@@ -73,7 +73,7 @@ With a public recipient there is no third step:
 |---|---|---|
 | Public | Public | everything |
 | Public | Private | payer, rate, amounts, destination address |
-| Private | Private | rate and amounts; neither party |
+| Private | Private | rate, amounts, and both parties' blinded addresses |
 
 A private payer funds the stream under a blinded address. The schedule is public in every case, because the stream is. Privacy here is about who, not how much.
 

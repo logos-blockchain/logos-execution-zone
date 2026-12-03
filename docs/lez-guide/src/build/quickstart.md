@@ -73,9 +73,9 @@ fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
 }
 ```
 
-Every program has this shape.
+Every program built with `actor_entrypoint!` has this shape, except that a `raw` handler takes no decoded message.
 
-`actor_entrypoint!` expands to a `main` that reads the input, decodes your message type, calls your function and writes the response back. You never write `main`.
+`actor_entrypoint!` expands to a `main` that reads the input, decodes your message type, calls your function and writes the response back. You do not need to write `main`.
 
 The handler takes a `&ReceiveInput` and your own message type, here `Vec<u8>`, decoded for you. `input.pre_state` is this program's state on the receiving account, and nothing else: not the balance, not another program's state.
 

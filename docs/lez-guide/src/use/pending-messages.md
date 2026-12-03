@@ -1,6 +1,6 @@
 # Pending messages
 
-Advancing a private account requires a proof, and only the owner can produce one. So when a program or another person sends a message to your private account, it cannot be written there. It is stored on chain, addressed to you, and waits in the mailbox.
+Advancing a private account requires a proof, and only a holder of its keys can produce one. So when someone else's transaction sends a message to your private account, it cannot be written there. It is stored on chain, addressed to you, and waits in the mailbox.
 
 ## Using it
 
@@ -17,11 +17,11 @@ The `--position` is the message's position in the commitment tree, and `list` is
 
 Collecting costs a proof, so it takes as long as any private transaction ([What it costs](../understand/what-lez-is.md#what-it-costs)).
 
-A collection carries more than its own message. Any privacy-preserving send, including a `pending receive`, first claims up to four of your own pending native credits, largest first, in whatever private-action slots the transaction has left. So collecting one message can clear up to five. The wallet only does this when it is synced to within 64 blocks of the tip; further behind, it claims none and says so in its log. A `--dry-run` is the readable way to see what it would claim.
+A collection carries more than its own message. Any privacy-preserving send, including a `pending receive`, first claims up to four pending native credits addressed to the private accounts it signs for or to its fee payer, largest first, in whatever private-action slots the transaction has left. So collecting one message can clear up to five. The wallet only does this when it is synced to within 64 blocks of the tip; further behind, it claims none and says so in its log. A `--dry-run` is the readable way to see what it would claim.
 
-An uncollected message is not in your balance: `wallet account get` will not show money that has been sent to you but not collected, because it is not in your account yet. `wallet pending list` is where it is. If a balance looks wrong, check the mailbox before anything else.
+An uncollected message is not in your balance, so `wallet account get` does not show it; `wallet pending list` does. If a balance looks wrong, check the mailbox first.
 
-A credit can also leave your mailbox without you collecting it, because an unrelated private send swept it for you.
+A credit can also leave your mailbox without a `receive`, because a later private send that signed for that account, or that it paid for, swept it.
 
 Nothing comes back from a stored message you never collect: the sender's transaction finished when it was stored, and there is no refund ([A stored message is never returned](../privacy/limits.md#a-stored-message-is-never-returned)). That matters when you are the sender rather than the recipient.
 
