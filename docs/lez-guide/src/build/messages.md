@@ -85,7 +85,9 @@ An AsyncMessage is a message that is allowed to wait.
 | one of the submitter's own private actors, when the submitter asks for it | delivered in this transaction |
 | any other private address | stored on chain for its owner to collect later |
 
-The sender's transaction completes and the message waits in a global mailbox until the destination's owner builds a transaction whose [root](#order-of-execution) is that stored message; their handler runs then.
+By default the reference wallet asks for every async message to a private account the transaction includes (`Promotions`, `lez/wallet/src/lib.rs`). So `wallet auth-transfer send` to your own private account credits it at once, and `wallet pending receive` also takes `--promote-public` and `--promote-private` indexes. `wallet program call` builds only public transactions, so delivering a program's message to your private actor at once needs the wallet library, with that account mentioned (it need not be authorized).
+
+For a stored message, the sender's transaction completes and the message waits in a global mailbox until the destination's owner builds a transaction whose [root](#order-of-execution) is that stored message; their handler runs then.
 
 Rules for stored messages:
 
@@ -109,7 +111,7 @@ The native token shows this. `Transfer` debits the sender and sends `Credit` to 
 
 ## Order of execution
 
-A transaction's messages form a tree. The root is the message the transaction is built to deliver: a SyncMessage from its author (with `from` set to `None`), or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends and the transaction delivers is a child of the message that ran it. A stored message ends its branch; the transaction that collects it delivers it as its root or as a claim. Claims run before the root, each as its own entry.
+A transaction's messages form a tree. The root is the message the transaction is built to deliver: a SyncMessage from its author (with `from` set to `None`), or a stored message being collected (`TransactionEntry`, `lee/state_machine/core/src/execution_state.rs`). Each message a handler sends and the transaction delivers is a child of the message that ran it. A stored message ends its branch; the transaction that collects it delivers it as its root or as a claim. Claims run before the root, each as its own entry, and a proven fee's transfer runs after the root's subtree.
 
 Messages are processed depth first: of several messages a handler returns, the first and everything it triggers complete before the second is delivered. Within one response, SyncMessages run before any AsyncMessages delivered in the same transaction.
 

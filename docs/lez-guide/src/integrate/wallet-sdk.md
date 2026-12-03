@@ -35,6 +35,28 @@ wallet_core.send_privacy_preserving_tx(accounts, root, message_bytes, &programs)
 
 `store_persistent_data` is not optional: keys created in memory and not stored are lost, which is why the examples' `deploy_program` helper calls it after creating the header and segment accounts.
 
+## A native transfer
+
+The facades in `lez/wallet/src/program_facades/` build, sign or prove, and submit a builtin program's call:
+
+```rust
+use wallet::{
+    AccountIdentity, WalletCore,
+    program_facades::{CreditDelivery, native_token_transfer::NativeTokenTransfer},
+};
+
+let mut wallet_core = WalletCore::from_env()?;
+let (tx_hash, _) = NativeTokenTransfer(&wallet_core)
+    .transfer(AccountIdentity::Public(from), AccountIdentity::Public(to), amount, CreditDelivery::Automatic)
+    .await?;
+```
+
+`from` and `to` are `AccountId`s and `amount` a `u128`. Either side may be private, which makes it a private transaction proven in process; `CreditDelivery::DeferredPrivate` leaves a private recipient's credit in the mailbox; a `PrivateForeign` recipient's always waits there. `transfer` checks the sender's balance first and returns `InsufficientFundsError` without sending. It returns the hash and the shared secrets of any private outputs, not an outcome: wait for inclusion and read the receipt ([It lags the sequencer](reading-state.md#it-lags-the-sequencer)). When a private account took part, call `wallet_core.sync_to_latest_block().await?` after inclusion so the wallet records the spent and new notes; it also stores. `from_env` reads `LEE_WALLET_HOME_DIR` and, for an encrypted store, `LEE_WALLET_PASSWORD`, prompting on the terminal when it is unset.
+
+## Depending on it from outside the repository
+
+No crate is published. Depend on `wallet` (and `lee`, `lee_core`, `common` for their types) by path into a checkout matching the node you talk to, and copy that checkout's `[patch.crates-io]` section, `Cargo.lock` and `rust-toolchain.toml` so the graph resolves as it does there. If your own core crate pins `lee_core` by git ([A program crate](../build/toolchain.md#a-program-crate)), add a `[patch."https://github.com/logos-blockchain/logos-execution-zone"]` entry pointing `lee_core` at the same checkout, or the two do not unify. The guest binaries the wallet embeds are committed under `artifacts/` and read by build scripts from the checkout, so a client build compiles no guest and needs neither Docker nor `RISC0_SKIP_BUILD`.
+
 ## Naming an account
 
 An account is named by an `AccountIdentity`, with nine variants:
@@ -68,11 +90,13 @@ wallet_core
     .await?;
 ```
 
+`Program::serialize_message(msg)` is `borsh::to_vec(&msg)`, returned as a `MessageData` (a `Vec<u8>`) inside a `Result`, the encoding a guest decodes, so Borsh bytes from anywhere work. A mention from `select_program_actor_state` authorizes; call `.without_authorization()` on it for an account the transaction touches but does not authorize, such as a recipient (`PublicNoSign(id)` is the public shorthand).
+
 The `programs` argument must list every program the call graph may reach, keyed by deployed account id, each marked disclosed, undisclosed or shadow ([Programs, deployment and identity](../build/programs.md)). A program the execution dispatches to that was not supplied cannot be proven.
 
 Proving happens in process ([how long it takes](../understand/what-lez-is.md#what-it-costs)). `RISC0_DEV_MODE=1` skips real proving during development and must never be used against a real network.
 
-A refused submission comes back with its cause; [The sequencer's own RPC](reading-state.md#the-sequencers-own-rpc) lists the refusals and their codes.
+A refused submission comes back with its cause; [The sequencer's own RPC](reading-state.md#the-sequencers-own-rpc) lists the refusals and their codes. The library keeps the message and drops the code and `data`: a refusal is `ExecutionFailureKind::SequencerClientError(message)`, so the size cap arrives as only `Invalid params`. The exception is `-31901`, `PrivateFeeBelowHead`, which a private send reprices and resends up to twice before returning.
 
 ## Deployment from Rust
 
@@ -100,4 +124,4 @@ A client that pins `zone_id` in its wallet configuration is safe against being p
 
 ## Where to start reading
 
-`run_hello_world.rs` is the minimal public client, and `run_hello_world_private.rs` the same thing privately. The public runner builds and signs its transaction by hand (fee, nonces, admission evidence); the private one builds an account mention from an `AccountIdentity` and passes it with a `ProgramCatalog` to `send_privacy_preserving_tx`.
+Start with [A native transfer](#a-native-transfer). For a call to your own program, `run_hello_world.rs` is the minimal public client, and `run_hello_world_private.rs` the same thing privately. The public runner builds and signs its transaction by hand (fee, nonces, admission evidence); the private one builds an account mention from an `AccountIdentity` and passes it with a `ProgramCatalog` to `send_privacy_preserving_tx`.

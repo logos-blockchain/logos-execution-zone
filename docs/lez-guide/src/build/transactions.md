@@ -17,6 +17,8 @@ A public transaction contains:
 
 The sequencer checks the signatures and nonces, reserves the fee, runs the root and everything it triggers, and applies the result. If execution fails, or its effects would write system state a user transaction may not (the clock, the fee accounts, the bridge account other than a rise in its balance, bridge state on any account, or the system upgrader's registry), the state changes are dropped, but the payer still pays and every signer's nonce still advances. A transaction malformed before execution (a bad signature, an undeclared root) is refused instead and pays nothing.
 
+A failed execution is charged the full gas limit, except `UnboundAsyncDestination` and a nonzero guest exit code, which pay the cycles that ran (`charged_cycles`, `lee/state_machine/src/validated_state_diff/mod.rs`); a revert for writing system state also pays only the cycles that ran. The reference wallet declares the simulated cycles plus a margin, so a revert its simulation missed, such as a validity window, pays the simulated cycles plus that margin (25% by default), and a guest panic sent with `--allow-revert` pays the configured limit. The receipt says only `success: false` and the fee, not why.
+
 ### Declaring actors
 
 The engine runs a public handler only for an actor the transaction declared. To an undeclared actor, a SyncMessage fails the transaction; an AsyncMessage is stored for later if the address is private (or, in a privacy-preserving transaction, delivered at once when it is one of the submitter's own private actors and the submitter promotes it, [AsyncMessage](messages.md#asyncmessage)), and fails if it is public, since there is nowhere to store it.
@@ -50,7 +52,7 @@ A private transaction involves at least one private account. Its public part is:
 | Async messages | stored messages sent by private actors, each sealed to its recipient or published in the clear |
 | Recovery bindings | newly registered receive addresses |
 | Public root | the root message, if it targets a public actor |
-| Validity windows | the intersection of all handlers' windows |
+| Validity windows | the intersection of its private handlers' windows; public handlers' are checked at settlement |
 | Program claims | which program images the proof relied on |
 | Proven fee | the fee's tip, refund target and, when the payer's pre-state covers the fee alone, fallback, when the proof pays the fee |
 
@@ -70,6 +72,8 @@ The two halves check each other:
 - A message from public to private is an assumption. The proof says "I assumed the public side would send exactly this", and the sequencer confirms it did.
 
 A demand runs against live state, so transactions prepared against the same public balance compose at settlement: `two_deshielded_transfers_to_one_recipient_compose_at_settlement` in `lee/state_machine/src/state/tests/privacy_preserving.rs` prepares two against a recipient balance of 400 and settles the first against 400 and the second against 437.
+
+The dry run meters the public part against `DEFAULT_PUBLIC_CYCLE_BUDGET` (32M cycles), but settlement allows at most `MAX_GAS_EXEC` (10M), so a public part between the two passes the dry run and fails at settlement out of gas, charged or dropped as any failure is ([What the handler returns](messages.md#what-the-handler-returns)).
 
 ### An example
 
@@ -97,7 +101,7 @@ So collecting a native credit is one proof. A token transfer between two of your
 
 ### Private fees
 
-A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded to the proof's refund target, or else to the payer's bound alias, and a smaller or unrefundable one is kept as tip (`lez/chain_state/src/apply.rs`). A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
+A private transaction pays through a reserve proven inside itself: one native credit crossing into the fee inbox, settled at the block's base fees. The reserve is an upper bound rather than the fee: a surplus above `MIN_PRIVATE_REFUND` is refunded to the proof's refund target, or else to the payer's bound alias, and a smaller or unrefundable one is kept as tip (`lez/chain_state/src/apply.rs`). A refund to the payer's alias is a stored credit, collected like any other ([Collecting](private-accounts.md#collecting)); a refund target is a public account and is credited at once. A private transaction with a public signer can instead pay through that signer's fee declaration, as a public one does (`lez/chain_state/src/classify.rs`). Use `--dry-run` on a wallet command to price one before sending.
 
 ## Choosing the form
 

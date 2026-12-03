@@ -18,7 +18,16 @@ Then `just run-indexer` and `just run-sequencer` in their own terminals; both bu
 just run-sequencer-standalone
 ```
 
-The sequencer alone, built with the `standalone` feature, which swaps its L1 client for a mock: the simplest node for writing and testing programs, with no Docker, L1 node or indexer. The first run sets up a home at `lez/sequencer/service/sequencer_home`, and later runs reuse it.
+The sequencer alone, built with the `standalone` feature, which swaps its L1 client for a mock: the simplest node for writing and testing programs, with no Docker, L1 node or indexer. The first run sets up a home at `lez/sequencer/service/sequencer_home`, and later runs reuse it; the recipe's first argument names another.
+
+Without `just`, run `setup` as in [Manually](#manually) with `--release` and your own home (it writes files and contacts no L1), then start a build with the feature:
+
+```bash
+cargo run --release --features standalone -p sequencer_service -- start <home> \
+  --rpc-listen-address 127.0.0.1:3141 --metrics-listen-address 127.0.0.1:9141
+```
+
+A second node on one machine must move both ports: the RPC defaults to `127.0.0.1:3040` and the ops server to `0.0.0.0:9000`. Point a wallet at it with the new RPC address.
 
 It produces blocks every 15 seconds and serves every wallet and RPC call, but publishes nothing. No block reaches an L1, so none is ever final ([Finality](finality.md)), the indexer has nothing to read, and nothing that starts on the L1, such as a bridge deposit, arrives.
 

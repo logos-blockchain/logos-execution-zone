@@ -29,7 +29,7 @@ borsh = { version = "1.5.7", features = ["derive"] }
 risc0-zkvm = { version = "3.1.0", default-features = false, features = ["std"] }
 ```
 
-The same three lines serve the guest build and host unit tests.
+The same three lines serve the guest build and host unit tests. For a node built from a checkout, replace `tag` with `rev = "<commit>"`, the node's commit.
 
 Put the message types in a separate `core` crate, as the shipped programs do (`lez/programs/clock/core`, or `logos-blockchain/lez-programs: programs/token/core`). Wallets, tests and other programs need the types without the guest code.
 
@@ -45,7 +45,9 @@ The output is one `.bin` file per binary in the guest crate, under `target/<meth
 
 Two caps bound the program's memory layout, not its size on chain: at most 8 loadable segments (`MAX_LOAD_SEGMENTS`) and at most 4 MiB of loadable memory (`MAX_LOADABLE_MEMORY`). The loader checks both when it computes the image id in the header transaction, so a deployment exceeding either fails there, after its segments are already written and paid for. Large static arrays and a big `.bss` hit them. The 20-segment limit is separate: it bounds the bytecode chain the loader writes.
 
-Pin the image tag: the image decides the image id, so a different builder gives a different id for identical source. Without the tag you get your installed `cargo-risczero`'s default image, which changes between its releases, and a default older than the pin can fail outright: `cargo-risczero` 3.0.5 defaults to `r0.1.88.0`, whose rustc 1.88 is too old for dependencies of this workspace's guests, so the build stops before producing a `.bin`. `CARGO_TARGET_DIR` keeps each guest crate's output apart, under `target/<methods dir>` at the workspace root as the path above assumes; without it the output lands in the guest crate's workspace target directory (`target/riscv32im-risc0-zkvm-elf/docker/` at the root, for a guest inside this repository), shared with every other guest built there. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
+Pin the image tag: the image decides the image id, so a different builder gives a different id for identical source. Without the tag you get your installed `cargo-risczero`'s default image, which changes between its releases, and a default older than the pin can fail outright: `cargo-risczero` 3.0.5 defaults to `r0.1.88.0`, whose rustc 1.88 is too old for dependencies of this workspace's guests, so the build stops before producing a `.bin`. `CARGO_TARGET_DIR` keeps each guest crate's output apart, under `target/<methods dir>` relative to the directory you run the build from; without it the output lands in the guest crate's workspace target directory (`target/riscv32im-risc0-zkvm-elf/docker/` at the root, for a guest inside this repository), shared with every other guest built there. `just build-artifact` sets both, so a bare `cargo risczero build` copied from elsewhere gives a different result.
+
+The directory you run the build from is also the Docker build context. The guest's workspace, its root manifest and `Cargo.lock` included, and every path dependency of it, such as a sibling `core` crate, must lie inside it. For a crate outside this repository, run from the root of a workspace holding the guest and its `core` crate. A host crate that depends on a checkout of this repository by path belongs in a separate workspace: the container loads every member, and the checkout is outside the context.
 
 ## Deploying
 
@@ -58,6 +60,8 @@ wallet program-loader deploy --elf path/to/hello_world.bin \
 ```
 
 `deploy` takes no positional path. The accounts must already exist with an empty `program_loader` state; the wallet chunks the ELF but never creates accounts. `--payer` pays every segment and header transaction; without it the wallet picks a payer from those new, empty accounts and the deploy fails on its fee reserve. You need one segment account per 96 KiB of the user ELF inside the `.bin` (`MAX_SEGMENT_DATA_LEN`), so a typical program takes several; a wrong count fails before anything is sent, with `Program bytecode splits into 3 segment(s) but 2 were supplied`. A deploy that fails partway cannot be resumed over the same accounts. `wallet program-loader --help` lists the arguments.
+
+The wallet prints every transaction it waits for in full, segment bytes included, so a deploy can print over a megabyte. The program id is on the last line, `Program deployed. Header account id: <id>`. Set `SUPPRESS_VERBOSE_PRINTS=1` to drop these dumps from every wallet command.
 
 ## Accounts
 
@@ -79,7 +83,7 @@ wallet program call --program <program id> --message-hex <hex> \
   --to <account>[:sign] --payer Public/<funded account>
 ```
 
-The program id is the header account id that `program-loader deploy` prints. `--to` is the actor the message goes to, and `:sign` makes the signature authorize it, which is what `input.is_authorized()` sees. Repeat `--actor` for every other actor the call touches. `wallet program call --help` gives the full actor syntax, including PDAs. For the hello world program the message is a `Vec<u8>`, so `Hola` is its four-byte little-endian length then the bytes: `04000000486f6c61`.
+The program id is the header account id that `program-loader deploy` prints. `--to` is the actor the message goes to, and `:sign` makes the signature authorize it, which is what `input.is_authorized()` sees. Repeat `--actor` for every other actor the call touches. `wallet program call --help` gives the full actor syntax, including PDAs; a PDA seed is 32 bytes, as base58 or as `0x` and 64 hex digits. To declare an account's native balance, use `<account>@11111111111111111111111111111111`, the native token's id (32 zero bytes) in base58. For the hello world program the message is a `Vec<u8>`, so `Hola` is its four-byte little-endian length then the bytes: `04000000486f6c61`.
 
 A private call, or a client of your own, needs code. Each example has a small runner that loads the wallet, deploys the program (some can instead reuse one they are given), selects the program's actor on an account, and submits a transaction:
 
@@ -88,7 +92,7 @@ cargo run --bin run_hello_world -- ...
 cargo run --bin run_hello_world_private -- ...
 ```
 
-The program is the same; the public runner builds and signs a `PublicTransaction` itself, and the private one hands a `ProgramCatalog` to the wallet's `send_privacy_preserving_tx`. Read `examples/program_deployment/src/bin/` for the code; it is the template for your own client.
+The program is the same; the public runner builds and signs a `PublicTransaction` itself, and the private one hands a `ProgramCatalog` to the wallet's `send_privacy_preserving_tx`. Read `examples/program_deployment/src/bin/` for the code; it is the template for your own client. The runners do not sync: before proving on a private account, sync the wallet (`wallet account sync-private`, or `sync_to_latest_block` in the library). A proof built on state that a newer transaction already spent fails after the full proving time: refused with `Nullifier already seen` once that spend is in the head, or before then dropped from the block while the runner still returns ([hello_world_with_move_function](examples.md#3-hello_world_with_move_function)).
 
 ## Receiving stored messages
 

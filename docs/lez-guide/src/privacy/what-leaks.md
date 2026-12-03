@@ -35,7 +35,9 @@ For each private account the transaction touched, one entry:
 
 None of the three names an account or links to earlier entries. Each action also carries the commitment-tree root it was proven against, which shows roughly when the proof was built.
 
-The reference wallet pads every private transaction up to seven private actions and every note to at least 512 bytes (`lez/wallet/src/account_manager.rs`); a note for a larger account ships at its own length. For transactions it builds, an observer cannot tell one private account from six. Eight is the zone's hard cap (`MAX_PRIVATE_ACTIONS` in `lez/programs/fee/core/src/market.rs`, enforced in `lez/chain_state/src/classify.rs`), so a count of eight is the only one that shows as itself. The count covers more than the accounts touched: a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
+The reference wallet pads every private transaction up to seven private actions and every note to at least 512 bytes (`lez/wallet/src/account_manager.rs`); a note for a larger account ships at its own length. For transactions it builds, an observer cannot tell one private action from seven. Eight is the zone's hard cap (`MAX_PRIVATE_ACTIONS` in `lez/programs/fee/core/src/market.rs`, enforced in `lez/chain_state/src/classify.rs`), so a count of eight is the only one that shows as itself. The count covers more than the accounts touched: a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
+
+A [proven fee](../build/transactions.md#private-fees) carries a fallback when the payer's balance before the transaction covers it alone, so its presence shows the payer held at least the public reserve. The fallback repeats the payer's nullifier, which picks out the payer's action within the transaction but links nothing across transactions (`FeeFallback`, `lee/state_machine/core/src/circuit_io.rs`).
 
 ## Sealed async messages
 
@@ -47,7 +49,7 @@ A durable async message from a private actor is published sealed or in the clear
 
 There is no CLI flag or FFI call for it, and the wallet never picks clear on its own: `async_destinations` only seals or adds recovery bindings. A library caller requests it, through `NativeTokenTransfer::transfer_clear` or by listing the message in `AsyncDelivery::clear_messages` (`lez/wallet/src/lib.rs`).
 
-When a public account pays a private one, everyone sees the amount and the destination address. A fresh blinded address does not identify the recipient, but every payment to it is linked.
+When a public account pays a private one, everyone sees the amount and the destination address. Paid at its account id, the payment publishes that id. Paid at a fresh blinded address, it does not, but every payment to that address is linked. Either destination needs a [recovery binding](../build/private-accounts.md#recovery-bindings) when the payment is stored for later.
 
 ## Recovery bindings
 
@@ -60,6 +62,8 @@ Published. A tight window narrows when the transaction was built and can hint at
 ## Program claims
 
 A disclosed claim names the program and its image. An undisclosed claim only says "some immutable program", but a private actor that messages a public one still shows its program as the sender's. See [Program identity](../build/programs.md#program-identity-in-a-private-transaction).
+
+The native token and the program loader run as protocol code and are never claimed (`lee/privacy_preserving_circuit/src/main.rs`), and the reference prover claims only the programs a proof ran (`lee/state_machine/src/privacy_preserving_transaction/circuit/mod.rs`). So a wallet-built proof with no claims ran only protocol code or a shadow program, which in practice marks a native send or collection.
 
 ## Signatures and nonces
 
@@ -94,7 +98,7 @@ They learn that a valid ballot voted Yes on proposal 7, not that it was Dana's.
 
 ## Worked example: a public salary to a private employee
 
-A public company account sends a native credit of 3,000 to an employee's address as an async message.
+A public company account sends a native credit of 3,000 to an employee's blinded address as an async message.
 
 | Field | What an observer sees |
 |---|---|

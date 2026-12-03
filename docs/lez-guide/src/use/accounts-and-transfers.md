@@ -72,7 +72,7 @@ Dry run: nothing sent
   action:           applies
 ```
 
-`action` is the line to read: it says `applies`, or `REVERTS` with a reason, and a reverting transaction still pays. `--allow-revert` sends one anyway. `signer authority` names which actor the signature authorizes, under which program, which is the grant the transaction mints.
+`action` is the line to read: it says `applies`, or `REVERTS` with a reason, and a reverting transaction still pays. `--allow-revert` sends one anyway. Only a transaction a public signer pays gets the line. Every private send is first simulated in full against the head, and a public part that fails there ends the command with its error instead of a line. For a private transaction a public signer pays, the line comes from a second run with the reserve held from the payer, made when the payer's balance covers the reserve; a `--cross-messages` file replaces the simulation, and then nothing is checked. A private dry run that passes can still revert at settlement, which runs against live state under a lower cycle cap ([Three runs of one engine](../build/transactions.md#three-runs-of-one-engine)). `signer authority` names which actor the signature authorizes, under which program, which is the grant the transaction mints.
 
 ## Public to public
 

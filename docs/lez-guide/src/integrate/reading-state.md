@@ -34,7 +34,7 @@ Sixteen methods and two subscriptions.
 
 The indexer reads finalized L1 blocks, so a transaction already landed on the zone returns `null` here until its block finalizes, and the indexer can report `CaughtUp` with nothing indexed. For the answer now, ask the sequencer's `getTransactionReceipt`; it answers from its head, which can still change until the block is final ([Finality](finality.md)).
 
-Read the receipt rather than inferring an outcome. `success` is false for a reverted transaction, which is still in its block and still paid, so "absent" and "failed" are different answers. Receipts are covered by the block hash: part of the block, not an indexer annotation.
+Read the receipt rather than inferring an outcome. `success` is false for a reverted transaction, which is still in its block and still paid, so "absent" and "failed" are different answers. Receipts are covered by the block hash: part of the block, not an indexer annotation. A receipt does not say why a transaction reverted: settlement drops the reason. The wallet library simulates a publicly paid transaction before sending it and refuses one that reverts with `ExecutionFailureKind::SimulatedRevert(reason)`; a dry run reports the same reason ([Pricing it first](../use/accounts-and-transfers.md#pricing-it-first)). Both run against the head at that moment, so a transaction that passes and then reverts on chain leaves no reason anywhere.
 
 Call `getSchema` during development rather than transcribing shapes from this page: it is generated from the server's own types, so it cannot drift.
 
@@ -58,7 +58,7 @@ The indexer is for history; the sequencer answers about now. A client writing di
 
 A submission is refused before it reaches the mempool when any of these holds: the decoded size its base64 implies would exceed 1,835,008 (the largest block size any chain can set); it is malformed or calls a sequencer-only program; it would not fit in a block under this chain's `max_block_size`; its fee fails the fee screen; a signer's nonce is below its account's, or a signer fails authentication at the head or against a pending transaction; a slot it claims is already pending, or a signer is at its pending limit; or a private transaction's commitment, nullifier or recovery binding is already in the head. These come back as `InvalidParams` (`-32602`) with the cause in the message, except the size cap, which fails while the parameters decode and so carries the message `Invalid params` with the cause, `payload of up to N bytes exceeds 1835008`, in the error's `data`. A full mempool answers `-31900`, a private fee reserve the head base fee has outgrown answers `-31901` (price it again and resubmit), and a sequencer that is not online yet answers `-31902`.
 
-It also mirrors several indexer reads, for accounts, blocks and transactions, so a client needing only current state can talk to one service.
+It also answers reads at its head, so a client needing only current state can talk to one service: `getAccount`, `getAccountView`, `getAccountBalance`, `getAccountsNonces`, `getBlock(block_id)`, `getBlockRange(start, end)`, `getLastBlockId`, `getTransaction(hash)` (the transaction and its block id), and `getTransactionReceipt(hash)`, plus `checkHealth`. The code marks all but `checkHealth` for removal once the wallet reads through the indexer. Blocks and transactions come back as base64 of their borsh bytes, not JSON, so reading them takes the Rust types.
 
 ## The shape an account comes back in
 
@@ -83,7 +83,7 @@ It cannot tell you about a refused transaction, because there is nothing to quer
 
 ## It lags the sequencer
 
-For submission and immediate confirmation use the wallet library's poller: `poll_tx(tx_hash)` returns the transaction and the block it landed in, and `poll_block_range` walks a range (`lez/wallet/src/poller.rs`).
+For submission and immediate confirmation use the wallet library's poller: `poll_tx(tx_hash)` returns the transaction and the block it landed in, and `poll_block_range` walks a range (`lez/wallet/src/poller.rs`). Its patience is the wallet config's (up to `seq_tx_poll_max_blocks` polls `seq_poll_timeout` apart), and running out ends in `Transaction not found in preconfigured amount of blocks`, which is not a verdict.
 
 The division that works: submit and confirm through the wallet library, display and search through the indexer.
 
