@@ -57,7 +57,10 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
                 input.receiver.account_id, deal.seed, to, deal.amount))
         }
 
-        (None, Message::Open { .. }) => /* write the settings once; check the seed derives this account */,
+        (None, Message::Open { seed, .. }) => {
+            assert_eq!(AccountId::for_public_pda(&program, seed), input.receiver.account_id);
+            Response::set_state(write_once(&input.pre_state, Deal::from(&message).to_bytes()))
+        }
     }
 }
 ```
@@ -71,6 +74,8 @@ A private party stays hidden. Their seat presents a blinded address, and that ad
 Payouts are AsyncMessages to those same addresses. The deal is public, so a payout to a private party is published in the clear and needs that address's [recovery binding](../build/private-accounts.md#recovery-bindings) on chain, unless the paying transaction is a private one that introduces it.
 
 The arbiter is another address. It can be a person, or a [multisig](multisig.md) with hidden members.
+
+`Open` needs no authorization and writes once, so whoever sends it first sets the deal. The buyer reads the recorded parties and amount before funding the deal's account.
 
 ### How it runs
 
@@ -132,6 +137,6 @@ How many bids there are and when each arrived. After the deadline, every reveale
 
 ## Going further
 
-- Deadlines without a clock message. `Release` after a timeout: return a validity window from the handler (pattern 16).
+- Deadlines without a clock message. `Release` after a timeout: the handler returns a validity window that starts at the deadline (pattern 16).
 - Swaps. An escrow that holds both sides' deposits and pays each to the other when the second arrives.
 - What does not work: a private order book. Matching needs someone to see both sides.

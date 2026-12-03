@@ -35,7 +35,7 @@ For each private account the transaction touched, one entry:
 
 None of the three names an account or links to earlier entries. Each action also carries the commitment-tree root it was proven against, which shows roughly when the proof was built.
 
-The reference wallet pads every private transaction to seven private actions and every note to at least 512 bytes (`lez/wallet/src/account_manager.rs`); a note for a larger account ships at its own length. For transactions it builds, an observer cannot tell one private account from six. Eight is the protocol's hard cap, rejected above it, so a count of eight is the only one that shows as itself. The count covers more than the accounts touched: a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
+The reference wallet pads every private transaction up to seven private actions and every note to at least 512 bytes (`lez/wallet/src/account_manager.rs`); a note for a larger account ships at its own length. For transactions it builds, an observer cannot tell one private account from six. Eight is the zone's hard cap (`MAX_PRIVATE_ACTIONS` in `lez/programs/fee/core/src/market.rs`, enforced in `lez/chain_state/src/classify.rs`), so a count of eight is the only one that shows as itself. The count covers more than the accounts touched: a message being collected, any pending credits the wallet claimed alongside, and a fee payer brought in from outside the transaction.
 
 ## Sealed async messages
 
@@ -43,9 +43,9 @@ A stored message sent by a private actor is published as a commitment and an enc
 
 ## Clear publications
 
-A durable async message is published either sealed or in the clear, and which one is the sender's choice rather than a consequence of the sender being public. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, and pays for it by publishing the body in full. The body carries `from`, so the private sender's own address goes out with it. Settlement only requires that the destination is bound on chain, or by the same proof.
+A durable async message from a private actor is published sealed or in the clear, at the sender's choice; one from a public actor is always in the clear. A private sender that publishes in the clear can pay a certified address without holding the recipient's viewing keys, and pays for it by publishing the body in full: destination, contents, and `from` as the sender presented it. The reference wallet presents a fresh blinded alias there, so the sender's canonical address stays hidden. The alias is fresh per message except for the fee payer, which keeps one alias per transaction: a sender that also pays the fee shows the same alias as the fee payment, so the two are linked. Settlement only requires that the destination is bound, on chain or by a recovery binding in the same transaction (`lee/state_machine/src/validated_state_diff/mod.rs`).
 
-There is no CLI flag for it. The wallet decides, inside `async_destinations`, and reaches for clear when it is paying a certified alias it holds no viewing key for. So a user does not choose this per command; a library or FFI caller building its own `AsyncDelivery` does.
+There is no CLI flag or FFI call for it, and the wallet never picks clear on its own: `async_destinations` only seals or adds recovery bindings. A library caller requests it, through `NativeTokenTransfer::transfer_clear` or by listing the message in `AsyncDelivery::clear_messages` (`lez/wallet/src/lib.rs`).
 
 When a public account pays a private one, everyone sees the amount and the destination address. A fresh blinded address does not identify the recipient, but every payment to it is linked.
 
@@ -59,7 +59,7 @@ Published. A tight window narrows down when the transaction was built and can hi
 
 ## Program claims
 
-A disclosed claim names the program and its image. An undisclosed claim only says "some immutable program", but a private actor that messages a public one still shows its program as the sender's. See [Program identity](../build/programs.md).
+A disclosed claim names the program and its image. An undisclosed claim only says "some immutable program", but a private actor that messages a public one still shows its program as the sender's. See [Program identity](../build/programs.md#program-identity-in-a-private-transaction).
 
 ## Signatures and nonces
 
@@ -77,7 +77,7 @@ If a public account in the transaction is authorized by signature, its id and no
 - Timing. When a transaction lands, and how it correlates with others.
 - Network. Who submitted it, unless the user takes care.
 - Patterns. A pseudonym used twice is linkable to itself.
-- Fees. A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee, since a surplus is refunded ([Private fees](../build/transactions.md#private-fees)).
+- Fees. A private transaction pays either through a reserve proven inside itself, which crosses to the fee inbox, or through a fee declaration by one of its public signers, which links that signer to the transaction as any signature does (`lez/chain_state/src/classify.rs`). The reserve amount is public, and the payer rides that crossing as its sender, so it is presented the same way any other boundary sender is: blinded by default, canonical if the prover chooses. The reserve is an upper bound rather than the fee, since a surplus is refunded ([Private fees](../build/transactions.md#private-fees)). The refund target is published: by default the payer's blinded alias, or a public account the prover names (`--refund-to` in the wallet), which links that account to the transaction.
 
 ## Worked example: a private voter
 

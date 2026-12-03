@@ -29,8 +29,9 @@ Most entries are the smallest program that shows their idea. A real token has fr
 |---|---|
 | [Private donations](donations.md) | paying someone who is offline and unknown |
 | [Payment requests](requests.md) | why collecting a message is not consent, and what is |
-| [A minimal token](tokens.md) | each actor changes only itself |
 | [Multisig](multisig.md) | one program in every public/private combination |
+| [A minimal token](tokens.md) | each actor changes only itself |
+| [Automated market maker](amm.md) | a deployed program that predates the actor model |
 | [Payment streams](streams.md) | a public actor that anyone can move forward |
 | [Payment channels](channels.md) | many off-chain payments, two transactions |
 | [Private voting](voting.md) | a public tally that trusts hidden voters |
@@ -43,4 +44,4 @@ Most entries are the smallest program that shows their idea. A real token has fr
 
 ## A caution
 
-Privacy claims here are made against the protocol as it is, including interim choices: padding to seven private actions, and a reference wallet that presents a fresh blinded address per message and claims only native credits alongside a send. Re-check them against [What you cannot do privately](../privacy/limits.md) when those change.
+Privacy claims here are made against the protocol as it is, including interim choices of the reference wallet: it pads every private transaction up to seven private actions, presents a fresh blinded address per message (the fee payer keeps one alias per transaction), and claims only native credits alongside a send. Re-check them against [What you cannot do privately](../privacy/limits.md) when those change.

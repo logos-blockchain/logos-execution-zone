@@ -52,12 +52,12 @@ So the proof of a private transaction says: this program, given this receiver, s
 
 The echo is written by the guest. Nothing outside the guest can force it to be honest: a zkVM receipt binds a program to its journal, not to what the host fed it. A program with a hand-written `main` could read one input, compute a response from it, and commit a different input next to that response.
 
-So the guarantee is conditional: for a program whose code echoes faithfully, a prover cannot feed it a false input. Programs built with `actor_entrypoint!` echo faithfully by construction, and a prover cannot substitute other code, because the proof binds each program account to the image deployed there: the sequencer checks a disclosed claim against chain state, and the circuit checks an undisclosed one against the immutable program's header.
+So the guarantee is conditional: for a program whose code echoes faithfully, a prover cannot feed it a false input. Programs built with `actor_entrypoint!` echo faithfully by construction, and a prover cannot substitute other code, because the proof binds each program account to the image deployed there: the sequencer checks a disclosed claim against chain state, and the circuit checks an undisclosed one against the program's immutable header, whose mirrored commitment it proves a member of a commitment root the sequencer recognizes.
 
 A program that lies in its echo gains nothing beyond what any dishonest program already has.
 
 - In a public transaction it fails. The sequencer supplied the real input, the committed one differs, and the engine rejects the transition.
-- In a private transaction it lets its own prover produce any response. That is the same as a program with an instruction "do whatever the caller says". The response can still only write the state of that program's own actor and send messages that carry that program's name as sender.
+- In a private transaction it lets its own prover produce any response. That is the same as a program with an instruction "do whatever the caller says". The response can still only write the state of that program's own actor and send messages whose `from.program_account_id` is that program, which is what a receiver's sender check, `from_own_program()` included, reads.
 
 The echo protects everyone who relies on an honest program from dishonest provers. It does not protect anyone from a dishonest program. Relying on a message from an actor means trusting that actor's program, and "it uses the standard entry point" is one line of that review.
 

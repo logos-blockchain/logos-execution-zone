@@ -4,13 +4,13 @@ One engine runs every transaction. The sequencer uses it directly for a public t
 
 `a_generated_call_graph_runs_the_same_whole_and_split` generates a call graph and asserts it produces the same result run whole and run split across the boundary (`lee/state_machine/core/src/execution_state/tests.rs`).
 
-Source: `lee/state_machine/core/src/execution_state.rs`, about 1,700 lines, with settlement in `lee/state_machine/src/validated_state_diff/mod.rs` and the executor wrapper in `lee/state_machine/src/program/mod.rs`.
+Source: `lee/state_machine/core/src/execution_state.rs`, about 1,700 lines, with settlement in `lee/state_machine/src/validated_state_diff/mod.rs`, the public execution environment in `lee/state_machine/src/validated_state_diff/public_backend.rs`, and the RISC Zero executor wrapper that runs one handler in `lee/state_machine/src/program/mod.rs`.
 
 ## The shapes
 
 ```rust
 pub enum TransactionEntry<R>      // the root: a sync message, or a consumed async one
-pub struct PublicExecutionContext // actors, authorized accounts, promotions
+pub struct PublicExecutionContext // actors, authorized accounts, promotions, private signers
 pub struct WholeExecution<'w>     // a transaction with both halves
 pub struct PrivatePart<'w>        // the half that runs under proof
 pub struct PublicPart             // the half the sequencer runs
@@ -34,22 +34,22 @@ Re-entry works by staging. If a handler is invoked again inside the same transac
 
 ## No depth cap
 
-There is no bound on how deep the message tree may go, and no bound on fan-out.
+The engine puts no bound on how deep the message tree may go, and no bound on fan-out.
 
 What bounds a transaction instead:
 
 | Execution | Bound |
 |---|---|
 | Public | the transaction's declared `gas_limit`, at most `MAX_GAS_EXEC` (10M cycles, also the cap on a whole block), shared across every transition in the transaction |
-| Private | prover time for the private part; the public part is metered at settlement, against its declared `gas_limit` less the proof's verification cost when a public signer pays the fee, otherwise against what the block has left of `MAX_GAS_EXEC` and no more than the fee reserve pays for |
+| Private | prover time for the private part; the public part is metered at settlement, against its declared `gas_limit` less the proof's verification cost when a public signer pays the fee, otherwise against what the block has left of `MAX_GAS_EXEC` and no more than the fee reserve pays for past the tip. The sequencer's RPC and gossip validation also refuse a submitted private transaction whose boundary (or fee fallback boundary) has more than `MAX_BOUNDARY_STEPS` (1024) steps, which bounds the messages that cross between the halves |
 
-`a_long_self_send_chain_completes_in_every_part` builds a long chain of self-sends and asserts it completes in every part of a mixed transaction, and `a_long_self_send_chain_fits_the_public_budget` (`lee/state_machine/src/state/tests/chained_calls.rs`) asserts the same chain fits LEE's default public budget, `DEFAULT_PUBLIC_CYCLE_BUDGET` (32M cycles), which is larger than the 10M a LEZ transaction may declare. The budget is the bound, not a depth counter. `transitions_share_one_budget` (`lee/state_machine/src/validated_state_diff/tests.rs`) confirms the budget is shared across every transition rather than granted per handler.
+`a_long_self_send_chain_completes_in_every_part` builds a chain of 128 self-sends on a public actor and asserts all 129 invocations run both whole and in the public part of the split run, and `a_long_self_send_chain_fits_the_public_budget` (`lee/state_machine/src/state/tests/chained_calls.rs`) asserts a root plus 64 self-sends fits LEE's default public budget, `DEFAULT_PUBLIC_CYCLE_BUDGET` (32M cycles), which is larger than the 10M a LEZ transaction may declare. The budget is the bound, not a depth counter. `transitions_share_one_budget` (`lee/state_machine/src/validated_state_diff/tests.rs`) confirms the budget is shared across every transition rather than granted per handler.
 
 The missing cap is one of the [limits that are missing](../reference/constants.md#limits-that-are-missing), and may be closed before release.
 
 ## The boundary
 
-When execution crosses between public and private, the engine records a `BoundaryStep`. Each crossing names an `Actor`, and an `Actor` is `{ account_id, program_account_id }`.
+When execution crosses between public and private, the engine records a `BoundaryStep`. Each crossing carries a message whose sender and recipient are `Actor`s, and an `Actor` is `{ account_id, program_account_id }`.
 
 That second field is the one with privacy consequences. Blinding a sender replaces the account id and leaves the program account id in the clear, so a boundary crossing always reveals which program was on the private side. [Programs, deployment and identity](../build/programs.md) covers what that means for an undisclosed claim, and it is the reason an undisclosed program's identity survives only a transaction that never crosses the boundary.
 

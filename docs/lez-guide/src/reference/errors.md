@@ -1,6 +1,6 @@
 # Errors
 
-Four error types matter to a reader. `ExecutionError` comes from the engine while a transaction executes, and reaches a caller wrapped in `LeeError::InvalidProgramBehavior`. `InvalidTransaction` comes from the checks made before execution, and reaches a caller as `LeeError::InvalidInput` carrying its message. `ClassifyError` comes from fee classification, before execution, and a client sees its message rather than its name. `LeeError` is everything else: proving, validation, serialization, settlement.
+Four error types matter to a reader. `ExecutionError` comes from the engine while a transaction executes, and reaches a caller wrapped in `LeeError::InvalidProgramBehavior` (except `EmptyValidityWindowIntersection`, which becomes `LeeError::OutOfValidityWindow`). `InvalidTransaction` comes from the checks made before execution, and reaches a caller as `LeeError::InvalidInput` carrying its message. `ClassifyError` comes from fee classification, before execution, and a client sees its message rather than its name. `LeeError` is everything else: proving, validation, serialization, settlement.
 
 Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src/transaction_message.rs`, `lez/chain_state/src/classify.rs` and `lee/state_machine/src/error.rs`.
 
@@ -23,12 +23,12 @@ Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src
 | `MissingPrivateFee` | a privacy-preserving transaction with no fee reserve crossing to the fee inbox |
 | `TooManyPrivateActions` | more than eight private actions in one transaction |
 | `InvalidFeeFallback` | the fallback a proof names does not pay exactly the reserve priced for it |
-| `InvalidRefundTarget` | a refund aimed at a restricted account: the clock, the fee program or the bridge |
+| `InvalidRefundTarget` | a refund aimed at a restricted account: the clock, the fee state, escrow or inbox account, or the bridge |
 | `OutOfGas` | the transaction exceeded its declared `gas_limit` |
 | `OutOfValidityWindow` | the block or timestamp fell outside the window the handler set, or two handlers' windows do not overlap (`EmptyValidityWindowIntersection`, which a caller sees as this) |
-| `UnknownProgram` | a deferred public effect naming a program the sequencer cannot load, which is what a shadow program's public effect does |
+| `UnknownProgram` | a message in public execution to a program the sequencer cannot load, such as a shadow program's public effect. Named at the transaction root it is refused uncharged; reached later it is chargeable, so it reverts and pays wherever the transaction can revert ([Where an error surfaces](#where-an-error-surfaces)) |
 | `MaxAccountNonceReached` | an account's nonce is exhausted |
-| `InvalidPrivacyPreservingProof` | a disclosed program image no longer matches the program deployed at that account id (it was upgraded after proving), or the proof did not verify against the journal the sequencer rebuilt: a proof for other inputs, a prover that lied, a receipt that is not succinct, or a dev-mode receipt at a sequencer not running in dev mode |
+| `InvalidPrivacyPreservingProof` | a disclosed program image no longer matches the program deployed at that account id (it was upgraded after proving), or the proof did not verify against the journal the sequencer rebuilt: a proof for other inputs, a journal altered after proving, a receipt that is not succinct, or a dev-mode receipt at a sequencer not running in dev mode |
 
 ## Engine errors in full
 
@@ -40,7 +40,7 @@ Several are about the boundary between public and private execution, and they me
 
 ## `LeeError` in full
 
-`InvalidInput`, `OutOfGas`, `InvalidProgramBehavior`, `MessageSerializationError`, `InvalidPrivateKey`, `Io`, `InvalidPublicKey`, `InvalidHexPublicKey`, `ProgramWriteInputFailed`, `ProgramExecutionFailed`, `ProgramExitedWithCode`, `ProgramProveFailed`, `TransactionDeserializationError`, `Core`, `CircuitOutputDeserializationError`, `InvalidPrivacyPreservingProof`, `CircuitProvingError`, `InvalidProgramBytecode`, `ProgramAlreadyExists`, `MaxAccountNonceReached`, `OutOfValidityWindow`, `UnknownProgram`, `UnboundAsyncDestination`.
+`InvalidInput`, `OutOfGas`, `InvalidProgramBehavior`, `MessageSerializationError`, `InvalidPrivateKey`, `Io`, `BoundaryTooLong`, `InvalidPublicKey`, `InvalidHexPublicKey`, `ProgramWriteInputFailed`, `ProgramExecutionFailed`, `ProgramExitedWithCode`, `ProgramProveFailed`, `TransactionDeserializationError`, `Core`, `CircuitOutputDeserializationError`, `InvalidPrivacyPreservingProof`, `CircuitProvingError`, `InvalidProgramBytecode`, `ProgramAlreadyExists`, `MaxAccountNonceReached`, `OutOfValidityWindow`, `UnknownProgram`, `UnboundAsyncDestination`.
 
 ## Tooling errors
 
@@ -57,8 +57,8 @@ thread 'main' (1) panicked at …/hello_world_with_authorization.rs:15:5:
 Missing required authorization
 ```
 
-The transaction is still included, and still pays its fee.
+The transaction is still included, and still pays its fee. So does one whose effects would change a guarded system account (the clock, a fee account, bridge state or the system registry, outside the system transactions that own them): it reverts rather than being refused.
 
-For a private transaction the handler runs on your machine, so the same panic comes back as a local error from the prover, before anything is submitted. That is the faster loop, and it is why developing against a private account with `RISC0_DEV_MODE=1` is often quicker than against a public one.
+For a private transaction the handler runs on your machine, so a panic comes back as a local error from the prover, before anything is submitted. This example does not show it privately: run with `run_hello_world_private` on a private account the wallet owns, `hello_world_with_authorization` succeeds, because the owner's witness authorizes the account. That is the faster loop, and it is why developing against a private account with `RISC0_DEV_MODE=1` is often quicker than against a public one.
 
-A refused private transaction is not included. Nothing changed, nothing was charged, and it can be resubmitted.
+A private transaction refused before or at proof verification is not included. Nothing changed, nothing was charged, and it can be resubmitted. One whose proof verifies but whose public part then fails in a chargeable way is included as a revert and pays, through its proven fee fallback or its declared fee; with neither it is refused. Two failures after verification are refused even so: a public root naming a program the sequencer cannot load, and effects that would change a guarded system account in a transaction that pays inside its proof.

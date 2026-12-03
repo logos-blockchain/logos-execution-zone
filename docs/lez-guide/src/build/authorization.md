@@ -11,7 +11,7 @@ Only the engine mints one (`Executor::root_grants`, `authorize` and `queue_fee`,
 | Source | Grants | Reaches |
 |---|---|---|
 | A signer mark | each declared actor marked `Authority::Signer` whose account signed | the transaction's sync [root](messages.md#order-of-execution) call only |
-| A witness's marks | the actors an authorized private witness lists in `signer_programs` | the sync root call only |
+| A witness's marks | the actors an authorized private witness lists in `signer_programs` (for a public root, only those the transaction declares in `private_signers`) | the sync root call only |
 | A PDA seed | the destination actor of the seeded message | that one message |
 | The fee entry | the payer's native balance actor | the fee delivery only |
 
@@ -35,6 +35,7 @@ Only that program can issue a grant over it, by attaching the seed to a SyncMess
 const PDA_SEED: PdaSeed = PdaSeed::new([37; 32]);
 
 fn handle_message(input: &ReceiveInput, callee: AccountId) -> Response {
+    let greeting: Vec<u8> = b"Hello from tail call with Program Derived Account ID".to_vec();
     Response::keep_state().send(
         SyncMessage::new(Actor::new(input.receiver.account_id, callee), &greeting)
             .with_pda_seeds(vec![PDA_SEED]),
@@ -48,7 +49,7 @@ A private PDA works the same way, at a different address: `AccountId::for_privat
 
 ## Custody
 
-Custody is the main use of a PDA. A program that must hold funds keeps them in the native balance actor of a PDA it controls, and releases them with a seed grant:
+Custody is the main use of a PDA. A program that must hold funds keeps them in the native balance actor of a PDA it controls, and releases them with a seed grant, as `lee_core::native_token::custody_transfer` does:
 
 ```rust
 pub fn custody_transfer(from: AccountId, seed: PdaSeed, to: AccountId, amount: Balance) -> SyncMessage {

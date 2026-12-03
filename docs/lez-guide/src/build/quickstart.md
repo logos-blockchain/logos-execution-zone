@@ -138,7 +138,7 @@ echo 486f6c61206d756e646f21 | xxd -r -p
 
 It prints `Hola mundo!`.
 
-Without `--raw` the wallet prints each actor state separately and decodes the state of programs it recognizes.
+Without `--raw` the wallet prints the native balance and the nonce, then each other program's state as hex under a `Record of program <id>` line.
 
 ## The same program, privately
 
@@ -148,7 +148,7 @@ wallet auth-transfer send --from Public/<payer account id> --to first-private --
 cargo run --bin run_hello_world_private $EXAMPLES/hello_world.bin <private account id> <payer account id>
 ```
 
-The payer pays to deploy, but a private execution pays its fee from inside the proof, out of a private account, and the new one holds nothing: without the transfer the runner fails with `Fee reserve of … fails`. The public sender pays for the transfer, and one billion covers every private run in this guide's examples.
+The payer pays to deploy, but a private execution pays its fee from inside the proof, out of a private account, and the new one holds nothing: without the transfer the runner fails with `Fee reserve of … fails` (unless the wallet owns another private account that holds the fee, which then pays it). The public sender pays for the transfer, and one billion covers every private run in this guide's examples.
 
 This takes minutes rather than seconds (ten on a laptop is not unusual), because your machine executes and proves the program instead of the sequencer executing it. The bytecode is identical; only the account's privacy differs.
 
@@ -162,20 +162,6 @@ wallet account get --raw --scope all --account-id Private/<private account id>
 Before the sync the wallet still shows only the balance the transfer left, with no `hello_world` state, because it has not yet scanned the chain for notes it can decrypt. After it, the state reads the same `Hola mundo!` as the public run, and the nonce is a large number rather than 0: a private account's nonce is a hash chain, not a counter.
 
 ## What just happened
-
-Without its comment, the program at `examples/program_deployment/methods/guest/src/bin/hello_world.rs` is nine lines:
-
-```rust
-use lee_core::program::{ReceiveInput, Response};
-
-lee_core::actor_entrypoint!(handle_message);
-
-fn handle_message(input: &ReceiveInput, greeting: Vec<u8>) -> Response {
-    let mut bytes = input.pre_state.to_vec();
-    bytes.extend(greeting);
-    Response::set_state(bytes)
-}
-```
 
 [Accounts, actors and state](actors.md) explains what an actor is, and [Handlers and messages](messages.md) what else a handler may return.
 

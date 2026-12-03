@@ -86,6 +86,6 @@ Guaranteed delivery. An AsyncMessage guarantees that the message is stored, neve
 
 Randomness. No beacon exists. Two parties can produce a shared random value by commit and reveal. A single party cannot produce one that others trust.
 
-Hiding that you use a program. A disclosed program is named in every private transaction that runs it. Only immutable programs can run undisclosed.
+Hiding that you use a program. A disclosed program is named in every private transaction that runs it. Of deployed programs, only immutable ones can run undisclosed.
 
 Unbounded fan-out to private recipients. Each recipient pays a proof per message collected (the reference wallet clears up to five native credits per proof, and any other message costs a proof of its own). A design that sends a thousand people a message a day will be ignored by most of them.

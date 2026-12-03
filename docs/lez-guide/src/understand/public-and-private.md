@@ -37,9 +37,9 @@ Transactions touching a private account are executed on your own machine and pro
 | the ids of private accounts, unless a sender presents canonically or a payer is handed a canonical address | every effect on a public account, in full: amounts, recipients, the lot |
 | which accounts a private transaction touched | the number of private actions, which is accounts touched plus one for each stored message collected or claimed and one for a fee payer brought in from outside, padded ([Private actions](../privacy/what-leaks.md#private-actions)) |
 | the inputs and responses of private handlers | which programs ran, unless proven [undisclosed](../build/programs.md#program-identity-in-a-private-transaction), which is not the default; a private actor that messages a public one shows its program either way |
-| messages between private actors delivered inside the transaction | the validity window the handler set |
+| messages between private actors delivered inside the transaction | the validity windows the handler set |
 | events emitted by private handlers, which are dropped entirely | a stored message's destination binding, so it can be collected |
-| how much work the proof covered | the fee reserve, priced from the transaction's size and its public execution, not from the private work |
+| how much work the proof covered | the fee reserve (or a public signer's fee declaration); the fee is priced from the transaction's size, a flat verification charge and its public execution, not from the private work |
 | | the refund account, if the transaction names a public one rather than the payer's blinded alias ([`--refund-to`](../use/wallet-setup.md#the-commands)) |
 
 Effects on public accounts are the largest source of leaks in practice: if a private transaction pays a public address, the amount and the recipient are public. A private action's nullifier, commitment and note carry no account id and do not link to an account or to each other. The wallet presents each private sender under a fresh alias per message or grant, with two exceptions: a grant over a mentioned actor whose mention names an address is presented at that address, and the fee payer's balance actor uses one alias per transaction, bound to its refund.

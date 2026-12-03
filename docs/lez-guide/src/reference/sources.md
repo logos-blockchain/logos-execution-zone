@@ -1,6 +1,6 @@
 # Sources
 
-The guide describes the code on `dev`, last checked at commit `126ade1f4`.
+The guide describes the code on `dev`, last checked at commit `09ff4d0ca`.
 
 ## How it was checked
 
@@ -9,7 +9,7 @@ The guide describes the code on `dev`, last checked at commit `126ade1f4`.
 - Read from the code: the model chapters in Parts I and III, the privacy chapters, and the reference. Each claim names the file it comes from.
 - Backed by tests: most claims in [The execution engine](../internals/execution-engine.md) and [The privacy circuit](../internals/privacy-circuit.md) cite a named test in `lee` or `lee_core`, which `RISC0_DEV_MODE=1 cargo nextest run -p lee -p lee_core` runs. Dev mode skips real proof generation, so these runs check the circuit's logic, not the cryptographic soundness of the proofs.
 - Designs, not programs: the catalog's programs are worked designs, so their snippets show the shape of a handler and are not compiled. Where an entry describes a real program, it says which repository holds it.
-- On every change, CI checks that each repository path the guide cites exists, that its links resolve, that the snippets marked verbatim still match their source, and that the diagrams regenerate unchanged.
+- On every pull request, CI checks that each repository path the guide cites exists, that its links resolve, that the snippets marked verbatim still match their source, and that the diagrams regenerate unchanged.
 
 ## In the repository
 

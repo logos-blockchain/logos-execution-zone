@@ -34,9 +34,9 @@ To read another actor's value, send a request that carries your own context, and
 
 ```rust
 // request, in an actor you write
-Query { payload: Vec<u8> }
+enum Request { Query { payload: Vec<u8> } }
 // reply, sent to input.from
-Answer { value: u64, payload: Vec<u8> }
+enum Reply { Answer { value: u64, payload: Vec<u8> } }
 ```
 
 The asking handler runs twice: once to ask, once to continue. The echoed payload saves it from storing intermediate state. Always check that the reply's sender is the actor you asked.
@@ -108,7 +108,7 @@ Configuration that must never change is written with `write_once`, which accepts
 
 ## 16. Windows for expiry
 
-A handler that must not run after a deadline returns a validity window. No message, no clock, no state.
+A handler that must not run outside a period (before it starts or after a deadline) returns a validity window. No message, no clock, no state.
 
 ## 17. Clock assertion
 

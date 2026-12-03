@@ -15,7 +15,7 @@ This needs no new program: only the native token and the mailbox.
 | the donor's balance | public or private | the donor |
 | the cause's balance | private | the cause's keys |
 
-The cause publishes a blinded address of its private account and registers it once (a recovery binding, see [Private accounts](../build/private-accounts.md)).
+The cause publishes a blinded address of its private account and registers it once, in a private transaction (a recovery binding, see [Private accounts](../build/private-accounts.md#recovery-bindings)). Without the binding, a credit sent to the address in the clear fails with `UnboundAsyncDestination` and the donor is still charged; the reference wallet checks for the binding and refuses to build such a transfer.
 
 ## Messages
 
@@ -34,6 +34,8 @@ Only the native token's own:
 
 A public donor sends a plain signed transfer, with no proof.
 
+The reference wallet has no CLI command to register an address or to pay one it does not hold. A library caller pays it with `NativeTokenTransfer::transfer_clear` (`lez/wallet/src/program_facades/native_token_transfer/mod.rs`), which leaves the address undeclared. From a public donor, `wallet auth-transfer send --to Public/<address>` instead declares the address as a public account. No key or seed derives a blinded address, so it cannot be admitted: the simulation reverts with `declared public but not admitted` and the wallet refuses to send, unless given `--allow-revert`, in which case the transaction is included, reverts and still pays its fee. Either way nothing is stored for the cause.
+
 ## Placements
 
 | Donor | What an observer sees | Proofs |
@@ -45,7 +47,7 @@ A public donor sends a plain signed transfer, with no proof.
 
 - From a public donor: who gave, how much, and to which address. The total given to that address can be summed by anyone.
 - From a private donor who seals: that some private transaction sent a sealed message, and its fee. Sealing needs the cause's keys and factor; a private donor who has only the published address sends the credit in the clear, so the amount and the address show, under the donor's blinded address.
-- Never: which account is behind the address, whether or when the credits were collected, and what the cause's balance is.
+- Never, to an observer: which account is behind the address, whether or when the credits were collected, and what the cause's balance is. A donor who seals holds the cause's keys, and so knows its account id.
 
 ## Going further
 

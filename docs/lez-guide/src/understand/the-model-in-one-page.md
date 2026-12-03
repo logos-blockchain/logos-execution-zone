@@ -2,7 +2,7 @@
 
 An account is a nonce plus a map from program account ids to byte strings. Each entry in that map is the state of one actor: a pair of an account and a program. "Alice's token actor" means the token program's state on Alice's account.
 
-A transaction delivers one [root](../build/messages.md#order-of-execution) message to one actor. The program's handler runs with that actor's state and the message, and returns an optional new state, synchronous and asynchronous messages, events and a validity window.
+A transaction delivers one [root](../build/messages.md#order-of-execution) message to one actor. The program's handler runs with that actor's state and the message, and returns an optional new state, synchronous and asynchronous messages, events and validity windows (one over block heights, one over timestamps).
 
 A handler sees its own state on one account, plus the message, its sender and the grants it carries, and nothing else. To affect another actor it sends a message, and the receiver decides what to do with it.
 

@@ -33,7 +33,7 @@ pub struct EventRecord {
 }
 ```
 
-> The indexer keeps no events by default. `event_filter` defaults to keeping nothing, and a query or subscription naming a program or selector the filter does not cover is refused as uncovered rather than returning an empty list. The indexer says so at startup: "Configured event filter keeps no events". Set `"event_filter": "archival"` to keep everything, as the debug configuration does, or name the sources you want. Coverage is tracked per block range, so changing the filter later splits history into segments a ranged query has to sit inside.
+> The indexer keeps no events by default. `event_filter` defaults to keeping nothing, and a query or subscription the filter does not cover is refused as `UncoveredEventQuery` rather than answered with an empty list. Under any filter but archival, that includes one naming no program, and one naming no selector for a program declared with a selector list. The indexer warns at startup: "Configured event filter keeps no events". Set `"event_filter": "archival"` to keep everything, as the debug and docker all-in-one configurations do, or name the sources you want: `{"sources": [{"program_id": "<base58 program account id>", "selectors": ["<16 hex chars>"]}]}`, leaving out `selectors` to keep all of that program's events; an empty `selectors` list, or a program named twice, is refused at startup. Coverage is tracked per block range, so changing the filter later splits history into segments, and a ranged query is answered only if every segment it touches covers it.
 
 Query them with `getEvents`, or stream them with `subscribeToEvents`. The two take different filters, because a live stream has no block range:
 
@@ -53,15 +53,15 @@ pub struct EventSubscriptionFilter {
 }
 ```
 
-Every field is optional with one exception: a `getEvents` call must carry either `tx_hash` or `from_block`, and is rejected otherwise. Filtering on `program_account_id` plus `selector` is the normal case: one program's one event type.
+Every field is optional with one exception: a `getEvents` call must carry either `tx_hash` or `from_block`, and is rejected otherwise. With `tx_hash` set, the block range fields are ignored. Filtering on `program_account_id` plus `selector` is the normal case: one program's one event type.
 
-A ranged query is checked against the tip first, so `FromPastTip`, `ToPastTip` or `Inverted` come before anything else: on a fresh indexer, asking for blocks 0 to 2000 gives `to_block 2000 exceeds the indexed tip 0` rather than a span error. `SpanExceeded` only follows, once the range is inside the tip, if it asks for more than 1000 blocks at once. The response is separately capped at 8 MiB. So a client reading history pages through it.
+A ranged query is checked against the tip first, so `FromPastTip`, `ToPastTip` or `Inverted` come before anything else: on a fresh indexer, asking for blocks 0 to 2000 gives `to_block 2000 exceeds the indexed tip 0` rather than a span error. `SpanExceeded` only follows, once the range is inside the tip, if it asks for more than 1000 blocks at once. The response is separately capped at 8 MiB of estimated encoded size, past which the call fails with `EventResponseTooLarge`. A client reading history therefore pages through it in ranges.
 
-Source: `lez/indexer/service/protocol/src/lib.rs`.
+Source: `lez/indexer/service/protocol/src/lib.rs` and `lez/indexer/service/src/service.rs`.
 
 ## The rule that shapes designs
 
-Events emitted by a private handler are dropped. Not encrypted, not deferred: discarded. A private actor's handler runs inside a proof, and its events do not leave it.
+Events emitted by a private handler are dropped. Not encrypted, not deferred: discarded. A private actor's handler runs inside a proof, and its events do not leave it. Public actors that run in the same privacy-preserving transaction keep theirs: the indexer records them like any public transaction's events.
 
 So if an indexer or a UI has to learn that something happened, the announcement must come from a public actor. The usual shape is that the private actor sends a message to a public one, which emits the event as part of its own handling. The private side proves the fact; the public side publishes it.
 

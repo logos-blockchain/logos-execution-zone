@@ -10,7 +10,7 @@ A salary paid by the second. The recipient can be private and offline. Nobody ru
 
 | Actor | What it holds | Placement |
 |---|---|---|
-| `(stream, streams)` | recipient, rate, start time, amount released so far | public PDA |
+| `(stream, streams)` | recipient, rate, start time, seed, amount released so far | public PDA |
 | `(stream, native)` | the money not yet released | same account |
 
 The stream is public: anyone must be able to move it forward, and only a public actor allows that.
@@ -51,7 +51,7 @@ The handler does not read the time. The caller states `now` and the validity win
 
 `Release` needs no authorization. The recipient sends it when they want their money. So can anyone else. The handler only ever does what the schedule allows, so it does not matter who asks.
 
-No account key can touch the funds. They sit on a PDA, and only this handler grants the seed, as long as the program is [immutable](../build/programs.md#upgrades).
+No account key can touch the funds. They sit on a PDA, and only this program can grant its seed, which it does only in `Release`, as long as the program is [immutable](../build/programs.md#upgrades).
 
 The payout is an AsyncMessage, so the handler is the same for a public or a private recipient.
 
