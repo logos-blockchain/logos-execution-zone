@@ -521,9 +521,9 @@ fn sequencer_ffi_starting_events_produced_correctly() -> Result<()> {
     // SAFETY: ensured by FFI.
     let events_vec = unsafe { events_res.value.read() };
 
-    // Sanity checks: there is exactly 4 events in first block
+    // Sanity checks: there is exactly 6 events in first block
     // All produced by the same transaction.
-    assert_eq!(events_vec.len, 4);
+    assert_eq!(events_vec.len, 6);
 
     // SAFETY: ensured by FFI.
     let event_1 = unsafe { events_vec.get(0) };
@@ -538,14 +538,22 @@ fn sequencer_ffi_starting_events_produced_correctly() -> Result<()> {
     let event_3 = unsafe { events_vec.get(2) };
     // SAFETY: ensured by FFI.
     let event_4 = unsafe { events_vec.get(3) };
+    // SAFETY: ensured by FFI.
+    let event_5 = unsafe { events_vec.get(4) };
+    // SAFETY: ensured by FFI.
+    let event_6 = unsafe { events_vec.get(5) };
 
     assert_eq!(event_2.block_id, 1);
     assert_eq!(event_3.block_id, 1);
     assert_eq!(event_4.block_id, 1);
+    assert_eq!(event_5.block_id, 1);
+    assert_eq!(event_6.block_id, 1);
 
     assert_eq!(event_2.program_account_id.data, producer_id.data);
     assert_eq!(event_3.program_account_id.data, producer_id.data);
     assert_eq!(event_4.program_account_id.data, producer_id.data);
+    assert_eq!(event_5.program_account_id.data, producer_id.data);
+    assert_eq!(event_6.program_account_id.data, producer_id.data);
 
     // SAFETY: events_res created by FFI, it is valid.
     unsafe {

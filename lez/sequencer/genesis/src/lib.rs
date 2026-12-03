@@ -548,6 +548,7 @@ fn founding_stakes(genesis: &[GenesisAction]) -> Vec<FoundingStake> {
 }
 
 /// `SupplyAccount` actions funding `testnet_initial_state`'s test accounts.
+#[cfg(any(test, feature = "test-utils"))]
 #[must_use]
 pub fn test_account_supplies() -> Vec<GenesisAction> {
     testnet_initial_state::initial_pub_accounts_private_keys()
