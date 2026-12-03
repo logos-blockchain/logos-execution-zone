@@ -136,7 +136,7 @@ impl IndexerStore {
             .map(|(mut block, position)| block.body.transactions.swap_remove(position)))
     }
 
-    /// `None` also for the trailing fee and clock transactions, which have no receipt.
+    /// `None` also for the trailing fee transaction, which has no receipt.
     pub fn get_transaction_receipt_by_hash(
         &self,
         tx_hash: [u8; 32],
@@ -563,12 +563,12 @@ fn settled_test_block(
             .expect("test transactions settle");
     let producer = producer_account_for_testing();
     let mut transactions = txs;
+    transactions.insert(0, LeeTransaction::Public(clock_invocation(id, timestamp)));
     transactions.push(LeeTransaction::Public(fee_invocation(
         summary,
         payout,
         FeePayee::Present(producer),
     )));
-    transactions.push(LeeTransaction::Public(clock_invocation(id, timestamp)));
     let block = HashableBlockData {
         receipts,
         block_id: id,
@@ -827,7 +827,7 @@ mod tests {
         let to = initial_accounts[1].account_id;
         let signer = TestSigner::from(&initial_accounts[0].secret);
 
-        // Genesis (block 1): fee/clock only.
+        // Genesis (block 1): clock/fee only.
         let mut build_state = claimed_build_state();
         let initial_from = build_state
             .get_account_by_id(from)
@@ -1014,7 +1014,7 @@ mod tests {
             .unwrap()
             .expect("invoking block must have an events row");
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].tx_index, 0);
+        assert_eq!(groups[0].tx_index, 1);
         assert_eq!(groups[0].tx_hash, invoke_hash);
 
         let events = &groups[0].events;
@@ -1050,13 +1050,19 @@ mod tests {
             store
                 .get_transaction_receipt_by_hash(invoke_hash.0)
                 .unwrap(),
-            Some(block.body.receipts[0]),
+            Some(block.body.receipts[1]),
         );
-        let clock_hash = block.body.transactions.last().unwrap().hash();
+        let clock_hash = block.body.transactions.first().unwrap().hash();
         assert_eq!(
             store.get_transaction_receipt_by_hash(clock_hash.0).unwrap(),
+            Some(common::block::TransactionReceipt::EXEMPT),
+            "the clock transaction's receipt is exempt",
+        );
+        let fee_hash = block.body.transactions.last().unwrap().hash();
+        assert_eq!(
+            store.get_transaction_receipt_by_hash(fee_hash.0).unwrap(),
             None,
-            "the clock transaction has no receipt",
+            "the fee transaction has no receipt",
         );
     }
 
@@ -1880,7 +1886,7 @@ mod accept_tests {
             let outcome = store.accept_block(&block, Slot::from(0)).await.unwrap();
             assert!(matches!(
                 outcome,
-                AcceptOutcome::Parked(BlockIngestError::UnbackedDeposit { tx_index: 0, .. })
+                AcceptOutcome::Parked(BlockIngestError::UnbackedDeposit { tx_index: 1, .. })
             ));
             store
                 .record_l1_deposit([7_u8; 32], mint.hash(), None)
