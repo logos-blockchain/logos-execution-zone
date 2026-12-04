@@ -162,7 +162,7 @@ impl<T: Storable> Message<Count<T>> for StorageActor {
         _msg: Count<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(self.db().count::<T>())
+        self.db().count::<T>()
     }
 }
 
