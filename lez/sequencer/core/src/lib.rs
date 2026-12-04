@@ -544,7 +544,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     /// so they go back past the size bound rather than being dropped.
     fn resubmit_orphaned(&mut self, txs: Vec<LeeTransaction>) {
         for tx in txs.into_iter().rev() {
-            self.mempool.give_back((TransactionOrigin::User, tx));
+            self.give_back(TransactionOrigin::User, tx);
         }
     }
 
@@ -777,7 +777,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         if publish_res.is_err() {
             // Nothing was inscribed, so the block's transactions go back in front.
             for (origin, tx) in mempool_transactions.into_iter().rev() {
-                self.mempool.give_back((origin, tx));
+                self.give_back(origin, tx);
             }
         }
         let outcome = match publish_res {
@@ -907,7 +907,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         });
         // Nothing was inscribed, so the block's transactions go back in front.
         for (origin, tx) in mempool_transactions.into_iter().rev() {
-            self.mempool.give_back((origin, tx));
+            self.give_back(origin, tx);
         }
 
         let observed_deposits = std::mem::take(&mut self.observed_deposits);
@@ -1213,7 +1213,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         let built = self.build_block_from(&mut taken).await;
         if built.is_err() {
             for (origin, tx) in taken.into_iter().rev() {
-                self.mempool.give_back((origin, tx));
+                self.give_back(origin, tx);
             }
         }
         built
@@ -1423,7 +1423,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             // A block pinning deposits publishes on an explicit parent, which
             // cannot carry withdrawals.
             if !pinned_deposit_notes.is_empty() && extract_bridge_withdraw_data(&tx).is_some() {
-                self.mempool.give_back((origin, tx));
+                self.give_back(origin, tx);
                 continue;
             }
 
@@ -1468,7 +1468,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 // stays there and is drained again on the next turn. Smaller ones
                 // behind it may still fit, so the block keeps filling.
                 if !from_store {
-                    self.mempool.give_back((origin, tx));
+                    self.give_back(origin, tx);
                 }
                 continue;
             }
@@ -1494,7 +1494,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             };
 
             let block_size = borsh::to_vec(&temp_hashable_data)
-                .context("Failed to serialize block for size check")?
+                .expect("Autoderived borsh serialization failure")
                 .len();
 
             if block_size > max_block_size {
@@ -1512,7 +1512,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     new_block_height,
                     prev_block_hash,
                     new_block_timestamp,
-                )? {
+                ) {
                     warn!(
                         %tx_hash,
                         max_block_size,
@@ -1532,7 +1532,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 // stays there and is drained again on the next turn. Smaller ones
                 // behind it may still fit, so the block keeps filling.
                 if !from_store {
-                    self.mempool.give_back((origin, tx));
+                    self.give_back(origin, tx);
                 }
                 continue;
             }
@@ -1652,7 +1652,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     .chain([TransactionReceipt::EXEMPT])
                     .collect(),
             })
-            .context("Failed to serialize block for size check")?
+            .expect("Autoderived borsh serialization failure")
             .len();
             if block_size > max_block_size {
                 warn!(
@@ -1660,7 +1660,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     "system_upgrader transaction deferred: block is full"
                 );
                 if !matches!(origin, TransactionOrigin::Sequencer) {
-                    self.mempool.give_back((origin, tx));
+                    self.give_back(origin, tx);
                 }
                 continue;
             }
@@ -1692,7 +1692,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         }
         for (origin, tx, _) in candidates {
             if !matches!(origin, TransactionOrigin::Sequencer) {
-                self.mempool.give_back((origin, tx));
+                self.give_back(origin, tx);
             }
         }
         #[cfg(test)]
@@ -1804,6 +1804,24 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             return Err(AdmissionError::InvalidProof);
         }
         Ok(admission)
+    }
+
+    /// Gives a transaction back to the mempool, logging what that drops.
+    fn give_back(&mut self, origin: TransactionOrigin, tx: LeeTransaction) {
+        match self.mempool.give_back((origin, tx)) {
+            Ok(replaced) => {
+                for (_, dropped) in replaced {
+                    warn!(
+                        tx_hash = %dropped.hash(),
+                        "Dropping a pending transaction a given back one replaces"
+                    );
+                }
+            }
+            Err((_, tx)) => warn!(
+                tx_hash = %tx.hash(),
+                "Dropping a given back transaction whose nonces would deadlock pending ones"
+            ),
+        }
     }
 
     pub const fn mempool_mut(&mut self) -> &mut SequencerMemPool {
@@ -1918,7 +1936,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         block_id: u64,
         prev_block_hash: HashType,
         timestamp: u64,
-    ) -> Result<bool> {
+    ) -> bool {
         let alone = HashableBlockData {
             receipts: reserved_receipts(system_txs).collect(),
             block_id,
@@ -1927,9 +1945,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             timestamp,
         };
         let size = borsh::to_vec(&alone)
-            .context("Failed to serialize block for size check")?
+            .expect("Autoderived borsh serialization failure")
             .len();
-        Ok(size <= max_block_size)
+        size <= max_block_size
     }
 
     /// Shared handle to the two-tier follow state, for tests to drive the

@@ -1057,7 +1057,7 @@ async fn handle_transaction_rejects_a_bridge_deposit() -> Result<()> {
     let receipt = Actor::new(recipient_id, programs::bridge_account_id());
     let message = Message::try_new(
         receipt,
-        vec![receipt],
+        lee::test_utils::signed_by(vec![receipt], []),
         BTreeMap::new(),
         bridge_core::Message::Deposit {
             l1_deposit_op_id: [7; 32],
