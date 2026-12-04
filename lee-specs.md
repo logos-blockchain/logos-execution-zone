@@ -996,7 +996,7 @@ The commitment set is an append-only binary Merkle tree over SHA-256. Leaves are
 
 - A leaf is `SHA256(commitment)`; an internal node is `SHA256(left || right)`.
 - Empty positions hold default values: the empty leaf is `[0; 32]`, and each level's default is the hash of two defaults from the level below.
-- With *n* leaves, the root is that of the smallest power-of-two subtree holding all of them, of depth ⌈log₂ n⌉. The depth, and so the proof length, grows with the set; a single leaf's root is its leaf hash.
+- With *n* leaves, the root is that of the smallest power-of-two subtree holding all of them, of depth ⌈log₂ n⌉. The depth, and so the proof length, grows with the set; a single leaf's root is its leaf hash. The tree holds at most 2^31 leaves.
 - A membership proof is `(index, siblings)`, from the leaf up to the root. To verify it, start from the leaf hash and, for each sibling, hash `(current, sibling)` if the index's low bit is 0 or `(sibling, current)` if it is 1, then shift the index right by one. After the last shift, the index must be 0, so that each leaf has a single valid index. The result must be in `root_history`.
 
 ### Dummy commitment and dummy commitment hash
