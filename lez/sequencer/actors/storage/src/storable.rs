@@ -1,10 +1,11 @@
 //! What a type needs to be kept in the store.
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use strum::VariantArray;
 
 /// Groups stored types by how they are written, not by what they mean: types
 /// sharing a family are still kept under disjoint keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
 pub enum ColumnFamily {
     /// Many medium-sized records, appended and scanned in key order.
     Appended,
@@ -48,16 +49,6 @@ pub trait Storable: BorshSerialize + BorshDeserialize + Send + Sync + 'static {
 }
 
 impl ColumnFamily {
-    /// Every family, in the order a database dump lists them.
-    pub const ALL: [Self; 6] = [
-        Self::Appended,
-        Self::LargeRewritten,
-        Self::LongLived,
-        Self::ShortLived,
-        Self::Index,
-        Self::LargeAppended,
-    ];
-
     /// Name the family is kept under on disk.
     ///
     /// Spelled out instead of derived, so that renaming a variant does not

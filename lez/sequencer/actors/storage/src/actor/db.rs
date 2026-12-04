@@ -1,6 +1,7 @@
 use std::{ops::Range, path::Path};
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use strum::VariantArray as _;
 
 pub use self::migration::MigrationStep;
 use crate::{
@@ -37,9 +38,9 @@ pub struct Database {
 
 impl Database {
     pub fn new(path: &Path) -> Result<Self> {
-        let cfs = ColumnFamily::ALL
-            .into_iter()
-            .map(|cf| rocksdb::ColumnFamilyDescriptor::new(cf.name(), options(cf)))
+        let cfs = ColumnFamily::VARIANTS
+            .iter()
+            .map(|&cf| rocksdb::ColumnFamilyDescriptor::new(cf.name(), options(cf)))
             .collect::<Vec<_>>();
 
         let mut db_opts = rocksdb::Options::default();
@@ -146,7 +147,7 @@ impl Database {
         let mut types = schema.types();
         types.push(applied_migrations);
 
-        for column_family in ColumnFamily::ALL {
+        for &column_family in ColumnFamily::VARIANTS {
             let mut iter = self.db.raw_iterator_cf(self.column_family(column_family));
             iter.seek_to_first();
             while let Some(key) = iter.key() {
@@ -177,7 +178,7 @@ impl Database {
     pub fn dump(&self) -> Result<Dump> {
         let mut entries = Vec::new();
 
-        for column_family in ColumnFamily::ALL {
+        for &column_family in ColumnFamily::VARIANTS {
             let cf = self.column_family(column_family);
 
             for entry in self.db.iterator_cf(cf, rocksdb::IteratorMode::Start) {
