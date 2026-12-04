@@ -292,7 +292,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         sequencer_core_metrics::record_mempool_max_size(
             sequencer.sequencer_config.mempool_max_size,
         );
-        sequencer_core_metrics::record_chain_height(sequencer.chain_height().await);
+        sequencer_core_metrics::record_chain_height(sequencer.chain_height().await.unwrap_or(0));
         sequencer
             .refresh_committee()
             .await
@@ -1898,20 +1898,12 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         Ok(())
     }
 
-    pub async fn chain_height(&self) -> u64 {
-        self.chain
-            .lock()
-            .await
-            .head_tip()
-            .map_or(0, |tip| tip.block_id)
+    pub async fn chain_height(&self) -> Option<u64> {
+        self.chain.lock().await.head_tip().map(|tip| tip.block_id)
     }
 
-    pub async fn chain_finalized_height(&self) -> u64 {
-        self.chain
-            .lock()
-            .await
-            .final_tip()
-            .map_or(0, |tip| tip.block_id)
+    pub async fn chain_finalized_height(&self) -> Option<u64> {
+        self.chain.lock().await.final_tip().map(|tip| tip.block_id)
     }
 
     #[must_use]

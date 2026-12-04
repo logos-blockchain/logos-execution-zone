@@ -69,7 +69,11 @@ pub async fn run(ctx: &mut TestContext) -> Result<ScenarioOutput> {
     // manually rather than via the `step()` helper because we need to time
     // submit-and-inclusion as two separate intervals over a synthesised batch
     // rather than per-tx.
-    let pre_block_burst = ctx.sequencer_client().get_last_block_id().await?;
+    let pre_block_burst = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     let burst_started = Instant::now();
 
     // Submit all N back-to-back. Wallet serialises through `wallet_mut()`, but
@@ -110,7 +114,11 @@ pub async fn run(ctx: &mut TestContext) -> Result<ScenarioOutput> {
     // Capture every block produced during the burst window. This is the
     // scenario where one block holds many txs, so block_bytes here is the
     // most representative L1-payload-equivalent measurement we have.
-    let tip = ctx.sequencer_client().get_last_block_id().await?;
+    let tip = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     let mut blocks: Vec<BlockSize> = Vec::new();
     for block_id in (pre_block_burst.saturating_add(1))..=tip {
         if let Some(block) = ctx.sequencer_client().get_block(block_id).await? {

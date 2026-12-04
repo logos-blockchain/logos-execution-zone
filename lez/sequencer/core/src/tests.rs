@@ -1158,7 +1158,7 @@ async fn push_tx_into_mempool_blocks_until_mempool_is_full() {
 #[tokio::test]
 async fn build_block_from_mempool() {
     let (mut sequencer, mempool_handle) = common_setup().await;
-    let genesis_height = sequencer.chain_height().await;
+    let genesis_height = sequencer.chain_height().await.unwrap_or(0);
 
     let tx = common::test_utils::produce_dummy_empty_transaction();
     mempool_handle
@@ -1169,7 +1169,7 @@ async fn build_block_from_mempool() {
     let result = sequencer.build_block_from_mempool().await;
     assert!(result.is_ok());
     // Building itself does not advance the head; only apply-after-publish does.
-    assert_eq!(sequencer.chain_height().await, genesis_height);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), genesis_height);
 }
 
 /// A live channel sitting at the root config entry, which the tests' updates call finalized.
@@ -1265,7 +1265,7 @@ async fn replay_transactions_are_rejected_in_the_same_block() {
     let block = sequencer
         .storage_ref
         .ask(GetBlock {
-            block_id: sequencer.chain_height().await,
+            block_id: sequencer.chain_height().await.unwrap_or(0),
         })
         .await
         .unwrap()
@@ -1298,7 +1298,7 @@ async fn replay_transactions_are_rejected_in_different_blocks() {
     let block = sequencer
         .storage_ref
         .ask(GetBlock {
-            block_id: sequencer.chain_height().await,
+            block_id: sequencer.chain_height().await.unwrap_or(0),
         })
         .await
         .unwrap()
@@ -1314,7 +1314,7 @@ async fn replay_transactions_are_rejected_in_different_blocks() {
     let block = sequencer
         .storage_ref
         .ask(GetBlock {
-            block_id: sequencer.chain_height().await,
+            block_id: sequencer.chain_height().await.unwrap_or(0),
         })
         .await
         .unwrap()
@@ -1355,7 +1355,7 @@ async fn restart_from_storage() {
         let block = sequencer
             .storage_ref
             .ask(GetBlock {
-                block_id: sequencer.chain_height().await,
+                block_id: sequencer.chain_height().await.unwrap_or(0),
             })
             .await
             .unwrap()
@@ -1477,7 +1477,7 @@ async fn produce_block_with_correct_prev_meta_after_restart() {
     let new_block = sequencer
         .storage_ref
         .ask(GetBlock {
-            block_id: sequencer.chain_height().await,
+            block_id: sequencer.chain_height().await.unwrap_or(0),
         })
         .await
         .unwrap()
@@ -1600,7 +1600,7 @@ async fn user_tx_that_chain_calls_clock_reverts() {
 
     // A tick for the block being produced passes the clock's own check, so only the
     // restricted-account guard can stop it: it is included as a paid revert.
-    let tick_block_id = sequencer.chain_height().await + 1;
+    let tick_block_id = sequencer.chain_height().await.unwrap_or(0) + 1;
     let tick = user_tx(
         &clock_core::Message::Tick {
             timestamp: 0,
@@ -2111,7 +2111,7 @@ async fn a_failed_publish_leaves_the_head_and_the_pin_alone() {
         .unwrap();
     let failed = sequencer.run_production_turn().await;
     assert!(failed.is_err(), "the canned publish failure must surface");
-    assert_eq!(sequencer.chain_height().await, first);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), first);
     assert_eq!(sequencer.chain().lock().await.pin(), pin);
     assert_eq!(sequencer.mempool.len(), 1, "the user transaction is kept");
 }
@@ -2139,7 +2139,7 @@ async fn a_block_is_refused_when_the_channel_tip_moved_under_it() {
         "a block chained on a stale entry must not be inscribed"
     );
     assert_eq!(
-        sequencer.chain_height().await,
+        sequencer.chain_height().await.unwrap_or(0),
         first,
         "the head is unchanged"
     );
@@ -2216,7 +2216,7 @@ async fn a_conflict_dropping_our_newest_block_rewinds_the_head_and_the_pin() {
         .await;
 
     assert_eq!(sequencer.chain().lock().await.pin(), block2_msg);
-    assert_eq!(sequencer.chain_height().await, dropped - 1);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), dropped - 1);
     assert_eq!(
         sequencer.run_production_turn().await.unwrap(),
         dropped,
@@ -2261,7 +2261,7 @@ async fn a_conflict_dropping_a_garbage_entry_rewinds_only_the_pin() {
         .await;
 
     assert_eq!(sequencer.chain().lock().await.pin(), pin);
-    assert_eq!(sequencer.chain_height().await, first);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), first);
     sequencer
         .run_production_turn()
         .await
@@ -3214,7 +3214,7 @@ async fn an_orphaned_final_deposit_mint_is_minted_again_once() {
     sequencer.run_production_turn().await.unwrap();
 
     reorg_to_genesis(&mut sequencer, &channel, CannedChannel::empty()).await;
-    assert_eq!(sequencer.chain_height().await, 1);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 1);
     assert!(
         !sequencer
             .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
@@ -3439,7 +3439,7 @@ async fn follow_adopted_peer_block_applies_and_persists() {
         })
         .await;
 
-    assert_eq!(sequencer.chain_height().await, 2);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
     let stored = block_at(&sequencer, 2)
         .await
         .expect("adopted peer block should be persisted");
@@ -3496,7 +3496,7 @@ async fn an_extension_repeating_our_own_entry_is_deduped() {
         view_before,
         "the repeated entry must not be held twice"
     );
-    assert_eq!(sequencer.chain_height().await, 2);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
     assert_eq!(
         sequencer
             .with_state(
@@ -3542,7 +3542,7 @@ async fn a_conflict_dropping_our_block_reverts_it_and_requeues_its_user_txs() {
         })
         .await;
 
-    assert_eq!(sequencer.chain_height().await, 1);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 1);
     assert_eq!(
         sequencer
             .with_state(
@@ -3608,7 +3608,7 @@ async fn a_conflict_after_finalization_requeues_nothing() {
         .await;
 
     assert_eq!(
-        sequencer.chain_height().await,
+        sequencer.chain_height().await.unwrap_or(0),
         2,
         "an irreversible block cannot be reverted"
     );
@@ -3656,7 +3656,11 @@ async fn follow_finalized_own_block_moves_final_tier_and_marks_store() {
         .final_tip()
         .expect("final tip set");
     assert_eq!(final_tip.block_id, 2);
-    assert_eq!(sequencer.chain_height().await, 2, "head is unchanged");
+    assert_eq!(
+        sequencer.chain_height().await.unwrap_or(0),
+        2,
+        "head is unchanged"
+    );
     let stored = block_at(&sequencer, 2).await.unwrap();
     assert!(matches!(stored.bedrock_status, BedrockStatus::Finalized));
 }
@@ -3685,7 +3689,7 @@ async fn follow_finalized_backfill_block_is_applied_and_marked_finalized() {
         .await;
 
     assert_eq!(
-        sequencer.chain_height().await,
+        sequencer.chain_height().await.unwrap_or(0),
         2,
         "head mirrors final on backfill"
     );
@@ -3727,7 +3731,7 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
     // Restart: nothing is finalized, so block 2 must come back in the view,
     // not final — the L1 can still drop it.
     let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
-    assert_eq!(sequencer.chain_height().await, 2);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
 
     // The channel replaces block 2 with a competing empty block 2'.
     let genesis = block_at(&sequencer, 1).await.unwrap();
@@ -3746,7 +3750,7 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
 
     // The head moved onto 2': transfer reverted, store overwritten, and the
     // dropped user tx returned to the mempool.
-    assert_eq!(sequencer.chain_height().await, 2);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
     let head_tip = sequencer
         .chain()
         .lock()
@@ -3934,7 +3938,11 @@ async fn a_published_block_that_does_not_apply_moves_only_the_pin() {
         .unwrap();
 
     assert!(block_at(&sequencer, 2).await.is_none());
-    assert_eq!(sequencer.chain_height().await, 1, "head is unchanged");
+    assert_eq!(
+        sequencer.chain_height().await.unwrap_or(0),
+        1,
+        "head is unchanged"
+    );
     assert_eq!(
         sequencer.chain().lock().await.pin(),
         mock_msg_of(&stale),
@@ -4216,7 +4224,7 @@ async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
         })
         .await;
 
-    assert_eq!(sequencer.chain_height().await, 2);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
     assert_eq!(
         sequencer
             .storage_ref
@@ -7079,7 +7087,7 @@ async fn a_turn_on_a_view_with_a_hole_is_skipped() {
         skipped.is_err(),
         "a turn on a view with a hole must not publish"
     );
-    assert_eq!(sequencer.chain_height().await, 1);
+    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 1);
     assert_eq!(sequencer.chain().lock().await.pin(), pin);
     assert_eq!(sequencer.mempool.len(), 1, "the user transaction is kept");
 }

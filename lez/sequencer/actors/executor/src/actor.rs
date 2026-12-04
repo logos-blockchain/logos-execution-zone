@@ -386,7 +386,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockRange> for Exec
 }
 
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastBlockId> for ExecutorActor<S, B> {
-    type Reply = Result<BlockId>;
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,
@@ -400,7 +400,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastBlockId> for Exe
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastFinalizedBlockId>
     for ExecutorActor<S, B>
 {
-    type Reply = Result<BlockId>;
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,
@@ -730,7 +730,11 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetStatus> for Executor
                 height: bootstrapping.chain().head_tip().map(|tip| tip.block_id),
             },
             State::Online(online) => ExecutorStatus::Online {
-                height: online.sequencer().chain_height().await,
+                height: online.sequencer().chain_height().await.unwrap_or_else(|| {
+                    panic!(
+                        "Actor has encountered an error state: chain height is None in Online state"
+                    )
+                }),
                 is_our_turn: online.is_our_turn(),
             },
         }

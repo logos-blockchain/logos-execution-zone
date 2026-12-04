@@ -181,7 +181,11 @@ async fn measure_bedrock_finality(
         .build(&indexer_url)
         .await
         .context("connect indexer WS")?;
-    let sequencer_tip = ctx.sequencer_client().get_last_block_id().await?;
+    let sequencer_tip = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
 
     let started = std::time::Instant::now();
     let poll = async {
