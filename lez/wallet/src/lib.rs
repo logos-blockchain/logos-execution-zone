@@ -433,7 +433,9 @@ impl WalletSequencerClient for SequencerClient {
     }
 
     async fn get_last_block_id(&self) -> Result<BlockId, Self::Error> {
-        RpcClient::get_last_block_id(self).await
+        RpcClient::get_last_block_id(self)
+            .await
+            .map(|height_opt| height_opt.unwrap_or(0))
     }
 
     async fn get_account_balance(&self, account_id: AccountId) -> Result<u128, Self::Error> {
@@ -3627,7 +3629,9 @@ mod tests {
         let history: Arc<Mutex<Vec<Block>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&history));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(2_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(2_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getBlockRange", |params, history, _| {
@@ -3723,7 +3727,9 @@ mod tests {
         let included: Arc<Mutex<Option<Block>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&included));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(2_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(2_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getTransaction", |_, included, _| {
@@ -3821,7 +3827,7 @@ mod tests {
         let mut sequencer = RpcModule::new(());
         sequencer
             .register_method("getLastBlockId", |_, (), _| {
-                Ok::<_, ErrorObjectOwned>(1_u64)
+                Ok::<_, ErrorObjectOwned>(Some(1_u64))
             })
             .unwrap();
         let (mut wallet, _home, _sequencer) = served_wallet(sequencer).await;
@@ -4044,7 +4050,9 @@ mod tests {
         let submitted: Arc<Mutex<Vec<LeeTransaction>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&submitted));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(2_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(2_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getAccount", move |params, _, _| {
@@ -4510,7 +4518,9 @@ mod tests {
         let served: Arc<Mutex<Served>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&served));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(3_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(3_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getBlockRange", |params, served, _| {

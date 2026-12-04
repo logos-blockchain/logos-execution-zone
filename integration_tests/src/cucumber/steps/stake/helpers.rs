@@ -148,6 +148,7 @@ pub(super) async fn last_block(context: &LezScenarioContext) -> Result<u64, Step
         .get_last_block_id()
         .await
         .map_err(StepError::query_failed)
+        .map(|height_opt| height_opt.unwrap_or(0))
 }
 
 /// Snapshots the config account plus every scenario account introduced so

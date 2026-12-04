@@ -162,7 +162,7 @@ async fn a_fresh_start_creates_the_channel_on_genesis() -> Result<()> {
     let store = SharedStore::default();
     let executor = start(&config, &store, &CannedChannel::absent().share()).await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(1));
     assert_eq!(
         executor
             .ask(GetAccountBalance {
@@ -300,7 +300,7 @@ async fn a_start_over_a_stored_genesis_bootstraps_from_the_channel() -> Result<(
     .await?;
     executor.ask(ready(channel_id)).await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(1));
     Ok(())
 }
 
@@ -420,7 +420,7 @@ async fn an_empty_chain_goes_online_on_an_unfinalized_genesis() -> Result<()> {
         matches!(online, ExecutorStatus::Online { height: 2, .. }),
         "{online:?}"
     );
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(channel.lock().publisher_inits, 1);
 
     // Finalizing the genesis later keeps the head where it is.
@@ -429,7 +429,7 @@ async fn an_empty_chain_goes_online_on_an_unfinalized_genesis() -> Result<()> {
         finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
     )
     .await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     Ok(())
 }
 
@@ -464,7 +464,7 @@ async fn a_restart_goes_online_on_stored_unfinalized_blocks() -> Result<()> {
             ],
         )
         .await?;
-        assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+        assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
     }
@@ -612,11 +612,11 @@ async fn finalized_non_finalized_id_correctness() -> Result<()> {
 
     let last_block_id = executor.ask(GetLastBlockId).await?;
 
-    assert_eq!(last_block_id, 2);
+    assert_eq!(last_block_id, Some(2));
 
     let last_fin_block_id = executor.ask(GetLastFinalizedBlockId).await?;
 
-    assert_eq!(last_fin_block_id, 1);
+    assert_eq!(last_fin_block_id, Some(1));
     Ok(())
 }
 
@@ -657,11 +657,11 @@ async fn finalized_non_finalized_state_correctness() -> Result<()> {
 
     let last_block_id = executor.ask(GetLastBlockId).await?;
 
-    assert_eq!(last_block_id, 2);
+    assert_eq!(last_block_id, Some(2));
 
     let last_fin_block_id = executor.ask(GetLastFinalizedBlockId).await?;
 
-    assert_eq!(last_fin_block_id, 1);
+    assert_eq!(last_fin_block_id, Some(1));
 
     assert!(
         executor
@@ -842,7 +842,7 @@ async fn a_chain_with_finalized_blocks_goes_online_at_ready() -> Result<()> {
             ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
         ))
         .await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(channel.lock().publisher_inits, 1);
     Ok(())
 }
@@ -1174,7 +1174,7 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
     });
     let executor = start(&config, &store, &channel).await?;
     replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
 
     // The L1 orphans block 2 and adopts a competing empty block 2'.
     let block2_prime =
@@ -1199,7 +1199,7 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
 
     // The head reorged onto 2': transfer reverted, store overwritten, and the
     // orphaned user tx returned to the mempool.
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(
         executor
             .ask(GetAccountBalance {
@@ -1281,7 +1281,7 @@ async fn a_restart_reanchors_on_the_persisted_final_snapshot() -> Result<()> {
         ))
         .await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(
         store.lock().blocks[&2].header.hash,
         blocks[1].header.hash,

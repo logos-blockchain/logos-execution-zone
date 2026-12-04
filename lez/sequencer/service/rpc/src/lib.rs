@@ -75,11 +75,10 @@ pub trait Rpc {
     ) -> Result<Vec<Block>, ErrorObjectOwned>;
 
     #[method(name = "getLastBlockId")]
-    async fn get_last_block_id(&self) -> Result<BlockId, ErrorObjectOwned>;
+    async fn get_last_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned>;
 
-    /// Note: returns 0 in case if no blocks finalized yet.
     #[method(name = "getLastFinalizedBlockId")]
-    async fn get_last_final_block_id(&self) -> Result<BlockId, ErrorObjectOwned>;
+    async fn get_last_final_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned>;
 
     /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccountBalance")]

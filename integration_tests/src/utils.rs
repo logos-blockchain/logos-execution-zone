@@ -102,7 +102,8 @@ pub async fn assert_same_chain(a: &SequencerClient, b: &SequencerClient) -> Resu
     let common = a
         .get_last_block_id()
         .await?
-        .min(b.get_last_block_id().await?);
+        .min(b.get_last_block_id().await?)
+        .unwrap_or(0);
     for id in 1..=common {
         let block_a = a
             .get_block(id)
@@ -325,7 +326,9 @@ pub async fn wait_for_indexer_to_catch_up(ctx: &TestContext) -> anyhow::Result<u
     use indexer_service_rpc::RpcClient as _;
 
     let block_id_to_catch_up =
-        sequencer_service_rpc::RpcClient::get_last_block_id(ctx.sequencer_client()).await?;
+        sequencer_service_rpc::RpcClient::get_last_block_id(ctx.sequencer_client())
+            .await?
+            .unwrap_or(0);
     let mut last_ind: u64 = 0;
     let mut first_ind: Option<u64> = None;
     let mut last_moved = std::time::Instant::now();

@@ -156,7 +156,13 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
     }
 
     async fn get_last_block_id(&self) -> Result<lee_core::BlockId, Self::Error> {
-        Ok(self.0.executor_ref().ask(GetLastBlockId {}).send().await?)
+        Ok(self
+            .0
+            .executor_ref()
+            .ask(GetLastBlockId {})
+            .send()
+            .await?
+            .unwrap_or(0))
     }
 
     async fn get_transaction(

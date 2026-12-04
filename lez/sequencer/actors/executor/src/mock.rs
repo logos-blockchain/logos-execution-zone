@@ -63,14 +63,14 @@ mockall::mock! {
         pub fn handle_get_last_block_id(
             &mut self,
             msg: GetLastBlockId,
-            ctx: &mut Context<Self, Result<BlockId>>
-        ) -> Result<BlockId>;
+            ctx: &mut Context<Self, Result<Option<BlockId>>>
+        ) -> Result<Option<BlockId>>;
 
         pub fn handle_get_last_finalized_block_id(
             &mut self,
             msg: GetLastFinalizedBlockId,
-            ctx: &mut Context<Self, Result<BlockId>>
-        ) -> Result<BlockId>;
+            ctx: &mut Context<Self, Result<Option<BlockId>>>
+        ) -> Result<Option<BlockId>>;
 
         pub fn handle_get_account_balance(
             &mut self,
@@ -251,7 +251,7 @@ impl Message<GetBlockRange> for MockExecutorActor {
 }
 
 impl Message<GetLastBlockId> for MockExecutorActor {
-    type Reply = Result<BlockId>;
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,
@@ -263,7 +263,7 @@ impl Message<GetLastBlockId> for MockExecutorActor {
 }
 
 impl Message<GetLastFinalizedBlockId> for MockExecutorActor {
-    type Reply = Result<BlockId>;
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,

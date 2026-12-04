@@ -152,14 +152,14 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
-    async fn get_last_block_id(&self) -> Result<BlockId, ErrorObjectOwned> {
+    async fn get_last_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetLastBlockId)
             .await
             .map_err(map_executor_error)
     }
 
-    async fn get_last_final_block_id(&self) -> Result<BlockId, ErrorObjectOwned> {
+    async fn get_last_final_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
             .await
