@@ -50,7 +50,7 @@ LEE’s HD wallet derives all account keys from a single mnemonic phrase ([BIP-0
 
 Each parent-to-child edge is parametrized by an index. A key is uniquely addressed by its path from the root. E.g. `m_pub/0/4/12` is the 12th child of the 4th child of the 0th child of the public master key; `m_priv/0/4/12` is the analogous path for private accounts. This document writes paths with an `m_pub` or `m_priv` root for clarity; the wallet displays them as `/0/4/12`, the tree being given by context.
 
-When restoring from a mnemonic, the wallet regenerates every node whose path weight (the sum of each index plus one, e.g. `m_pub/0/4/12` weighs 1 + 5 + 13 = 19) is below a chosen depth. It then removes uninitialized nodes from the deepest layer upward, stopping at the first node in use; a private node is also kept while a pending message awaits it. New accounts take the first free slot of the lowest weight; among free slots of equal weight, the order is up to the wallet. Restore does not depend on that order, since it regenerates every node below the depth. A wallet may also create an account under a chosen parent; restore finds such an account only if its path weight is below the chosen depth.
+When restoring from a mnemonic, the wallet regenerates every node whose path weight (the sum of each index plus one, e.g. `m_pub/0/4/12` weighs 1 + 5 + 13 = 19) is below a chosen depth. It then removes uninitialized nodes from the deepest layer upward, stopping at the first node in use; a private node is also kept while a pending message awaits it. New accounts take the first free slot of the lowest weight; among free slots of equal weight, the order is up to the wallet. Restore does not depend on that order, since it regenerates every node below the depth. A wallet may also create an account under a chosen parent; restore finds such an account only if its path weight is below the chosen depth. Restoring to depth `d` regenerates 2^(d−1) − 1 nodes in each tree, so the wallet should use the smallest depth that covers its accounts.
 
 To find its private accounts, the restoring wallet scans the chain and trial-decrypts each note with each node's viewing key, keeping the notes whose recomputed commitment matches (see [Deriving the encryption key](#deriving-the-encryption-key)). Private PDAs under a node's keys are found the same way.
 
@@ -488,7 +488,7 @@ let esk = EphemeralSecretKey(risc0_sha256(&input));
 
 - `account_id` separates accounts that share private keys: their notes get different `esk` values, and so different shared secrets.
 - `nonce` separates successive states of one account. Two spends of the same state (e.g., competing transactions) produce the same new nonce, so if `random_seed` also repeats, the two notes get the same `esk` and the same shared secret. Their encryption keys still differ whenever they encrypt different account states (see [Deriving the encryption key](#deriving-the-encryption-key)).
-- A private account's `nonce` is derived from its nullifier secret key (`nsk`) at every transition, initialization included. `esk` therefore cannot be predicted without `nsk`, even if `random_seed` comes from a weak or compromised RNG.
+- A private account's `nonce` is derived from its nullifier secret key (`nsk`) at every transition, initialization included. `esk` therefore cannot be predicted without `nsk`, even if `random_seed` comes from a weak or compromised RNG. Sealed messages and recovery bindings take `esk` directly from the prover instead, so this protection does not extend to them (see [`lee-specs.md`](lee-specs.md#recipients)).
 
 A repeated `esk` towards the same `vpk` also produces the same `epk`, so the two transactions can be linked by it. They already publish the same nullifier, so this reveals nothing further.
 
@@ -510,7 +510,9 @@ let (shared_secret, epk) = SharedSecretKey::encapsulate(&vpk);
 
 ```rust
 // KeyChain::calculate_shared_secret_receiver
-let shared_secret = SharedSecretKey::decapsulate(&ephemeral_public_key, &vsk.d, &vsk.z);
+// None if `epk` is not ML_KEM_768_CIPHERTEXT_LEN bytes; the receiver skips that note.
+let shared_secret: Option<SharedSecretKey> =
+    SharedSecretKey::decapsulate(&ephemeral_public_key, &vsk.d, &vsk.z);
 ```
 
 ### Deriving the encryption key

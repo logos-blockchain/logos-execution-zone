@@ -509,10 +509,12 @@ Key agreement uses the ML-KEM-768 key encapsulation mechanism.
 - The receiver's viewing secret key is an ML-KEM-768 seed `(d, z)` of two 32-byte values, derived by the key protocol. The viewing public key `vpk` is the `VIEWING_PUBLIC_KEY_LEN`-byte encapsulation key obtained from that seed.
 - **Sender (inside the circuit):** for each private output, derive a 32-byte ephemeral secret
   $$\mathsf{esk} = \mathsf{SHA256}(\text{"/LEE/v0.3/esk/"} \;||\; \mathsf{account\_id} \;||\; \mathsf{random\_seed} \;||\; \mathsf{nonce\_le})$$
-  where `random_seed` is a 32-byte value supplied by the prover and `nonce` is the output account's new nonce (the hash input is 94 bytes; the 14-byte prefix is not padded). Then run deterministic encapsulation against `vpk` with `esk` as the encapsulation randomness. This yields the 32-byte shared secret `ss` and the `ML_KEM_768_CIPHERTEXT_LEN`-byte KEM ciphertext, which is published as `epk`.
+  where `random_seed` is a 32-byte value supplied by the prover, `account_id` is the output account's own ID, never a blinded alias, and `nonce` is the output account's new nonce (the hash input is 94 bytes; the 14-byte prefix is not padded). Then run deterministic encapsulation against `vpk` with `esk` as the encapsulation randomness. This yields the 32-byte shared secret `ss` and the `ML_KEM_768_CIPHERTEXT_LEN`-byte KEM ciphertext, which is published as `epk`.
 - **Receiver:** decapsulate `epk` with the decapsulation key rebuilt from `(d, z)` to recover `ss`.
 
 Every private nonce is derived from `nsk` (see [Nonce field](#nonce-field)), so an account note's `esk` stays unpredictable even if the prover's randomness is weak. Sealed messages and recovery bindings do not have this protection (see [Recipients](#recipients)).
+
+A repeated `esk` towards the same `vpk` also produces the same `epk`, so the two transactions can be linked by it. They already publish the same nullifier, so this reveals nothing further.
 
 #### KDF
 
