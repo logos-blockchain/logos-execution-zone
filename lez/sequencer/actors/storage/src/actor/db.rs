@@ -141,6 +141,9 @@ impl Database {
             if empty {
                 return None;
             }
+            if let Err(err) = values.status() {
+                return Some(Err(err.into()));
+            }
             let item = decode_entry::<T>(values.key()?, values.value()?);
             values.next();
             Some(item)
@@ -149,8 +152,7 @@ impl Database {
 
     /// How many items of the given type are stored, counted without decoding
     /// any of them.
-    #[must_use]
-    pub fn count<T: Storable>(&self) -> usize {
+    pub fn count<T: Storable>(&self) -> Result<usize> {
         self.count_raw(T::COLUMN_FAMILY, key_range::<T>())
     }
 
@@ -188,7 +190,7 @@ impl Database {
         Values::new(&self.db, self.column_family(column_family), keys)
     }
 
-    fn count_raw(&self, column_family: ColumnFamily, keys: Range<Vec<u8>>) -> usize {
+    fn count_raw(&self, column_family: ColumnFamily, keys: Range<Vec<u8>>) -> Result<usize> {
         let mut iter = self
             .db
             .raw_iterator_cf_opt(self.column_family(column_family), iterate_opts(keys));
@@ -199,8 +201,9 @@ impl Database {
             count = count.saturating_add(1);
             iter.next();
         }
+        iter.status()?;
 
-        count
+        Ok(count)
     }
 
     fn column_family(&self, column_family: ColumnFamily) -> &rocksdb::ColumnFamily {
@@ -254,17 +257,19 @@ impl<T: Storable> Iterator for Iter<'_, T> {
     type Item = Result<(T::Key, T)>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.values
-            .next()
-            .map(|(key, value)| decode_entry::<T>(&key, &value))
+        self.values.next().map(|entry| {
+            let (key, value) = entry?;
+            decode_entry::<T>(&key, &value)
+        })
     }
 }
 
 impl<T: Storable> DoubleEndedIterator for Iter<'_, T> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.values
-            .next_back()
-            .map(|(key, value)| decode_entry::<T>(&key, &value))
+        self.values.next_back().map(|entry| {
+            let (key, value) = entry?;
+            decode_entry::<T>(&key, &value)
+        })
     }
 }
 
@@ -285,6 +290,14 @@ impl<'db> Values<'db> {
         Self { front, back }
     }
 
+    /// The read error either end stopped on, as a raw iterator stops on one like at the end of
+    /// its range.
+    fn status(&self) -> Result<()> {
+        self.front.status()?;
+        self.back.status()?;
+        Ok(())
+    }
+
     /// Whether the ends have met, meaning every value has been yielded.
     ///
     /// Relies on keys being ordered bytewise, which holds for the default comparator.
@@ -298,28 +311,34 @@ impl<'db> Values<'db> {
 
 impl Iterator for Values<'_> {
     /// The encoded key and the value.
-    type Item = (Vec<u8>, Vec<u8>);
+    type Item = Result<(Vec<u8>, Vec<u8>)>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Err(err) = self.status() {
+            return Some(Err(err));
+        }
         if self.ends_met() {
             return None;
         }
 
         let entry = (self.front.key()?.to_vec(), self.front.value()?.to_vec());
         self.front.next();
-        Some(entry)
+        Some(Ok(entry))
     }
 }
 
 impl DoubleEndedIterator for Values<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
+        if let Err(err) = self.status() {
+            return Some(Err(err));
+        }
         if self.ends_met() {
             return None;
         }
 
         let entry = (self.back.key()?.to_vec(), self.back.value()?.to_vec());
         self.back.prev();
-        Some(entry)
+        Some(Ok(entry))
     }
 }
 
@@ -634,5 +653,45 @@ mod tests {
         seen.sort_unstable();
         assert_eq!(seen, vec![0, 1, 2, 3]);
         assert!(iter.next().is_none());
+    }
+
+    /// A raw iterator stops on a read error like at the end of its range, so a read must return
+    /// the error rather than end early.
+    #[test]
+    fn reads_over_a_corrupted_table_fail() {
+        let dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let db = database_with(&dir, &[0, 1, 2]);
+        corrupt_tables::<Number>(&db, &dir);
+
+        let read_error = |item: Option<Result<(BigEndian<u64>, Number)>>| {
+            matches!(item, Some(Err(Error::RocksDb(_))))
+        };
+        assert!(read_error(db.iter::<Number>().next()));
+        assert!(read_error(db.iter::<Number>().next_back()));
+        assert!(read_error(
+            db.iter_range::<Number>(&RangeStart::First, None).next()
+        ));
+        assert!(matches!(db.count::<Number>(), Err(Error::RocksDb(_))));
+    }
+
+    /// Flushes the family of `T` and corrupts the first data block of every table file in `dir`,
+    /// so reading it fails its checksum.
+    fn corrupt_tables<T: Storable>(db: &Database, dir: &tempfile::TempDir) {
+        db.db
+            .flush_cf(db.column_family(T::COLUMN_FAMILY))
+            .expect("Failed to flush the column family");
+        let mut corrupted = 0_usize;
+        for entry in std::fs::read_dir(dir.path()).expect("Failed to list the db directory") {
+            let path = entry.expect("Failed to read a db directory entry").path();
+            if path.extension().is_some_and(|extension| extension == "sst") {
+                let mut bytes = std::fs::read(&path).expect("Failed to read a table file");
+                for byte in bytes.iter_mut().take(16) {
+                    *byte ^= 0xFF;
+                }
+                std::fs::write(&path, bytes).expect("Failed to write a table file");
+                corrupted = corrupted.saturating_add(1);
+            }
+        }
+        assert!(corrupted > 0, "The flush must leave a table file");
     }
 }
