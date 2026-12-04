@@ -26,5 +26,8 @@ trait-set.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
-sequencer_storage_actor = { workspace = true, features = ["mock"] }
+sequencer_storage_actor = { workspace = true, features = [
+  "mock",
+  "test-utils",
+] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }

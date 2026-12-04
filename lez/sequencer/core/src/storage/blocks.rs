@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use borsh::{BorshDeserialize, BorshSerialize};
 use chain_state::{ChainState, Tip};
 use common::{
     HashType,
@@ -12,112 +11,25 @@ use common::{
 use lee::AccountId;
 use lee_core::BlockId;
 use sequencer_storage_actor::{
-    ColumnFamily, Storable, Writes,
+    Writes,
     encoding::{BigEndian, BorshArc},
-    full_type_name,
     protocol::{Delete, Store},
 };
 
+pub use self::{
+    account_block::{AccountBlockKey, AccountBlockRecord},
+    block::BlockRecord,
+    block_events::BlockEventsRecord,
+    block_id_by_hash::BlockIdByHashRecord,
+    block_id_by_transaction::BlockIdByTransactionRecord,
+};
 use super::{ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord};
 
-/// A stored block.
-#[derive(BorshSerialize, BorshDeserialize)]
-pub struct BlockRecord {
-    pub block: Block,
-}
-
-impl Storable for BlockRecord {
-    type Key = BigEndian<BlockId>;
-
-    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::Appended;
-    const TYPE_NAME: &'static str = full_type_name!(BlockRecord);
-}
-
-/// The id of the stored block with a given hash.
-#[derive(BorshSerialize, BorshDeserialize)]
-pub struct BlockIdByHashRecord {
-    pub block_id: BlockId,
-}
-
-impl Storable for BlockIdByHashRecord {
-    type Key = HashType;
-
-    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::Index;
-    const TYPE_NAME: &'static str = full_type_name!(BlockIdByHashRecord);
-}
-
-/// The id of the stored block holding a transaction with a given hash.
-#[derive(BorshSerialize, BorshDeserialize)]
-pub struct BlockIdByTransactionRecord {
-    pub block_id: BlockId,
-}
-
-impl Storable for BlockIdByTransactionRecord {
-    type Key = HashType;
-
-    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::Index;
-    const TYPE_NAME: &'static str = full_type_name!(BlockIdByTransactionRecord);
-}
-
-/// A stored block holding a transaction that affects a public account.
-#[derive(BorshSerialize, BorshDeserialize)]
-pub struct AccountBlockRecord {
-    pub account_id: AccountId,
-    pub block_id: BlockId,
-}
-
-impl Storable for AccountBlockRecord {
-    type Key = AccountBlockKey;
-
-    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::Index;
-    const TYPE_NAME: &'static str = full_type_name!(AccountBlockRecord);
-}
-
-/// Key of an [`AccountBlockRecord`]: the account, then the block id, so the blocks of one account
-/// are kept together, lowest id first.
-#[derive(Clone)]
-pub struct AccountBlockKey {
-    bytes: [u8; 32 + 8],
-}
-
-impl AccountBlockKey {
-    #[must_use]
-    pub fn new(account_id: AccountId, block_id: BlockId) -> Self {
-        let mut bytes = [0; 32 + 8];
-        bytes[..32].copy_from_slice(account_id.as_ref());
-        bytes[32..].copy_from_slice(BigEndian::new(&block_id).as_ref());
-        Self { bytes }
-    }
-}
-
-impl AsRef<[u8]> for AccountBlockKey {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes
-    }
-}
-
-impl TryFrom<&[u8]> for AccountBlockKey {
-    type Error = std::array::TryFromSliceError;
-
-    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
-        Ok(Self {
-            bytes: bytes.try_into()?,
-        })
-    }
-}
-
-/// The events of the transactions of a stored block.
-#[derive(BorshSerialize, BorshDeserialize)]
-pub struct BlockEventsRecord {
-    pub events: Vec<TxEvents>,
-}
-
-impl Storable for BlockEventsRecord {
-    type Key = BigEndian<BlockId>;
-
-    const COLUMN_FAMILY: ColumnFamily = ColumnFamily::LargeAppended;
-    const TYPE_NAME: &'static str = full_type_name!(BlockEventsRecord);
-}
+pub mod account_block;
+pub mod block;
+pub mod block_events;
+pub mod block_id_by_hash;
+pub mod block_id_by_transaction;
 
 /// The chain the store holds, taken before an update so [`chain_writes`] can tell what the update
 /// changes.

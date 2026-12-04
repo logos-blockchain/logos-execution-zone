@@ -17,11 +17,11 @@ pub use self::{
 use crate::{
     Result, Storable, StorageActorTrait,
     error::Error,
+    keys::start_key,
     protocol::{
         Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, RangeStart, Store,
         WriteBatch,
     },
-    storable::start_key,
     writes::Writes,
 };
 
@@ -61,7 +61,7 @@ type StallsKey = Box<dyn Fn(&[u8]) -> bool + Send>;
 
 /// [`Get`] and [`GetRange`] messages the mock takes but never answers.
 struct StalledReads {
-    type_name: &'static str,
+    data_name: &'static str,
     stalls: StallsKey,
     on_stall: Box<dyn Fn() + Send>,
     /// Reply senders of the stalled reads, kept so their callers wait instead of failing.
@@ -94,7 +94,7 @@ impl MockStorageActor {
         on_stall: impl Fn() + Send + 'static,
     ) {
         self.stalled_reads = Some(StalledReads {
-            type_name: T::TYPE_NAME,
+            data_name: T::DATA_NAME,
             stalls: Box::new(stalls),
             on_stall: Box::new(on_stall),
             held: Vec::new(),
@@ -116,7 +116,7 @@ impl MockStorageActor {
         let Some(stalled) = &mut self.stalled_reads else {
             return false;
         };
-        if stalled.type_name != T::TYPE_NAME || !key.is_some_and(|key| (stalled.stalls)(key)) {
+        if stalled.data_name != T::DATA_NAME || !key.is_some_and(|key| (stalled.stalls)(key)) {
             return false;
         }
         (stalled.on_stall)();

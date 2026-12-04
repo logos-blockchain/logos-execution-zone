@@ -614,6 +614,21 @@ impl V03State {
         )
     }
 
+    /// Initializes state with given publications, as a transaction publishing them would.
+    #[must_use]
+    pub fn with_publications(
+        mut self,
+        publications: impl IntoIterator<Item = Publication>,
+    ) -> Self {
+        let publications: Vec<Publication> = publications.into_iter().collect();
+        let messages: Vec<Commitment> = publications.iter().map(Publication::commitment).collect();
+        let positions = self.private_state.0.append(&[], &messages);
+        for (position, publication) in positions.into_iter().zip(publications) {
+            self.publications.insert_mut(position, publication);
+        }
+        self
+    }
+
     pub fn force_insert_account(&mut self, account_id: AccountId, account: Account) {
         self.public_state.insert_mut(account_id, account);
     }

@@ -1,7 +1,9 @@
 //! Storage Actor is responsible for persisting data in local database.
 
 #[cfg(feature = "actor")]
-pub use actor::StorageActor;
+pub use actor::{MigrationStep, StorageActor};
+pub use migration::{CustomMigration, Migration, ReadStore};
+pub use schema::{Schema, StoredType};
 pub use storable::{ColumnFamily, Storable};
 pub use r#trait::{StorageActorTrait, Stores};
 pub use writes::Writes;
@@ -13,9 +15,14 @@ extern crate self as sequencer_storage_actor;
 pub mod actor;
 pub mod encoding;
 pub mod error;
+mod keys;
+#[cfg(feature = "test-utils")]
+pub mod layout;
+pub mod migration;
 #[cfg(feature = "mock")]
 pub mod mock;
 pub mod protocol;
+pub mod schema;
 pub mod storable;
 pub mod r#trait;
 pub mod utils;

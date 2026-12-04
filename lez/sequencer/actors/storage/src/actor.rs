@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{any::TypeId, collections::HashSet, path::Path};
 
 use kameo::{
     Actor,
@@ -7,39 +7,49 @@ use kameo::{
     message::{Context, Message},
 };
 
+pub use self::db::MigrationStep;
 use crate::{
-    Result, Storable, StorageActorTrait,
+    ReadStore as _, Result, Schema, Storable, StorageActorTrait,
     error::Error,
     protocol::{
         Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, Store, WriteBatch,
     },
-    writes::Writes,
+    writes::{StagedWrites, Writes},
 };
 
-pub mod db;
+mod db;
 #[cfg(test)]
 mod tests;
 
 pub struct StorageActor {
     /// `None` after [`Actor::on_stop`] closed the database.
     db: Option<db::Database>,
+    /// Types of the schema.
+    stored: HashSet<TypeId>,
 }
 
 impl StorageActor {
     /// Creates a new `StorageActor` with a database at `location`.
     /// If the database does not exist, it will be created.
-    pub fn new(location: &Path) -> Result<Self> {
-        Ok(Self::new_inner(db::Database::new(location)?))
+    ///
+    /// Runs the `migrations` not applied to the database yet, in order. Fails if it then holds data
+    /// that is not in `schema`, or if it has migrations applied that `migrations` does not start
+    /// with, e.g. by a newer build.
+    pub fn new(location: &Path, schema: Schema, migrations: &[MigrationStep]) -> Result<Self> {
+        let db = db::Database::new(location)?;
+        db.migrate(migrations)?;
+        db.check_schema(schema)?;
+        Ok(Self {
+            db: Some(db),
+            stored: schema.types().iter().map(|stored| stored.type_id).collect(),
+        })
     }
 
     /// Creates a fresh database at `location` from `dump`.
-    pub fn restore_from_dump(location: &Path, dump: &DbDump) -> Result<Self> {
+    pub fn restore_from_dump(location: &Path, dump: &DbDump) -> Result<()> {
         let dump = db::Dump::from_bytes(&dump.bytes)?;
-        Ok(Self::new_inner(db::Database::restore(location, &dump)?))
-    }
-
-    const fn new_inner(db: db::Database) -> Self {
-        Self { db: Some(db) }
+        db::Database::restore(location, &dump)?;
+        Ok(())
     }
 
     /// The open database.
@@ -52,6 +62,24 @@ impl StorageActor {
         self.db
             .as_ref()
             .expect("Database is closed, the actor has already stopped")
+    }
+
+    /// The open database, if `T` is in the schema.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::db`] does.
+    fn db_of<T: Storable>(&self) -> Result<&db::Database> {
+        self.check_stored(TypeId::of::<T>(), T::DATA_NAME)?;
+        Ok(self.db())
+    }
+
+    fn check_stored(&self, type_id: TypeId, data_name: &'static str) -> Result<()> {
+        if self.stored.contains(&type_id) {
+            Ok(())
+        } else {
+            Err(Error::NotInSchema(data_name))
+        }
     }
 }
 
@@ -71,7 +99,7 @@ impl Actor for StorageActor {
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<()> {
-        let Self { db } = self;
+        let Self { db, stored: _ } = self;
 
         drop(db.take());
 
@@ -87,7 +115,7 @@ impl<T: Storable> Message<Store<T>> for StorageActor {
         Store { key, value }: Store<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db().put(&key, &value)
+        self.db_of::<T>()?.put(&key, &value)
     }
 }
 
@@ -99,7 +127,7 @@ impl<T: Storable> Message<Get<T>> for StorageActor {
         Get { key }: Get<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db().get(&key)
+        self.db_of::<T>()?.get(&key)
     }
 }
 
@@ -111,7 +139,7 @@ impl<T: Storable> Message<Delete<T>> for StorageActor {
         Delete { key }: Delete<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db().delete::<T>(&key)
+        self.db_of::<T>()?.delete::<T>(&key)
     }
 }
 
@@ -123,7 +151,7 @@ impl<T: Storable> Message<GetRange<T>> for StorageActor {
         GetRange { start, end, limit }: GetRange<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db()
+        self.db_of::<T>()?
             .iter_range::<T>(&start, end.as_ref())
             .take(limit)
             .collect()
@@ -138,7 +166,7 @@ impl<T: Storable> Message<GetFirst<T>> for StorageActor {
         _msg: GetFirst<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db().iter::<T>().next().transpose()
+        self.db_of::<T>()?.iter::<T>().next().transpose()
     }
 }
 
@@ -150,7 +178,7 @@ impl<T: Storable> Message<GetLast<T>> for StorageActor {
         _msg: GetLast<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db().iter::<T>().next_back().transpose()
+        self.db_of::<T>()?.iter::<T>().next_back().transpose()
     }
 }
 
@@ -162,7 +190,7 @@ impl<T: Storable> Message<Count<T>> for StorageActor {
         _msg: Count<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db().count::<T>()
+        self.db_of::<T>()?.count::<T>()
     }
 }
 
@@ -174,7 +202,11 @@ impl<W: Writes> Message<WriteBatch<W>> for StorageActor {
         WriteBatch(writes): WriteBatch<W>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.db().write(&writes)
+        let staged = StagedWrites::of(&writes)?;
+        for write in &staged.writes {
+            self.check_stored(write.type_id, write.data_name)?;
+        }
+        self.db().write(staged)
     }
 }
 

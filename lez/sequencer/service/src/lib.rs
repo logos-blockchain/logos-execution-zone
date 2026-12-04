@@ -31,11 +31,17 @@ use sharding_pool_actor::ShardingPoolActor;
 use tokio::select;
 use tracing::info;
 
-use crate::{actor_handle::ActorHandle, supervisor::SequencerSupervisor};
+use crate::{
+    actor_handle::ActorHandle,
+    storage::{MIGRATIONS, SCHEMA},
+    supervisor::SequencerSupervisor,
+};
 pub use crate::{
     setup::{SetUp, SetupArgs, setup},
     start::{CONFIG_FILE, DEFAULT_RPC_LISTEN_ADDRESS, StartArgs, channel_public_key},
 };
+
+pub mod storage;
 
 mod actor_handle;
 pub mod ops;
@@ -274,8 +280,8 @@ pub fn run(
         let bedrock_config = config.bedrock_config.clone();
         let channel_signing_key_path = config.channel_signing_key_path();
 
-        let storage =
-            StorageActor::new(&config.db_path()).context("Failed to set up Storage Actor")?;
+        let storage = StorageActor::new(&config.db_path(), SCHEMA, MIGRATIONS)
+            .context("Failed to set up Storage Actor")?;
         let storage_ref = StorageActor::spawn(storage);
         info!("Storage Actor spawned");
 

@@ -9,7 +9,7 @@ use std::{
 use crate::{
     ColumnFamily, Result, Storable,
     error::Error,
-    storable::{decode_key, encode_key, key_range, range_bounds},
+    keys::{decode_entry, encode_key, key_range, range_bounds},
     writes::{StagedWrite, StagedWrites, Writes},
 };
 
@@ -94,14 +94,14 @@ impl StoredValues {
 
     /// Applies every write of `writes` in order, or none if a value fails to encode.
     pub fn write(&self, writes: &dyn Writes) -> Result<()> {
-        let mut staged = StagedWrites::new();
-        writes.write_to(&mut staged)?;
+        let staged = StagedWrites::of(writes)?;
 
         let mut values = self.lock();
         for StagedWrite {
             column_family,
             key,
             value,
+            ..
         } in staged.writes
         {
             match value {
@@ -121,10 +121,4 @@ impl StoredValues {
 
 fn decode<T: Storable>(bytes: &[u8]) -> Result<T> {
     T::try_from_slice(bytes).map_err(Error::Encoding)
-}
-
-/// The key and the value of a `T` stored as `encoded_key` and `bytes`.
-fn decode_entry<T: Storable>(encoded_key: &[u8], bytes: &[u8]) -> Result<(T::Key, T)> {
-    let key = decode_key::<T>(encoded_key).ok_or(Error::KeyDecoding(T::TYPE_NAME))?;
-    Ok((key, decode(bytes)?))
 }

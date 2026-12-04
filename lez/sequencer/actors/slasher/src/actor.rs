@@ -68,7 +68,7 @@ impl<S: SlasherStorage> SlasherActor<S> {
             .ask(Get::<SlashRecord>::default())
             .await
             .expect("Failed to read the slash record from store")
-            .map_or_else(Default::default, |SlashRecord::V2 { found, approvals }| {
+            .map_or_else(Default::default, |SlashRecord { found, approvals }| {
                 (found, approvals)
             });
         let own_key = SequencerKey::new(approver.public_key().to_bytes())
@@ -89,7 +89,7 @@ impl<S: SlasherStorage> SlasherActor<S> {
 
     /// Fatal on failure: the checkpoint is about to move past the offence.
     async fn persist(&self) -> Result<()> {
-        let record = SlashRecord::V2 {
+        let record = SlashRecord {
             found: self.found.clone(),
             approvals: self.approvals.clone(),
         };
