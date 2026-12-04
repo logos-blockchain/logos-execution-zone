@@ -2,7 +2,7 @@
 
 **Logos Execution Zone (LEZ)** is an L2 blockchain that uses LEE as its state machine. LEE defines accounts, programs, transactions, and how they execute. LEZ adds block production, L1 settlement, fees, and query infrastructure, using the interfaces LEE exposes to a host chain.
 
-## System Components
+## System components
 
 ```text
 Wallet ──► Sequencer (RPC: submit transactions, read state)
@@ -30,7 +30,7 @@ Bedrock is the L1 chain. It acts as the canonical ordering layer and settlement 
 
 ### Clients
 
-- **Wallet.** Talks to the sequencer RPC: it submits transactions and reads account state. Before submitting a public transaction it simulates it within its configured `gas_limit` (default `MAX_GAS_EXEC`) to measure its cycles, declares those cycles plus `public_gas_margin_percent` (default 25%), and sets `max_fee` to that gas priced at the base fees `fee_headroom_blocks` (default 5) full blocks past the `getFeeState` quote; it refuses a transaction whose simulation reverts unless reverts are allowed. It builds and proves privacy-preserving transactions locally, so the sequencer only verifies proofs, and prices an in-proof reserve the same way, pricing it again if admission finds it below the head's fee (`-31901`). It discovers its private notes by scanning blocks (`getBlockRange`; see [Encrypted private account discovery](lee-specs.md#encrypted-private-account-discovery)) and the messages sent to it through `getPublications`. It signs for the zone the sequencer reports (`getZoneId`) unless its config pins one. Key derivation and note encryption follow LEE's key protocol (see [`lee-specs.md`](lee-specs.md)). The sequencer's block, transaction, and account queries remain until the wallet reads from the indexer.
+- **Wallet.** Talks to the sequencer RPC: it submits transactions and reads account state. Before submitting a public transaction it simulates it within its configured `gas_limit` (default `MAX_GAS_EXEC`) to measure its cycles, declares those cycles plus `public_gas_margin_percent` (default 25%), and sets `max_fee` to that gas priced at the base fees `fee_headroom_blocks` (default 5) full blocks past the `getFeeState` quote; it refuses a transaction whose simulation reverts unless reverts are allowed. It builds and proves privacy-preserving transactions locally, so the sequencer only verifies proofs, and prices an in-proof reserve the same way, pricing it again if admission finds it below the head's fee (`-31901`). It discovers its private notes by scanning blocks (`getBlockRange`; see [Encrypted private account discovery](lee-specs.md#encrypted-private-account-discovery)) and the messages sent to it through `getPublications`. It signs for the zone the sequencer reports (`getZoneId`) unless its config pins one. Key derivation and note encryption follow LEE's key protocol (see [`key-specs.md`](key-specs.md)). The sequencer's block, transaction, and account queries remain until the wallet reads from the indexer.
 - **Explorer.** A web interface over the indexer RPC; it holds no state of its own.
 
 ## LEZ basic types and constants
@@ -46,7 +46,7 @@ type BlockHash = HashType;
 type ChannelId = [u8; 32];
 /// The zone's id, fixed when the genesis block applies (see Genesis).
 type ZoneId = [u8; 32];
-/// A sequencer's Bedrock identity. Holds only a valid Ed25519 public key.
+/// A sequencer's Bedrock identity. Holds only a valid Ed25519 public key of large order.
 struct SequencerKey([u8; 32]);
 /// An event selector: by convention the first 8 bytes of SHA256("<program>::<EventName>").
 type Selector = [u8; 8];
@@ -89,7 +89,7 @@ const PROOF_BYTES: u64 = 223_047;
 const MAX_PRIVATE_ACTIONS: usize = 8;
 const MIN_PRIVATE_REFUND: Balance = 1_000_000;
 
-// ---- Indexer (see Indexer Flow) ----
+// ---- Indexer (see Indexer flow) ----
 const APPLY_RETRY_LIMIT: u32 = 3;   // apply attempts before a possibly transient failure parks
 
 // ---- RPC ----
@@ -100,7 +100,7 @@ const MAX_BLOCK_RANGE_LEN: usize = 1_024;                // sequencer getBlockRa
 
 > **Version labels:** the labels inside domain strings (`/LEZ/v0.3/`, `/LEZ/v0.4/`, and LEE's `/LEE/v0.3/` in the block hash) are fixed parts of each constant and do not track this document's version. Type names such as `V03State` are the code's.
 
-## Data Types
+## Data types
 
 LEE defines `AccountId`, `ProgramId`, `Nonce`, `Balance`, `Account` and `Actor`. They are restated here with the encodings LEZ gives them on its wire formats and RPC; LEE remains their source of truth.
 
@@ -128,7 +128,7 @@ LEE defines `AccountId`, `ProgramId`, `Nonce`, `Balance`, `Account` and `Actor`.
 - **Representation**: `[u32; 8]` (8 little-endian u32 values)
 - A program's RISC Zero image ID. It does not address a program: transactions name the program's `AccountId`.
 - **Borsh encoding**: 32 bytes LE
-- **JSON encoding**: context-dependent — see Serialization section
+- **JSON encoding**: JSON array of 8 decimal `u32` values
 
 ### `Nonce`
 
@@ -177,7 +177,7 @@ All data structures use **Borsh** serialization for:
 - Block reception from Bedrock
 - Storage on disk, except the zone-sdk checkpoint, which is stored in Bedrock's own binary codec
 - The opaque `Block` and `LeeTransaction` payloads of the sequencer RPC
-- Gossip messages between sequencers (transactions and channel-config approvals)
+- Gossip between sequencers: transactions, slash approvals and system-change approvals. Channel-config drafts and signatures, and deposit-pin signatures, use Bedrock's own codec.
 - Message data, the built-in programs' actor states, event data, and L1 deposit metadata
 
 Borsh uses little-endian integers, and lists and maps carry a `u32` little-endian length prefix.
@@ -251,20 +251,20 @@ Every node on a channel must agree on its `channel_id`: the sequencer's `bedrock
 
 ```rust
 struct GenesisConfig {
-    channel_params: ChannelParams,   // required; see docs/builtin_programs.md, Sequencer Stake program
+    channel_params: ChannelParams,   // required; see docs/builtin_programs.md, Sequencer stake program
     salt: [u8; 32],                  // hex; a chain created again on a channel needs a new one
     actions: List<GenesisAction>,    // see Genesis; defaults to empty
 }
 ```
 
-`block_create_timeout` must be shorter than `channel_params.posting_timeout`, and `max_block_size` must lie within the Sequencer Stake program's bounds. If the channel does not exist and the sequencer has no `genesis` config, it refuses to start, unless started with `--wait-for-channel`, in which case it waits for the creator.
+`block_create_timeout` must be shorter than `channel_params.posting_timeout`, and `max_block_size` must lie within the sequencer stake program's bounds. If the channel does not exist and the sequencer has no `genesis` config, it refuses to start, unless started with `--wait-for-channel`, in which case it waits for the creator.
 
 Everything else is node-local:
 
 - **Sequencer:** `home` (set by the `setup` and `start` commands), `max_num_tx_in_block`, `mempool_max_size`, `mempool_max_per_account` (default 16), `block_create_timeout`, `retry_pending_blocks_timeout`, `metrics_listen_address` (default `0.0.0.0:9000`), `gossip` (`listen_addr`, `bootstrap_peers`; absent disables gossip), and the Bedrock connection settings in `bedrock_config`: `node_url`, `auth`, `priority_fee_percent` (default 12), `stale_refund_slots` (default 300; zero disables, otherwise at least 50) and `backfill_batch_slots` (default 10,000). The sequencer's Bedrock key is read from, or created at, `<home>/channel_signing_key`, and its Bedrock funding public key is read from `<home>/bedrock_funding_public_key`. Neither is in the config file; `--channel-signing-key-file` and `--funding-public-key` override them.
 - **Indexer:** `consensus_info_polling_interval`, `bedrock_config` (`addr`, `auth`), `backfill_batch_slots` (default 10,000), `event_filter` (see [Events](#events); the default keeps none), and `allow_chain_reset` (default `false`).
 
-## Transaction Types
+## Transaction types
 
 LEZ carries LEE's two transaction kinds, `PublicTransaction` and `PrivacyPreservingTransaction`. Their layouts, message hashes and signing rules are defined in lee-specs (see [Structure of a public transaction](lee-specs.md#structure-of-a-public-transaction) and [Structure of a privacy-preserving transaction](lee-specs.md#structure-of-a-privacy-preserving-transaction)). The part LEZ relies on most is the fee declaration, restated here:
 
@@ -278,7 +278,7 @@ struct FeeDeclaration {
 }
 ```
 
-A transaction's message carries it as `fee`, which is `None` for a fee-exempt transaction. A privacy-preserving transaction may instead pay through a private payer's `proven_fee` (see Fees).
+A transaction's message carries it as `fee`, which is `None` for a fee-exempt transaction. A privacy-preserving transaction may instead pay inside its proof, by crediting the fee inbox (see [Private payers](#private-payers)).
 
 ### Program deployment
 
@@ -310,7 +310,7 @@ struct HashableBlockData {
     prev_block_hash: BlockHash,
     timestamp: Timestamp,         // milliseconds since Unix epoch
     transactions: List<LeeTransaction>,
-    receipts: List<TransactionReceipt>,   // see Block Structure
+    receipts: List<TransactionReceipt>,   // see Block structure
 }
 
 fn block_hash(data: &HashableBlockData) -> BlockHash {
@@ -326,11 +326,11 @@ A sequencer holds three keys:
 
 | Key | Scheme | Used for |
 | --- | --- | --- |
-| Bedrock key (`SequencerKey`) | Ed25519 | Accreditation on the channel, inscriptions, channel-config approvals, and slash approvals. |
+| Bedrock key (`SequencerKey`) | Ed25519 | Accreditation on the channel, inscriptions, channel-config approvals, slash approvals, committee approvals of system changes, and deposit-pin signatures. |
 | Stake ownership key | BIP-340 (a LEE account key) | Owns the ownership account, which is also the reward account; signs `Stake`, `UnstakeRequest` and the channel-params votes. |
 | Bedrock funding key | Bedrock zk key (`ZkPublicKey`) | Pays the fees of the sequencer's Bedrock transactions. |
 
-The ownership account is an ordinary public account, so its signing key rotates with every transaction it signs (see the key protocol); its secret, from which each key derives, is what the node stores. The Bedrock key does not change: an ownership account backs one Bedrock key for good, so moving to a new Bedrock key means a full exit and a new stake from another ownership account.
+The ownership account is an ordinary public account, so its signing key rotates with every transaction it signs (see [Authorization and key rotation](key-specs.md#authorization-and-key-rotation) in the key protocol); its secret, from which each key derives, is what the node stores. The Bedrock key does not change: an ownership account backs one Bedrock key for good, so moving to a new Bedrock key means a full exit and a new stake from another ownership account.
 
 ### Slash approvals
 
@@ -342,11 +342,11 @@ fn slash_approval_message(channel_id: ChannelId, salt: [u8; 32], offender: Seque
 }
 ```
 
-The channel id and the genesis salt keep an approval to one zone, so a chain created again on the same channel refuses the old chain's approvals, and the inscription keeps it single-use. A `Slash` needs approvals from `max(2, ⌈2n/3⌉)` distinct accredited members, where `n` is the number of accredited members; each signature is verified strictly.
+The channel id and the genesis salt keep an approval to one zone, so a chain created again on the same channel refuses the old chain's approvals, and the inscription keeps it single-use. A `Slash` needs approvals from `max(2, ⌈2n/3⌉)` distinct keys in the staked set, where `n` is the number of keys in the staked set; each signature is verified strictly.
 
 ### Committee approvals
 
-Other committee decisions, such as system upgrades, are authorized by committee approvals, which the Sequencer Stake program's `VerifyApprovals` checks under the same threshold and rules as a `Slash`. Each approver signs:
+Other committee decisions, such as system upgrades, are authorized by committee approvals, which the sequencer stake program's `VerifyApprovals` checks under the same threshold and rules as a `Slash`. Each approver signs:
 
 ```rust
 struct CommitteeApproval {
@@ -364,9 +364,9 @@ fn committee_approval_message(domain: [u8; 32], channel_id: ChannelId, salt: [u8
 
 ### Genesis stake signatures
 
-A `StakeSequencer` genesis action's `stake_entry` is the ownership account's witness entry for its founding sequencer's genesis `Stake` transaction, produced offline by `sign_genesis_stake`: it signs with the account's initial (nonce-0) key and rotates to its next key (see the key protocol). The genesis `Stake` message is fixed by the stake's position among the founding stakes, the sequencer key, the ownership account and `minimum_sequencer_stake`, so every node rebuilds it, and it is signed under the pre-genesis zone, the channel id (see [Genesis zone](#genesis-zone)). The genesis funding account adds the transaction's other entry; its nonce counts the founding stakes before this one, since each signs once.
+A `StakeSequencer` genesis action's `stake_entry` is the ownership account's witness entry for its founding sequencer's genesis `Stake` transaction, produced offline by `sign_genesis_stake`: it signs with the account's initial (nonce-0) key and rotates to its next key (see [Authorization and key rotation](key-specs.md#authorization-and-key-rotation) in the key protocol). The genesis `Stake` message is fixed by the stake's position among the founding stakes, the sequencer key, the ownership account and `minimum_sequencer_stake`, so every node rebuilds it, and it is signed under the pre-genesis zone, the channel id (see [Genesis zone](#genesis-zone)). The genesis funding account adds the transaction's other entry; its nonce counts the founding stakes before this one, since each signs once.
 
-## Block Structure
+## Block structure
 
 ```rust
 struct Block {
@@ -406,9 +406,9 @@ enum BedrockStatus { Pending, Safe, Finalized }
 
 An exempt transaction, and every user transaction of the genesis block, has the receipt `TransactionReceipt::EXEMPT`: `success` is true and every fee field is zero.
 
-`bedrock_status` is not covered by the block hash. It is published as `Pending` and set locally by each reader: the sequencer promotes a block to `Finalized` when its inscription is finalized, and the indexer marks every block it reads as `Finalized`.
+`bedrock_status` is not covered by the block hash. It is published as `Pending` and set locally by each reader: the sequencer promotes a block to `Finalized` when its inscription is finalized, and the indexer marks every block it reads as `Finalized`. `Safe` is defined but neither node sets it.
 
-A block is published as its Borsh encoding. The sequencer sizes each block against the channel parameter `max_block_size` (default 1 MiB), measured as the Borsh encoding of its `HashableBlockData`, so the published encoding can be up to 33 bytes larger. The Sequencer Stake program accepts a `max_block_size` from `MIN_MAX_BLOCK_SIZE` (4 KiB) to `MAX_MAX_BLOCK_SIZE` (1,835,008 bytes, Bedrock's inscription limit), and the sequencer refuses to start on channel params outside that range. Block acceptance does not check a block's size. The body always ends with the fee invocation followed by the clock invocation (see Block acceptance criteria).
+A block is published as its Borsh encoding. The sequencer sizes each block against the channel parameter `max_block_size`, measured as the Borsh encoding of its `HashableBlockData`, so the published encoding can be up to 33 bytes larger. The sequencer stake program accepts a `max_block_size` from `MIN_MAX_BLOCK_SIZE` (4 KiB) to `MAX_MAX_BLOCK_SIZE` (1,835,008 bytes, Bedrock's inscription limit), and the sequencer refuses to start on channel params outside that range. Block acceptance does not check a block's size. The body always ends with the fee invocation followed by the clock invocation (see [Block acceptance criteria](#block-acceptance-criteria)).
 
 The stored `BlockMeta` record is `{ id: BlockId, hash: BlockHash }`.
 
@@ -422,9 +422,9 @@ A block is valid on top of the current tip if all of the following hold. The seq
 - **Clock tail:** The **last** transaction is exactly `clock_invocation(block_id, timestamp)`.
 - **Fee tail:** The **second-to-last** transaction is exactly the fee invocation for this block: the fee summary derived from settling the block's user transactions, the resulting payout, and the producer's reward account, paid present or bound, which may not be a clock, fee or bridge account (see [Block-tail distribution](#block-tail-distribution)).
 - **System upgrade slot:** At most one system upgrader transaction, and only directly before the fee invocation. A block at the activation height of a scheduled upgrade must apply it (see [System upgrades](#system-upgrades)).
-- **User transactions:** Every other transaction applies, meaning it meets LEE's acceptance criteria (see [`lee-specs.md`](lee-specs.md#public-transaction-acceptance-criteria)). In the genesis block these must be public transactions, applied directly; in every other block each one settles through the fee rules (see Fees).
+- **User transactions:** Every other transaction applies, meaning it meets LEE's acceptance criteria (see [`lee-specs.md`](lee-specs.md#public-transaction-acceptance-criteria)). In the genesis block these must be public transactions, applied directly; in every other block each one settles through the fee rules (see [Fees](#fees)).
 - **Receipts:** `body.receipts` equals, entry for entry, the receipts that settling the user transactions produces.
-- **Restricted accounts:** Outside the genesis block, no user transaction modifies a system account in a way only system transactions may (see System accounts).
+- **Restricted accounts:** Outside the genesis block, no user transaction modifies a system account in a way only system transactions may (see [System accounts](#system-accounts)).
 - **Gas caps:** The block's total charged execution and storage gas stay within `MAX_GAS_EXEC` and `MAX_GAS_STOR`.
 
 **Full stake releases (sequencer only).** The sequencer also refuses a block in which a transaction releases a key's whole stake, unless Bedrock shows the key absent from the channel config in effect `finality_depth` L1 blocks below the block's position, and from every config since. The indexer does not check this rule.
@@ -499,15 +499,15 @@ Signed transactions, charged or exempt, are protected by LEE's nonces, and priva
 | Transaction | Replay protection |
 | --- | --- |
 | Clock invocation | Positional: only the last transaction of a block, built from the header; the clock program also requires `block_id` to advance by exactly one from the one it stores. |
-| Fee invocation | Positional: only the second-to-last transaction of a block, byte-compared against the block's own summary. Anywhere else it would modify the fee state, a restricted account (see System accounts). |
+| Fee invocation | Positional: only the second-to-last transaction of a block, byte-compared against the block's own summary. Anywhere else it would modify the fee state, a restricted account (see [System accounts](#system-accounts)). |
 | Bridge `Deposit` | The deposit-receipt PDA: a nonempty receipt refuses a repeat of the same op id. The sequencer also drops user- and gossip-submitted deposits. |
 | System upgrader `Schedule` | Refused while the program already has a pending upgrade or another upgrade is scheduled at the same height, and valid only before its activation height. |
 | System upgrader `Apply` | Valid only in its activation block, and consumes the pending upgrade. |
 | System upgrader `Cancel` | Clears exactly the pending upgrade it names, and only before its activation height. |
 | System upgrader `Install` | Refused once the name is registered. |
-| Sequencer Stake `FinalizeUnstake` | Takes the key's pending unstake, so a repeat finds none. |
-| Sequencer Stake `Slash` | Removes the key's entry, so a repeat finds no stake. |
-| Sequencer Stake `InitChannelParams` | Refused once the channel params are set, which genesis does. |
+| Sequencer stake `FinalizeUnstake` | Takes the key's pending unstake, so a repeat finds none. |
+| Sequencer stake `Slash` | Removes the key's entry, so a repeat finds no stake. |
+| Sequencer stake `InitChannelParams` | Refused once the channel params are set, which genesis does. |
 
 Committee approvals, which authorize `Schedule`, `Cancel` and `Install`, are signed over the channel id, the genesis salt and a domain for the kind of change, and a transaction carrying them is valid only through the earliest `valid_until` among them. A slash approval is bound to the channel id, the genesis salt and the offending inscription (see [Slash approvals](#slash-approvals)).
 
@@ -524,7 +524,7 @@ LEZ charges fees on user transactions, public and privacy-preserving. The fee ma
 | User public transaction | **Charged** through its `FeeDeclaration`; omitting it makes the block invalid. |
 | Privacy-preserving transaction | **Charged**, in exactly one of two ways: a `FeeDeclaration` from one of its public signers, or a reserve paid inside the proof (see [Private payers](#private-payers)). Neither, or both, makes the block invalid. |
 | System injections (empty witness set): bridge `Deposit`, system upgrader transactions | Exempt. |
-| Sequencer Stake program invocations (stake, unstake request, finalize unstake, slash, channel params) | Exempt. |
+| Public transactions whose root call is to the sequencer stake program | Exempt. |
 | Genesis transactions, the fee invocation, the clock invocation | Exempt. |
 
 A privacy-preserving transaction is also limited, whichever way it pays: it may carry at most `MAX_PRIVATE_ACTIONS` (8) private actions, and its proof at most `PROOF_BYTES` (223,047) bytes. Breaking either makes the block invalid.
@@ -658,7 +658,7 @@ With `MAX_GAS = 2·TARGET` and `D = 8`, a base fee moves by at most 12.5% per bl
 
 Changing any of these constants is a protocol-version change.
 
-## System Programs
+## Built-in programs
 
 See [docs/builtin_programs.md](docs/builtin_programs.md). LEZ comes with five built-in programs, pre-compiled into the node binary and registered in the initial state. The system upgrader lives at the reserved address `SYSTEM_UPGRADER_ACCOUNT_ID` and is immutable. The other four are system programs, each at a name-derived address, `from_system_program_name(name)` (see [Built-in programs](lee-specs.md#built-in-programs)); the system upgrader can replace their code, which keeps the address, and can install further system programs.
 
@@ -666,11 +666,11 @@ The LEE native token program (native balances) and the LEE program loader (deplo
 
 | Program | Name | Role |
 | --- | --- | --- |
-| **System Upgrader** | — (at `SYSTEM_UPGRADER_ACCOUNT_ID`) | Upgrades and installs system programs, each change approved by the sequencer committee: `Schedule`, `Apply`, `Cancel`, `Install`. Sequencer-only: user transactions invoking it are rejected at admission, and its transactions take the slot before the fee invocation (see [System upgrades](#system-upgrades)). |
+| **System upgrader** | — (at `SYSTEM_UPGRADER_ACCOUNT_ID`) | Upgrades and installs system programs, each change approved by the sequencer committee: `Schedule`, `Apply`, `Cancel`, `Install`. Sequencer-only: user transactions invoking it are rejected at admission, and its transactions take the slot before the fee invocation (see [System upgrades](#system-upgrades)). |
 | **Clock** | `clock` | Holds the current block ID and timestamp in one system account, advanced by `Tick`, the mandatory last transaction of every block. Programs read it with `ReadBlockId` or `ReadTimestamp`, rounded down to a granularity they choose. |
 | **Fee** | `fee` | Runs the per-block fee distribution (`Distribute`) and per-transaction refunds (`Refund`). Sequencer-only: user transactions invoking it are rejected at admission. |
-| **Bridge** | `bridge` | `Deposit` transfers native tokens from the system bridge account to a recipient, exactly once per L1 deposit op id. `Withdraw` is defined but disabled: the program refuses it (see Bridge withdrawals). |
-| **Sequencer Stake** | `sequencer_stake` | Tracks sequencer stakes and the channel parameters: `Stake`, `UnstakeRequest`, `FinalizeUnstake`, `Slash`, `InitChannelParams`, the channel-params votes (`VoteChannelParams`, `WithdrawChannelParamsVote`), and `VerifyApprovals`, which other programs send to check committee approvals. |
+| **Bridge** | `bridge` | `Deposit` transfers native tokens from the system bridge account to a recipient, exactly once per L1 deposit op id. `Withdraw` is defined but disabled: the program refuses it (see [Bridge withdrawals](#bridge-withdrawals)). |
+| **Sequencer stake** | `sequencer_stake` | Tracks sequencer stakes and the channel parameters: `Stake`, `UnstakeRequest`, `FinalizeUnstake`, `Slash`, `InitChannelParams`, the channel-params votes (`VoteChannelParams`, `WithdrawChannelParamsVote`), and `VerifyApprovals`, which other programs send to check committee approvals. |
 
 ### System accounts
 
@@ -678,10 +678,10 @@ Several categories of accounts exist outside normal user control. The table list
 
 | Account | Derivation | Purpose | User transactions may |
 | --- | --- | --- | --- |
-| **Bridge** | PDA of the Bridge program | Holds the whole unissued supply (`u128::MAX` at genesis). Genesis allocations and L1 deposits are both `Deposit`s that draw on it. | Only increase its native balance, leaving its nonce and other actor states unchanged, and only in a public transaction. A bridge `Deposit` is exempt. |
-| **Fee state / escrow / inbox** | PDAs of the Fee program | Fee market state, payout escrow, and per-block collection point. | Never modify, except that a private payer's in-proof fee increases the inbox's native balance (see [Private payers](#private-payers)). |
+| **Bridge** | PDA of the bridge program | Holds the whole unissued supply (`u128::MAX` at genesis). Genesis allocations and L1 deposits are both `Deposit`s that draw on it. | Only increase its native balance, leaving its nonce and other actor states unchanged, and only in a public transaction. A bridge `Deposit` is exempt. |
+| **Fee state / escrow / inbox** | PDAs of the fee program | Fee market state, payout escrow, and per-block collection point. | Never modify, except that a private payer's in-proof fee increases the inbox's native balance (see [Private payers](#private-payers)). |
 | **Clock** | Fixed ID: `CLOCK_PROGRAM_ACCOUNT_ID` (`/LEZ/ClockProgramAccount/0000000`) | Stores `(block_id, timestamp)`, updated every block. Programs read it through the clock program. | Never modify. |
-| **System upgrader registry** | PDA of the System Upgrader | The registered system programs and their pending upgrades. | Never modify its System Upgrader actor state; only system upgrader transactions may. |
+| **System upgrader registry** | PDA of the system upgrader | The registered system programs and their pending upgrades. | Never modify its system upgrader actor state; only system upgrader transactions may. |
 
 ### System upgrades
 
@@ -714,7 +714,7 @@ Fees move from payers into the fee inbox, then to escrow (base revenue) and the 
 Genesis runs when a sequencer starts with an empty store. It first asks Bedrock whether the zone's channel exists.
 
 - **Creating the channel.** If the channel does not exist, the sequencer builds the genesis block below from its `genesis` config and publishes it. When the config stakes founding sequencers, the genesis block is published together with the channel creation, which lists the founding committee's Bedrock keys (the creator's first, then the others sorted), sets both channel thresholds for that committee, and hands the first turn to the creator. When it stakes none, the creator stakes itself, with an ownership account whose secret is kept in `<home>/sequencer_stake_signing_key`, and genesis is published as an ordinary inscription on a channel that accredits only the creator.
-- **Joining an existing channel.** If the channel exists, the sequencer builds a placeholder genesis locally, without a self-stake, and replaces it with the channel's real blocks during reconstruction. It never publishes its own genesis.
+- **Joining an existing channel.** If the channel exists, the sequencer builds a placeholder genesis locally, without a self-stake, and replaces it with the channel's real blocks during reconstruction. It never publishes its own genesis. If the channel exists but holds no blocks yet, a sequencer with an empty store refuses to start (`ChannelWithoutBlocks`); one with a stored chain resumes from it.
 
 ### State initialisation
 
@@ -779,7 +779,7 @@ fn genesis_zone(channel_id: ChannelId, genesis_hash: BlockHash) -> ZoneId {
 
 Every signature covers the zone (see [LEE state](lee-specs.md#lee-state)), so a chain created again on the same channel with a new salt refuses the old chain's signatures. `getZoneId` returns it.
 
-## Clock Transaction
+## Clock transaction
 
 Every block contains a mandatory clock transaction appended as the **last transaction**, immediately after the fee invocation. It sends the clock program's `Tick` to the clock actor, the clock program's actor state in the clock account (see [docs/builtin_programs.md](docs/builtin_programs.md), Clock program):
 
@@ -813,7 +813,7 @@ fn clock_invocation(block_id: BlockId, timestamp: Timestamp) -> PublicTransactio
 
 The clock transaction has no signature and no nonce. It is built from the block header's `block_id` and `timestamp`, so followers reconstruct exactly the same transaction, and the clock program checks that `block_id` advances its stored ID by exactly one. Because it runs last, every other transaction in a block reads the previous block's ID and timestamp.
 
-## Sequencer Flow
+## Sequencer flow
 
 ### Transaction submission
 
@@ -839,30 +839,31 @@ A refusal returns JSON-RPC error `-32602` (InvalidParams) with its cause, except
 - Entries are tagged `User` (submitted over RPC, or returned from an orphaned block) or `Gossip` (received from a peer sequencer)
 - The queue is FIFO, except that deferred transactions, and the transactions of a block discarded because the channel moved, are re-queued at the front in their original order
 - Each pending transaction holds its signers' `(account, nonce)` slots until it is included, dropped, or overtaken by the head; an identical re-send is not queued twice
-- Bridge deposits, slashes, unstake finalizations and system upgrader transactions never enter the mempool: they are drained from the store or built fresh each turn, ahead of mempool transactions, and tagged `Sequencer`. The one exception is an approved system change from an orphaned block, which cannot be rebuilt and is returned to the mempool
+- Bridge deposits, slashes, unstake finalizations and system upgrader transactions never enter the mempool: they are drained from the store or built fresh each turn and tagged `Sequencer`: deposits, slashes and finalizations ahead of mempool transactions, the system upgrader's transaction after them (see [Block production](#block-production)). The one exception is an approved system change from an orphaned block, which cannot be rebuilt and is returned to the mempool
 
 ### Block production
 
 A sequencer produces a block only when Bedrock reports that it holds the channel's posting turn, and only if its Bedrock key has a stake entry (the entry's ownership account is its reward account). On every `block_create_timeout` interval while it holds the turn:
 
 1. Build on the current head: its tip is the parent, its state the validation base
-2. Drain pending bridge deposits from the store (skipping any already applied), then any `Slash` transactions the slasher proposes, and a `FinalizeUnstake` for every pending partial release and every full release the full stake release rule allows
+2. Drain pending bridge deposits: those recorded in the store (skipping any already minted), then those seen on the current L1 branch but not yet final, which mint only in a block pinned on their notes (see [Bridge deposits](#bridge-deposits)). Then any `Slash` transactions the slasher proposes, and a `FinalizeUnstake` for every pending partial release and every full release the full stake release rule allows. All of these are the store-drained transactions below
 3. Pop transactions from the mempool (FIFO order, except previously deferred transactions are re-inserted at the front)
 4. Apply each transaction to the working state, stopping at `max_num_tx_in_block` transactions (store-drained ones included):
-    - A store-drained transaction is exempt and applied directly. If it fails it is skipped and drained again next turn; a failed delivery also counts toward its retirement.
-    - A mempool transaction is dropped if it is a bridge `Deposit`, then screened for its fee, then settled on a scratch copy of the state exactly as a follower would (see Block acceptance criteria and Fees). One that fails is **silently dropped** (error logged; no error sent to submitter).
+    - A store-drained transaction is exempt and applied directly. If it fails it is skipped and drained again next turn.
+    - A mempool transaction is dropped if it is a bridge `Deposit`, then screened for its fee, then settled on a scratch copy of the state exactly as a follower would (see [Block acceptance criteria](#block-acceptance-criteria) and [Fees](#fees)). One that fails is **silently dropped** (error logged; no error sent to submitter).
 
     A transaction that would push the block over `max_block_size`, or its declared gas over the block caps, is deferred to the next block, and the block takes no further transactions. A mempool transaction whose declared gas exceeds the caps outright is dropped instead. A store-drained transaction too large for even an empty block is skipped.
-5. Append the fee invocation (with the derived summary and payout, crediting this sequencer's stake ownership account, present if it is in public state and otherwise bound) and the mandatory clock transaction. A sequencer whose ownership account is neither in public state nor bound does not produce.
-6. Compute the block hash
-7. Publish block to Bedrock (Borsh-serialized bytes via zone-sdk) on its parent. A block that mints deposits before they finalize is published pinned on their notes (see [Bridge deposits](#bridge-deposits)). A block containing bridge withdrawals would instead be published bundled with them, leaving zone-sdk to pick the parent (none while `Withdraw` is disabled). If publishing fails, including because the channel moved while the block was being built, nothing was inscribed: the block is discarded and its mempool transactions are re-queued at the front
-8. Record the block and advance the head
+5. Fill the system upgrade slot, directly before the fee invocation, with at most one system upgrader transaction: the due `Apply` if a scheduled upgrade activates at this height, otherwise the first change whose collected approvals reach the threshold, then approved changes an orphaned block returned to the mempool. The first that fits and applies is included. Its room is reserved from the start, with the fee's and the clock's. An approved change that no longer applies is dropped, and returned changes left untried go back to the mempool. A sequencer never publishes a block that leaves a due upgrade unapplied: it abandons the block instead (see [System upgrades](#system-upgrades) and [Block acceptance criteria](#block-acceptance-criteria))
+6. Append the fee invocation (with the derived summary and payout, crediting this sequencer's stake ownership account, present if it is in public state and otherwise bound) and the mandatory clock transaction. A sequencer whose ownership account is neither in public state nor bound does not produce.
+7. Compute the block hash
+8. Publish block to Bedrock (Borsh-serialized bytes via zone-sdk) on its parent. A block that mints deposits before they finalize is published pinned on their notes (see [Bridge deposits](#bridge-deposits)). A block containing bridge withdrawals would instead be published bundled with them, leaving zone-sdk to pick the parent (none while `Withdraw` is disabled). If publishing fails, including because the channel moved while the block was being built, nothing was inscribed: the block is discarded and its mempool transactions are re-queued at the front
+9. Record the block and advance the head
 
 Blocks are produced on every turn tick even if the mempool is empty (fee-and-clock-only block).
 
 The block timestamp is the sequencer's wall clock (milliseconds) at the time it builds the block.
 
-After publishing, the turn holder also submits any pending channel-config update (see Sequencer committee) as a separate Bedrock transaction; a draft still unsigned from an earlier turn is discarded first.
+After publishing, the turn holder also submits any pending channel-config update (see [Sequencer committee](#sequencer-committee)) as a separate Bedrock transaction; a draft still unsigned from an earlier turn is discarded first.
 
 A failed turn costs only that block: the sequencer tries again on its next tick. If the channel moved while it was building, it skips the turn to catch up. It also skips the turn while its view of the channel has a gap, meaning an unfinalized entry whose parent it does not hold.
 
@@ -875,16 +876,16 @@ Each sequencer keeps a two-tier chain state: an irreversible **final** tier, adv
 Each Bedrock channel update is applied in order: finalized entries first, then the view change.
 
 - *for Finalized Inscription Operations*, the sequencer advances the final tier, marks the corresponding stored L2 blocks as `Finalized`, and removes the records of deposits those blocks settled. A finalized block that does not apply leaves the final tier where it was,
-- *for every finalized update*, the sequencer's slasher checks the newly finalized entries for slashable offences (see Slashing under Sequencer committee),
-- *for Finalized Deposit Operations*, the sequencer records the deposit for inclusion (see Bridge deposits),
+- *for every finalized update*, the sequencer's slasher checks the newly finalized entries for slashable offences (see Slashing under [Sequencer committee](#sequencer-committee)),
+- *for Finalized Deposit Operations*, the sequencer records the deposit for inclusion (see [Bridge deposits](#bridge-deposits)),
 - *for deposits seen before they finalize*, the sequencer holds them to mint pinned (see [Bridge deposits](#bridge-deposits)),
 - *for Finalized Withdraw Operations*, the sequencer reconciles them against the withdrawals it published,
 - *for the view change*, the sequencer either extends the head with peer blocks it adopts, stored as `Pending`, or, on a conflict, replaces the head with the canonical lineage,
-- *for orphaned blocks* (blocks that left the head without finalizing), the sequencer returns their transactions, other than the clock and fee invocations and bridge deposits, to the back of the mempool (dropping them if it is full) so a later turn re-includes them.
+- *for orphaned blocks* (blocks that left the head without finalizing), the sequencer returns their transactions, other than the clock and fee invocations, bridge deposits and the system upgrader's `Apply`, to the back of the mempool (dropping them if it is full) so a later turn re-includes them.
 
 Each update is persisted atomically with the zone-sdk checkpoint and a snapshot of the final tier, so a restart resumes where it left off; offences are reported before that write. Re-delivered deposits and finalizations are idempotent. When the head moves, the sequencer refreshes its view of the accredited and staked keys.
 
-See Block Structure for how `bedrock_status` follows finality.
+See [Block structure](#block-structure) for how `bedrock_status` follows finality.
 
 ### Bridge deposits
 
@@ -948,7 +949,7 @@ fn deposit_tx(l1_deposit_op_id: [u8; 32], recipient: PublicAccountEvidence, amou
 }
 ```
 
-The sequencer drops a bridge `Deposit` submitted by a user or received by gossip. The deposit-receipt PDA makes a deposit apply exactly once, even if it is delivered twice or its block is orphaned and rebuilt: the `Deposit` is addressed to the receipt, which refuses it once written. The deposit credits the recipient and emits a `bridge::Deposit` event (see Events). Its pending record is removed once the block containing it finalizes (see Finality).
+The sequencer drops a bridge `Deposit` submitted by a user or received by gossip. The deposit-receipt PDA makes a deposit apply exactly once, even if it is delivered twice or its block is orphaned and rebuilt: the `Deposit` is addressed to the receipt, which refuses it once written. The deposit credits the recipient and emits a `bridge::Deposit` event (see [Events](#events)). Its pending record is removed once the block containing it finalizes (see [Finality](#finality)).
 
 ### Bridge withdrawals
 
@@ -956,21 +957,21 @@ Withdrawals are disabled: the bridge program refuses `Withdraw { amount, bedrock
 
 ### Sequencer committee
 
-- **Staking.** A key belongs to the *staked set* while its net stake (`total_staked` less any pending unstake) is at least `minimum_sequencer_stake`. [docs/builtin_programs.md](docs/builtin_programs.md) and the code call this condition being an accredited committee member; here *accredited* is kept for the keys Bedrock lists on the channel, which trail the staked set until a config update lands. At genesis the founding committee is staked by the genesis block (see Genesis). Afterwards an operator stakes with `Stake` transactions signed by a funding account and the ownership account (the `submit_stake` tool sends them from a wallet); the node does not stake itself. `UnstakeRequest` starts an exit that `FinalizeUnstake` completes. The sequencer submits the finalizations automatically: a partial release in its next block, and a full release once the channel config without the key is `finality_depth` L1 blocks deep (see [Block acceptance criteria](#block-acceptance-criteria)).
+- **Staking.** A key belongs to the *staked set* while its net stake (`total_staked` less any pending unstake) is at least `minimum_sequencer_stake`. [docs/builtin_programs.md](docs/builtin_programs.md) and the code call this condition being an accredited committee member; here *accredited* is kept for the keys Bedrock lists on the channel, which trail the staked set until a config update lands. At genesis the founding committee is staked by the genesis block (see [Genesis](#genesis)). Afterwards an operator stakes with `Stake` transactions signed by a funding account and the ownership account; the node does not stake itself. `UnstakeRequest` starts an exit that `FinalizeUnstake` completes. The sequencer submits the finalizations automatically: a partial release in its next block, and a full release once the channel config without the key is `finality_depth` L1 blocks deep (see [Block acceptance criteria](#block-acceptance-criteria)).
 - **Accreditation.** Whenever the staked set differs from the keys Bedrock accredits on the channel, or the live thresholds or posting parameters differ from those the committee and the channel params call for, the turn holder proposes a channel-config update as a funded draft transaction, and peers sign that exact transaction over gossip. The update must carry as many signatures as the live channel's threshold, and sets both its configuration and transfer thresholds to `max(1, min(⌈2n/3⌉, n - 1))` for its new committee of `n` keys. The `n - 1` cap lets the rest of the committee eject a key without its signature, and a single-signer channel's update lands on the proposer's own signature. A newly staked sequencer can produce once an update has accredited its key. The target committee is read from the final state, and no update is proposed while another is in flight. A submitted update that has not landed within 30 channel slots is discarded and funded again. A draft that peers' signatures complete is submitted without waiting for a turn. Each update also carries the channel params' posting timeframe and timeout.
 - **Turns.** Bedrock runs round robin over the accredited keys: a turn lasts `posting_timeframe` slots and passes on after `posting_timeout` idle slots.
-- **Channel params.** Genesis sets them; afterwards only a committee vote in the Sequencer Stake program changes them (`VoteChannelParams`), and `finality_depth` never changes. A change takes effect in LEZ state in the transaction that completes the vote; new posting parameters reach Bedrock through the next channel-config update.
-- **Slashing.** Each sequencer runs a *slasher* that checks every finalized update for slashable offences: a finalized inscription that is not a block (`NotABlock`), or a finalized block that should have extended the final tip but does not validate (`InvalidBlock`) or does not chain onto it (`MisplacedBlock`). For each offence it signs an approval with its Bedrock key and gossips it (see Slash approvals); once enough approvals are collected, it proposes a `Slash` transaction for its next block. The `Slash` burns the offender's whole stake and removes its entry, after which a config update removes it from the channel.
+- **Channel params.** Genesis sets them; afterwards only a committee vote in the sequencer stake program changes them (`VoteChannelParams`), and `finality_depth` never changes. A change takes effect in LEZ state in the transaction that completes the vote; new posting parameters reach Bedrock through the next channel-config update.
+- **Slashing.** Each sequencer runs a *slasher* that checks every finalized update for slashable offences: a finalized inscription that is not a block (`NotABlock`), or a finalized block that should have extended the final tip but does not validate (`InvalidBlock`) or does not chain onto it (`MisplacedBlock`). A failure that is the node's own rather than the block's (`UndecodableSystemRegistry`) is not an offence. For each offence it signs an approval with its Bedrock key and gossips it (see [Slash approvals](#slash-approvals)); once enough approvals are collected, it proposes a `Slash` transaction for its next block. The `Slash` burns the offender's whole stake and removes its entry, after which a config update removes it from the channel.
 - **Gossip.** Optional libp2p gossip carries four topics: submitted transactions, slash approvals, system-change approvals, and channel-config drafts and signatures. Transaction spreading is a latency optimization that falls back to L1. Without gossip, however, a committee whose config threshold is above one cannot reconfigure, and no sequencer can be slashed. Peers are found through Kademlia, Identify and the configured bootstrap peers. A gossiped transaction passes the same admission as one submitted over RPC, and a message may be at most `max_block_size` plus 4,096 bytes.
 
-## Indexer Flow
+## Indexer flow
 
 ### Block consumption
 
 The indexer reads finalized channel messages from Bedrock through zone-sdk, starting at its stored cursor, `backfill_batch_slots` (default 10,000) slots of finalized history per read, and waiting `consensus_info_polling_interval` between passes and after errors. For each block inscription:
 
 1. Deserialize the Borsh payload into a `Block`
-2. Validate the block against the indexed tip and apply its transactions to reconstruct LEE state, using the same rules as the sequencer (see Block acceptance criteria); a re-delivered block already applied is skipped
+2. Validate the block against the indexed tip and apply its transactions to reconstruct LEE state, using the same rules as the sequencer except the full stake release rule (see [Block acceptance criteria](#block-acceptance-criteria)); a re-delivered block already applied is skipped
 3. Store the block and resulting state, overwriting `bedrock_status` to `Finalized` (every block read from Bedrock is by definition finalized)
 4. Advance the cursor once every message of the L1 slot has been handled (one slot can carry several L2 blocks)
 5. Notify subscribers
@@ -1009,7 +1010,7 @@ Among the built-in programs only the Bridge emits events:
 
 ### Subscriptions
 
-The indexer maintains internal pub-sub channels. Each indexed block pushes its `BlockId` to all active block subscribers, and each persisted program event (see Events) is pushed to event subscribers whose filter it matches. A subscriber that cannot accept an event is disconnected; it should re-subscribe and backfill with `getEvents`.
+The indexer maintains internal pub-sub channels. Each indexed block pushes its `BlockId` to all active block subscribers, and each persisted program event (see [Events](#events)) is pushed to event subscribers whose filter it matches. A subscriber that cannot accept an event is disconnected; it should re-subscribe and backfill with `getEvents`.
 
 ## Domain separator summary
 
@@ -1046,7 +1047,7 @@ LEE's separators are listed in [`lee-specs.md`](lee-specs.md#domain-separator-su
 | `getBlockRange` | `start_block_id: BlockId, end_block_id: BlockId` | `List<Block>` | Fetch an inclusive range of at most `MAX_BLOCK_RANGE_LEN` (1,024) blocks; stops at the first missing block |
 | `getLastBlockId` | — | `BlockId` | Head height (may be unfinalized) |
 | `getTransaction` | `tx_hash: HashType` | `(LeeTransaction, BlockId)?` | Fetch transaction and its block by hash |
-| `getTransactionReceipt` | `tx_hash: HashType` | `TransactionReceipt?` | A transaction's receipt (see [Block Structure](#block-structure)); `null` for an unknown transaction and for the fee and clock invocations |
+| `getTransactionReceipt` | `tx_hash: HashType` | `TransactionReceipt?` | A transaction's receipt (see [Block structure](#block-structure)); `null` for an unknown transaction and for the fee and clock invocations |
 | `getAccount` | `account_id: AccountId` | `Account?` | Current account state (all actor states) |
 | `getAccountView` | `actor_state_selector: Actor` | `Account?` | Account nonce and the one selected actor state |
 | `getAccountBalance` | `account_id: AccountId` | `Balance` | Account native balance |
@@ -1128,7 +1129,7 @@ The block, transaction, and account queries are slated for removal once the wall
 
 ## Indexer RPC
 
-**Transport**: JSON-RPC (jsonrpsee) over HTTP and WebSocket on the same port, max request body 10 MiB. Regular methods work over either; subscriptions require a WebSocket connection (JSON-RPC subscriptions cannot run over plain HTTP).
+**Transport**: JSON-RPC (jsonrpsee) over HTTP and WebSocket on the same port, with request and response bodies of at most 10 MiB each. Regular methods work over either; subscriptions require a WebSocket connection (JSON-RPC subscriptions cannot run over plain HTTP).
 
 | Method | Parameters | Returns | Description |
 | --- | --- | --- | --- |
@@ -1137,10 +1138,10 @@ The block, transaction, and account queries are slated for removal once the wall
 | `getLastFinalizedBlockId` | — | `BlockId?` | Latest finalized block |
 | `getBlockById` | `block_id: BlockId` | `Block?` | Fetch block by ID |
 | `getBlockByHash` | `block_hash: HashType` | `Block?` | Fetch block by hash |
-| `getBlocks` | `before: BlockId?, limit: u64` | `List<Block>` | Paginated block list |
-| `getTransaction` | `tx_hash: HashType` | `Transaction?` | Fetch transaction with block context |
+| `getBlocks` | `before: BlockId?, limit: u64` | `List<Block>` | Paginated block list. `limit` is not capped; a page whose response exceeds 10 MiB fails |
+| `getTransaction` | `tx_hash: HashType` | `Transaction?` | Fetch a transaction by hash |
 | `getTransactionReceipt` | `tx_hash: HashType` | `TransactionReceipt?` | A transaction's receipt; `null` for an unknown transaction and for the fee and clock invocations |
-| `getTransactionsByAccount` | `account_id: AccountId, offset: u64, limit: u64` | `List<Transaction>` | Account transaction history |
+| `getTransactionsByAccount` | `account_id: AccountId, offset: u64, limit: u64` | `List<Transaction>` | Account transaction history, paged by `offset` and `limit`. `limit` is not capped; a page whose response exceeds 10 MiB fails |
 | `getEvents` | `filter: GetEventsFilter` | `List<EventRecord>` | Program events in a block range, filtered by tx hash, program, and selector |
 | `getAccount` | `account_id: AccountId` | `Account?` | Current account state (all actor states) |
 | `getAccountAtBlock` | `account_id: AccountId, block_id: BlockId` | `Account?` | Historical account state |
@@ -1149,7 +1150,7 @@ The block, transaction, and account queries are slated for removal once the wall
 | `getAccountViewAtBlock` | `actor: Actor, block_id: BlockId` | `Account?` | Historical account nonce and selected actor state |
 | `getStatus` | — | `IndexerStatus` | Ingestion state (`Starting`, `Syncing`, `CaughtUp`, `Error`, `Stalled`, with the reason where relevant) and indexed tip |
 | `checkHealth` | — | `()` | Liveness check |
-| `getSchema` | — | `Value` | JSON Schema of `Block` and the event types (via `schemars`). Note: this is a JSON Schema, not an OpenRPC document. An OpenRPC `describe` method is a future TODO in the code. |
+| `getSchema` | — | `Value` | JSON Schema of `Block`, `EventRecord`, `GetEventsFilter` and `EventSubscriptionFilter` (via `schemars`). Note: this is a JSON Schema, not an OpenRPC document. An OpenRPC `describe` method is a future TODO in the code. |
 
 **Error codes:**
 
@@ -1216,4 +1217,4 @@ struct StallReason {
 }
 ```
 
-`BlockIngestError` names the failed criterion: `Deserialize`, `UnexpectedBlockId`, `BrokenChainLink`, `HashMismatch`, `EmptyBlock`, `InvalidClockTransaction`, `InvalidFeeTransaction`, `InvalidRewardTarget`, `MisplacedSystemUpgraderTransaction`, `MissedSystemUpgrade`, `InvalidFeeClass`, `MissingFeeDeclaration`, `GasCapExceeded`, `RestrictedAccountModification`, `NonPublicGenesisTransaction`, `ReceiptMismatch`, `UnfinalizedRelease`, `StateTransition`, or `UndecodableSystemRegistry` (see Block acceptance criteria). `UndecodableSystemRegistry` is the node's own fault, not the block's: its state's system upgrader registry does not decode.
+`BlockIngestError` names the failed criterion: `Deserialize`, `UnexpectedBlockId`, `BrokenChainLink`, `HashMismatch`, `EmptyBlock`, `InvalidClockTransaction`, `InvalidFeeTransaction`, `InvalidRewardTarget`, `MisplacedSystemUpgraderTransaction`, `MissedSystemUpgrade`, `InvalidFeeClass`, `MissingFeeDeclaration`, `GasCapExceeded`, `RestrictedAccountModification`, `NonPublicGenesisTransaction`, `ReceiptMismatch`, `UnfinalizedRelease`, `StateTransition`, or `UndecodableSystemRegistry` (see [Block acceptance criteria](#block-acceptance-criteria)). `UndecodableSystemRegistry` is the node's own fault, not the block's: its state's system upgrader registry does not decode. `UnfinalizedRelease` comes only from the sequencer's own check; the indexer never reports it.

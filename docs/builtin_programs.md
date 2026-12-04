@@ -1,16 +1,16 @@
 # Built-in programs
 
-LEZ registers the following built-in programs at genesis. The System Upgrader lives at the reserved address `SYSTEM_UPGRADER_ACCOUNT_ID` (see [`lee-specs.md`](../lee-specs.md#lee-basic-types-and-constants)) and is immutable. The others are system programs: each lives at a name-derived address, `from_system_program_name(name)` (see [`lee-specs.md`](../lee-specs.md#account-id)), so its address does not change when the System Upgrader replaces its code.
+LEZ registers the following built-in programs at genesis. The system upgrader lives at the reserved address `SYSTEM_UPGRADER_ACCOUNT_ID` (see [`lee-specs.md`](../lee-specs.md#lee-basic-types-and-constants)) and is immutable. The others are system programs: each lives at a name-derived address, `from_system_program_name(name)` (see [`lee-specs.md`](../lee-specs.md#account-id)), so its address does not change when the system upgrader replaces its code.
 
-- System Upgrader (at `SYSTEM_UPGRADER_ACCOUNT_ID`)
+- System upgrader (at `SYSTEM_UPGRADER_ACCOUNT_ID`)
 - Clock (`clock`)
 - Fee (`fee`)
 - Bridge (`bridge`)
-- Sequencer Stake (`sequencer_stake`)
+- Sequencer stake (`sequencer_stake`)
 
 Native balance transfers and program deployment are not LEZ programs: they are LEE's native built-ins, the native token program and the program loader (see [`lee-specs.md`](../lee-specs.md#built-in-programs)).
 
-## System Upgrader program
+## System upgrader program
 
 Upgrades and installs LEZ's system programs, each change approved by a threshold of the sequencer committee (see [`lez-specs.md`](../lez-specs.md#system-upgrades)). It lives at the reserved address `SYSTEM_UPGRADER_ACCOUNT_ID` and is seeded immutable. Every message is sent at the top level to the registry actor, and the program refuses any other receiver or sender. Its transactions are unsigned and fee-exempt; only the block producer includes them, at most one per block, directly before the fee invocation.
 
@@ -59,7 +59,7 @@ enum Message {
 }
 ```
 
-Genesis seeds the registry with `clock`, `fee`, `bridge` and `sequencer_stake`, none with an upgrade pending. A message carrying approvals has them checked by sending `VerifyApprovals { domain: APPROVAL_DOMAIN, payload: borsh(proposal), approvals }` to the Sequencer Stake config (see [Sequencer Stake program](#sequencer-stake-program)), which also bounds the transaction to the approvals' earliest `valid_until`. Program loader messages to `name`'s header are authorized by its PDA seed under the system upgrader (see [`lee-specs.md`](../lee-specs.md#account-id)).
+Genesis seeds the registry with `clock`, `fee`, `bridge` and `sequencer_stake`, none with an upgrade pending. A message carrying approvals has them checked by sending `VerifyApprovals { domain: APPROVAL_DOMAIN, payload: borsh(proposal), approvals }` to the sequencer stake config (see [Sequencer stake program](#sequencer-stake-program)), which also bounds the transaction to the approvals' earliest `valid_until`. Program loader messages to `name`'s header are authorized by its PDA seed under the system upgrader (see [`lee-specs.md`](../lee-specs.md#account-id)).
 
 **Messages:**
 
@@ -103,7 +103,7 @@ Because the clock is ticked last, every other transaction in a block reads the p
 
 ## Fee program
 
-Runs LEZ's fee market (see [`lez-specs.md`](../lez-specs.md#fees)). It owns three system accounts, all public PDAs of the Fee program: the **fee state** (base fees, payout window, carry, height, and the pending distribution), the **escrow** (whose native balance is the payout escrow), and the **inbox** (the per-block collection point: it accumulates each charged transaction's fee and is emptied by the block's fee invocation). The fee state holds the program's actor state; the escrow and inbox hold only native balances, which the program moves under their PDA seeds. Messages are addressed to the fee state actor, and the program refuses any other receiver. It accepts only top-level messages, apart from the native token program's reply to its inbox read. User transactions invoking it are rejected at admission (see [`lez-specs.md`](../lez-specs.md#transaction-submission)).
+Runs LEZ's fee market (see [`lez-specs.md`](../lez-specs.md#fees)). It owns three system accounts, all public PDAs of the fee program: the **fee state** (base fees, payout window, carry, height, and the pending distribution), the **escrow** (whose native balance is the payout escrow), and the **inbox** (the per-block collection point: it accumulates each charged transaction's fee and is emptied by the block's fee invocation). The fee state holds the program's actor state; the escrow and inbox hold only native balances, which the program moves under their PDA seeds. Messages are addressed to the fee state actor, and the program refuses any other receiver. It accepts only top-level messages, apart from the native token program's reply to its inbox read. User transactions invoking it are rejected at admission (see [`lez-specs.md`](../lez-specs.md#transaction-submission)).
 
 ```rust
 const FEE_STATE_SEED:  [u8; 32] = *b"/LEZ/v0.3/FeeSeed/State/0000000/";
@@ -135,7 +135,7 @@ enum Message {
 
 ## Bridge program
 
-Moves native tokens from Bedrock (L1) into LEZ. The **bridge account** is a public PDA of the Bridge program that holds the whole unissued supply (`u128::MAX` at genesis). Genesis allocations and L1 deposits are both `Deposit`s that draw on it. Each deposit also has a **deposit-receipt** PDA, derived from its L1 op id, whose Bridge program actor state marks the deposit as minted. The program accepts only top-level messages.
+Moves native tokens from Bedrock (L1) into LEZ. The **bridge account** is a public PDA of the bridge program that holds the whole unissued supply (`u128::MAX` at genesis). Genesis allocations and L1 deposits are both `Deposit`s that draw on it. Each deposit also has a **deposit-receipt** PDA, derived from its L1 op id, whose bridge program actor state marks the deposit as minted. The program accepts only top-level messages.
 
 ```rust
 const BRIDGE_SEED_DOMAIN_SEPARATOR: [u8; 32] = *b"/LEZ/v0.3/BridgeSeed/0000000000/";
@@ -163,9 +163,9 @@ enum Message {
 - `Deposit { l1_deposit_op_id, recipient_id, amount }` — sent to the deposit-receipt actor for `l1_deposit_op_id`; the program refuses any other receiver. Refused if the receipt is already written; otherwise writes it (one marker byte) and transfers `amount` from the bridge account to `recipient_id`, so each op id mints once. The recipient's `Credit` executes at once when the transaction declares the recipient's balance, and is published to it otherwise (a private genesis allocation). Emits a `bridge::Deposit` event. Injected by the sequencer for L1 deposits (see [`lez-specs.md`](../lez-specs.md#bridge-deposits)), and at genesis with synthetic op ids.
 - `Withdraw { amount, bedrock_account_pk }` — **currently disabled**: the message is defined, but the program refuses it.
 
-## Sequencer Stake program
+## Sequencer stake program
 
-Tracks the stakes behind the channel's sequencer committee, the channel parameters, and the committee's approvals. A sequencer's **ownership account** (an ordinary account it controls) backs one Bedrock sequencer key and holds a `StakeRecord` in its actor state for this program; the staked balance sits in a **stake funds** PDA derived from the ownership account. The **config** PDA holds the channel parameters, the channel id and genesis salt, every key's standing, and the standing params votes. Every invocation of this program is fee-exempt.
+Tracks the stakes behind the channel's sequencer committee, the channel parameters, and the committee's approvals. A sequencer's **ownership account** (an ordinary account it controls) backs one Bedrock sequencer key and holds a `StakeRecord` in its actor state for this program; the staked balance sits in a **stake funds** PDA derived from the ownership account. The **config** PDA holds the channel parameters, the channel id and genesis salt, every key's standing, and the standing params votes. A public transaction whose root call is to this program is fee-exempt; a privacy-preserving one is charged.
 
 ```rust
 const SEQUENCER_STAKE_CONFIG_SEED_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/MinSequencerStake/0000";
