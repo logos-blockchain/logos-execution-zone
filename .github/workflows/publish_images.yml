@@ -52,9 +52,6 @@ jobs:
             dockerfile: ./lez/sequencer/service/Dockerfile
             build_args: |
               FEATURES=prove,mdns
-          - name: indexer_service
-            dockerfile: ./lez/indexer/service/Dockerfile
-            build_args: ""
           - name: explorer_service
             dockerfile: ./lez/explorer_service/Dockerfile
             build_args: ""

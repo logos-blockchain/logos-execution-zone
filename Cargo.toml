@@ -103,12 +103,7 @@ sequencer_bedrock_actor = { path = "lez/sequencer/actors/bedrock" }
 sharding_pool_actor = { path = "lez/sequencer/actors/sharding_pool" }
 sequencer_service = { path = "lez/sequencer/service" }
 ffi_types = { path = "lez/ffi_types" }
-indexer_core = { path = "lez/indexer/core" }
-indexer_service = { path = "lez/indexer/service" }
-indexer_service_protocol = { path = "lez/indexer/service/protocol" }
-indexer_service_rpc = { path = "lez/indexer/service/rpc" }
 wallet = { path = "lez/wallet" }
-indexer_ffi = { path = "lez/indexer/ffi" }
 core_ffi = { path = "lez/core_ffi", default-features = false }
 lez = { path = "lez" }
 programs = { path = "lez/programs", default-features = false, features = [

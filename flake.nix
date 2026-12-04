@@ -156,25 +156,9 @@
             }
           );
 
-          indexerFfiPackage = craneLib.buildPackage (
-            commonArgs
-            // {
-              pname = "logos-execution-zone-indexer-ffi";
-              version = "0.1.0";
-              cargoExtraArgs = "-p indexer_ffi";
-              postInstall = ''
-                mkdir -p $out/include
-                cp lez/indexer/ffi/indexer_ffi.h lez/ffi_types/ffi_types.h $out/include/
-              ''
-              + pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
-                install_name_tool -id @rpath/libindexer_ffi.dylib $out/lib/libindexer_ffi.dylib
-              '';
-            }
-          );
         in
         {
           core = coreFfiPackage;
-          indexer = indexerFfiPackage;
           default = coreFfiPackage;
         }
       );
@@ -186,14 +170,9 @@
           coreFfiShell = pkgs.mkShell {
             inputsFrom = [ coreFfiPackage ];
           };
-          indexerFfiPackage = self.packages.${system}.indexer;
-          indexerFfiShell = pkgs.mkShell {
-            inputsFrom = [ indexerFfiPackage ];
-          };
         in
         {
           core = coreFfiShell;
-          indexer = indexerFfiShell;
           default = coreFfiShell;
         }
       );

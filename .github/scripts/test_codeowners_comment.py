@@ -55,8 +55,6 @@ class PatternTests(unittest.TestCase):
 
     def test_wildcard_segment_in_directory(self) -> None:
         self.assertTrue(matches("/lez/programs/ping_*/", "lez/programs/ping_core/src/lib.rs"))
-        self.assertTrue(matches("/tests/indexer_*", "tests/indexer_helpers/mod.rs"))
-        self.assertFalse(matches("/tests/indexer_*", "tests/sub/indexer_x.rs"))
 
     def test_escaped_space(self) -> None:
         rules = parse_codeowners("/docs/my\\ guide/ @a\n")

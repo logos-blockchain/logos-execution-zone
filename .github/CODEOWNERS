@@ -107,13 +107,8 @@
 /lez/system_accounts/                         @arjentix @schouhy @erhant
 /lez/testnet_initial_state/                   @agureev @Pravdyvy
 
-## Indexer
-/lez/indexer/                                 @erhant @moudyellaz @Pravdyvy
-/lez/explorer_service/                        @arjentix @schouhy @agureev
-
 ## FFI bindings
 /lez/core_ffi/                                @Pravdyvy
-/lez/indexer/ffi/                             @Pravdyvy @erhant
 /lez/ffi_types/                               @Pravdyvy
 
 ## Wallet
@@ -150,14 +145,13 @@
 /integration_tests/tests/sealed_messages.rs   @agureev
 /integration_tests/tests/private_*.rs         @agureev @jonesmarvin8
 
-## Integration tests: sequencer and indexer
+## Integration tests: sequencer
 /integration_tests/tests/channel_config_threshold.rs @schouhy
 /integration_tests/tests/slashing.rs          @schouhy
 /integration_tests/tests/sequencer_rejoin.rs  @schouhy @agureev
 /integration_tests/tests/multi_sequencer.rs   @schouhy @erhant
 /integration_tests/tests/sequencer_stake_demo.rs @erhant @schouhy
 /integration_tests/tests/gossip.rs            @erhant
-/integration_tests/tests/indexer_*            @schouhy @erhant
 
 ## Integration tests: multi-zone and shared accounts
 /integration_tests/tests/two_zone.rs          @Pravdyvy @moudyellaz
