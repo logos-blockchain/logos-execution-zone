@@ -1058,7 +1058,7 @@ pub async fn verify_commitment_is_in_state(
     seq_client: &SequencerClient,
 ) -> bool {
     seq_client
-        .get_proofs_and_root(vec![commitment], Vec::new())
+        .get_proofs_and_root(vec![commitment], Vec::new(), None)
         .await
         .ok()
         .and_then(|(proofs, _, _)| proofs.into_iter().next().flatten())
@@ -1097,7 +1097,7 @@ async fn wait_until_genesis(client: &SequencerClient) -> Result<()> {
 
     let wait = async {
         loop {
-            if client.get_last_block_id().await? >= 1 {
+            if client.get_last_block_id().await?.unwrap_or(0) >= 1 {
                 return Ok::<(), anyhow::Error>(());
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;

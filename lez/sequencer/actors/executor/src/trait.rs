@@ -16,8 +16,8 @@ use crate::{
     protocol::{
         ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
         GetAccountView, GetBlock, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
-        GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
-        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
+        GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
         GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
         SubmitSystemApproval, Transaction,
     },
@@ -29,7 +29,8 @@ pub trait ExecutorActorTrait:
     + Message<Transaction, Reply = Result<()>>
     + Message<GetBlock, Reply = Result<Option<Block>>>
     + Message<GetBlockRange, Reply = DelegatedReply<Result<Vec<Block>>>>
-    + Message<GetLastBlockId, Reply = Result<BlockId>>
+    + Message<GetLastBlockId, Reply = Result<Option<BlockId>>>
+    + Message<GetLastFinalizedBlockId, Reply = Result<Option<BlockId>>>
     + Message<GetAccountBalance, Reply = Result<Balance>>
     + Message<GetTransaction, Reply = Result<Option<(LeeTransaction, BlockId)>>>
     + Message<GetTransactionReceipt, Reply = Result<Option<TransactionReceipt>>>

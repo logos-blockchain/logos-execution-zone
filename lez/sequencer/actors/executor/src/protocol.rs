@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use common::{HashType, PageLimit, transaction::LeeTransaction};
+use common::{Finality, HashType, PageLimit, transaction::LeeTransaction};
 use kameo::Reply;
 use lee::PublicationsPage;
 use lee_core::{
@@ -95,8 +95,12 @@ impl<const N: usize, T: Copy + num_traits::CheckedSub + TryInto<usize>> TryFrom<
 
 pub struct GetLastBlockId;
 
+pub struct GetLastFinalizedBlockId;
+
+/// `finality`: `None` means data at head state.
 pub struct GetAccountBalance {
     pub account_id: AccountId,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetTransaction {
@@ -108,13 +112,17 @@ pub struct GetTransactionReceipt {
     pub tx_hash: HashType,
 }
 
+/// `finality`: `None` means data at head state.
 pub struct GetAccountNonces {
     pub account_ids: Vec<AccountId>,
+    pub finality: Option<Finality>,
 }
 
+/// `finality`: `None` means data at head state.
 pub struct GetProofsAndRoot {
     pub commitments: Vec<Commitment>,
     pub message_positions: Vec<CommitmentPosition>,
+    pub finality: Option<Finality>,
 }
 
 #[derive(Reply)]
@@ -128,17 +136,23 @@ pub struct GetProofsAndRootReply {
     pub root: CommitmentSetDigest,
 }
 
+/// `finality`: `None` means data at head state.
 pub struct GetAccount {
     pub account_id: AccountId,
+    pub finality: Option<Finality>,
 }
 
+/// `finality`: `None` means data at head state.
 pub struct GetAccountView {
     pub actor_state_selector: Actor,
+    pub finality: Option<Finality>,
 }
 
+/// `finality`: `None` means data at head state.
 pub struct GetPublications {
     pub from_position: CommitmentPosition,
     pub limit: PageLimit,
+    pub finality: Option<Finality>,
 }
 
 #[derive(Reply)]
@@ -146,12 +160,16 @@ pub struct GetPublicationsReply {
     pub page: PublicationsPage,
 }
 
+/// `finality`: `None` means data at head state.
 pub struct GetMessagePath {
     pub position: CommitmentPosition,
+    pub finality: Option<Finality>,
 }
 
+/// `finality`: `None` means data at head state.
 pub struct GetRecoveryBinding {
     pub address: AccountId,
+    pub finality: Option<Finality>,
 }
 
 pub struct GetChannelId;

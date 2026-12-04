@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use anyhow::Result;
-use common::{block::Block, transaction::LeeTransaction};
+use common::{Finality, block::Block, transaction::LeeTransaction};
 use kameo::{
     actor::{ActorRef, Spawn as _},
     error::HookError,
@@ -37,8 +37,8 @@ use crate::{
     ExecutorActor,
     error::Error,
     protocol::{
-        ExecutorStatus, GetAccountBalance, GetLastBlockId, GetStatus, GetZoneId, ProduceBlock,
-        Transaction, TransactionOrigin,
+        ExecutorStatus, GetAccountBalance, GetLastBlockId, GetLastFinalizedBlockId, GetStatus,
+        GetZoneId, ProduceBlock, Transaction, TransactionOrigin,
     },
 };
 
@@ -162,11 +162,12 @@ async fn a_fresh_start_creates_the_channel_on_genesis() -> Result<()> {
     let store = SharedStore::default();
     let executor = start(&config, &store, &CannedChannel::absent().share()).await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(1));
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[0].account_id
+                account_id: accounts[0].account_id,
+                finality: None,
             })
             .await?,
         accounts[0].balance
@@ -174,7 +175,8 @@ async fn a_fresh_start_creates_the_channel_on_genesis() -> Result<()> {
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[1].account_id
+                account_id: accounts[1].account_id,
+                finality: None,
             })
             .await?,
         accounts[1].balance
@@ -298,7 +300,7 @@ async fn a_start_over_a_stored_genesis_bootstraps_from_the_channel() -> Result<(
     .await?;
     executor.ask(ready(channel_id)).await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(1));
     Ok(())
 }
 
@@ -418,7 +420,7 @@ async fn an_empty_chain_goes_online_on_an_unfinalized_genesis() -> Result<()> {
         matches!(online, ExecutorStatus::Online { height: 2, .. }),
         "{online:?}"
     );
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(channel.lock().publisher_inits, 1);
 
     // Finalizing the genesis later keeps the head where it is.
@@ -427,7 +429,7 @@ async fn an_empty_chain_goes_online_on_an_unfinalized_genesis() -> Result<()> {
         finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
     )
     .await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     Ok(())
 }
 
@@ -462,7 +464,7 @@ async fn a_restart_goes_online_on_stored_unfinalized_blocks() -> Result<()> {
             ],
         )
         .await?;
-        assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+        assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
     }
@@ -573,6 +575,112 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
     );
     assert_eq!(final_height(&store), Some(1));
     assert_eq!(stored_view(&store), [mock_msg_of(&second)]);
+    Ok(())
+}
+
+/// Tip and finalized block id are different.
+#[test]
+async fn finalized_non_finalized_id_correctness() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &channel).await?;
+
+    executor.ask(ready(channel_id)).await?;
+    executor
+        .ask(ChannelEvent {
+            channel_id,
+            event: ChannelEventKind::Update(Box::new(ChannelUpdate {
+                lib_slot: Slot::from(4),
+                view: ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
+                finalized: vec![ChannelEntry {
+                    final_slot: Some(4),
+                    ..view_entry(&genesis, MsgId::root())
+                }],
+                ..empty_channel_update()
+            })),
+        })
+        .await?;
+
+    let last_block_id = executor.ask(GetLastBlockId).await?;
+
+    assert_eq!(last_block_id, Some(2));
+
+    let last_fin_block_id = executor.ask(GetLastFinalizedBlockId).await?;
+
+    assert_eq!(last_fin_block_id, Some(1));
+    Ok(())
+}
+
+/// Tip and finalized states are different.
+#[test]
+async fn finalized_non_finalized_state_correctness() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let store = SharedStore::default();
+    let channel = CannedChannel::absent().share();
+    let accounts = initial_public_user_accounts();
+
+    // Produce block 2 (a user transfer), then stop before it finalizes.
+    let _tx = {
+        let executor = start(&config, &store, &channel).await?;
+        let tx = transfer(&executor, 0, 10).await?;
+        executor
+            .ask(Transaction {
+                transaction: tx.clone(),
+                origin: TransactionOrigin::User,
+            })
+            .await?;
+        executor.ask(ProduceBlock).await?;
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+        tx
+    };
+    let [genesis, _] =
+        <[Block; 2]>::try_from(store.blocks()).expect("genesis and block 2 are stored");
+
+    // Only genesis is on the channel, so block 2 must come back as *head*, not
+    // final.
+    channel.serve(CannedChannel {
+        tip: Some(mock_msg_of(&genesis)),
+        ..CannedChannel::empty()
+    });
+    let executor = start(&config, &store, &channel).await?;
+    replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
+
+    let last_block_id = executor.ask(GetLastBlockId).await?;
+
+    assert_eq!(last_block_id, Some(2));
+
+    let last_fin_block_id = executor.ask(GetLastFinalizedBlockId).await?;
+
+    assert_eq!(last_fin_block_id, Some(1));
+
+    assert!(
+        executor
+            .ask(GetAccountBalance {
+                account_id: accounts[0].account_id,
+                finality: None,
+            })
+            .await?
+            < accounts[0].balance - 10
+    );
+    assert_eq!(
+        executor
+            .ask(GetAccountBalance {
+                account_id: accounts[0].account_id,
+                finality: Some(Finality::Final),
+            })
+            .await?,
+        accounts[0].balance
+    );
     Ok(())
 }
 
@@ -734,7 +842,7 @@ async fn a_chain_with_finalized_blocks_goes_online_at_ready() -> Result<()> {
             ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
         ))
         .await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(channel.lock().publisher_inits, 1);
     Ok(())
 }
@@ -849,7 +957,8 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
     assert!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[0].account_id
+                account_id: accounts[0].account_id,
+                finality: None,
             })
             .await?
             < accounts[0].balance - balance_to_move
@@ -857,7 +966,8 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[1].account_id
+                account_id: accounts[1].account_id,
+                finality: None,
             })
             .await?,
         accounts[1].balance + balance_to_move
@@ -951,7 +1061,8 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: recipient.account_id
+                account_id: recipient.account_id,
+                finality: None,
             })
             .await?,
         recipient.balance + balance_to_move,
@@ -1063,7 +1174,7 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
     });
     let executor = start(&config, &store, &channel).await?;
     replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
 
     // The L1 orphans block 2 and adopts a competing empty block 2'.
     let block2_prime =
@@ -1088,11 +1199,12 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
 
     // The head reorged onto 2': transfer reverted, store overwritten, and the
     // orphaned user tx returned to the mempool.
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: initial_public_user_accounts()[0].account_id
+                account_id: initial_public_user_accounts()[0].account_id,
+                finality: None,
             })
             .await?,
         initial_public_user_accounts()[0].balance,
@@ -1169,7 +1281,7 @@ async fn a_restart_reanchors_on_the_persisted_final_snapshot() -> Result<()> {
         ))
         .await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(
         store.lock().blocks[&2].header.hash,
         blocks[1].header.hash,
