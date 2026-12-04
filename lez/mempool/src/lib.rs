@@ -20,8 +20,9 @@ pub enum Rejected {
 }
 
 /// A held item and the lane slots it takes.
-struct Entry<T, G, N> {
+struct Entry<T, K, G, N> {
     item: T,
+    priority: K,
     slots: Vec<(G, N)>,
     /// Whether `ready` currently holds it, so it is never enqueued twice.
     queued: bool,
@@ -52,7 +53,7 @@ pub struct MemPool<T, K = (), G = (), N = ()> {
     /// Arrival numbers: counting up from 0 for inserted items, down from -1 for given back ones.
     next_arrival: i64,
     next_given_back: i64,
-    items: HashMap<i64, Entry<T, G, N>>,
+    items: HashMap<i64, Entry<T, K, G, N>>,
     /// Per lane, arrivals by slot; only the first is eligible.
     lanes: HashMap<G, BTreeMap<N, i64>>,
     /// Ready items: given back ones first, then the highest bid, earlier arrival breaks ties.
@@ -72,7 +73,7 @@ impl<T> MemPool<T> {
     }
 }
 
-impl<T, K: Ord, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
+impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
     #[must_use]
     pub fn new(
         max_size: usize,
@@ -130,9 +131,10 @@ impl<T, K: Ord, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
         }
         let evicted = if self.len() >= self.max_size {
             let victim = self.eviction_candidate(&slots).ok_or(Rejected::Full)?;
-            let outbid = self.items.get(&victim).is_some_and(|held| {
-                (self.outbids)(&(self.priority)(&item), &(self.priority)(&held.item))
-            });
+            let outbid = self
+                .items
+                .get(&victim)
+                .is_some_and(|held| (self.outbids)(&(self.priority)(&item), &held.priority));
             if !outbid {
                 return Err(Rejected::Underpriced);
             }
@@ -153,24 +155,26 @@ impl<T, K: Ord, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
     }
 
     /// Gives an item back past the size bound, replacing whatever holds its slots. It holds them
-    /// but does not pop until [`Self::unpark`], then pops before anything inserted. Dropped if it
-    /// would close a cycle.
+    /// but does not pop until [`Self::unpark`], then pops before anything inserted. Returns what
+    /// it replaced, or the item itself if it would close a cycle.
     ///
     /// Given back items pop among themselves by priority, ties last in first out, so hand a batch
     /// back in reverse.
-    pub fn give_back(&mut self, item: T) {
+    pub fn give_back(&mut self, item: T) -> Result<Vec<T>, T> {
         let slots = (self.slots_of)(&item);
         let holders = self.holders(&slots);
         if self.closes_cycle(&slots, &holders) {
-            return;
+            return Err(item);
         }
-        for arrival in holders {
-            self.remove(arrival);
-        }
+        let replaced = holders
+            .into_iter()
+            .filter_map(|arrival| self.remove(arrival))
+            .collect();
         let arrival = self.next_given_back;
         self.next_given_back = arrival.saturating_sub(1);
         self.add(arrival, item, slots, true);
         self.parked.push(arrival);
+        Ok(replaced)
     }
 
     /// Lets everything given back pop again.
@@ -232,6 +236,7 @@ impl<T, K: Ord, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
                 .insert(at.clone(), arrival);
         }
         let entry = Entry {
+            priority: (self.priority)(&item),
             item,
             slots,
             queued: false,
@@ -281,15 +286,22 @@ impl<T, K: Ord, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
         holders
     }
 
-    /// The lowest bid among the inserted, unparked lane tails, latest arrival on ties: removing
-    /// it strands nothing. One ahead of `slots` in a lane they share is spared, as evicting it
-    /// would only leave a gap before them. O(n) per call.
+    /// The inserted lane tail to evict: removing it strands nothing. Stuck ones go first, those in
+    /// a lane headed by an item parked in place (one that cannot pop yet), then the lowest bid,
+    /// latest arrival on ties. Given back items are spared, as is one ahead of `slots` in a
+    /// lane they share, since evicting it would only leave a gap before them. O(n) per call.
     fn eviction_candidate(&self, slots: &[(G, N)]) -> Option<i64> {
+        let stuck = |entry: &Entry<T, K, G, N>| {
+            entry.slots.iter().any(|(lane, _)| {
+                self.head(lane).is_some_and(|head| {
+                    head >= 0 && self.items.get(&head).is_some_and(|held| held.parked)
+                })
+            })
+        };
         self.items
             .iter()
             .filter(|&(&arrival, entry)| {
                 arrival >= 0
-                    && !entry.parked
                     && !is_ahead(&entry.slots, slots)
                     && entry.slots.iter().all(|(lane, at)| {
                         self.lanes
@@ -298,7 +310,7 @@ impl<T, K: Ord, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
                             .is_some_and(|(last, _)| last == at)
                     })
             })
-            .min_by_key(|&(&arrival, entry)| ((self.priority)(&entry.item), Reverse(arrival)))
+            .min_by_key(|&(&arrival, entry)| (!stuck(entry), &entry.priority, Reverse(arrival)))
             .map(|(&arrival, _)| arrival)
     }
 
@@ -357,7 +369,7 @@ impl<T, K: Ord, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N> {
             && !std::mem::replace(&mut entry.queued, true)
         {
             self.ready
-                .push((arrival < 0, (self.priority)(&entry.item), Reverse(arrival)));
+                .push((arrival < 0, entry.priority.clone(), Reverse(arrival)));
         }
     }
 }
@@ -532,7 +544,7 @@ mod tests {
         let mut pool = laned_pool(10);
 
         pool.insert((1, vec![('A', 0)], "a0")).unwrap();
-        pool.give_back((1, vec![('B', 0)], "b0"));
+        pool.give_back((1, vec![('B', 0)], "b0")).unwrap();
         pool.expire(Duration::from_secs(60));
         assert_eq!(pool.len(), 2);
 
@@ -564,6 +576,27 @@ mod tests {
     }
 
     #[test]
+    fn a_full_pool_evicts_a_lane_stuck_behind_a_parked_head_first() {
+        let mut pool = laned_pool(3);
+
+        // `a0` is held back at pop, so `a1`, the richest tail, is stuck behind it
+        pool.insert((5, vec![('A', 0)], "a0")).unwrap();
+        pool.insert((9, vec![('A', 1)], "a1")).unwrap();
+        pool.insert((1, vec![('B', 0)], "b0")).unwrap();
+        assert_eq!(
+            pool.pop_unless(|&(_, _, tag)| tag == "a0").map(|i| i.2),
+            Some("b0")
+        );
+        pool.insert((1, vec![('B', 1)], "b1")).unwrap();
+
+        // it still has to be outbid, but goes before the cheaper `b1`
+        pool.insert((10, vec![('C', 0)], "c")).unwrap();
+        assert_eq!(pool.get(&'A', &1), None, "the stuck tail goes first");
+        pool.unpark();
+        assert_eq!(drain(&mut pool), vec!["c", "a0", "b1"]);
+    }
+
+    #[test]
     fn rejects_an_item_that_would_close_a_cycle() {
         let mut pool = laned_pool(10);
 
@@ -589,7 +622,8 @@ mod tests {
         let mut pool = laned_pool(10);
 
         pool.insert((9, vec![('A', 0)], "resubmitted")).unwrap();
-        pool.give_back((1, vec![('A', 0)], "orphan"));
+        let replaced = pool.give_back((1, vec![('A', 0)], "orphan")).unwrap();
+        assert_eq!(replaced.len(), 1);
         pool.unpark();
 
         assert_eq!(drain(&mut pool), vec!["orphan"]);
@@ -602,8 +636,8 @@ mod tests {
         pool.insert(1).unwrap();
         pool.insert(2).unwrap();
         // past the bound
-        pool.give_back(10);
-        pool.give_back(20);
+        pool.give_back(10).unwrap();
+        pool.give_back(20).unwrap();
         assert_eq!(pool.len(), 4);
 
         assert_eq!(pool.pop(), Some(1), "parked items do not pop");
@@ -625,7 +659,7 @@ mod tests {
         // popping `a0` made `a1` ready; giving `a0` back must block it again
         let a0 = pool.pop().unwrap();
         assert_eq!(a0.2, "a0");
-        pool.give_back(a0);
+        pool.give_back(a0).unwrap();
         assert_eq!(drain(&mut pool), vec!["b0"]);
 
         pool.unpark();
@@ -648,7 +682,7 @@ mod tests {
             vec!["h", "a0", "a1"]
         );
         for item in taken.into_iter().rev() {
-            pool.give_back(item);
+            pool.give_back(item).unwrap();
         }
         pool.unpark();
 
