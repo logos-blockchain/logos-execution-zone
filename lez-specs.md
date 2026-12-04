@@ -30,7 +30,7 @@ Bedrock is the L1 chain. It acts as the canonical ordering layer and settlement 
 
 ### Clients
 
-- **Wallet.** Talks to the sequencer RPC: it submits transactions and reads account state. Before submitting a public transaction it simulates it within its configured `gas_limit` (default `MAX_GAS_EXEC`) to measure its cycles, declares those cycles plus `public_gas_margin_percent` (default 25%), and sets `max_fee` to that gas priced at the base fees `fee_headroom_blocks` (default 5) full blocks past the `getFeeState` quote; it refuses a transaction whose simulation reverts unless reverts are allowed. It builds and proves privacy-preserving transactions locally, so the sequencer only verifies proofs, and prices an in-proof reserve the same way, pricing it again if admission finds it below the head's fee (`-31901`). It discovers its private notes by scanning blocks (`getBlockRange`; see [Encrypted private account discovery](lee-specs.md#encrypted-private-account-discovery)) and the messages sent to it through `getPublications`. It signs for the zone the sequencer reports (`getZoneId`) unless its config pins one. Key derivation and note encryption follow LEE's key protocol (see [`key-specs.md`](key-specs.md)). The sequencer's block, transaction, and account queries remain until the wallet reads from the indexer.
+- **Wallet.** Talks to the sequencer RPC: it submits transactions and reads account state. Before submitting a public transaction it simulates it within its configured `gas_limit` (default `MAX_GAS_EXEC`) to measure its cycles, declares those cycles plus `public_gas_margin_percent` (default 25%), and sets `max_fee` to that gas priced at the base fees `fee_headroom_blocks` (default 5) full blocks past the `getFeeState` quote; it refuses a transaction whose simulation reverts unless reverts are allowed. It builds and proves privacy-preserving transactions locally, so the sequencer only verifies proofs, and prices an in-proof reserve the same way, pricing it again if admission finds it below the head's fee (`-31901`). It discovers its private notes by scanning blocks (`getBlockRange`; see [Encrypted private account discovery](lee-specs.md#encrypted-private-account-discovery)) and the messages sent to it through `getPublications`. It signs for the zone the sequencer reports (`getZoneId`) unless its config pins one. Key derivation and note encryption follow LEE's key protocol (see [`key-specs.md`](key-specs.md)).
 - **Explorer.** A web interface over the indexer RPC; it holds no state of its own.
 
 ## LEZ basic types and constants
@@ -422,7 +422,7 @@ A block is valid on top of the current tip if all of the following hold. The seq
 - **Clock tail:** The **last** transaction is exactly `clock_invocation(block_id, timestamp)`.
 - **Fee tail:** The **second-to-last** transaction is exactly the fee invocation for this block: the fee summary derived from settling the block's user transactions, the resulting payout, and the producer's reward account, paid present or bound, which may not be a clock, fee or bridge account (see [Block-tail distribution](#block-tail-distribution)).
 - **System upgrade slot:** At most one system upgrader transaction, and only directly before the fee invocation. A block at the activation height of a scheduled upgrade must apply it (see [System upgrades](#system-upgrades)).
-- **User transactions:** Every other transaction applies, meaning it meets LEE's acceptance criteria (see [`lee-specs.md`](lee-specs.md#public-transaction-acceptance-criteria)). In the genesis block these must be public transactions, applied directly; in every other block each one settles through the fee rules (see [Fees](#fees)).
+- **User transactions:** Every other transaction applies, meaning it meets LEE's acceptance criteria (see the [public](lee-specs.md#public-transaction-acceptance-criteria) and [privacy-preserving](lee-specs.md#privacy-preserving-transaction-acceptance-criteria) acceptance criteria). In the genesis block these must be public transactions, applied directly; in every other block each one settles through the fee rules (see [Fees](#fees)).
 - **Receipts:** `body.receipts` equals, entry for entry, the receipts that settling the user transactions produces.
 - **Restricted accounts:** Outside the genesis block, no user transaction modifies a system account in a way only system transactions may (see [System accounts](#system-accounts)).
 - **Gas caps:** The block's total charged execution and storage gas stay within `MAX_GAS_EXEC` and `MAX_GAS_STOR`.
@@ -488,7 +488,7 @@ fn apply_block(tip: Option<Tip>, block: Block, state: &mut V03State) {
 }
 ```
 
-These rules do not check a system injection against its source: a bridge `Deposit` forged in the injection shape still applies. Deposits are not yet verified against their L1 event.
+These rules do not check a system injection against its source: a bridge `Deposit` forged in the injection shape still applies. Deposits are not verified against their L1 event.
 
 The block timestamp is not validated: it need not increase, and it is not bounded by the current time. The clock program checks only that `block_id` advances by one, so the timestamp in the clock account, and the one LEE checks timestamp validity windows against, is whatever the producer chose.
 
@@ -593,7 +593,7 @@ A block whose `gas_used_exec` or `gas_used_stor` exceeds `MAX_GAS_EXEC` or `MAX_
 
 ### Block-tail distribution
 
-The fee invocation, the forced second-to-last transaction, sends the fee program's `Distribute { summary, payout, producer }` to the fee state actor. It applies the block's summary to the fee state, moves base revenue from the inbox into escrow, pays tips to the producer, and pays the producer a payout smoothed over the last `SMOOTHING_WINDOW` (50) blocks from escrow (see [docs/builtin_programs.md](docs/builtin_programs.md), Fee program).
+The fee invocation, the forced second-to-last transaction, sends the fee program's `Distribute { summary, payout, producer }` to the fee state actor. It applies the block's summary to the fee state, moves base revenue from the inbox into escrow, pays tips to the producer, and pays the producer a payout smoothed over the last `SMOOTHING_WINDOW` (50) blocks from escrow (see [Fee program](docs/builtin_programs.md#fee-program)).
 
 `producer` is the producer's reward account, which it chooses freely (a sequencer uses its stake ownership account); it may not be a clock, fee or bridge account. The fee invocation pays it in one of two ways, marked by whether it declares the producer's native balance:
 
@@ -701,7 +701,7 @@ A change goes through these steps:
 
 A `Cancel` or `Install` takes effect in the block that carries it. Because the slot comes last among the user transactions, an `Apply` or `Install` changes code only for what follows it: the fee and clock invocations of the same block, then every later block.
 
-System upgrader transactions are unsigned and fee-exempt (see [Note on replay attacks](#note-on-replay-attacks) for their replay protection). The system upgrader keeps its state in a registry PDA, which the restricted-account guard protects (see [System accounts](#system-accounts)). Its own code cannot change on chain: it is seeded immutable, so only a hard fork can change it. The program itself is specified in [docs/builtin_programs.md](docs/builtin_programs.md).
+System upgrader transactions are unsigned and fee-exempt (see [Note on replay attacks](#note-on-replay-attacks) for their replay protection). The system upgrader keeps its state in a registry PDA, which the restricted-account guard protects (see [System accounts](#system-accounts)). Its own code cannot change on chain: it is seeded immutable, so only a hard fork can change it. The program itself is specified in [docs/builtin_programs.md](docs/builtin_programs.md#system-upgrader-program).
 
 ### Native supply
 
@@ -781,7 +781,7 @@ Every signature covers the zone (see [LEE state](lee-specs.md#lee-state)), so a 
 
 ## Clock transaction
 
-Every block contains a mandatory clock transaction appended as the **last transaction**, immediately after the fee invocation. It sends the clock program's `Tick` to the clock actor, the clock program's actor state in the clock account (see [docs/builtin_programs.md](docs/builtin_programs.md), Clock program):
+Every block contains a mandatory clock transaction appended as the **last transaction**, immediately after the fee invocation. It sends the clock program's `Tick` to the clock actor, the clock program's actor state in the clock account (see [Clock program](docs/builtin_programs.md#clock-program)):
 
 ```rust
 const CLOCK_PROGRAM_ACCOUNT_ID: AccountId = AccountId::new(*b"/LEZ/ClockProgramAccount/0000000");
@@ -839,7 +839,7 @@ A refusal returns JSON-RPC error `-32602` (InvalidParams) with its cause, except
 - Entries are tagged `User` (submitted over RPC, or returned from an orphaned block) or `Gossip` (received from a peer sequencer)
 - The queue is FIFO, except that deferred transactions, and the transactions of a block discarded because the channel moved, are re-queued at the front in their original order
 - Each pending transaction holds its signers' `(account, nonce)` slots until it is included, dropped, or overtaken by the head; an identical re-send is not queued twice
-- Bridge deposits, slashes, unstake finalizations and system upgrader transactions never enter the mempool: they are drained from the store or built fresh each turn and tagged `Sequencer`: deposits, slashes and finalizations ahead of mempool transactions, the system upgrader's transaction after them (see [Block production](#block-production)). The one exception is an approved system change from an orphaned block, which cannot be rebuilt and is returned to the mempool
+- The sequencer's own bridge deposits, slashes, unstake finalizations and system upgrader transactions do not go through the mempool: they are drained from the store or built fresh each turn and tagged `Sequencer`. Deposits, slashes and finalizations go ahead of mempool transactions, and the system upgrader's transaction after them (see [Block production](#block-production)). An orphaned block's slashes, finalizations and approved system changes are returned to the mempool with its user transactions (see [Finality](#finality))
 
 ### Block production
 
@@ -851,8 +851,9 @@ A sequencer produces a block only when Bedrock reports that it holds the channel
 4. Apply each transaction to the working state, stopping at `max_num_tx_in_block` transactions (store-drained ones included):
     - A store-drained transaction is exempt and applied directly. If it fails it is skipped and drained again next turn.
     - A mempool transaction is dropped if it is a bridge `Deposit`, then screened for its fee, then settled on a scratch copy of the state exactly as a follower would (see [Block acceptance criteria](#block-acceptance-criteria) and [Fees](#fees)). One that fails is **silently dropped** (error logged; no error sent to submitter).
+    - A transaction that would release a key's whole stake is left out unless it is that key's `FinalizeUnstake` and the full stake release rule allows it (see [Block acceptance criteria](#block-acceptance-criteria)).
 
-    A transaction that would push the block over `max_block_size`, or its declared gas over the block caps, is deferred to the next block, and the block takes no further transactions. A mempool transaction whose declared gas exceeds the caps outright is dropped instead. A store-drained transaction too large for even an empty block is skipped.
+    A transaction that would push the block over `max_block_size`, or its declared gas over the block caps, is deferred to the next block, and the block takes no further transactions. A mempool transaction whose declared gas exceeds the caps outright is dropped instead. A transaction too large for even an empty block is left out: a mempool transaction is dropped, and a store-drained one is skipped.
 5. Fill the system upgrade slot, directly before the fee invocation, with at most one system upgrader transaction: the due `Apply` if a scheduled upgrade activates at this height, otherwise the first change whose collected approvals reach the threshold, then approved changes an orphaned block returned to the mempool. The first that fits and applies is included. Its room is reserved from the start, with the fee's and the clock's. An approved change that no longer applies is dropped, and returned changes left untried go back to the mempool. A sequencer never publishes a block that leaves a due upgrade unapplied: it abandons the block instead (see [System upgrades](#system-upgrades) and [Block acceptance criteria](#block-acceptance-criteria))
 6. Append the fee invocation (with the derived summary and payout, crediting this sequencer's stake ownership account, present if it is in public state and otherwise bound) and the mandatory clock transaction. A sequencer whose ownership account is neither in public state nor bound does not produce.
 7. Compute the block hash
@@ -906,7 +907,7 @@ The recipient is the public account the evidence names: the account of an initia
 The sequencer mints a deposit in one of two ways:
 
 - **After finality.** When Bedrock finalizes a deposit (`FinalizedOp::Deposit`), the sequencer persists a pending record (op id, source tx hash, amount, metadata), so it survives a crash before inclusion, and mints it on its next production turn.
-- **Before finality, pinned.** A deposit seen on the current L1 branch but not yet final may be minted in a block *pinned* on its notes: the block is published together with a channel transfer that re-creates the deposit's notes unchanged, so the bundle lands only on an L1 branch where those notes exist. The transfer needs the channel's transfer threshold of committee signatures, collected over gossip. A peer signs only if it has itself seen each deposit the block mints, with exactly those notes, and none is already minted in a final block. A block that pins deposits carries no withdrawals, and a pin not signed within half a block interval is published unpinned, leaving its deposits to finality.
+- **Before finality, pinned.** A deposit seen on the current L1 branch but not yet final may be minted in a block *pinned* on its notes: the block is published together with a channel transfer that re-creates the deposit's notes unchanged, so the bundle lands only on an L1 branch where those notes exist. The transfer needs the channel's transfer threshold of committee signatures, collected over gossip. A peer signs only if it has itself seen each deposit the block mints, with exactly those notes, and none is already minted in a final block. A block that pins deposits carries no withdrawals, and a pin not signed within half a block interval is published unpinned, leaving its deposits to finality. A deposit whose notes would take the pin past Bedrock's limit on transaction inputs waits for the next block.
 
 Either way, the sequencer builds this transaction, and skips a deposit whose receipt already marks it minted:
 
@@ -1001,7 +1002,7 @@ struct EventRecord {
 
 Which events it persists is set by its `event_filter` config: `archival` keeps every event, and `sources` keeps only those of the listed programs, optionally narrowed to given selectors. The default is an empty `sources` list, which keeps none.
 
-Among the built-in programs only the Bridge emits events:
+Among the built-in programs only the bridge program emits events:
 
 | Event | Selector | Data |
 | --- | --- | --- |
@@ -1037,14 +1038,14 @@ LEE's separators are listed in [`lee-specs.md`](lee-specs.md#domain-separator-su
 
 ## Sequencer RPC
 
-**Transport**: JSON-RPC (jsonrpsee) over HTTP and WebSocket on the same port, max request body 10 MiB. The sequencer offers no subscriptions.
+**Transport**: JSON-RPC (jsonrpsee) over HTTP and WebSocket on the same port, with request and response bodies of at most 10 MiB each. The sequencer offers no subscriptions.
 
 | Method | Parameters | Returns | Description |
 | --- | --- | --- | --- |
 | `sendTransaction` | `tx: LeeTransaction` (Base64-Borsh) | `HashType` | Submit a transaction (see [Transaction submission](#transaction-submission)); returns its hash |
 | `getFeeState` | — | `FeeStateQuote` | Current base fees and the band the next block's can move within, for sizing `max_fee` |
 | `getBlock` | `block_id: BlockId` | `Block?` | Fetch block by ID |
-| `getBlockRange` | `start_block_id: BlockId, end_block_id: BlockId` | `List<Block>` | Fetch an inclusive range of at most `MAX_BLOCK_RANGE_LEN` (1,024) blocks; stops at the first missing block |
+| `getBlockRange` | `start_block_id: BlockId, end_block_id: BlockId` | `List<Block>` | Fetch an inclusive range of at most `MAX_BLOCK_RANGE_LEN` (1,024) blocks; stops at the first missing block; a range whose response exceeds 10 MiB fails (`-32008`) |
 | `getLastBlockId` | — | `BlockId` | Head height (may be unfinalized) |
 | `getTransaction` | `tx_hash: HashType` | `(LeeTransaction, BlockId)?` | Fetch transaction and its block by hash |
 | `getTransactionReceipt` | `tx_hash: HashType` | `TransactionReceipt?` | A transaction's receipt (see [Block structure](#block-structure)); `null` for an unknown transaction and for the fee and clock invocations |
@@ -1062,7 +1063,7 @@ LEE's separators are listed in [`lee-specs.md`](lee-specs.md#domain-separator-su
 | `getSequencerStatus` | — | `SequencerStatus` | Bootstrapping progress, or online with the height and whether this node holds the turn |
 | `submitSystemApproval` | `approval: HexBytes` | `()` | Hand the node a committee member's approval of a system upgrader change: a Borsh `SignedApproval`, as `approve_system_change` prints it (see [System upgrades](#system-upgrades)) |
 | `getSystemProposals` | — | `SystemProposalReport` | The system upgrader proposals the node holds approvals of, and the threshold they need |
-| `checkHealth` | — | `()` | Liveness check |
+| `checkHealth` | — | `()` | Fails (`-32603`) once block production has halted; reads may still answer |
 
 **Error codes:**
 
@@ -1070,6 +1071,7 @@ LEE's separators are listed in [`lee-specs.md`](lee-specs.md#domain-separator-su
 | --- | --- |
 | `-32602` | InvalidParams — a transaction refused by the stateless checks or admission (see [Transaction submission](#transaction-submission)), a refused system approval, or a backwards or too-long block range |
 | `-32603` | InternalError — database or internal failure |
+| `-32008` | Response over the 10 MiB limit (jsonrpsee), e.g. a long `getBlockRange` |
 | `-31900` | Mempool is full |
 | `-31901` | A private fee reserve below the head's base fees; priced again, it may pass |
 | `-31902` | The sequencer is not online yet (still bootstrapping) |
@@ -1138,10 +1140,10 @@ The block, transaction, and account queries are slated for removal once the wall
 | `getLastFinalizedBlockId` | — | `BlockId?` | Latest finalized block |
 | `getBlockById` | `block_id: BlockId` | `Block?` | Fetch block by ID |
 | `getBlockByHash` | `block_hash: HashType` | `Block?` | Fetch block by hash |
-| `getBlocks` | `before: BlockId?, limit: u64` | `List<Block>` | Paginated block list. `limit` is not capped; a page whose response exceeds 10 MiB fails |
+| `getBlocks` | `before: BlockId?, limit: u64` | `List<Block>` | Paginated block list. `limit` is not capped; a page whose response exceeds 10 MiB fails (`-32008`) |
 | `getTransaction` | `tx_hash: HashType` | `Transaction?` | Fetch a transaction by hash |
 | `getTransactionReceipt` | `tx_hash: HashType` | `TransactionReceipt?` | A transaction's receipt; `null` for an unknown transaction and for the fee and clock invocations |
-| `getTransactionsByAccount` | `account_id: AccountId, offset: u64, limit: u64` | `List<Transaction>` | Account transaction history, paged by `offset` and `limit`. `limit` is not capped; a page whose response exceeds 10 MiB fails |
+| `getTransactionsByAccount` | `account_id: AccountId, offset: u64, limit: u64` | `List<Transaction>` | Account transaction history, paged by `offset` and `limit`. `limit` is not capped; a page whose response exceeds 10 MiB fails (`-32008`) |
 | `getEvents` | `filter: GetEventsFilter` | `List<EventRecord>` | Program events in a block range, filtered by tx hash, program, and selector |
 | `getAccount` | `account_id: AccountId` | `Account?` | Current account state (all actor states) |
 | `getAccountAtBlock` | `account_id: AccountId, block_id: BlockId` | `Account?` | Historical account state |
@@ -1149,15 +1151,16 @@ The block, transaction, and account queries are slated for removal once the wall
 | `getAccountView` | `actor: Actor` | `Account?` | Account nonce and the one selected actor state |
 | `getAccountViewAtBlock` | `actor: Actor, block_id: BlockId` | `Account?` | Historical account nonce and selected actor state |
 | `getStatus` | — | `IndexerStatus` | Ingestion state (`Starting`, `Syncing`, `CaughtUp`, `Error`, `Stalled`, with the reason where relevant) and indexed tip |
-| `checkHealth` | — | `()` | Liveness check |
-| `getSchema` | — | `Value` | JSON Schema of `Block`, `EventRecord`, `GetEventsFilter` and `EventSubscriptionFilter` (via `schemars`). Note: this is a JSON Schema, not an OpenRPC document. An OpenRPC `describe` method is a future TODO in the code. |
+| `checkHealth` | — | `()` | Rebuilds the final state from the store; fails (`-32603`) if it cannot |
+| `getSchema` | — | `Value` | JSON Schema of `Block`, `EventRecord`, `GetEventsFilter` and `EventSubscriptionFilter` (via `schemars`). Note: this is a JSON Schema, not an OpenRPC document. |
 
 **Error codes:**
 
 | Code | Meaning |
 | --- | --- |
-| `-32602` | InvalidParams — a bad block range, an event query the indexer's filter does not cover, an unknown transaction hash in `getEvents`, or a response over the size limit |
+| `-32602` | InvalidParams — a bad block range, an event query the indexer's filter does not cover, an unknown transaction hash in `getEvents`, or a `getEvents` response over 8 MiB |
 | `-32603` | InternalError — store failure |
+| `-32008` | Response over the 10 MiB limit (jsonrpsee), e.g. a large `getBlocks` or `getTransactionsByAccount` page |
 
 **Result types:**
 

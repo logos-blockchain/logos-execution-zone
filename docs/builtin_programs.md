@@ -161,7 +161,7 @@ enum Message {
 **Messages:**
 
 - `Deposit { l1_deposit_op_id, recipient_id, amount }` — sent to the deposit-receipt actor for `l1_deposit_op_id`; the program refuses any other receiver. Refused if the receipt is already written; otherwise writes it (one marker byte) and transfers `amount` from the bridge account to `recipient_id`, so each op id mints once. The recipient's `Credit` executes at once when the transaction declares the recipient's balance, and is published to it otherwise (a private genesis allocation). Emits a `bridge::Deposit` event. Injected by the sequencer for L1 deposits (see [`lez-specs.md`](../lez-specs.md#bridge-deposits)), and at genesis with synthetic op ids.
-- `Withdraw { amount, bedrock_account_pk }` — **currently disabled**: the message is defined, but the program refuses it.
+- `Withdraw { amount, bedrock_account_pk }` — **disabled**: the message is defined, but the program refuses it.
 
 ## Sequencer stake program
 

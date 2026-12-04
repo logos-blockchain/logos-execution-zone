@@ -111,7 +111,7 @@ const SYSTEM_UPGRADER_ACCOUNT_ID: AccountId = [0xFD; 32];
 
 `ViewingPublicKey` and `EphemeralPublicKey` are length-prefixed lists. No other length can appear in a valid proof: the circuit fails on a `vpk` of any other length, and it produces or length-checks every `epk`.
 
-> **Encoding:** structures are serialized with borsh, and integers are little-endian, with the exception of the key protocol, which follows BIP-32 (big-endian). Decoding is strict: the entries of a map or set must appear in strictly ascending key order, so every value has exactly one encoding. Where bytes pass through the zkVM (a guest's input and journal, and the circuit's journal), a value is sent as a *frame*: its length as a `u32` little-endian, followed by that many bytes. `to_borsh_frame(x)` is the frame holding `borsh(x)`.
+> **Encoding:** structures are serialized with borsh, and integers are little-endian, with the exception of the [key protocol](key-specs.md#conventions), which follows BIP-32 (big-endian). Decoding is strict: the entries of a map or set must appear in strictly ascending key order, so every value has exactly one encoding. Where bytes pass through the zkVM (a guest's input and journal, and the circuit's journal), a value is sent as a *frame*: its length as a `u32` little-endian, followed by that many bytes. `to_borsh_frame(x)` is the frame holding `borsh(x)`.
 
 > **Version labels:** the labels inside domain strings (`/LEE/v0.3/`, `/LEE/v0.4/`, `/LEE-Keys/v1/`) are fixed parts of each constant and do not track this document's version. Type names such as `V03State` are the code's.
 
@@ -149,14 +149,14 @@ The pair of an account and a program is an *actor* (`Actor { account_id, program
 Some actor states are reserved for protocol use. Apart from the initial state set at [genesis](#genesis), each is written only as follows:
 
 - **Native balance:** the actor state keyed by `NATIVE_TOKEN_PROGRAM_ID`, written only by the native token program.
-- **Signing key state:** for public accounts, the actor state keyed by the signature program's address, holding the account's `SigningKeyState`. It is written only at settlement, never by a program (see the key protocol).
+- **Signing key state:** for public accounts, the actor state keyed by the signature program's address, holding the account's `SigningKeyState`. It is written only at settlement, never by a program (see [Signing key state](key-specs.md#signing-key-state) in the key protocol).
 - **Loader state:** the actor state keyed by `PROGRAM_LOADER_ACCOUNT_ID`, written only by the program loader (see [Program deployment](#program-deployment)).
 
 ### Nonce field
 
 The nonce is a 128-bit integer value. It has different uses depending on the visibility of the account:
 
-- **Public accounts:** The nonce counts the number of accepted transactions the account has signed, including transactions whose execution failed but was charged. This serves as a sequence number to prevent replay of transactions involving this account. Each signed transaction also rotates the account's signing key (see the key protocol). Programs can neither read nor change the nonce or the signing key.
+- **Public accounts:** The nonce counts the number of accepted transactions the account has signed, including transactions whose execution failed but was charged. This serves as a sequence number to prevent replay of transactions involving this account. Each signed transaction also rotates the account's signing key (see [Authorization and key rotation](key-specs.md#authorization-and-key-rotation) in the key protocol). Programs can neither read nor change the nonce or the signing key.
 - **Private accounts:** A pseudorandom value used to provide entropy for the account's commitment, so that the commitment hides the account's state. Every nonce is derived from the nullifier secret key (`nsk`) and the previous nonce. (`nsk` is formally defined in the [Nullifier public key derivation](#nullifier-public-key-derivation) subsection below.)
 
 In both cases the nonce is iteratively produced: each accepted transaction (with the account as the signer) increments a public account's nonce by one, and each private state update derives a fresh nonce from the previous one.
@@ -190,7 +190,7 @@ $$\mathsf{nsk} = \mathsf{SHA256}(\text{"/LEE-Keys/v1/Nullifier/Secret"} \;||\; \
 
 $$\mathsf{npk} = \mathsf{SHA256}(\text{"/LEE-Keys/v1/Nullifier/Public"} \;||\; \mathsf{nsk})$$
 
-Each hash input is 61 bytes: a 29-byte ASCII prefix (not zero-padded) + a 32-byte key. How `ask` and the viewing key are derived from the wallet's master keys is defined by the key protocol.
+Each hash input is 61 bytes: a 29-byte ASCII prefix (not zero-padded) + a 32-byte key. How `ask` and the viewing key are derived from the wallet's master keys is defined by the [key protocol](key-specs.md#private-account-keys).
 
 ```rust
 impl NullifierSecretKey {
@@ -218,7 +218,7 @@ A private witness holds `ask` or `nsk`; what each kind of witness authorizes is 
 
 ### Account ID
 
-**Public account ID:** derived from the commitment to the account's nonce-0 signing key (`c_0`), with a prefix specific to its signing key type. It does not change when the account's signing key rotates. The derivation and its key-type prefixes are defined by the key protocol.
+**Public account ID:** derived from the commitment to the account's nonce-0 signing key (`c_0`), with a prefix specific to its signing key type. It does not change when the account's signing key rotates. The derivation and its key-type prefixes are defined by the [key protocol](key-specs.md#account-id).
 
 $$\mathsf{AccountId} = \mathsf{SHA256}(\mathsf{PUBLIC\_ACCOUNT\_ID\_PREFIX} \;||\; \mathsf{SHA256}(\mathsf{key\_type\_prefix} \;||\; c_0))$$
 
@@ -506,7 +506,7 @@ After decryption the receiver rebuilds the account ID with `AccountId::for_priva
 
 Key agreement uses the ML-KEM-768 key encapsulation mechanism.
 
-- The receiver's viewing secret key is an ML-KEM-768 seed `(d, z)` of two 32-byte values, derived by the key protocol. The viewing public key `vpk` is the `VIEWING_PUBLIC_KEY_LEN`-byte encapsulation key obtained from that seed.
+- The receiver's viewing secret key is an ML-KEM-768 seed `(d, z)` of two 32-byte values, derived by the [key protocol](key-specs.md#viewing-keys). The viewing public key `vpk` is the `VIEWING_PUBLIC_KEY_LEN`-byte encapsulation key obtained from that seed.
 - **Sender (inside the circuit):** for each private output, derive a 32-byte ephemeral secret
   $$\mathsf{esk} = \mathsf{SHA256}(\text{"/LEE/v0.3/esk/"} \;||\; \mathsf{account\_id} \;||\; \mathsf{random\_seed} \;||\; \mathsf{nonce\_le})$$
   where `random_seed` is a 32-byte value supplied by the prover, `account_id` is the output account's own ID, never a blinded alias, and `nonce` is the output account's new nonce (the hash input is 94 bytes; the 14-byte prefix is not padded). Then run deterministic encapsulation against `vpk` with `esk` as the encapsulation randomness. This yields the 32-byte shared secret `ss` and the `ML_KEM_768_CIPHERTEXT_LEN`-byte KEM ciphertext, which is published as `epk`.
@@ -604,7 +604,7 @@ The encryption has no authentication tag, so `decrypt` can succeed with the wron
 
 ## Programs
 
-Programs define the logic for operating on actor states. They are stateless: a program runs once per message, on one actor, and can only change that actor's state. Apart from the initial state a host seeds at genesis, all changes to actor states, public or private, are performed through program execution. The exceptions are maintained by the protocol itself: the nonce (see [Nonce field](#nonce-field)) and the signing key state (see the key protocol).
+Programs define the logic for operating on actor states. They are stateless: a program runs once per message, on one actor, and can only change that actor's state. Apart from the initial state a host seeds at genesis, all changes to actor states, public or private, are performed through program execution. The exceptions are maintained by the protocol itself: the nonce (see [Nonce field](#nonce-field)) and the signing key state (see [Signing key state](key-specs.md#signing-key-state) in the key protocol).
 
 A program is addressed by an `AccountId`, the address of its `ProgramHeader` (see [Program deployment](#program-deployment)). Its `ProgramId` is only the RISC Zero image ID of its bytecode, used to verify its receipts on the private path. The same bytecode deployed at two addresses is two distinct programs, each with its own actor states and PDAs.
 
@@ -1104,7 +1104,7 @@ Built-in programs are part of the node rather than deployed by users. There are 
 
 **Native built-ins.** LEE implements two programs as protocol code rather than as guest ELFs: the native token program (see [Native token program](#native-token-program)) and the program loader (see [Program deployment](#program-deployment)). Their addresses are reserved: no bytecode can be deployed there, and a privacy-preserving transaction cannot claim a guest image for them. The loader is public-only.
 
-**Genesis-seeded built-ins.** A host chain built on LEE, such as each LEZ zone, can add more built-in programs. These are ordinary guest programs seeded at genesis (see [Genesis](#genesis)), either as immutable programs or as system programs at their name-derived addresses (`from_system_program_name`), which the system upgrader can later upgrade. Which programs are seeded is up to the host; LEZ's set is documented in `lez-specs.md`. Additional user-defined programs may also be deployed with the program loader (see [Program deployment](#program-deployment)). The system upgrader is one such program, which a host seeds at `SYSTEM_UPGRADER_ACCOUNT_ID`; LEZ's is described in [`lez-specs.md`](lez-specs.md#system-upgrades) and [`docs/builtin_programs.md`](docs/builtin_programs.md#system-upgrader-program).
+**Genesis-seeded built-ins.** A host chain built on LEE, such as each LEZ zone, can add more built-in programs. These are ordinary guest programs seeded at genesis (see [Genesis](#genesis)), either as immutable programs or as system programs at their name-derived addresses (`from_system_program_name`), which the system upgrader can later upgrade. Which programs are seeded is up to the host; LEZ's set is documented in [`lez-specs.md`](lez-specs.md#built-in-programs). The system upgrader is one such program, which a host seeds at `SYSTEM_UPGRADER_ACCOUNT_ID`; LEZ's is described in [`lez-specs.md`](lez-specs.md#system-upgrades) and [`docs/builtin_programs.md`](docs/builtin_programs.md#system-upgrader-program). Additional user-defined programs may also be deployed with the program loader (see [Program deployment](#program-deployment)).
 
 ## Structure of a public transaction
 
@@ -1188,7 +1188,7 @@ The message hash is `SHA256(PREFIX || borsh_serialize(message))`. Each signer si
 message_with_keys = SHA256(KEYED_PREFIX || zone || message_hash || next_0 || next_1 || …)
 ```
 
-where `zone` is the state's zone (see [LEE state](#lee-state)), and `next_i` is the `i`-th signer's next signing key state (33 bytes: key type and key commitment), in `nonces` order. Every signer signs the same value, so each signature covers the zone and every signer's next signing key state. How a signing key signs it is defined by the key protocol.
+where `zone` is the state's zone (see [LEE state](#lee-state)), and `next_i` is the `i`-th signer's next signing key state (33 bytes: key type and key commitment), in `nonces` order. Every signer signs the same value, so each signature covers the zone and every signer's next signing key state. How a signing key signs it is defined by the [key protocol](key-specs.md#authentication-data-and-signature-verification).
 
 ```rust
 /// ASCII "/LEE/v0.4/KeyedMessage/Public/" zero-padded to 32 bytes
@@ -1207,7 +1207,7 @@ KEYED_PREFIX: [u8; 32] = b"/LEE/v0.4/KeyedMessage/Public/\x00\x00"
 
 ### Witness set
 
-One witness entry per signer, in the order of `nonces`. Each entry authenticates its signer against the account's current signing key and commits it to its next signing key state (see the key protocol). A signer's `Signer`-marked actors receive the root's grants (see [Authorization](#authorization)). Upon acceptance, each signer's nonce is incremented by 1 and its stored signing key state becomes its `next`.
+One witness entry per signer, in the order of `nonces`. Each entry authenticates its signer against the account's current signing key and commits it to its next signing key state (see [Authorization and key rotation](key-specs.md#authorization-and-key-rotation) in the key protocol). A signer's `Signer`-marked actors receive the root's grants (see [Authorization](#authorization)). Upon acceptance, each signer's nonce is incremented by 1 and its stored signing key state becomes its `next`.
 
 ### Fees
 
@@ -1500,7 +1500,7 @@ A regular private account's witness holds one of three keys (`RegularKey`):
 
 - `Authorized(ask)`: authorizes the account's actors listed in the witness's `signer_programs`.
 - `Nullifying(nsk)`: updates the account without authorizing it. `nsk` computes the nullifier that spends the account's current commitment and derives its next nonce, so such an update can only make changes that need no authorization.
-- `FeeOnly(ask)`: authorizes only the transaction's fee entry.
+- `FeeOnly(ask)`: authorizes only the transaction's fee transfer.
 
 A private PDA's witness holds only its `nsk`; its authority comes from its program's seed, not from `ask`.
 
@@ -1643,7 +1643,7 @@ fn private_account_discovery(
 | Purpose | Domain separator |
 |---------|-----------------|
 | Account ID — public | `b"/LEE/v0.3/AccountId/Public/\x00\x00\x00\x00\x00"` |
-| Account ID — public, Schnorr signing key | `b"/LEE/v0.3/AccountId/Public/Schn/"` (see the key protocol) |
+| Account ID — public, Schnorr signing key | `b"/LEE/v0.3/AccountId/Public/Schn/"` (see [Account ID](key-specs.md#account-id) in the key protocol) |
 | Account ID — private | `b"/LEE/v0.3/AccountId/Private/\x00\x00\x00\x00"` |
 | Account ID — public PDA | `b"/LEE/v0.2/AccountId/PDA/\x00\x00\x00\x00\x00\x00\x00\x00"` (historical v0.2 tag) |
 | Account ID — private PDA | `b"/LEE/v0.3/AccountId/PrivatePDA/\x00"` |
@@ -1672,7 +1672,7 @@ fn private_account_discovery(
 | Public transaction signed value | `b"/LEE/v0.4/KeyedMessage/Public/\x00\x00"` |
 | Privacy-preserving transaction signed value | `b"/LEE/v0.4/KeyedMessage/Privacy/\x00"` |
 
-The key protocol defines the domains for deriving keys (`/LEE-Keys/v1/…`, `KeySeed`, `KeyGen`, `KeyCommitment`, and the group key domains).
+The [key protocol](key-specs.md) defines the domains for deriving keys (`/LEE-Keys/v1/…`, `KeySeed`, `KeyGen`, `KeyCommitment`, and the group key domains).
 
 ## Public transaction acceptance criteria
 
@@ -1683,7 +1683,7 @@ A public transaction is checked in this order:
    - `public_context.authorized_accounts` equals the signers (the keys of `nonces`), and every `Signer`-marked actor belongs to a signer;
    - there is one witness entry per signer, and each entry's `auth_data` is well-formed for its signer.
 2. **Nonces:** each signer's nonce equals its account's current nonce (0 for an account without an entry).
-3. **Authentication:** each witness entry authenticates its signer over `message_with_keys` (see [Structure of a public transaction](#structure-of-a-public-transaction)), against the signer's stored signing key state or, at nonce 0 with none stored, against the initial key the entry carries, which must derive the signer's account ID (see the key protocol).
+3. **Authentication:** each witness entry authenticates its signer over `message_with_keys` (see [Structure of a public transaction](#structure-of-a-public-transaction)), against the signer's stored signing key state or, at nonce 0 with none stored, against the initial key the entry carries, which must derive the signer's account ID (see [Initial key](key-specs.md#initial-key) in the key protocol).
 4. **Root declared:** the root's destination is a declared public actor.
 5. **Execution:** the root's delivery and every delivery it causes complete under the cycle budget (see [Message processing](#message-processing) and [Validation of transitions](#validation-of-transitions)).
 6. **Validity windows:** the intersection of every transition's windows contains the block's ID and timestamp.
