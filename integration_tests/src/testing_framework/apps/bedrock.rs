@@ -153,7 +153,7 @@ impl BedrockCluster {
 
     /// Returns the node API selected as the primary endpoint for LEZ services.
     ///
-    /// The current local stack intentionally connects both the indexer and the
+    /// The current local stack intentionally connects the
     /// sequencer to the first Bedrock node. This is not a failover endpoint.
     #[must_use]
     pub const fn primary_api_addr(&self) -> SocketAddr {
