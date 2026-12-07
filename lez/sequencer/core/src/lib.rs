@@ -82,6 +82,11 @@ pub mod system_approvals;
 /// evicts from a full mempool, so a dust raise cannot churn it.
 const EVICTION_BUMP_PERCENT: u128 = 10;
 
+/// How many execution gas units one storage gas unit counts for in priority: the ratio of the
+/// per-block caps, rounded up, so each budget weighs by how scarce it is.
+const STOR_GAS_WEIGHT: u64 =
+    fee_core::market::MAX_GAS_EXEC.div_ceil(fee_core::market::MAX_GAS_STOR);
+
 /// How long a transaction may wait in the mempool, e.g. on a nonce gap that never fills.
 const MEMPOOL_TTL: Duration = Duration::from_mins(10);
 
@@ -2075,11 +2080,14 @@ fn outbids(new: &u128, old: &u128) -> bool {
     new > old && *new >= old.saturating_add(bump)
 }
 
-/// Tip per declared gas, as a 64.64 fixed-point number.
-fn tip_per_gas(tip: u64, gas_limit: u64) -> u128 {
+/// Tip per declared gas, storage weighted by [`STOR_GAS_WEIGHT`], as a 64.64 fixed-point number.
+fn tip_per_gas(tip: u64, gas_limit: u64, gas_stor: u64) -> u128 {
+    let gas = u128::from(gas_stor)
+        .saturating_mul(u128::from(STOR_GAS_WEIGHT))
+        .saturating_add(u128::from(gas_limit));
     u128::from(tip)
         .checked_shl(64)
-        .and_then(|tip| tip.checked_div(u128::from(gas_limit.max(1))))
+        .and_then(|tip| tip.checked_div(gas.max(1)))
         .expect("a u64 shifted by 64 fits u128 and the divisor is nonzero")
 }
 
@@ -2088,7 +2096,7 @@ fn tip_per_gas(tip: u64, gas_limit: u64) -> u128 {
 fn priority(tx: &LeeTransaction) -> u128 {
     match chain_state::classify::classify(tx, false) {
         Ok(chain_state::classify::FeeClass::Charged(view)) => {
-            tip_per_gas(view.tip(), view.gas_limit())
+            tip_per_gas(view.tip(), view.gas_limit(), view.gas_stor())
         }
         Ok(chain_state::classify::FeeClass::Exempt) | Err(_) => 0,
     }

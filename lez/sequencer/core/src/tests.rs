@@ -7893,11 +7893,16 @@ async fn a_privacy_transaction_with_an_invalid_proof_takes_no_slot() {
 
 #[test]
 fn tip_per_gas_ranks_by_tip_over_declared_gas() {
-    use crate::tip_per_gas;
+    use crate::{STOR_GAS_WEIGHT, tip_per_gas};
 
     // 3 over 100k gas outbids 5 over 10M gas
-    assert!(tip_per_gas(3, 100_000) > tip_per_gas(5, 10_000_000));
-    assert_eq!(tip_per_gas(1, 2), tip_per_gas(2, 4));
+    assert!(tip_per_gas(3, 100_000, 0) > tip_per_gas(5, 10_000_000, 0));
+    assert_eq!(tip_per_gas(1, 2, 0), tip_per_gas(2, 4, 0));
+    // a large tx loses to a small one with the same tip and execution gas
+    assert!(tip_per_gas(5, 100_000, 100) > tip_per_gas(5, 100_000, 100_000));
+    // a storage byte weighs the cap ratio in execution gas
+    assert_eq!(STOR_GAS_WEIGHT, 10);
+    assert_eq!(tip_per_gas(5, 1_000, 0), tip_per_gas(5, 0, 100));
     // a zero gas limit does not divide by zero
-    assert_eq!(tip_per_gas(7, 0), tip_per_gas(7, 1));
+    assert_eq!(tip_per_gas(7, 0, 0), tip_per_gas(7, 1, 0));
 }
