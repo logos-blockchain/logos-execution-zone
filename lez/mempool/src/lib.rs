@@ -123,18 +123,19 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
     }
 
     /// Adds an item at its slots, if no other item holds any of them. Into a full pool, it takes
-    /// the place of the lowest lane tail it outbids.
+    /// the place of a stuck lane tail, else of the lowest one it outbids.
     pub fn insert(&mut self, item: T) -> Result<(), Rejected> {
         let slots = (self.slots_of)(&item);
         if !self.holders(&slots).is_empty() {
             return Err(Rejected::Occupied);
         }
         let evicted = if self.len() >= self.max_size {
-            let victim = self.eviction_candidate(&slots).ok_or(Rejected::Full)?;
-            let outbid = self
-                .items
-                .get(&victim)
-                .is_some_and(|held| (self.outbids)(&(self.priority)(&item), &held.priority));
+            let (victim, stuck) = self.eviction_candidate(&slots).ok_or(Rejected::Full)?;
+            let outbid = stuck
+                || self
+                    .items
+                    .get(&victim)
+                    .is_some_and(|held| (self.outbids)(&(self.priority)(&item), &held.priority));
             if !outbid {
                 return Err(Rejected::Underpriced);
             }
@@ -286,11 +287,12 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         holders
     }
 
-    /// The inserted lane tail to evict: removing it strands nothing. Stuck ones go first, those in
-    /// a lane headed by an item parked in place (one that cannot pop yet), then the lowest bid,
-    /// latest arrival on ties. Given back items are spared, as is one ahead of `slots` in a
-    /// lane they share, since evicting it would only leave a gap before them. O(n) per call.
-    fn eviction_candidate(&self, slots: &[(G, N)]) -> Option<i64> {
+    /// The inserted lane tail to evict, and whether it is stuck: removing it strands nothing.
+    /// Stuck ones go first, those in a lane headed by an item parked in place (one that cannot pop
+    /// yet), so their bid is moot; then the lowest bid, latest arrival on ties. Given back items
+    /// are spared, as is one ahead of `slots` in a lane they share, since evicting it would
+    /// only leave a gap before them. O(n) per call.
+    fn eviction_candidate(&self, slots: &[(G, N)]) -> Option<(i64, bool)> {
         let stuck = |entry: &Entry<T, K, G, N>| {
             entry.slots.iter().any(|(lane, _)| {
                 self.head(lane).is_some_and(|head| {
@@ -310,8 +312,9 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
                             .is_some_and(|(last, _)| last == at)
                     })
             })
-            .min_by_key(|&(&arrival, entry)| (!stuck(entry), &entry.priority, Reverse(arrival)))
-            .map(|(&arrival, _)| arrival)
+            .map(|(&arrival, entry)| (arrival, stuck(entry), entry))
+            .min_by_key(|&(arrival, stuck, entry)| (!stuck, &entry.priority, Reverse(arrival)))
+            .map(|(arrival, stuck, _)| (arrival, stuck))
     }
 
     /// Whether an item at `slots`, once `replaced` are gone, would come after something that
@@ -589,8 +592,8 @@ mod tests {
         );
         pool.insert((1, vec![('B', 1)], "b1")).unwrap();
 
-        // it still has to be outbid, but goes before the cheaper `b1`
-        pool.insert((10, vec![('C', 0)], "c")).unwrap();
+        // it goes before the cheaper `b1`, without being outbid
+        pool.insert((6, vec![('C', 0)], "c")).unwrap();
         assert_eq!(pool.get(&'A', &1), None, "the stuck tail goes first");
         pool.unpark();
         assert_eq!(drain(&mut pool), vec!["c", "a0", "b1"]);
