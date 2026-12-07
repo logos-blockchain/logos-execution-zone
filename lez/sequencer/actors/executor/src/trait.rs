@@ -9,13 +9,15 @@ use lee_core::{
     account::{Balance, Nonce},
 };
 use sequencer_actors_common::Reply;
+use sequencer_storage_actor::protocol::AccountTransactionsPage;
 
 use crate::{
     Result,
     error::Error,
     protocol::{
-        ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
-        GetAccountView, GetBlock, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
+        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
+        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
+        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
         GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
         GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
         GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
@@ -29,6 +31,8 @@ pub trait ExecutorActorTrait:
     + Message<Transaction, Reply = Result<()>>
     + Message<GetBlock, Reply = Result<Option<Block>>>
     + Message<GetBlockRange, Reply = DelegatedReply<Result<Vec<Block>>>>
+    + Message<GetBlockByHash, Reply = Result<Option<BlockId>>>
+    + Message<GetAccountTransactions, Reply = Result<Option<AccountTransactionsPage>>>
     + Message<GetLastBlockId, Reply = Result<Option<BlockId>>>
     + Message<GetLastFinalizedBlockId, Reply = Result<Option<BlockId>>>
     + Message<GetAccountBalance, Reply = Result<Balance>>
@@ -38,6 +42,7 @@ pub trait ExecutorActorTrait:
     + Message<GetProofsAndRoot, Reply = Result<GetProofsAndRootReply>>
     + Message<GetAccount, Reply = Result<Option<Account>>>
     + Message<GetAccountView, Reply = Result<Option<Account>>>
+    + Message<GetAccountSummary, Reply = Result<Option<AccountSummary>>>
     + Message<GetPublications, Reply = Result<GetPublicationsReply>>
     + Message<GetMessagePath, Reply = Result<Option<MembershipProof>>>
     + Message<GetRecoveryBinding, Reply = Result<Option<EncryptedNote>>>

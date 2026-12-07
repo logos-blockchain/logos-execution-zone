@@ -10,12 +10,12 @@ use crate::{
     Result,
     error::Error,
     protocol::{
-        AtomicUpdate, DbDump, DeleteBlock, DeleteZoneCheckpoint, DumpDb, GetAccountTransactions,
-        GetAllBlocks, GetBlock, GetBlockByHash, GetChannelViewBytes, GetFinalConfigsBytes,
-        GetFinalSnapshot, GetFirstBlockId, GetLastBlockId, GetLatestBlockMeta, GetLeeState,
-        GetPendingDepositEvents, GetSlashRecordBytes, GetSystemApprovalsBytes,
-        GetTransactionByHash, GetTransactionReceiptByHash, GetZoneAnchor, GetZoneCheckpoint,
-        PendingDepositEventRecord, PutFinalConfigsBytes, PutSlashRecordBytes,
+        AccountTransactionsPage, AtomicUpdate, DbDump, DeleteBlock, DeleteZoneCheckpoint, DumpDb,
+        GetAccountTransactions, GetAllBlocks, GetBlock, GetBlockByHash, GetChannelViewBytes,
+        GetFinalConfigsBytes, GetFinalSnapshot, GetFirstBlockId, GetLastBlockId,
+        GetLatestBlockMeta, GetLeeState, GetPendingDepositEvents, GetSlashRecordBytes,
+        GetSystemApprovalsBytes, GetTransactionByHash, GetTransactionReceiptByHash, GetZoneAnchor,
+        GetZoneCheckpoint, PendingDepositEventRecord, PutFinalConfigsBytes, PutSlashRecordBytes,
         PutSystemApprovalsBytes, SetZoneAnchor, StoreUpdateOutcome, UpdateZoneCheckpoint,
         ZoneAnchorRecord,
     },
@@ -48,7 +48,7 @@ pub trait StorageActorTrait:
     + Message<GetChannelViewBytes, Reply = Result<Option<Vec<u8>>>>
     + Message<GetPendingDepositEvents, Reply = Result<Vec<PendingDepositEventRecord>>>
     + Message<GetBlockByHash, Reply = Result<Option<u64>>>
-    + Message<GetAccountTransactions, Reply = Result<Option<Vec<LeeTransaction>>>>
+    + Message<GetAccountTransactions, Reply = Result<Option<AccountTransactionsPage>>>
     + Message<DumpDb, Reply = Result<DbDump>>
 {
 }

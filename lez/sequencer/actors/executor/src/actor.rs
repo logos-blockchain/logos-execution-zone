@@ -29,7 +29,7 @@ use sequencer_bedrock_actor::{
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{StakeConfigUpdate, config::SequencerConfig};
 use sequencer_slasher_actor::SlasherActor;
-use sequencer_storage_actor::StorageActorTrait;
+use sequencer_storage_actor::{StorageActorTrait, protocol::AccountTransactionsPage};
 use sharding_pool_actor::{
     ShardingPoolActor,
     protocol::{Link, Reset, Unlink},
@@ -41,12 +41,13 @@ use crate::{
     actor::state::State,
     error::Error,
     protocol::{
-        ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
-        GetAccountTransactions, GetAccountView, GetBlock, GetBlockByHash, GetBlockRange,
-        GetChannelId, GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath,
-        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
-        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
+        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
+        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
+        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
+        GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
+        GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
+        SubmitSystemApproval, Transaction,
     },
 };
 
@@ -621,6 +622,46 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountView> for Exe
     }
 }
 
+impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountSummary>
+    for ExecutorActor<S, B>
+{
+    type Reply = Result<Option<AccountSummary>>;
+
+    async fn handle(
+        &mut self,
+        GetAccountSummary {
+            account_id,
+            finality,
+        }: GetAccountSummary,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .with_state(
+                |state| {
+                    state
+                        .get_account_by_id_ref(account_id)
+                        .map(|account| AccountSummary {
+                            nonce: account.nonce,
+                            balance: account.data.native_balance().ok(),
+                            actor_state_lens: account
+                                .data
+                                .actor_states
+                                .iter()
+                                .map(|(program, data)| {
+                                    (*program, u64::try_from(data.len()).unwrap_or(u64::MAX))
+                                })
+                                .collect(),
+                        })
+                },
+                finality,
+            )
+            .await)
+    }
+}
+
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetPublications> for ExecutorActor<S, B> {
     type Reply = Result<GetPublicationsReply>;
 
@@ -807,7 +848,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockByHash> for Exe
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountTransactions>
     for ExecutorActor<S, B>
 {
-    type Reply = Result<Option<Vec<LeeTransaction>>>;
+    type Reply = Result<Option<AccountTransactionsPage>>;
 
     async fn handle(
         &mut self,

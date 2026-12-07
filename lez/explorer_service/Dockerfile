@@ -55,7 +55,7 @@ ENV RUST_LOG="info"
 ENV LOG_FORMAT=json
 ENV LEPTOS_SITE_ADDR="0.0.0.0:8080"
 ENV LEPTOS_SITE_ROOT="site"
-ENV INDEXER_RPC_URL="http://localhost:8779"
+ENV SEQUENCER_RPC_URL="http://localhost:3040"
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

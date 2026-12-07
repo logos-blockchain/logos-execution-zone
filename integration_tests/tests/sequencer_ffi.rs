@@ -14,10 +14,13 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use core_ffi::primitives::types::{
-    FfiOption,
-    actor::FfiDeclaredActor,
-    transaction::{FfiTransaction, FfiTransactionKind},
+use core_ffi::{
+    primitives::types::{
+        FfiOption,
+        actor::FfiDeclaredActor,
+        transaction::{FfiTransaction, FfiTransactionKind},
+    },
+    sequencer::api::query::FfiAccountTransactionsCursor,
 };
 use integration_tests::{
     ffi_helpers::{primitives as primitives_ffi_helpers, sequencer as sequencer_ffi_helpers},
@@ -337,14 +340,27 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
     // indexed against it grows for as long as the node runs. `common` bounds it:
     // there is at most one such transaction per block.
 
+    // Deliberately wrong to begin with: the query must overwrite it. If it doesn't, a short
+    // page still claims a next page, and the check below fails.
+    let mut next_cursor = FfiAccountTransactionsCursor {
+        entry: u64::MAX,
+        tx: u64::MAX,
+        is_some: true,
+    };
     let owner_id_transactions_res =
     // SAFETY: FFI ensures validity of value.
     unsafe{
         sequencer_ffi_helpers::sequencer_ffi_query_transactions_by_account(
             sequencer_ffi,
             owner_id.into(),
-            0,
-            common
+            FfiAccountTransactionsCursor {
+                entry: 0,
+                tx: 0,
+                is_some: false,
+            },
+            common,
+            false,
+            &raw mut next_cursor,
         )
     };
 
@@ -357,6 +373,11 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
     // SAFETY: the vector stays allocated until it is freed below.
     unsafe { owner_id_transactions_res.value.as_ref() }
         .context("Transaction vec must be present")?;
+    anyhow::ensure!(
+        !next_cursor.is_some || owner_id_transactions.len == common as usize,
+        "A page of {} transactions, short of the {common} asked for, came with a next cursor",
+        owner_id_transactions.len
+    );
 
     // The root call is what the transaction is: the Stake that opened the
     // record, or one of the block rewards that followed it.
