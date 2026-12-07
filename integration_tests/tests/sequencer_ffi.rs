@@ -53,7 +53,9 @@ fn sequencer_ffi_join_setup_and_simple_queries_test() -> Result<()> {
     let joining_sequencer_key =
         Ed25519Key::from_bytes(&sequencer_ffi_helpers::JOINER_SIGNING_KEY).public_key();
 
-    let joined_at = ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())?;
+    let joined_at = ctx
+        .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+        .unwrap_or(0);
     sequencer_ffi_helpers::wait_for_sequencer_ffi_block(sequencer_ffi, joined_at)?;
     tracing::info!(joined_at, "Joining sequencer synced to block");
 
@@ -72,7 +74,10 @@ fn sequencer_ffi_join_setup_and_simple_queries_test() -> Result<()> {
             .copied();
 
         if turn == Some(joining_sequencer_key.into_unverified())
-            && ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())? > joined_at
+            && ctx
+                .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+                .unwrap_or(0)
+                > joined_at
         {
             poll_flag = true;
             break;
@@ -88,7 +93,7 @@ fn sequencer_ffi_join_setup_and_simple_queries_test() -> Result<()> {
 
     // Both nodes agree, block for block, over everything they share.
     let common = ctx
-        .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+        .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?.unwrap_or(0)
         .min({
             let res =
             // SAFETY: sequencer_ffi created by FFI, it is valid.
@@ -198,7 +203,9 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
     let joining_sequencer_key =
         Ed25519Key::from_bytes(&sequencer_ffi_helpers::JOINER_SIGNING_KEY).public_key();
 
-    let joined_at = ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())?;
+    let joined_at = ctx
+        .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+        .unwrap_or(0);
     sequencer_ffi_helpers::wait_for_sequencer_ffi_block(sequencer_ffi, joined_at)?;
     tracing::info!(joined_at, "Joining sequencer synced to block");
 
@@ -217,7 +224,10 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
             .copied();
 
         if turn == Some(joining_sequencer_key.into_unverified())
-            && ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())? > joined_at
+            && ctx
+                .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+                .unwrap_or(0)
+                > joined_at
         {
             poll_flag = true;
             break;
@@ -233,7 +243,7 @@ fn sequencer_ffi_acc_id_to_tx_map() -> Result<()> {
 
     // Both nodes agree, block for block, over everything they share.
     let common = ctx
-        .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+        .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?.unwrap_or(0)
         .min({
             let res =
             // SAFETY: sequencer_ffi created by FFI, it is valid.
@@ -478,7 +488,9 @@ fn sequencer_ffi_starting_events_produced_correctly() -> Result<()> {
     let joining_sequencer_key =
         Ed25519Key::from_bytes(&sequencer_ffi_helpers::JOINER_SIGNING_KEY).public_key();
 
-    let joined_at = ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())?;
+    let joined_at = ctx
+        .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+        .unwrap_or(0);
     sequencer_ffi_helpers::wait_for_sequencer_ffi_block(sequencer_ffi, joined_at)?;
     tracing::info!(joined_at, "Joining sequencer synced to block");
 
@@ -497,7 +509,10 @@ fn sequencer_ffi_starting_events_produced_correctly() -> Result<()> {
             .copied();
 
         if turn == Some(joining_sequencer_key.into_unverified())
-            && ctx.block_on(|ctx| ctx.sequencer_client().get_last_block_id())? > joined_at
+            && ctx
+                .block_on(|ctx| ctx.sequencer_client().get_last_block_id())?
+                .unwrap_or(0)
+                > joined_at
         {
             poll_flag = true;
             break;

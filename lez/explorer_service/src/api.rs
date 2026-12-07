@@ -54,7 +54,7 @@ fn page_range(last: BlockId, limit: u64) -> Option<std::ops::RangeInclusive<Bloc
 #[server]
 pub async fn get_account_summary(account_id: AccountId) -> Result<AccountSummary, ServerFnError> {
     let summary = expect_context::<SequencerClient>()
-        .get_account_summary(account_id.into())
+        .get_account_summary(account_id.into(), None)
         .await
         .map_err(rpc_error)?;
     // An account nothing touched yet reads as empty.

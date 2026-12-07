@@ -9,16 +9,17 @@ use lee_core::{
     account::{Balance, Nonce},
 };
 use sequencer_actors_common::Reply;
+use sequencer_storage_actor::protocol::AccountTransactionsPage;
 
 use crate::{
     Result,
     error::Error,
     protocol::{
-        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
-        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
-        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
+        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
+        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
+        GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
+        GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
         GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
         SubmitSystemApproval, Transaction,
     },
@@ -32,7 +33,8 @@ pub trait ExecutorActorTrait:
     + Message<GetBlockRange, Reply = DelegatedReply<Result<Vec<Block>>>>
     + Message<GetBlockByHash, Reply = Result<Option<BlockId>>>
     + Message<GetAccountTransactions, Reply = Result<Option<AccountTransactionsPage>>>
-    + Message<GetLastBlockId, Reply = Result<BlockId>>
+    + Message<GetLastBlockId, Reply = Result<Option<BlockId>>>
+    + Message<GetLastFinalizedBlockId, Reply = Result<Option<BlockId>>>
     + Message<GetAccountBalance, Reply = Result<Balance>>
     + Message<GetTransaction, Reply = Result<Option<(LeeTransaction, BlockId)>>>
     + Message<GetTransactionReceipt, Reply = Result<Option<TransactionReceipt>>>

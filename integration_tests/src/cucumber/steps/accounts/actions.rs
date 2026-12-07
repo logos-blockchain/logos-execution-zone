@@ -14,7 +14,7 @@ async fn create_new_public_account(world: &mut CucumberWorld, step: &Step) -> St
     log_step(step);
     let context = world.lez()?;
     let account = context.new_public_account().await?;
-    match context.sequencer_client().get_account(account).await {
+    match context.sequencer_client().get_account(account, None).await {
         Ok(None) => {}
         Ok(Some(state)) => {
             warn!(target: TARGET,

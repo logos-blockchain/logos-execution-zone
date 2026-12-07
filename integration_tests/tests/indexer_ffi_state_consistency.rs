@@ -43,12 +43,14 @@ fn indexer_ffi_state_consistency() -> Result<()> {
         sequencer_service_rpc::RpcClient::get_account_balance(
             ctx.sequencer_client(),
             ctx.existing_public_accounts()[0],
+            None,
         )
     })?;
     let acc_2_balance = ctx.block_on(|ctx| {
         sequencer_service_rpc::RpcClient::get_account_balance(
             ctx.sequencer_client(),
             ctx.existing_public_accounts()[1],
+            None,
         )
     })?;
 
@@ -122,12 +124,14 @@ fn indexer_ffi_state_consistency() -> Result<()> {
         sequencer_service_rpc::RpcClient::get_account(
             ctx.sequencer_client(),
             ctx.existing_public_accounts()[0],
+            None,
         )
     })?;
     let acc2_seq_state = ctx.block_on(|ctx| {
         sequencer_service_rpc::RpcClient::get_account(
             ctx.sequencer_client(),
             ctx.existing_public_accounts()[1],
+            None,
         )
     })?;
 

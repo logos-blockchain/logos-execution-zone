@@ -20,16 +20,17 @@ use lee_core::{
 };
 use sequencer_actors_common::Reply;
 pub use sequencer_actors_common::mock::{Checkpoint, Replace, ReplaceReply};
+use sequencer_storage_actor::protocol::AccountTransactionsPage;
 
 use crate::{
     ExecutorActorTrait, Result,
     error::Error,
     protocol::{
-        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
-        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
-        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
+        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
+        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
+        GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
+        GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
         GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
         SubmitSystemApproval, Transaction,
     },
@@ -76,8 +77,14 @@ mockall::mock! {
         pub fn handle_get_last_block_id(
             &mut self,
             msg: GetLastBlockId,
-            ctx: &mut Context<Self, Result<BlockId>>
-        ) -> Result<BlockId>;
+            ctx: &mut Context<Self, Result<Option<BlockId>>>
+        ) -> Result<Option<BlockId>>;
+
+        pub fn handle_get_last_finalized_block_id(
+            &mut self,
+            msg: GetLastFinalizedBlockId,
+            ctx: &mut Context<Self, Result<Option<BlockId>>>
+        ) -> Result<Option<BlockId>>;
 
         pub fn handle_get_account_balance(
             &mut self,
@@ -288,7 +295,7 @@ impl Message<GetBlockRange> for MockExecutorActor {
 }
 
 impl Message<GetLastBlockId> for MockExecutorActor {
-    type Reply = Result<BlockId>;
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,
@@ -296,6 +303,18 @@ impl Message<GetLastBlockId> for MockExecutorActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_last_block_id(msg, ctx)
+    }
+}
+
+impl Message<GetLastFinalizedBlockId> for MockExecutorActor {
+    type Reply = Result<Option<BlockId>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetLastFinalizedBlockId,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_last_finalized_block_id(msg, ctx)
     }
 }
 

@@ -93,12 +93,12 @@ async fn wait_until_zone_live(
 ) -> Result<u64> {
     let wait = async {
         loop {
-            if sequencer_client.get_last_block_id().await? >= MIN_BLOCK_ID {
+            if sequencer_client.get_last_block_id().await?.unwrap_or(0) >= MIN_BLOCK_ID {
                 break;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
-        let target = sequencer_client.get_last_block_id().await?;
+        let target = sequencer_client.get_last_block_id().await?.unwrap_or(0);
         loop {
             let finalized = indexer_client
                 .get_last_finalized_block_id()

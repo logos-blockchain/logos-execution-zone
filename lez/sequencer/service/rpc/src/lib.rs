@@ -7,8 +7,9 @@ pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as Sequenc
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
     Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    HashType, LeeTransaction, MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage,
-    SequencerStatus, SubmittedTransaction, SystemProposalReport, TransactionReceipt, ZoneId,
+    Finality, HashType, LeeTransaction, MembershipProof, Nonce, PageLimit, ProgramId,
+    PublicationsPage, SequencerStatus, SubmittedTransaction, SystemProposalReport,
+    TransactionReceipt, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
 
@@ -64,11 +65,6 @@ pub trait Rpc {
     #[method(name = "checkHealth")]
     async fn check_health(&self) -> Result<(), ErrorObjectOwned>;
 
-    // TODO: These functions should be removed after wallet starts using indexer
-    // for this type of queries.
-    //
-    // =============================================================================================
-
     #[method(name = "getBlock")]
     async fn get_block(&self, block_id: BlockId) -> Result<Option<Block>, ErrorObjectOwned>;
 
@@ -86,10 +82,18 @@ pub trait Rpc {
     ) -> Result<Vec<Block>, ErrorObjectOwned>;
 
     #[method(name = "getLastBlockId")]
-    async fn get_last_block_id(&self) -> Result<BlockId, ErrorObjectOwned>;
+    async fn get_last_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned>;
 
+    #[method(name = "getLastFinalizedBlockId")]
+    async fn get_last_final_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned>;
+
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccountBalance")]
-    async fn get_account_balance(&self, account_id: AccountId) -> Result<u128, ErrorObjectOwned>;
+    async fn get_account_balance(
+        &self,
+        account_id: AccountId,
+        finality: Option<Finality>,
+    ) -> Result<u128, ErrorObjectOwned>;
 
     #[method(name = "getTransaction")]
     async fn get_transaction(
@@ -117,18 +121,23 @@ pub trait Rpc {
         newest_first: bool,
     ) -> Result<AccountTransactionsPage, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccountsNonces")]
     async fn get_accounts_nonces(
         &self,
         account_ids: Vec<AccountId>,
+        finality: Option<Finality>,
     ) -> Result<Vec<Nonce>, ErrorObjectOwned>;
 
     /// Returns the account's nonce and the selected actor state; its balance is the actor state at
     /// the native token program.
+    ///
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccountView")]
     async fn get_account_view(
         &self,
         actor_state_selector: Actor,
+        finality: Option<Finality>,
     ) -> Result<Option<Account>, ErrorObjectOwned>;
 
     /// Returns the account's nonce, balance and the size of each actor state. Unlike `getAccount`,
@@ -137,34 +146,44 @@ pub trait Rpc {
     async fn get_account_summary(
         &self,
         account_id: AccountId,
+        finality: Option<Finality>,
     ) -> Result<Option<AccountSummary>, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getPublications")]
     async fn get_publications(
         &self,
         from_position: CommitmentPosition,
         limit: PageLimit,
+        finality: Option<Finality>,
     ) -> Result<PublicationsPage, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getMessagePath")]
     async fn get_message_path(
         &self,
         position: CommitmentPosition,
+        finality: Option<Finality>,
     ) -> Result<Option<MembershipProof>, ErrorObjectOwned>;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getRecoveryBinding")]
     async fn get_recovery_binding(
         &self,
         address: AccountId,
+        finality: Option<Finality>,
     ) -> Result<Option<EncryptedNote>, ErrorObjectOwned>;
 
     /// The membership paths of `commitments` and of the message leaves at `message_positions`,
     /// all under the root returned with them.
+    ///
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getProofsAndRoot")]
     async fn get_proofs_and_root(
         &self,
         commitments: Vec<Commitment>,
         message_positions: Vec<CommitmentPosition>,
+        finality: Option<Finality>,
     ) -> Result<
         (
             Vec<Option<MembershipProof>>,
@@ -174,9 +193,13 @@ pub trait Rpc {
         ErrorObjectOwned,
     >;
 
+    /// Note: `finality`: `None` means data at head state.
     #[method(name = "getAccount")]
-    async fn get_account(&self, account_id: AccountId)
-    -> Result<Option<Account>, ErrorObjectOwned>;
+    async fn get_account(
+        &self,
+        account_id: AccountId,
+        finality: Option<Finality>,
+    ) -> Result<Option<Account>, ErrorObjectOwned>;
 
     #[method(name = "getProgramIds")]
     async fn get_program_ids(&self) -> Result<BTreeMap<String, ProgramId>, ErrorObjectOwned>;
