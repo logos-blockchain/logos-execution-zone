@@ -27,7 +27,7 @@ async fn a_seeded_store_creates_the_channel_from_its_chain() -> Result<()> {
     // The channel refuses a publish chained on anything but its tip, so landing on
     // block 2 means the chain was inscribed in order.
     assert_eq!(channel.lock().tip, Some(mock_msg_of(&block2)));
-    assert_eq!(state.online()?.sequencer().chain_height().await, 2);
+    assert_eq!(state.online()?.sequencer().chain_height().await, Some(2));
     Ok(())
 }
 
@@ -43,7 +43,7 @@ async fn a_stored_chain_resumes_on_a_channel_without_entries() -> Result<()> {
     let state = initialize_state(config, &store, &channel).await?;
 
     assert_eq!(channel.lock().tip, None, "nothing is published");
-    assert_eq!(state.online()?.sequencer().chain_height().await, 2);
+    assert_eq!(state.online()?.sequencer().chain_height().await, Some(2));
     Ok(())
 }
 

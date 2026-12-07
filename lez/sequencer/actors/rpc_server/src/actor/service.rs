@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
-use common::transaction::{LeeTransaction, SubmittedTransaction};
+use common::{
+    Finality,
+    transaction::{LeeTransaction, SubmittedTransaction},
+};
 use jsonrpsee::{
     core::async_trait,
     types::{ErrorCode, ErrorObjectOwned},
@@ -12,10 +15,11 @@ use kameo::{
 use sequencer_executor_actor::ExecutorActorTrait;
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
-    Account, AccountId, Actor, Block, BlockId, ChannelId, Commitment, CommitmentPosition,
-    CommitmentSetDigest, EncryptedNote, FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce,
-    PageLimit, ProgramId, PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal,
-    SystemProposalApproval, SystemProposalReport, TransactionReceipt, ZoneId,
+    Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
+    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
+    FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce, PageLimit, ProgramId,
+    PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
+    SystemProposalReport, TransactionReceipt, ZoneId,
 };
 use tracing::debug;
 
@@ -130,6 +134,21 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
+    async fn get_block_by_hash(
+        &self,
+        block_hash: HashType,
+    ) -> Result<Option<Block>, ErrorObjectOwned> {
+        let block_id = self
+            .executor_ref
+            .ask(sequencer_executor_actor::protocol::GetBlockByHash { block_hash })
+            .await
+            .map_err(map_executor_error)?;
+        match block_id {
+            Some(block_id) => self.get_block(block_id).await,
+            None => Ok(None),
+        }
+    }
+
     async fn get_block_range(
         &self,
         start_block_id: BlockId,
@@ -149,16 +168,30 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
-    async fn get_last_block_id(&self) -> Result<BlockId, ErrorObjectOwned> {
+    async fn get_last_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetLastBlockId)
             .await
             .map_err(map_executor_error)
     }
 
-    async fn get_account_balance(&self, account_id: AccountId) -> Result<u128, ErrorObjectOwned> {
+    async fn get_last_final_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetAccountBalance { account_id })
+            .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
+            .await
+            .map_err(map_executor_error)
+    }
+
+    async fn get_account_balance(
+        &self,
+        account_id: AccountId,
+        finality: Option<Finality>,
+    ) -> Result<u128, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountBalance {
+                account_id,
+                finality,
+            })
             .await
             .map_err(map_executor_error)
     }
@@ -183,12 +216,54 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
+    async fn get_transactions_by_account(
+        &self,
+        account_id: AccountId,
+        cursor: Option<AccountTransactionsCursor>,
+        limit: u64,
+        newest_first: bool,
+    ) -> Result<AccountTransactionsPage, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountTransactions {
+                account_id,
+                cursor: cursor.map(|cursor| {
+                    sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                        entry: cursor.entry,
+                        tx: cursor.tx,
+                    }
+                }),
+                limit,
+                newest_first,
+            })
+            .await
+            .map(|page| {
+                page.map_or_else(
+                    || AccountTransactionsPage {
+                        transactions: Vec::new(),
+                        next_cursor: None,
+                    },
+                    |page| AccountTransactionsPage {
+                        transactions: page.transactions,
+                        next_cursor: page.next_cursor.map(|next| AccountTransactionsCursor {
+                            entry: next.entry,
+                            tx: next.tx,
+                        }),
+                    },
+                )
+            })
+            .map_err(map_executor_error)
+    }
+
     async fn get_accounts_nonces(
         &self,
         account_ids: Vec<AccountId>,
+        finality: Option<Finality>,
     ) -> Result<Vec<Nonce>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetAccountNonces { account_ids })
+            .ask(sequencer_executor_actor::protocol::GetAccountNonces {
+                account_ids,
+                finality,
+            })
             .await
             .map_err(map_executor_error)
     }
@@ -196,12 +271,35 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_account_view(
         &self,
         actor_state_selector: Actor,
+        finality: Option<Finality>,
     ) -> Result<Option<Account>, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetAccountView {
                 actor_state_selector,
+                finality,
             })
             .await
+            .map_err(map_executor_error)
+    }
+
+    async fn get_account_summary(
+        &self,
+        account_id: AccountId,
+        finality: Option<Finality>,
+    ) -> Result<Option<AccountSummary>, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountSummary {
+                account_id,
+                finality,
+            })
+            .await
+            .map(|summary| {
+                summary.map(|summary| AccountSummary {
+                    nonce: summary.nonce,
+                    balance: summary.balance,
+                    actor_state_lens: summary.actor_state_lens,
+                })
+            })
             .map_err(map_executor_error)
     }
 
@@ -209,11 +307,13 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         &self,
         from_position: CommitmentPosition,
         limit: PageLimit,
+        finality: Option<Finality>,
     ) -> Result<PublicationsPage, ErrorObjectOwned> {
         self.executor_ref
             .ask(sequencer_executor_actor::protocol::GetPublications {
                 from_position,
                 limit,
+                finality,
             })
             .await
             .map(|reply| reply.page)
@@ -223,9 +323,10 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_message_path(
         &self,
         position: CommitmentPosition,
+        finality: Option<Finality>,
     ) -> Result<Option<MembershipProof>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetMessagePath { position })
+            .ask(sequencer_executor_actor::protocol::GetMessagePath { position, finality })
             .await
             .map_err(map_executor_error)
     }
@@ -233,9 +334,10 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_recovery_binding(
         &self,
         address: AccountId,
+        finality: Option<Finality>,
     ) -> Result<Option<EncryptedNote>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetRecoveryBinding { address })
+            .ask(sequencer_executor_actor::protocol::GetRecoveryBinding { address, finality })
             .await
             .map_err(map_executor_error)
     }
@@ -244,6 +346,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         &self,
         commitments: Vec<Commitment>,
         message_positions: Vec<CommitmentPosition>,
+        finality: Option<Finality>,
     ) -> Result<
         (
             Vec<Option<MembershipProof>>,
@@ -256,6 +359,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .ask(sequencer_executor_actor::protocol::GetProofsAndRoot {
                 commitments,
                 message_positions,
+                finality,
             })
             .await
             .map(|reply| (reply.proofs, reply.message_paths, reply.root))
@@ -265,9 +369,13 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_account(
         &self,
         account_id: AccountId,
+        finality: Option<Finality>,
     ) -> Result<Option<Account>, ErrorObjectOwned> {
         self.executor_ref
-            .ask(sequencer_executor_actor::protocol::GetAccount { account_id })
+            .ask(sequencer_executor_actor::protocol::GetAccount {
+                account_id,
+                finality,
+            })
             .await
             .map_err(map_executor_error)
     }
@@ -502,6 +610,95 @@ mod tests {
             service.check_health().await.is_err(),
             "a stopped executor means no block production, so health must fail"
         );
+    }
+
+    #[tokio::test]
+    async fn an_account_transactions_cursor_goes_to_the_executor_and_the_next_one_comes_back() {
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_account_transactions()
+            .withf(|msg, _| {
+                msg.cursor
+                    == Some(
+                        sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                            entry: 4,
+                            tx: 2,
+                        },
+                    )
+            })
+            .returning(|_, _| {
+                Ok(Some(
+                    sequencer_executor_actor::protocol::AccountTransactionsPage {
+                        transactions: Vec::new(),
+                        next_cursor: Some(
+                            sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                                entry: 3,
+                                tx: 0,
+                            },
+                        ),
+                    },
+                ))
+            });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let page = service
+            .get_transactions_by_account(
+                AccountId::new([0; 32]),
+                Some(AccountTransactionsCursor { entry: 4, tx: 2 }),
+                1,
+                true,
+            )
+            .await
+            .expect("the page read must succeed");
+        assert_eq!(
+            page.next_cursor,
+            Some(AccountTransactionsCursor { entry: 3, tx: 0 })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_account_summary_carries_what_the_executor_replied() {
+        let program = AccountId::new([1; 32]);
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_account_summary()
+            .returning(move |_, _| {
+                Ok(Some(sequencer_executor_actor::protocol::AccountSummary {
+                    nonce: Nonce(7),
+                    balance: Some(5),
+                    actor_state_lens: BTreeMap::from([(program, 3)]),
+                }))
+            });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let summary = service
+            .get_account_summary(AccountId::new([0; 32]), None)
+            .await
+            .expect("the summary read must succeed");
+        assert_eq!(
+            summary,
+            Some(AccountSummary {
+                nonce: Nonce(7),
+                balance: Some(5),
+                actor_state_lens: BTreeMap::from([(program, 3)]),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_block_of_an_unknown_hash_is_none() {
+        // No `GetBlock` expectation: with no id to look up, the executor is not asked again.
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_block_by_hash()
+            .returning(|_, _| Ok(None));
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let block = service
+            .get_block_by_hash(HashType([0; 32]))
+            .await
+            .expect("the hash read must succeed");
+        assert!(block.is_none());
     }
 
     #[test]

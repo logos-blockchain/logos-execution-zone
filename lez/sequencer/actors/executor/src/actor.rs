@@ -29,7 +29,7 @@ use sequencer_bedrock_actor::{
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{StakeConfigUpdate, config::SequencerConfig};
 use sequencer_slasher_actor::SlasherActor;
-use sequencer_storage_actor::StorageActorTrait;
+use sequencer_storage_actor::{StorageActorTrait, protocol::AccountTransactionsPage};
 use sharding_pool_actor::{
     ShardingPoolActor,
     protocol::{Link, Reset, Unlink},
@@ -41,12 +41,13 @@ use crate::{
     actor::state::State,
     error::Error,
     protocol::{
-        ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
-        GetAccountTransactions, GetAccountView, GetBlock, GetBlockByHash, GetBlockRange,
-        GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath, GetProofsAndRoot,
-        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
-        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
+        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
+        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
+        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
+        GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
+        GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
+        SubmitSystemApproval, Transaction,
     },
 };
 
@@ -307,7 +308,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<Transaction> for Execut
         .expect("Transaction size should fit in u64");
         if let Some(max) = online
             .sequencer()
-            .with_state(sequencer_core::max_transaction_size)
+            .with_state(sequencer_core::max_transaction_size, None)
             .await
             && size > max
         {
@@ -386,7 +387,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockRange> for Exec
 }
 
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastBlockId> for ExecutorActor<S, B> {
-    type Reply = Result<BlockId>;
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,
@@ -397,6 +398,25 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastBlockId> for Exe
     }
 }
 
+impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastFinalizedBlockId>
+    for ExecutorActor<S, B>
+{
+    type Reply = Result<Option<BlockId>>;
+
+    async fn handle(
+        &mut self,
+        GetLastFinalizedBlockId: GetLastFinalizedBlockId,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .chain_finalized_height()
+            .await)
+    }
+}
+
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountBalance>
     for ExecutorActor<S, B>
 {
@@ -404,20 +424,26 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountBalance>
 
     async fn handle(
         &mut self,
-        GetAccountBalance { account_id }: GetAccountBalance,
+        GetAccountBalance {
+            account_id,
+            finality,
+        }: GetAccountBalance,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                state
-                    .get_account_by_id_ref(account_id)
-                    .map_or(0, |account| {
-                        account.data.native_balance().unwrap_or_default()
-                    })
-            })
+            .with_state(
+                |state| {
+                    state
+                        .get_account_by_id_ref(account_id)
+                        .map_or(0, |account| {
+                            account.data.native_balance().unwrap_or_default()
+                        })
+                },
+                finality,
+            )
             .await)
     }
 }
@@ -434,7 +460,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetFeeQuote> for Execut
             .state
             .online()?
             .sequencer()
-            .with_state(sequencer_core::fees::fee_quote)
+            .with_state(sequencer_core::fees::fee_quote, None)
             .map(Into::into)
             .await)
     }
@@ -477,23 +503,29 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountNonces> for E
 
     async fn handle(
         &mut self,
-        GetAccountNonces { account_ids }: GetAccountNonces,
+        GetAccountNonces {
+            account_ids,
+            finality,
+        }: GetAccountNonces,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                account_ids
-                    .into_iter()
-                    .map(|account_id| {
-                        state
-                            .get_account_by_id_ref(account_id)
-                            .map_or_else(Nonce::default, |account| account.nonce)
-                    })
-                    .collect()
-            })
+            .with_state(
+                |state| {
+                    account_ids
+                        .into_iter()
+                        .map(|account_id| {
+                            state
+                                .get_account_by_id_ref(account_id)
+                                .map_or_else(Nonce::default, |account| account.nonce)
+                        })
+                        .collect()
+                },
+                finality,
+            )
             .await)
     }
 }
@@ -506,6 +538,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetProofsAndRoot> for E
         GetProofsAndRoot {
             commitments,
             message_positions,
+            finality,
         }: GetProofsAndRoot,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
@@ -513,21 +546,24 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetProofsAndRoot> for E
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                let proofs = commitments
-                    .iter()
-                    .map(|commitment| state.get_proof_for_commitment(commitment))
-                    .collect();
-                let message_paths = message_positions
-                    .iter()
-                    .map(|position| state.get_proof_for_position(*position))
-                    .collect();
-                GetProofsAndRootReply {
-                    proofs,
-                    message_paths,
-                    root: state.commitment_root(),
-                }
-            })
+            .with_state(
+                |state| {
+                    let proofs = commitments
+                        .iter()
+                        .map(|commitment| state.get_proof_for_commitment(commitment))
+                        .collect();
+                    let message_paths = message_positions
+                        .iter()
+                        .map(|position| state.get_proof_for_position(*position))
+                        .collect();
+                    GetProofsAndRootReply {
+                        proofs,
+                        message_paths,
+                        root: state.commitment_root(),
+                    }
+                },
+                finality,
+            )
             .await)
     }
 }
@@ -537,14 +573,20 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccount> for Executo
 
     async fn handle(
         &mut self,
-        GetAccount { account_id }: GetAccount,
+        GetAccount {
+            account_id,
+            finality,
+        }: GetAccount,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| state.get_account_by_id_ref(account_id).cloned())
+            .with_state(
+                |state| state.get_account_by_id_ref(account_id).cloned(),
+                finality,
+            )
             .await)
     }
 }
@@ -560,6 +602,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountView> for Exe
                     account_id,
                     program_account_id,
                 },
+            finality,
         }: GetAccountView,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
@@ -567,11 +610,54 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountView> for Exe
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                state
-                    .get_account_by_id_ref(account_id)
-                    .map(|account| account.project([program_account_id]))
-            })
+            .with_state(
+                |state| {
+                    state
+                        .get_account_by_id_ref(account_id)
+                        .map(|account| account.project([program_account_id]))
+                },
+                finality,
+            )
+            .await)
+    }
+}
+
+impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountSummary>
+    for ExecutorActor<S, B>
+{
+    type Reply = Result<Option<AccountSummary>>;
+
+    async fn handle(
+        &mut self,
+        GetAccountSummary {
+            account_id,
+            finality,
+        }: GetAccountSummary,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .with_state(
+                |state| {
+                    state
+                        .get_account_by_id_ref(account_id)
+                        .map(|account| AccountSummary {
+                            nonce: account.nonce,
+                            balance: account.data.native_balance().ok(),
+                            actor_state_lens: account
+                                .data
+                                .actor_states
+                                .iter()
+                                .map(|(program, data)| {
+                                    (*program, u64::try_from(data.len()).unwrap_or(u64::MAX))
+                                })
+                                .collect(),
+                        })
+                },
+                finality,
+            )
             .await)
     }
 }
@@ -584,6 +670,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetPublications> for Ex
         GetPublications {
             from_position,
             limit,
+            finality,
         }: GetPublications,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
@@ -594,7 +681,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetPublications> for Ex
                 .state
                 .online()?
                 .sequencer()
-                .with_state(|state| state.publications_page(from_position, limit))
+                .with_state(
+                    |state| state.publications_page(from_position, limit),
+                    finality,
+                )
                 .await,
         })
     }
@@ -605,14 +695,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetMessagePath> for Exe
 
     async fn handle(
         &mut self,
-        GetMessagePath { position }: GetMessagePath,
+        GetMessagePath { position, finality }: GetMessagePath,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| state.get_proof_for_position(position))
+            .with_state(|state| state.get_proof_for_position(position), finality)
             .await)
     }
 }
@@ -624,14 +714,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetRecoveryBinding>
 
     async fn handle(
         &mut self,
-        GetRecoveryBinding { address }: GetRecoveryBinding,
+        GetRecoveryBinding { address, finality }: GetRecoveryBinding,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| state.recovery_binding(address).cloned())
+            .with_state(|state| state.recovery_binding(address).cloned(), finality)
             .await)
     }
 }
@@ -660,7 +750,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetZoneId> for Executor
             .state
             .online()?
             .sequencer()
-            .with_state(lee::V03State::zone)
+            .with_state(lee::V03State::zone, None)
             .await)
     }
 }
@@ -681,7 +771,11 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetStatus> for Executor
                 height: bootstrapping.chain().head_tip().map(|tip| tip.block_id),
             },
             State::Online(online) => ExecutorStatus::Online {
-                height: online.sequencer().chain_height().await,
+                height: online.sequencer().chain_height().await.unwrap_or_else(|| {
+                    panic!(
+                        "Actor has encountered an error state: chain height is None in Online state"
+                    )
+                }),
                 is_our_turn: online.is_our_turn(),
             },
         }
@@ -754,7 +848,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockByHash> for Exe
 impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountTransactions>
     for ExecutorActor<S, B>
 {
-    type Reply = Result<Option<Vec<LeeTransaction>>>;
+    type Reply = Result<Option<AccountTransactionsPage>>;
 
     async fn handle(
         &mut self,

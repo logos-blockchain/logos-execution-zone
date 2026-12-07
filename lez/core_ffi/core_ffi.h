@@ -903,6 +903,18 @@ typedef struct PointerResult_FfiVec_FfiTransaction_____FfiOperationError {
 } PointerResult_FfiVec_FfiTransaction_____FfiOperationError;
 
 /**
+ * A place in an account's transactions, passed and returned **inline**.
+ *
+ * `entry` and `tx` are only meaningful when `is_some` is `true`. Without it the cursor is the
+ * start of the transactions when passed, and their end when returned.
+ */
+typedef struct FfiAccountTransactionsCursor {
+  uint64_t entry;
+  uint64_t tx;
+  bool is_some;
+} FfiAccountTransactionsCursor;
+
+/**
  * Simple wrapper around a pointer to a value or an error.
  *
  * Pointer is not guaranteed. You should check the error field before
@@ -1830,9 +1842,14 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
  *
  * - `sequencer`: A pointer to the [`SequencerServiceFFI`] instance to be queried.
  * - `account_id`: `FfiAccountId` - id of queried account
- * - `offset`: `u64` - first tx id of query
- * - `limit`: `u64` - number of tx ids to query after `offset`, at most 100; more returns
- *   `InvalidArgument`
+ * - `cursor`: `FfiAccountTransactionsCursor` - where the page starts: the `next_cursor` of the
+ *   page before, queried with the same `newest_first`, or one with `is_some == false` for the
+ *   first page
+ * - `limit`: `u64` - number of transactions to query, at most 100; more returns `InvalidArgument`
+ * - `newest_first`: `bool` - whether the pages go from the account's latest transaction back
+ *   rather than from its first on
+ * - `next_cursor`: where to write the cursor of the next page, with `is_some == false` if there is
+ *   none or the query failed; may be null
  *
  * # Returns
  *
@@ -1842,11 +1859,14 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
  *
  * The caller must ensure that:
  * - `sequencer` is a valid pointer to a [`SequencerServiceFFI`] instance.
+ * - `next_cursor` is null or valid to write a [`FfiAccountTransactionsCursor`] to.
  */
 struct PointerResult_FfiVec_FfiTransaction_____FfiOperationError sequencer_ffi_query_transactions_by_account(const struct SequencerServiceFFI *sequencer,
                                                                                                              FfiAccountId account_id,
-                                                                                                             uint64_t offset,
-                                                                                                             uint64_t limit);
+                                                                                                             struct FfiAccountTransactionsCursor cursor,
+                                                                                                             uint64_t limit,
+                                                                                                             bool newest_first,
+                                                                                                             struct FfiAccountTransactionsCursor *next_cursor);
 
 /**
  * Query the block id by transaction hash from sequencer.

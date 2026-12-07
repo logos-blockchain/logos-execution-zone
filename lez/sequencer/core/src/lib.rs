@@ -13,7 +13,7 @@ use chain_state::{
     full_stake_releases, note_key,
 };
 use common::{
-    HashType,
+    Finality, HashType,
     block::{BedrockStatus, Block, BlockMeta, HashableBlockData, TransactionReceipt},
     system_upgrades::ProposalApprovals,
     transaction::{FeePayee, LeeTransaction, clock_invocation, fee_invocation},
@@ -292,7 +292,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         sequencer_core_metrics::record_mempool_max_size(
             sequencer.sequencer_config.mempool_max_size,
         );
-        sequencer_core_metrics::record_chain_height(sequencer.chain_height().await);
+        sequencer_core_metrics::record_chain_height(sequencer.chain_height().await.unwrap_or(0));
         sequencer
             .refresh_committee()
             .await
@@ -1786,10 +1786,19 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         })
     }
 
-    /// Reads the current head state under the lock without cloning it, so callers
+    /// Reads the current state at `finality` under the lock without cloning it, so callers
     /// reuse `V03State`'s own API (accounts, nonces, proofs) with no whole-state copy.
-    pub async fn with_state<R>(&self, f: impl FnOnce(&lee::V03State) -> R) -> R {
-        f(self.chain.lock().await.head_state())
+    ///
+    /// `finality`: `None` means head state.
+    pub async fn with_state<R>(
+        &self,
+        f: impl FnOnce(&lee::V03State) -> R,
+        finality: Option<Finality>,
+    ) -> R {
+        match finality.unwrap_or(Finality::Head) {
+            Finality::Head => f(self.chain.lock().await.head_state()),
+            Finality::Final => f(self.chain.lock().await.final_state()),
+        }
     }
 
     /// Admission against the head state and the mempool's pending slots: a privacy-preserving
@@ -1889,12 +1898,12 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         Ok(())
     }
 
-    pub async fn chain_height(&self) -> u64 {
-        self.chain
-            .lock()
-            .await
-            .head_tip()
-            .map_or(0, |tip| tip.block_id)
+    pub async fn chain_height(&self) -> Option<u64> {
+        self.chain.lock().await.head_tip().map(|tip| tip.block_id)
+    }
+
+    pub async fn chain_finalized_height(&self) -> Option<u64> {
+        self.chain.lock().await.final_tip().map(|tip| tip.block_id)
     }
 
     #[must_use]
