@@ -1,13 +1,14 @@
-use std::ops::RangeInclusive;
+use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use common::{HashType, PageLimit, transaction::LeeTransaction};
 use kameo::Reply;
 use lee::PublicationsPage;
 use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, MembershipProof,
-    account::{AccountId, Actor},
+    account::{AccountId, Actor, Balance, Nonce},
 };
 pub use sequencer_bedrock_actor::protocol::{ChannelId, MsgId, Slot};
+pub use sequencer_storage_actor::protocol::{AccountTransactionsCursor, AccountTransactionsPage};
 
 /// The widest range a [`GetBlockRange`] may span.
 pub const MAX_BLOCK_RANGE_LEN: usize = 1024;
@@ -136,6 +137,19 @@ pub struct GetAccountView {
     pub actor_state_selector: Actor,
 }
 
+pub struct GetAccountSummary {
+    pub account_id: AccountId,
+}
+
+/// An account by the size of its actor states rather than their content.
+pub struct AccountSummary {
+    pub nonce: Nonce,
+    /// [`None`] if the native token actor state is not a canonical balance.
+    pub balance: Option<Balance>,
+    /// Byte length of each actor state, by its program.
+    pub actor_state_lens: BTreeMap<AccountId, u64>,
+}
+
 pub struct GetPublications {
     pub from_position: CommitmentPosition,
     pub limit: PageLimit,
@@ -198,6 +212,11 @@ pub struct GetBlockByHash {
 
 pub struct GetAccountTransactions {
     pub account_id: AccountId,
-    pub offset: u64,
+    /// Where the page starts, as a previous page's `next_cursor` of the same direction; [`None`]
+    /// for the first page.
+    pub cursor: Option<AccountTransactionsCursor>,
     pub limit: u64,
+    /// Whether the pages go from the account's latest transaction back rather than from its
+    /// first on.
+    pub newest_first: bool,
 }

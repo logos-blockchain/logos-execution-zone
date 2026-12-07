@@ -5,10 +5,10 @@ pub use jsonrpsee::types::ErrorObjectOwned;
 #[cfg(feature = "client")]
 pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
 use sequencer_service_protocol::{
-    Account, AccountId, Actor, Block, BlockId, ChannelId, Commitment, CommitmentPosition,
-    CommitmentSetDigest, EncryptedNote, HashType, LeeTransaction, MembershipProof, Nonce,
-    PageLimit, ProgramId, PublicationsPage, SequencerStatus, SubmittedTransaction,
-    SystemProposalReport, TransactionReceipt, ZoneId,
+    Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
+    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
+    HashType, LeeTransaction, MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage,
+    SequencerStatus, SubmittedTransaction, SystemProposalReport, TransactionReceipt, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
 
@@ -72,6 +72,12 @@ pub trait Rpc {
     #[method(name = "getBlock")]
     async fn get_block(&self, block_id: BlockId) -> Result<Option<Block>, ErrorObjectOwned>;
 
+    #[method(name = "getBlockByHash")]
+    async fn get_block_by_hash(
+        &self,
+        block_hash: HashType,
+    ) -> Result<Option<Block>, ErrorObjectOwned>;
+
     #[method(name = "getBlockRange")]
     async fn get_block_range(
         &self,
@@ -98,6 +104,19 @@ pub trait Rpc {
         tx_hash: HashType,
     ) -> Result<Option<TransactionReceipt>, ErrorObjectOwned>;
 
+    /// A page of the transactions affecting `account_id`, from its latest back if `newest_first`
+    /// and from its first on otherwise; empty for an account none affected. `cursor` is the
+    /// `next_cursor` of the page before, asked with the same `newest_first`, and `None` for the
+    /// first page.
+    #[method(name = "getTransactionsByAccount")]
+    async fn get_transactions_by_account(
+        &self,
+        account_id: AccountId,
+        cursor: Option<AccountTransactionsCursor>,
+        limit: u64,
+        newest_first: bool,
+    ) -> Result<AccountTransactionsPage, ErrorObjectOwned>;
+
     #[method(name = "getAccountsNonces")]
     async fn get_accounts_nonces(
         &self,
@@ -111,6 +130,14 @@ pub trait Rpc {
         &self,
         actor_state_selector: Actor,
     ) -> Result<Option<Account>, ErrorObjectOwned>;
+
+    /// Returns the account's nonce, balance and the size of each actor state. Unlike `getAccount`,
+    /// the reply stays small however much state the account holds.
+    #[method(name = "getAccountSummary")]
+    async fn get_account_summary(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Option<AccountSummary>, ErrorObjectOwned>;
 
     #[method(name = "getPublications")]
     async fn get_publications(

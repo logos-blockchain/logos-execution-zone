@@ -14,9 +14,10 @@ use crate::{
     Result,
     error::Error,
     protocol::{
-        ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
-        GetAccountView, GetBlock, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
-        GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
+        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
+        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
+        GetLastBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
         GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
         GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
         SubmitSystemApproval, Transaction,
@@ -29,6 +30,8 @@ pub trait ExecutorActorTrait:
     + Message<Transaction, Reply = Result<()>>
     + Message<GetBlock, Reply = Result<Option<Block>>>
     + Message<GetBlockRange, Reply = DelegatedReply<Result<Vec<Block>>>>
+    + Message<GetBlockByHash, Reply = Result<Option<BlockId>>>
+    + Message<GetAccountTransactions, Reply = Result<Option<AccountTransactionsPage>>>
     + Message<GetLastBlockId, Reply = Result<BlockId>>
     + Message<GetAccountBalance, Reply = Result<Balance>>
     + Message<GetTransaction, Reply = Result<Option<(LeeTransaction, BlockId)>>>
@@ -37,6 +40,7 @@ pub trait ExecutorActorTrait:
     + Message<GetProofsAndRoot, Reply = Result<GetProofsAndRootReply>>
     + Message<GetAccount, Reply = Result<Option<Account>>>
     + Message<GetAccountView, Reply = Result<Option<Account>>>
+    + Message<GetAccountSummary, Reply = Result<Option<AccountSummary>>>
     + Message<GetPublications, Reply = Result<GetPublicationsReply>>
     + Message<GetMessagePath, Reply = Result<Option<MembershipProof>>>
     + Message<GetRecoveryBinding, Reply = Result<Option<EncryptedNote>>>

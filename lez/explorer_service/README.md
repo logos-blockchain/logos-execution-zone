@@ -12,7 +12,7 @@ A web-based UI for exploring the blockchain state, built with Rust and Leptos fr
 ## Architecture
 
 - **Framework**: Leptos 0.8 with SSR (Server-Side Rendering) and hydration
-- **Data Source**: Indexer Service JSON-RPC API
+- **Data Source**: a sequencer's JSON-RPC API (`SEQUENCER_RPC_URL`)
 - **Components**: Reusable BlockPreview, TransactionPreview, and AccountPreview components
 - **Styling**: Custom CSS with responsive design
 
@@ -22,7 +22,7 @@ A web-based UI for exploring the blockchain state, built with Rust and Leptos fr
 
 - Rust (stable or nightly)
 - `cargo-leptos` tool: `cargo install cargo-leptos`
-- Running indexer service at `http://localhost:8080/rpc` (or configure via `INDEXER_RPC_URL`)
+- A running sequencer serving its RPC, e.g. `just run-sequencer` (`http://localhost:3040`)
 
 ### Build and Run
 
@@ -41,10 +41,10 @@ The explorer will be available at `http://localhost:3000` by default.
 
 ### Configuration
 
-Set the `INDEXER_RPC_URL` environment variable to point to your indexer service:
+Set the `SEQUENCER_RPC_URL` environment variable (default `http://localhost:3040`) to the sequencer to read from:
 
 ```bash
-export INDEXER_RPC_URL=http://localhost:8080/rpc
+export SEQUENCER_RPC_URL=http://localhost:3040
 cargo leptos watch
 ```
 

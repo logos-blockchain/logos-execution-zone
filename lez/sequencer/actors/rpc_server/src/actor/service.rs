@@ -12,10 +12,11 @@ use kameo::{
 use sequencer_executor_actor::ExecutorActorTrait;
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
-    Account, AccountId, Actor, Block, BlockId, ChannelId, Commitment, CommitmentPosition,
-    CommitmentSetDigest, EncryptedNote, FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce,
-    PageLimit, ProgramId, PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal,
-    SystemProposalApproval, SystemProposalReport, TransactionReceipt, ZoneId,
+    Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
+    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
+    FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce, PageLimit, ProgramId,
+    PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
+    SystemProposalReport, TransactionReceipt, ZoneId,
 };
 use tracing::debug;
 
@@ -130,6 +131,21 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
+    async fn get_block_by_hash(
+        &self,
+        block_hash: HashType,
+    ) -> Result<Option<Block>, ErrorObjectOwned> {
+        let block_id = self
+            .executor_ref
+            .ask(sequencer_executor_actor::protocol::GetBlockByHash { block_hash })
+            .await
+            .map_err(map_executor_error)?;
+        match block_id {
+            Some(block_id) => self.get_block(block_id).await,
+            None => Ok(None),
+        }
+    }
+
     async fn get_block_range(
         &self,
         start_block_id: BlockId,
@@ -183,6 +199,44 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
+    async fn get_transactions_by_account(
+        &self,
+        account_id: AccountId,
+        cursor: Option<AccountTransactionsCursor>,
+        limit: u64,
+        newest_first: bool,
+    ) -> Result<AccountTransactionsPage, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountTransactions {
+                account_id,
+                cursor: cursor.map(|cursor| {
+                    sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                        entry: cursor.entry,
+                        tx: cursor.tx,
+                    }
+                }),
+                limit,
+                newest_first,
+            })
+            .await
+            .map(|page| {
+                page.map_or_else(
+                    || AccountTransactionsPage {
+                        transactions: Vec::new(),
+                        next_cursor: None,
+                    },
+                    |page| AccountTransactionsPage {
+                        transactions: page.transactions,
+                        next_cursor: page.next_cursor.map(|next| AccountTransactionsCursor {
+                            entry: next.entry,
+                            tx: next.tx,
+                        }),
+                    },
+                )
+            })
+            .map_err(map_executor_error)
+    }
+
     async fn get_accounts_nonces(
         &self,
         account_ids: Vec<AccountId>,
@@ -202,6 +256,23 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                 actor_state_selector,
             })
             .await
+            .map_err(map_executor_error)
+    }
+
+    async fn get_account_summary(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Option<AccountSummary>, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountSummary { account_id })
+            .await
+            .map(|summary| {
+                summary.map(|summary| AccountSummary {
+                    nonce: summary.nonce,
+                    balance: summary.balance,
+                    actor_state_lens: summary.actor_state_lens,
+                })
+            })
             .map_err(map_executor_error)
     }
 
@@ -502,6 +573,95 @@ mod tests {
             service.check_health().await.is_err(),
             "a stopped executor means no block production, so health must fail"
         );
+    }
+
+    #[tokio::test]
+    async fn an_account_transactions_cursor_goes_to_the_executor_and_the_next_one_comes_back() {
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_account_transactions()
+            .withf(|msg, _| {
+                msg.cursor
+                    == Some(
+                        sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                            entry: 4,
+                            tx: 2,
+                        },
+                    )
+            })
+            .returning(|_, _| {
+                Ok(Some(
+                    sequencer_executor_actor::protocol::AccountTransactionsPage {
+                        transactions: Vec::new(),
+                        next_cursor: Some(
+                            sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                                entry: 3,
+                                tx: 0,
+                            },
+                        ),
+                    },
+                ))
+            });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let page = service
+            .get_transactions_by_account(
+                AccountId::new([0; 32]),
+                Some(AccountTransactionsCursor { entry: 4, tx: 2 }),
+                1,
+                true,
+            )
+            .await
+            .expect("the page read must succeed");
+        assert_eq!(
+            page.next_cursor,
+            Some(AccountTransactionsCursor { entry: 3, tx: 0 })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_account_summary_carries_what_the_executor_replied() {
+        let program = AccountId::new([1; 32]);
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_account_summary()
+            .returning(move |_, _| {
+                Ok(Some(sequencer_executor_actor::protocol::AccountSummary {
+                    nonce: Nonce(7),
+                    balance: Some(5),
+                    actor_state_lens: BTreeMap::from([(program, 3)]),
+                }))
+            });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let summary = service
+            .get_account_summary(AccountId::new([0; 32]))
+            .await
+            .expect("the summary read must succeed");
+        assert_eq!(
+            summary,
+            Some(AccountSummary {
+                nonce: Nonce(7),
+                balance: Some(5),
+                actor_state_lens: BTreeMap::from([(program, 3)]),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_block_of_an_unknown_hash_is_none() {
+        // No `GetBlock` expectation: with no id to look up, the executor is not asked again.
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_block_by_hash()
+            .returning(|_, _| Ok(None));
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let block = service
+            .get_block_by_hash(HashType([0; 32]))
+            .await
+            .expect("the hash read must succeed");
+        assert!(block.is_none());
     }
 
     #[test]

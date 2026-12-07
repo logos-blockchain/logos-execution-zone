@@ -1,19 +1,21 @@
 use std::str::FromStr as _;
 
-use indexer_service_protocol::{AccountId, AccountSummary};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
-use crate::{api, components::TransactionPreview};
+use crate::{
+    api,
+    components::TransactionPreview,
+    types::{AccountId, AccountSummary},
+};
 
 /// Account page component
 #[component]
 pub fn AccountPage() -> impl IntoView {
     let params = use_params_map();
-    let (tx_offset, set_tx_offset) = signal(0_u64);
     let (all_transactions, set_all_transactions) = signal(Vec::new());
     let (is_loading, set_is_loading) = signal(false);
-    let (has_more, set_has_more) = signal(true);
+    let (next_cursor, set_next_cursor) = signal(None);
     let tx_limit = 10_u64;
 
     // Parse account ID from URL params
@@ -35,7 +37,7 @@ pub fn AccountPage() -> impl IntoView {
     // Load initial transactions
     let transactions_resource = Resource::new(account_id, move |acc_id_opt| async move {
         match acc_id_opt {
-            Some(acc_id) => api::get_transactions_by_account(acc_id, 0, tx_limit).await,
+            Some(acc_id) => api::get_transactions_by_account(acc_id, None, tx_limit).await,
             None => Err(leptos::prelude::ServerFnError::ServerError(
                 "Invalid account ID".to_owned(),
             )),
@@ -44,34 +46,29 @@ pub fn AccountPage() -> impl IntoView {
 
     // Update all_transactions when initial load completes
     Effect::new(move || {
-        if let Some(Ok(txs)) = transactions_resource.get() {
-            set_all_transactions.set(txs.clone());
-            set_has_more.set(
-                u64::try_from(txs.len()).expect("Transaction count should fit in u64") == tx_limit,
-            );
+        if let Some(Ok(page)) = transactions_resource.get() {
+            set_all_transactions.set(page.transactions);
+            set_next_cursor.set(page.next_cursor);
         }
     });
 
     // Load more transactions handler
     let load_more = move |_| {
-        let Some(acc_id) = account_id() else {
+        let (Some(acc_id), Some(cursor)) = (account_id(), next_cursor.get()) else {
             return;
         };
 
         set_is_loading.set(true);
-        let current_offset = tx_offset.get().saturating_add(tx_limit);
-        set_tx_offset.set(current_offset);
 
         leptos::task::spawn_local(async move {
-            match api::get_transactions_by_account(acc_id, current_offset, tx_limit).await {
-                Ok(new_txs) => {
-                    let txs_count =
-                        u64::try_from(new_txs.len()).expect("Transaction count should fit in u64");
-                    set_all_transactions.update(|txs| txs.extend(new_txs));
-                    set_has_more.set(txs_count == tx_limit);
+            match api::get_transactions_by_account(acc_id, Some(cursor), tx_limit).await {
+                Ok(page) => {
+                    set_all_transactions.update(|txs| txs.extend(page.transactions));
+                    set_next_cursor.set(page.next_cursor);
                 }
                 Err(e) => {
                     tracing::error!(error = %e, "Failed to load more transactions");
+                    set_next_cursor.set(None);
                 }
             }
             set_is_loading.set(false);
@@ -80,7 +77,7 @@ pub fn AccountPage() -> impl IntoView {
 
     view! {
         <div class="account-page">
-            <Suspense fallback=move || view! { <div class="loading">"Loading account..."</div> }>
+            <Suspense fallback=move || view! { <div class="loading">"Loading..."</div> }>
                 {move || {
                     account_resource
                         .get()
@@ -101,36 +98,31 @@ pub fn AccountPage() -> impl IntoView {
                                 let nonce_str = nonce.to_string();
                                 view! {
                                     <div class="account-detail">
-                                        <div class="page-header">
-                                            <h1>"Account"</h1>
-                                        </div>
+                                        <h1>"Account Details"</h1>
 
-                                        <div class="account-info">
-                                            <h2>"Account Information"</h2>
-                                            <div class="info-grid">
-                                                <div class="info-row">
-                                                    <span class="info-label">"Account ID:"</span>
-                                                    <span class="info-value hash">{account_id_str}</span>
-                                                </div>
-                                                <div class="info-row">
-                                                    <span class="info-label">"Balance:"</span>
-                                                    <span class="info-value">{balance_str}</span>
-                                                </div>
-                                                <div class="info-row">
-                                                    <span class="info-label">"Nonce:"</span>
-                                                    <span class="info-value">{nonce_str}</span>
-                                                </div>
+                                        <div class="info-grid">
+                                            <div class="info-row">
+                                                <span class="info-label">"Account ID"</span>
+                                                <span class="info-value hash">{account_id_str}</span>
+                                            </div>
+                                            <div class="info-row">
+                                                <span class="info-label">"Balance"</span>
+                                                <span class="info-value positive">{balance_str}</span>
+                                            </div>
+                                            <div class="info-row">
+                                                <span class="info-label">"Nonce"</span>
+                                                <span class="info-value">{nonce_str}</span>
                                             </div>
                                         </div>
 
                                         <div class="account-actor-states">
-                                            <h2>"ActorStates"</h2>
+                                            <h2>{format!("Actor States ({})", actor_states.len())}</h2>
                                             {if actor_states.is_empty() {
-                                                view! { <div class="no-actor-states">"No actor states"</div> }
+                                                view! { <div class="muted">"No actor states"</div> }
                                                     .into_any()
                                             } else {
                                                 view! {
-                                                    <div class="info-grid">
+                                                    <div class="accounts-list">
                                                         {actor_states
                                                             .into_iter()
                                                             .map(|actor_state| {
@@ -139,13 +131,15 @@ pub fn AccountPage() -> impl IntoView {
                                                                     .to_string();
                                                                 let data_len = actor_state.len;
                                                                 view! {
-                                                                    <div class="info-row">
-                                                                        <span class="info-label hash">
-                                                                            {program_str}
-                                                                        </span>
-                                                                        <span class="info-value">
-                                                                            {format!("{data_len} bytes")}
-                                                                        </span>
+                                                                    <div class="row">
+                                                                        <div class="row-main">
+                                                                            <div class="row-hash hash">
+                                                                                {program_str}
+                                                                            </div>
+                                                                            <div class="row-meta">
+                                                                                {format!("{data_len} bytes")}
+                                                                            </div>
+                                                                        </div>
                                                                     </div>
                                                                 }
                                                             })
@@ -157,9 +151,9 @@ pub fn AccountPage() -> impl IntoView {
                                         </div>
 
                                         <div class="account-transactions">
-                                            <h2>"Transactions"</h2>
+                                            <h2>"Transaction History"</h2>
                                             <Suspense fallback=move || {
-                                                view! { <div class="loading">"Loading transactions..."</div> }
+                                                view! { <div class="loading">"Loading..."</div> }
                                             }>
                                                 {move || {
                                                     transactions_resource
@@ -169,7 +163,7 @@ pub fn AccountPage() -> impl IntoView {
                                                                 let txs = all_transactions.get();
                                                                 if txs.is_empty() {
                                                                     view! {
-                                                                        <div class="no-transactions">
+                                                                        <div class="muted">
                                                                             "No transactions found"
                                                                         </div>
                                                                     }
@@ -186,7 +180,7 @@ pub fn AccountPage() -> impl IntoView {
                                                                                     .collect::<Vec<_>>()}
                                                                             </div>
                                                                             {move || {
-                                                                                if has_more.get() {
+                                                                                if next_cursor.get().is_some() {
                                                                                     view! {
                                                                                         <button
                                                                                             class="load-more-button"
@@ -197,7 +191,7 @@ pub fn AccountPage() -> impl IntoView {
                                                                                                 if is_loading.get() {
                                                                                                     "Loading..."
                                                                                                 } else {
-                                                                                                    "Load More"
+                                                                                                    "Load more"
                                                                                                 }
                                                                                             }}
 
@@ -232,10 +226,7 @@ pub fn AccountPage() -> impl IntoView {
                             }
                             Err(e) => {
                                 view! {
-                                    <div class="error-page">
-                                        <h1>"Error"</h1>
-                                        <p>{format!("Failed to load account: {e}")}</p>
-                                    </div>
+                                    <div class="error">{format!("Failed to load account: {e}")}</div>
                                 }
                                     .into_any()
                             }
