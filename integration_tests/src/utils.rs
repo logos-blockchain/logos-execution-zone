@@ -37,6 +37,9 @@ const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Maximum time two sequencers may disagree at their unfinalized tips.
 const CONVERGENCE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// What a test's funding account is supplied on top of its stake, to pay its fees.
+pub const STAKE_FEE_ALLOWANCE: u128 = 10_000_000_000;
+
 pub fn no_seal(bodies: &[MessageBody]) -> Result<Vec<PublicationMode>, lee::error::LeeError> {
     if bodies.is_empty() {
         return Ok(Vec::new());
@@ -215,9 +218,6 @@ pub fn private_balance(ctx: &TestContext, account_id: AccountId) -> Result<u128>
         .data
         .native_balance()?)
 }
-
-/// What a test's funding account is supplied on top of its stake, to pay its fees.
-pub const STAKE_FEE_ALLOWANCE: u128 = 10_000_000_000;
 
 /// Retrieve the native token balance for `account_id`.
 pub async fn account_balance(ctx: &TestContext, account_id: AccountId) -> anyhow::Result<u128> {

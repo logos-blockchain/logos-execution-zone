@@ -6415,7 +6415,10 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
         .data
         .native_balance()
         .unwrap();
-    assert!(balance < funded - amount, "the funder pays the stake and the fee");
+    assert!(
+        balance < funded - amount,
+        "the funder pays the stake and the fee"
+    );
 }
 
 #[tokio::test]
