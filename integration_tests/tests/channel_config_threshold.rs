@@ -13,7 +13,9 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
-use integration_tests::{account_balance, get_account, init_logger, new_account};
+use integration_tests::{
+    STAKE_FEE_ALLOWANCE, account_balance, get_account, init_logger, new_account,
+};
 use lee::{signature::PublicAccountSecret, test_utils::TestSigner};
 use logos_blockchain_zone_sdk::{
     CommonHttpClient,
@@ -103,7 +105,8 @@ async fn a_committee_update_needs_a_peer_signature() -> Result<()> {
             .with_gossip()
             .with_genesis(vec![GenesisAction::SupplyAccount {
                 recipient: DepositRecipient::Identified(funding_signer.evidence()),
-                balance: u64::try_from(FUNDING_BALANCE).expect("funding balance fits u64"),
+                balance: u64::try_from(FUNDING_BALANCE + STAKE_FEE_ALLOWANCE)
+                    .expect("funding balance fits u64"),
             }]),
         )
         .build()
@@ -135,7 +138,7 @@ async fn a_committee_update_needs_a_peer_signature() -> Result<()> {
         .add_imported_public_account(funding_private_key);
 
     integration_tests::wait_until("genesis supply to land", || async {
-        Ok(account_balance(&ctx, funding_id).await? == FUNDING_BALANCE)
+        Ok(account_balance(&ctx, funding_id).await? == FUNDING_BALANCE + STAKE_FEE_ALLOWANCE)
     })
     .await?;
 

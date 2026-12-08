@@ -29,15 +29,13 @@ use crate::cucumber::error::StepError;
 const SEQUENCER_KEY_SEED: u32 = 0x51;
 const SECOND_SEQUENCER_KEY_SEED: u32 = 0x52;
 
-/// The last transaction handed to the sequencer, kept for the
-/// inclusion/non-inclusion assertions.
+/// The last transaction handed to the sequencer, kept for the inclusion
+/// assertions.
 pub struct SubmissionRecord {
     /// Transaction hash returned by the mempool admission.
     pub hash: HashType,
     /// Amount the submission attempted to move.
     pub amount: u128,
-    /// Sequencer tip observed immediately after mempool admission.
-    pub submitted_at_block: u64,
 }
 
 /// Pre-submission snapshot of every account the submission can touch, so

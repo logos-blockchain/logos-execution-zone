@@ -216,6 +216,9 @@ pub fn private_balance(ctx: &TestContext, account_id: AccountId) -> Result<u128>
         .native_balance()?)
 }
 
+/// What a test's funding account is supplied on top of its stake, to pay its fees.
+pub const STAKE_FEE_ALLOWANCE: u128 = 10_000_000_000;
+
 /// Retrieve the native token balance for `account_id`.
 pub async fn account_balance(ctx: &TestContext, account_id: AccountId) -> anyhow::Result<u128> {
     Ok(ctx

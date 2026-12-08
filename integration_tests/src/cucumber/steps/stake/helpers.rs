@@ -1,5 +1,5 @@
 //! Chain access shared by the stake lifecycle steps: account and config
-//! queries, submission bookkeeping and the inclusion/non-inclusion waits.
+//! queries, submission bookkeeping and the inclusion wait.
 
 use std::time::Duration;
 
@@ -15,16 +15,12 @@ use super::super::wait_until;
 use crate::cucumber::{
     context::LezScenarioContext,
     error::{StepError, StepResult},
-    stake_scenario::{AccountsSnapshot, SubmissionRecord, stake_message, transfer_message},
+    stake_scenario::{AccountsSnapshot, SubmissionRecord, stake_message},
     world::CucumberWorld,
 };
 
-/// Cadence of the inclusion and non-inclusion polls.
+/// Cadence of the inclusion poll.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Amount the non-inclusion canary moves between the two genesis supply
-/// accounts; only its inclusion matters, not its size.
-const CANARY_AMOUNT: u128 = 1;
 
 /// Reads one account from the sequencer; an untouched account comes back with
 /// default values.
@@ -129,8 +125,9 @@ async fn configured_public_accounts(
 }
 
 /// Returns the first genesis-funded public account configured into the
-/// scenario wallet: the supply every scenario funds from and signs its plain
-/// transfers with.
+/// scenario wallet: the supply every scenario funds from, signs its plain
+/// transfers with and pays its fees from, so the accounts a Stake moves hold
+/// only what the scenario names.
 pub(super) async fn first_configured_public_account(
     context: &LezScenarioContext,
 ) -> Result<AccountId, StepError> {
@@ -139,16 +136,6 @@ pub(super) async fn first_configured_public_account(
         .first()
         .copied()
         .ok_or(StepError::MissingSelectedAccount)
-}
-
-/// Returns the sequencer's current tip.
-pub(super) async fn last_block(context: &LezScenarioContext) -> Result<u64, StepError> {
-    context
-        .sequencer_client()
-        .get_last_block_id()
-        .await
-        .map_err(StepError::query_failed)
-        .map(|height_opt| height_opt.unwrap_or(0))
 }
 
 /// Snapshots the config account plus every scenario account introduced so
@@ -173,8 +160,8 @@ pub(super) async fn scenario_snapshot(
 }
 
 /// Snapshots the touchable accounts, submits one transaction delivering
-/// `message` to the first of `accounts` through the scenario wallet and records
-/// it for the inclusion/non-inclusion assertions.
+/// `message` to the first of `accounts` through the scenario wallet, paid for
+/// by the supply account, and records it for the inclusion assertions.
 pub(super) async fn submit_and_record(
     world: &mut CucumberWorld,
     accounts: Vec<AccountMention>,
@@ -183,21 +170,14 @@ pub(super) async fn submit_and_record(
 ) -> StepResult {
     let snapshot = scenario_snapshot(world).await?;
     let context = world.lez()?;
+    let payer = first_configured_public_account(context).await?;
     let hash = context
-        .send_program_transaction(accounts, 0, message)
+        .send_program_transaction(accounts, 0, message, Some(payer))
         .await?;
-    // Mempool admission is synchronous with the send reply, so a tip read
-    // here is at or past the admission point and the non-inclusion window is
-    // guaranteed to cover a post-admission mempool pull.
-    let submitted_at_block = last_block(context).await?;
 
     let scenario = world.stake_mut()?;
     scenario.set_snapshot(snapshot);
-    scenario.record_submission(SubmissionRecord {
-        hash,
-        amount,
-        submitted_at_block,
-    });
+    scenario.record_submission(SubmissionRecord { hash, amount });
     Ok(())
 }
 
@@ -224,83 +204,6 @@ pub(super) async fn wait_for_inclusion(
     .await
 }
 
-/// Submits the canary a non-inclusion assertion is judged against: a plain
-/// transfer signed by the second genesis supply account, which no scenario
-/// submission signs with, so a rejected submission cannot leave a nonce gap
-/// in front of it. The recipient is the first supply account, which no
-/// scenario snapshots.
-async fn submit_canary(context: &LezScenarioContext) -> Result<HashType, StepError> {
-    let supply = configured_public_accounts(context).await?;
-    let [recipient, donor] = supply[..] else {
-        return Err(StepError::LogicalError {
-            message: format!(
-                "the non-inclusion canary needs both genesis supply accounts, found {}",
-                supply.len()
-            ),
-        });
-    };
-    context
-        .send_program_transaction(
-            vec![
-                AccountIdentity::Public(donor).balance(),
-                AccountIdentity::PublicNoSign(recipient).balance(),
-            ],
-            0,
-            transfer_message(recipient, CANARY_AMOUNT)?,
-        )
-        .await
-}
-
-/// Asserts the submission was dropped by the block builder, giving up after
-/// `timeout`. The RPC API cannot tell a builder rejection from a transaction
-/// the builder accepted into a candidate block whose publish then failed:
-/// both leave `get_transaction` empty for ever while later turns move the
-/// chain on, and the failed turn does not requeue what it popped. The
-/// evidence is therefore a canary admitted right behind the submission: the
-/// builder pulls the whole mempool each turn in admission order, so the turn
-/// that pulls the canary has pulled the submission, and the canary landing in
-/// a block proves that turn published. The canary must land within `blocks`
-/// of the post-admission tip, the window the scenario names; a canary that
-/// lands later or never fails the step rather than letting a stalled or
-/// failed turn pass as a rejection. See the feature file for the one gap this
-/// leaves open.
-pub(super) async fn assert_not_included(
-    context: &LezScenarioContext,
-    submission: &SubmissionRecord,
-    blocks: u64,
-    timeout: Duration,
-) -> StepResult {
-    let target = submission.submitted_at_block.saturating_add(blocks);
-    let canary = submit_canary(context).await?;
-    let canary_block = wait_for_inclusion(context, canary, timeout).await?;
-    if canary_block > target {
-        return Err(StepError::AssertionFailed {
-            message: format!(
-                "canary transaction {canary} landed in block {canary_block}, past the \
-                 {blocks}-block window ending at block {target}: a production turn in \
-                 the window did not publish, or the canary was admitted more than a \
-                 block after transaction {}, so its non-inclusion proves nothing",
-                submission.hash
-            ),
-        });
-    }
-
-    let included = context
-        .sequencer_client()
-        .get_transaction(submission.hash)
-        .await
-        .map_err(StepError::query_failed)?;
-    if let Some((_transaction, block_id)) = included {
-        return Err(StepError::AssertionFailed {
-            message: format!(
-                "transaction {} was included in block {block_id}, expected it to be dropped",
-                submission.hash
-            ),
-        });
-    }
-    Ok(())
-}
-
 /// Submits a fully signed, well-formed `Stake` and waits for its inclusion,
 /// giving up after `timeout`. Used by setup steps whose registrations must
 /// succeed; the submission is not recorded as the one under test.
@@ -313,11 +216,13 @@ pub(super) async fn submit_accepted_stake(
     timeout: Duration,
 ) -> StepResult {
     let has_record = has_stake_record(context, ownership_id).await?;
+    let payer = first_configured_public_account(context).await?;
     let hash = context
         .send_program_transaction(
             stake_accounts(funding_id, ownership_id),
             0,
             stake_message(sequencer_key, amount, has_record, funding_id)?,
+            Some(payer),
         )
         .await?;
     wait_for_inclusion(context, hash, timeout).await?;
