@@ -84,7 +84,7 @@ async fn spend_input(ctx: &TestContext, input: AccountId, seed: u8) -> Result<Pr
         .flatten()
         .context("the trader's input note is not on chain")?;
     Ok(PrivateWitness {
-        vpk: spent.key_chain.viewing_public_key.clone(),
+        vpk: spent.key_chain.viewing.public_key.clone(),
         random_seed: [seed; 32],
         kind: WitnessKind::Regular(RegularKey::Authorized(
             spent.key_chain.private_key_holder.authorization_secret_key,
@@ -308,7 +308,7 @@ async fn a_public_payout_reaches_a_private_pda_its_recipient_discovers_by_key() 
         .clone();
     let payout = AccountIdentity::PrivateForeign {
         npk: keys.nullifier_public_key,
-        vpk: keys.viewing_public_key,
+        vpk: keys.viewing.public_key,
         kind: PrivateAccountKind::Pda {
             account_id: AccountId::new([4; 32]),
             seed: PdaSeed::new([7; 32]),
@@ -390,7 +390,7 @@ async fn a_private_payment_reaches_a_certified_address_its_payer_knows_only_by_i
         .clone();
     let recipient = AccountIdentity::PrivateForeign {
         npk: keys.nullifier_public_key,
-        vpk: keys.viewing_public_key,
+        vpk: keys.viewing.public_key,
         kind: PrivateAccountKind::Pda {
             account_id: AccountId::new([5; 32]),
             seed: PdaSeed::new([9; 32]),

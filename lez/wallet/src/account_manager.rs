@@ -1136,9 +1136,12 @@ async fn prepare_account<C: WalletSequencerClient>(
                 managed.account.clone(),
                 witness_kind(
                     managed.kind,
-                    regular_key(managed.keys.authorization_secret_key, authorizes),
+                    regular_key(
+                        managed.keys.private_key_holder.authorization_secret_key,
+                        authorizes,
+                    ),
                 ),
-                managed.vpk,
+                managed.keys.viewing.public_key.clone(),
             ))));
         }
         AccountIdentity::PrivateForeign { .. } => {
@@ -1351,8 +1354,8 @@ pub fn recipient<C: WalletSequencerClient>(
                 .key_chain()
                 .managed_private_account(*account_id)?;
             (
-                managed.keys.generate_nullifier_public_key(),
-                managed.vpk,
+                managed.keys.nullifier_public_key,
+                managed.keys.viewing.public_key.clone(),
                 managed.kind.clone(),
             )
         }

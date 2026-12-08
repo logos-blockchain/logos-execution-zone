@@ -1,14 +1,10 @@
 use bip39::Mnemonic;
 use common::HashType;
-use lee_core::{
-    AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, encryption::ViewingPublicKey,
-};
+use lee_core::{AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey};
 use rand::{RngCore as _, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, digest::FixedOutput as _};
 use zeroize::{Zeroize, ZeroizeOnDrop};
-
-use super::viewing::ViewingSecretKey;
 
 /// Seed holder. Non-clonable to ensure that different holders use different seeds.
 /// Produces `TopSecretKeyHolder` objects.
@@ -23,17 +19,15 @@ pub struct SeedHolder {
     Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Zeroize, ZeroizeOnDrop,
 )]
 pub struct SecretSpendingKey(pub [u8; 32]);
-/// Private key holder. Produces public keys. Can produce `account_id`. Can produce shared secret
-/// for recepient.
+/// Private key holder: the account's authorization secret, from which `nsk` and `npk` follow.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PrivateKeyHolder {
     pub authorization_secret_key: AuthorizationSecretKey,
-    pub viewing_secret_key: ViewingSecretKey,
 }
 
 impl Drop for PrivateKeyHolder {
     fn drop(&mut self) {
-        // `ViewingSecretKey` wipes itself; `AuthorizationSecretKey` is `Copy`, so it cannot.
+        // `AuthorizationSecretKey` is `Copy`, so it cannot wipe itself.
         self.authorization_secret_key.0.zeroize();
     }
 }
@@ -107,7 +101,6 @@ impl SecretSpendingKey {
     pub fn produce_private_key_holder(&self, index: Option<u32>) -> PrivateKeyHolder {
         PrivateKeyHolder {
             authorization_secret_key: self.generate_authorization_secret_key(index),
-            viewing_secret_key: ViewingSecretKey::derive(self, index),
         }
     }
 }
@@ -121,11 +114,6 @@ impl PrivateKeyHolder {
     #[must_use]
     pub fn generate_nullifier_public_key(&self) -> NullifierPublicKey {
         NullifierPublicKey::from(&self.nullifier_secret_key())
-    }
-
-    #[must_use]
-    pub fn generate_viewing_public_key(&self) -> ViewingPublicKey {
-        ViewingPublicKey::from(&self.viewing_secret_key)
     }
 }
 
@@ -147,16 +135,6 @@ mod tests {
         assert_eq!(seed_holder.seed.len(), 64);
 
         let _hash = seed_holder.generate_secret_spending_key_hash();
-    }
-
-    #[test]
-    fn ivs_generation_test() {
-        let seed_holder = SeedHolder::new_os_random();
-
-        assert_eq!(seed_holder.seed.len(), 64);
-
-        let top_secret_key_holder = seed_holder.produce_top_secret_key_holder();
-        let _vsk = ViewingSecretKey::derive(&top_secret_key_holder, None);
     }
 
     #[test]
