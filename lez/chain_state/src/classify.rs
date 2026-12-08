@@ -12,7 +12,7 @@
 //! Omitting it is rejected outright ([`ClassifyError::MissingFeeDeclaration`],
 //! [`ClassifyError::MissingPrivateFee`]).
 
-use common::transaction::{LeeTransaction, is_sequencer_stake_operation, validate_reward_target};
+use common::transaction::{LeeTransaction, validate_reward_target};
 use fee_core::{assess::FeeTxView, market};
 use lee::{FeeDeclaration, privacy_preserving_transaction::Message as PrivateMessage};
 use lee_core::{
@@ -36,8 +36,9 @@ pub enum ClassifyError {
     #[error("unserializable transaction: {0}")]
     Unserializable(#[from] borsh::io::Error),
     /// A user public transaction omitted its required fee declaration. Only the
-    /// system-shaped exemptions (bridge deposit, system upgrade, genesis)
-    /// may omit it; exempting an arbitrary one would execute it for free.
+    /// system-shaped exemptions (bridge deposit, system upgrade, sequencer-built
+    /// slash or stake release, genesis) may omit it; exempting an arbitrary one
+    /// would execute it for free.
     #[error("user public transaction omits its required fee declaration")]
     MissingFeeDeclaration,
     /// A private transaction's boundary does not carry exactly one crossing
@@ -211,14 +212,9 @@ pub fn classify(tx: &LeeTransaction, is_genesis: bool) -> Result<FeeClass, Class
     };
 
     // System injections carry an empty witness set and are enumerated by
-    // shape: bridge deposits and system upgrades.
+    // shape: bridge deposits, system upgrades, and sequencer-built slashes
+    // and stake releases.
     if common::transaction::is_system_injection(tx) {
-        return Ok(FeeClass::Exempt);
-    }
-
-    // Sequencer-stake lifecycle txs (stake, unstake, slash) govern committee
-    // membership, not user value; a staker funds only the stake itself.
-    if is_sequencer_stake_operation(tx) {
         return Ok(FeeClass::Exempt);
     }
 
@@ -268,6 +264,98 @@ mod tests {
             message,
             WitnessSet::from_raw_parts(vec![], Proof::from_inner(vec![])),
         ))
+    }
+
+    /// A public transaction rooted at the stake program's actor of `to`, signed and paid for by
+    /// one account when `signed` / `with_fee`.
+    fn stake_tx(
+        to: AccountId,
+        message: &sequencer_stake_core::Message,
+        signed: bool,
+        with_fee: bool,
+    ) -> LeeTransaction {
+        let signer = lee::test_utils::TestSigner::new(3);
+        let to = Actor::new(to, programs::sequencer_stake_account_id());
+        let message = lee::public_transaction::Message::new_preserialized(
+            to,
+            borsh::to_vec(message).expect("serializes"),
+            [(to, lee::Authority::None)],
+            [(signer.account_id(), lee_core::account::Nonce(0))].into(),
+            with_fee.then(|| FeeDeclaration::new(signer.account_id(), 1, 0, 1)),
+        );
+        let witness_set = if signed {
+            lee::test_utils::witness_for(&message, &[&signer])
+        } else {
+            lee::public_transaction::WitnessSet::from_raw_parts(vec![])
+        };
+        LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
+    }
+
+    #[test]
+    fn only_a_sequencer_built_slash_or_stake_release_is_an_exempt_stake_transaction() {
+        use sequencer_stake_core::Message as Stake;
+
+        let sequencer_key = sequencer_stake_core::SequencerKey::new(
+            sequencer_stake_core::ed25519_dalek::SigningKey::from_bytes(&[1; 32])
+                .verifying_key()
+                .to_bytes(),
+        )
+        .expect("A derived key should be valid");
+        let account = AccountId::new([9; 32]);
+        let config = system_accounts::sequencer_stake_config_account_id();
+        let slash = Stake::Slash {
+            sequencer_key,
+            inscription: [0; 32],
+            approvals: vec![],
+        };
+        let finalize = Stake::FinalizeUnstake { sequencer_key };
+        let user_messages = [
+            Stake::Stake {
+                sequencer_key,
+                amount: 1,
+                has_record: false,
+                funding: account,
+            },
+            Stake::UnstakeRequest {
+                sequencer_key,
+                amount: 1,
+                destination: account,
+            },
+        ];
+
+        for injected in [&slash, &finalize] {
+            assert!(matches!(
+                classify(&stake_tx(config, injected, false, false), false),
+                Ok(FeeClass::Exempt)
+            ));
+            // Signed, or sent to another account's actor, it is a user transaction.
+            for user_shaped in [
+                stake_tx(config, injected, true, false),
+                stake_tx(account, injected, false, false),
+            ] {
+                assert!(matches!(
+                    classify(&user_shaped, false),
+                    Err(ClassifyError::MissingFeeDeclaration)
+                ));
+            }
+            assert!(matches!(
+                classify(&stake_tx(config, injected, true, true), false),
+                Ok(FeeClass::Charged(FeeTxView::Public { .. }))
+            ));
+        }
+
+        for message in &user_messages {
+            for signed in [false, true] {
+                assert!(matches!(
+                    classify(&stake_tx(config, message, signed, false), false),
+                    Err(ClassifyError::MissingFeeDeclaration)
+                ));
+            }
+            assert!(matches!(
+                classify(&stake_tx(config, message, true, true), false),
+                Ok(FeeClass::Charged(FeeTxView::Public { .. }))
+            ));
+        }
     }
 
     #[test]
