@@ -2,8 +2,8 @@
 
 /// Independently deployable LEZ applications.
 pub use apps::{
-    BedrockApp, BedrockCluster, LezRuntime, LezSequencerClient,
-    LezSequencerRegistryApp, LezSequencerRegistryClient, SequencerApp, WalletApp,
+    BedrockApp, BedrockCluster, LezRuntime, LezSequencerClient, LezSequencerRegistryApp,
+    LezSequencerRegistryClient, SequencerApp, WalletApp,
 };
 /// Complete-stack deployment helpers.
 pub use stack::{LezLocalApp, LezStackHandle, shutdown_lez_deployment};

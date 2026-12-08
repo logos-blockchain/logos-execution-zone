@@ -10,8 +10,8 @@ use integration_tests::{
         default_public_accounts_for_wallet,
     },
     testing_framework::{
-        BedrockApp, BedrockCluster, LezLocalApp, LezRuntime,
-        LezSequencerClient, SequencerApp, WalletApp, shutdown_lez_deployment,
+        BedrockApp, BedrockCluster, LezLocalApp, LezRuntime, LezSequencerClient, SequencerApp,
+        WalletApp, shutdown_lez_deployment,
     },
 };
 use lee::test_utils::TestSigner;
@@ -53,11 +53,6 @@ async fn lez_apps_can_be_deployed_individually() -> Result<()> {
         .await
         .map_err(anyhow::Error::from_boxed)?;
 
-    deployment
-        .deploy_and_expose(IndexerApp::new(bedrock.primary_api_addr()))
-        .await
-        .map_err(anyhow::Error::from_boxed)?;
-
     let sequencer = deployment
         .deploy_and_expose(SequencerApp::new(
             SequencerPartialConfig::default(),
@@ -96,12 +91,6 @@ async fn lez_services_can_be_redeployed_after_explicit_shutdown() -> Result<()> 
         let mut deployment = new_deployment();
         deployment.expose(bedrock.clone())?;
         let bedrock_addr = bedrock.primary_api_addr();
-        deployment
-            .deploy_and_expose(
-                IndexerApp::new(bedrock_addr).with_state_dir(state_dir.path().join("lez/indexer")),
-            )
-            .await
-            .map_err(anyhow::Error::from_boxed)?;
         let sequencer = deployment
             .deploy_and_expose(
                 SequencerApp::new(SequencerPartialConfig::default(), bedrock_addr)
@@ -119,8 +108,6 @@ async fn lez_services_can_be_redeployed_after_explicit_shutdown() -> Result<()> 
             .check_health()
             .await
             .map_err(anyhow::Error::new)?;
-        let indexer = deployment.require::<LezIndexerClient>()?;
-        wait_for_indexer_to_catch_up(&indexer, &sequencer).await?;
         shutdown_lez_deployment(&deployment)
             .await
             .map_err(anyhow::Error::from_boxed)?;
@@ -135,7 +122,6 @@ fn new_deployment() -> DeployContext<AppHostEnv> {
 
 async fn assert_lez_stack_works(deployment: &DeployContext<AppHostEnv>) -> Result<()> {
     let bedrock = deployment.require::<BedrockCluster>()?;
-    let indexer = deployment.require::<LezIndexerClient>()?;
     let sequencer = deployment.require::<LezSequencerClient>()?;
     let wallet = deployment.require::<LezRuntime>()?;
 
@@ -192,8 +178,6 @@ async fn assert_lez_stack_works(deployment: &DeployContext<AppHostEnv>) -> Resul
             .map_err(anyhow::Error::from_boxed)?,
         Some(private_account.balance)
     );
-
-    wait_for_indexer_to_catch_up(&indexer, &sequencer).await?;
 
     Ok(())
 }

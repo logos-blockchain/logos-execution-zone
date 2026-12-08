@@ -28,7 +28,6 @@ use wallet::{
 use crate::{
     BEDROCK_SERVICE_PORT, BEDROCK_SERVICE_WITH_OPEN_PORT,
     config::{self, InitialPrivateAccountForWallet},
-    indexer_client::IndexerClient,
     private_mention, public_mention,
 };
 
@@ -290,15 +289,6 @@ pub fn sequencer_client(addr: SocketAddr) -> Result<SequencerClient> {
         .request_timeout(RPC_REQUEST_TIMEOUT)
         .build(url)
         .context("Failed to build sequencer client")
-}
-
-/// Builds a WebSocket RPC client for the indexer at `addr`.
-pub async fn indexer_client(addr: SocketAddr) -> Result<IndexerClient> {
-    let url = config::addr_to_url(config::UrlProtocol::Ws, addr)
-        .context("Failed to build indexer URL")?;
-    IndexerClient::new(&url)
-        .await
-        .context("Failed to build indexer client")
 }
 
 fn locked_logos_bedrock_node_revision() -> Result<String> {

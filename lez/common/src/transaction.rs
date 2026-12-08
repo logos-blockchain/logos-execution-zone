@@ -253,9 +253,6 @@ impl LeeTransaction {
     /// Executes the transaction against the current state and applies the resulting diff,
     /// without the system-account guards enforced by [`Self::execute_check_on_state`].
     ///
-    /// The indexer replays blocks the sequencer already validated and inscribed on Bedrock,
-    /// so it trusts those inscriptions and re-derives state without re-validating them.
-    ///
     /// Returns the events the transaction emitted.
     pub fn execute_on_state(
         &self,

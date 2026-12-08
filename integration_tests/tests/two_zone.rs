@@ -3,16 +3,13 @@
     reason = "top-level test functions are conventional for integration tests"
 )]
 
-//! Two zones (sequencer + indexer each, on separate channels) sharing one
+//! Two zones (on separate channels) sharing one
 //! Bedrock node, each producing and finalizing blocks independently.
 
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use integration_tests::{
-    config::{self, SequencerPartialConfig},
-    indexer_client::IndexerClient,
-};
+use integration_tests::config::{self, SequencerPartialConfig};
 use sequencer_service_rpc::{RpcClient as _, SequencerClient};
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
@@ -56,9 +53,6 @@ async fn two_zones_share_one_bedrock_and_both_advance() -> Result<()> {
         .build()
         .await?;
 
-    let ind_client_a = ctx.indexer_client_zone(channel_a).unwrap();
-    let ind_client_b = ctx.indexer_client_zone(channel_b).unwrap();
-
     let seq_client_a = &ctx
         .zone_default_sequencer_component(channel_a)
         .sequencer_client;
@@ -67,29 +61,25 @@ async fn two_zones_share_one_bedrock_and_both_advance() -> Result<()> {
         .sequencer_client;
 
     let (height_a, height_b) = tokio::try_join!(
-        wait_until_zone_live("A", seq_client_a, ind_client_a),
-        wait_until_zone_live("B", seq_client_b, ind_client_b),
+        wait_until_zone_live("A", seq_client_a),
+        wait_until_zone_live("B", seq_client_b),
     )?;
 
     assert!(
         height_a >= MIN_BLOCK_ID,
-        "Zone A indexer only reached block {height_a}, expected >= {MIN_BLOCK_ID}"
+        "Zone A sequencer only reached finalized block {height_a}, expected >= {MIN_BLOCK_ID}"
     );
     assert!(
         height_b >= MIN_BLOCK_ID,
-        "Zone B indexer only reached block {height_b}, expected >= {MIN_BLOCK_ID}"
+        "Zone B sequencer only reached finalized block {height_b}, expected >= {MIN_BLOCK_ID}"
     );
 
     Ok(())
 }
 
-/// Wait for the sequencer to produce past genesis and the indexer to finalize up
-/// to it. Returns the indexer's finalized block id.
-async fn wait_until_zone_live(
-    label: &str,
-    sequencer_client: &SequencerClient,
-    indexer_client: &IndexerClient,
-) -> Result<u64> {
+/// Wait for the sequencer to produce past genesis and the sequencer to finalize up
+/// to it. Returns the sequencer's finalized block id.
+async fn wait_until_zone_live(label: &str, sequencer_client: &SequencerClient) -> Result<u64> {
     let wait = async {
         loop {
             if sequencer_client.get_last_block_id().await?.unwrap_or(0) >= MIN_BLOCK_ID {
@@ -99,8 +89,8 @@ async fn wait_until_zone_live(
         }
         let target = sequencer_client.get_last_block_id().await?.unwrap_or(0);
         loop {
-            let finalized = indexer_client
-                .get_last_finalized_block_id()
+            let finalized = sequencer_client
+                .get_last_final_block_id()
                 .await?
                 .unwrap_or(0);
             if finalized >= target {

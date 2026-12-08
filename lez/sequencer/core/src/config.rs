@@ -210,8 +210,8 @@ impl SequencerConfig {
         Ok(spec)
     }
 
-    /// Where this sequencer's database lives, suffixed with the channel id like
-    /// the indexer's, so several sequencers can share a home directory. Only the
+    /// Where this sequencer's database lives, suffixed with the channel id
+    /// , so several sequencers can share a home directory. Only the
     /// database is per-channel; `channel_signing_key` stays unsuffixed, so
     /// sequencers sharing a home share one channel signing key.
     #[must_use]

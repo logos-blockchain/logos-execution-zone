@@ -469,7 +469,7 @@ impl V03State {
     /// (which includes deployed programs' storage accounts), the commitment-set digest, the
     /// commitments, the nullifiers, the publications and the recovery bindings.
     ///
-    /// The sequencer and the indexer build the directly-seeded part of genesis
+    /// The sequencer build the directly-seeded part of genesis
     /// (base builtins plus any directly-seeded accounts) separately from their own
     /// configs, so a divergence there would otherwise go unnoticed. Both nodes log
     /// this at startup; equal values mean the two genesis states agree. Entries are

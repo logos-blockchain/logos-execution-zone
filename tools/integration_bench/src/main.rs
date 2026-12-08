@@ -1,7 +1,7 @@
 //! End-to-end LEZ scenario bench.
 //!
 //! Spins up the full stack via `test_fixtures::TestContext` (docker-compose
-//! Bedrock + in-process sequencer + indexer + wallet) once for the whole run,
+//! Bedrock + in-process sequencer + wallet) once for the whole run,
 //! then drives the wallet through each requested scenario against that single
 //! shared stack. Times each step and records borsh-serialized block + tx sizes
 //! per scenario.
@@ -60,7 +60,7 @@ struct Cli {
     #[arg(long)]
     json_out: Option<PathBuf>,
 
-    /// How long to wait for the indexer to reach the sequencer tip before recording the
+    /// How long to wait for the sequencer to reach the tip before recording the
     /// scenario's finality as unmeasured.
     #[arg(long, default_value_t = 300)]
     finality_timeout_s: u64,
@@ -70,7 +70,7 @@ struct Cli {
 struct BenchRunReport {
     risc0_dev_mode: bool,
     /// Time to bring up the shared `TestContext` (docker-compose Bedrock +
-    /// sequencer + indexer + wallet). Paid once per run regardless of how many
+    /// sequencer + wallet). Paid once per run regardless of how many
     /// scenarios are exercised.
     shared_setup_s: f64,
     scenarios: Vec<ScenarioOutput>,
@@ -104,7 +104,7 @@ async fn main() -> Result<()> {
     let overall_started = std::time::Instant::now();
 
     // One shared stack for the entire run: docker-compose Bedrock + sequencer +
-    // indexer + wallet. Scenarios share chain state, which matches how the node
+    // wallet. Scenarios share chain state, which matches how the node
     // runs in production (long-lived, accumulating).
     let setup_started = std::time::Instant::now();
     let mut ctx = TestContext::new()
@@ -166,34 +166,26 @@ async fn run_scenario(name: ScenarioName, ctx: &mut TestContext) -> Result<Scena
     }
 }
 
-/// Poll the indexer's L1-finalised block id until it catches up with the
+/// Poll the sequencer's L1-finalised block id until it catches up with the
 /// sequencer's last block id. This is effectively the sequencer→Bedrock posting
-/// plus Bedrock finalisation plus indexer ingest latency.
+/// plus Bedrock finalisation plus sequencer ingest latency.
 async fn measure_bedrock_finality(
     ctx: &TestContext,
     timeout: Duration,
 ) -> Result<Option<Duration>> {
-    use jsonrpsee::ws_client::WsClientBuilder;
     use sequencer_service_rpc::RpcClient as _;
 
-    let indexer_url = format!("ws://{}", ctx.indexer_addr());
-    let indexer_ws = WsClientBuilder::default()
-        .build(&indexer_url)
-        .await
-        .context("connect indexer WS")?;
-    let sequencer_tip = ctx
-        .sequencer_client()
-        .get_last_block_id()
-        .await?
-        .unwrap_or(0);
+    let sequencer_client = ctx.sequencer_client();
+
+    let sequencer_tip = sequencer_client.get_last_block_id().await?.unwrap_or(0);
 
     let started = std::time::Instant::now();
     let poll = async {
         loop {
-            match indexer_service_rpc::RpcClient::get_last_finalized_block_id(&indexer_ws).await {
+            match sequencer_client.get_last_final_block_id().await {
                 Ok(Some(b)) if b >= sequencer_tip => return,
                 Ok(_) => {}
-                Err(err) => eprintln!("indexer last_synced poll error: {err:#}"),
+                Err(err) => eprintln!("sequencer get_last_final_block_id poll error: {err:#}"),
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -201,7 +193,7 @@ async fn measure_bedrock_finality(
     // A timeout is not a latency: recording it would publish the deadline as if it were a
     // measurement.
     if tokio::time::timeout(timeout, poll).await.is_err() {
-        eprintln!("indexer did not catch up to {sequencer_tip} within {timeout:?}");
+        eprintln!("sequencer finality did not catch up to {sequencer_tip} within {timeout:?}");
         return Ok(None);
     }
     Ok(Some(started.elapsed()))
