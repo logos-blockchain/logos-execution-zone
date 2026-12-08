@@ -11,7 +11,8 @@ use key_protocol::key_management::{
     KeyChain,
     group_key_holder::GroupKeyHolder,
     key_tree::{KeyTreePrivate, KeyTreePublic, chain_index::ChainIndex, traits::KeyTreeNode as _},
-    secret_holders::{PrivateKeyHolder, SeedHolder, ViewingSecretKey},
+    secret_holders::{PrivateKeyHolder, SeedHolder},
+    viewing::ViewingSecretKey,
 };
 use lee::{
     Account, AccountId, EncryptedNote, Recipient,

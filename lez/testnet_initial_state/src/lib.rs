@@ -238,7 +238,7 @@ pub fn initial_state() -> V03State {
 mod tests {
     use std::str::FromStr as _;
 
-    use key_protocol::key_management::secret_holders::ViewingSecretKey;
+    use key_protocol::key_management::viewing::ViewingSecretKey;
     use program_loader_core::LoaderActorState as _;
 
     use super::*;

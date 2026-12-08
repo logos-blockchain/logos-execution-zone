@@ -8,7 +8,10 @@ use rand::{RngCore as _, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, digest::FixedOutput as _};
 
-use super::secret_holders::{PrivateKeyHolder, SecretSpendingKey, ViewingSecretKey};
+use super::{
+    secret_holders::{PrivateKeyHolder, SecretSpendingKey},
+    viewing::ViewingSecretKey,
+};
 
 /// Public key used to seal a `GroupKeyHolder` for distribution to a recipient.
 ///

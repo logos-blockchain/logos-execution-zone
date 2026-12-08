@@ -2,11 +2,12 @@ use bip39::Mnemonic;
 use lee_core::{
     AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, encryption::ViewingPublicKey,
 };
-use ml_kem;
 use rand::{RngCore as _, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, digest::FixedOutput as _};
 use zeroize::{Zeroize, ZeroizeOnDrop};
+
+use super::viewing::ViewingSecretKey;
 
 /// Seed holder. Non-clonable to ensure that different holders use different seeds.
 #[derive(Debug, Zeroize, ZeroizeOnDrop)]
@@ -20,23 +21,6 @@ pub struct SeedHolder {
     Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Zeroize, ZeroizeOnDrop,
 )]
 pub struct SecretSpendingKey(pub [u8; 32]);
-/// Viewing secret key: the FIPS 203 KEM seed split into its two 32-byte halves `d` and `z`,
-/// from which the ML-KEM-768 decapsulation key is derived deterministically.
-#[derive(
-    Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Zeroize, ZeroizeOnDrop,
-)]
-pub struct ViewingSecretKey {
-    pub d: [u8; 32],
-    pub z: [u8; 32],
-}
-
-impl ViewingSecretKey {
-    #[must_use]
-    pub const fn new(d: [u8; 32], z: [u8; 32]) -> Self {
-        Self { d, z }
-    }
-}
-
 /// Private key holder. Produces public keys. Can produce `account_id`. Can produce shared secret
 /// for recepient.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,48 +93,11 @@ impl SecretSpendingKey {
     }
 
     #[must_use]
-    #[expect(clippy::big_endian_bytes, reason = "BIP-032 uses big endian")]
-    pub fn generate_viewing_secret_seed_key(&self, index: Option<u32>) -> ViewingSecretKey {
-        const DOMAIN: &[u8; 27] = b"/LEE-Keys/v1/Viewing/Secret";
-
-        let index = index.unwrap_or(0);
-
-        let mut bytes = [0_u8; 27 + 32 + 4];
-        bytes[..27].copy_from_slice(DOMAIN);
-        bytes[27..59].copy_from_slice(&self.0);
-        bytes[59..].copy_from_slice(&index.to_be_bytes());
-
-        let full_seed = hmac_sha512::HMAC::mac(bytes, b"/LEE-Keys/v1/Viewing/Seed");
-
-        Self::generate_viewing_secret_key(full_seed)
-    }
-
-    #[must_use]
-    pub const fn generate_viewing_secret_key(seed: [u8; 64]) -> ViewingSecretKey {
-        ViewingSecretKey::new(
-            *seed.first_chunk::<32>().expect("seed is 64 bytes"),
-            *seed.last_chunk::<32>().expect("seed is 64 bytes"),
-        )
-    }
-
-    #[must_use]
     pub fn produce_private_key_holder(&self, index: Option<u32>) -> PrivateKeyHolder {
         PrivateKeyHolder {
             authorization_secret_key: self.generate_authorization_secret_key(index),
-            viewing_secret_key: self.generate_viewing_secret_seed_key(index),
+            viewing_secret_key: ViewingSecretKey::derive(self, index),
         }
-    }
-}
-
-impl From<&ViewingSecretKey> for ViewingPublicKey {
-    fn from(sk: &ViewingSecretKey) -> Self {
-        use ml_kem::{Kem, KeyExport as _, MlKem768, Seed};
-        let mut seed_bytes = [0_u8; 64];
-        seed_bytes[..32].copy_from_slice(&sk.d);
-        seed_bytes[32..].copy_from_slice(&sk.z);
-        let dk = <MlKem768 as Kem>::DecapsulationKey::from_seed(Seed::from(seed_bytes));
-        Self::from_bytes(&dk.encapsulation_key().to_bytes())
-            .expect("key_protocol::secret_holders::From<&ViewingSecretKey>: ML-KEM-768 encapsulation key is always ViewingPublicKey::LEN bytes")
     }
 }
 
