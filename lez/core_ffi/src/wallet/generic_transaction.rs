@@ -271,9 +271,9 @@ fn ffi_account_id(program: &Program, kind: FfiProgramKind, supplied: FfiBytes32)
 /// - `root_mention`: Index into `account_mentions` of the actor the message is delivered to
 /// - `message`: Valid pointer to the message bytes
 /// - `payer`: Fee payer, or null to self-pay from the first funded signing account in
-///   `account_mentions` (an error if none is funded). May be one of those signing
-///   accounts, or any other public account whose signing key the wallet holds (it co-signs without
-///   joining the account list).
+///   `account_mentions` (an error if none is funded). May be one of those signing accounts, or any
+///   other public account whose signing key the wallet holds (it co-signs without joining the
+///   account list).
 /// - `out_result`: Valid pointer to `FfiTransactionResult`
 ///
 /// # Returns

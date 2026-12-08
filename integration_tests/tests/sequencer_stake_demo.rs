@@ -64,8 +64,8 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
     // `u64` because genesis funds it through the bridge's `Deposit`.
     let funding_balance = u64::try_from(2 * system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE)
         .expect("funding balance fits u64");
-    let supplied = funding_balance
-        + u64::try_from(STAKE_FEE_ALLOWANCE).expect("fee allowance fits u64");
+    let supplied =
+        funding_balance + u64::try_from(STAKE_FEE_ALLOWANCE).expect("fee allowance fits u64");
 
     let mut ctx = MultiZoneTestContextBuilder::default()
         .with_zone(
