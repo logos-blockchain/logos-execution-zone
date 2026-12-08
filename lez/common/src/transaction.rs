@@ -370,10 +370,16 @@ pub fn clock_invocation(block_id: BlockId, timestamp: Timestamp) -> lee::PublicT
 
 /// Whether `tx` is a sequencer-injected system transaction.
 ///
-/// Identified by shape: an empty witness set invoking the bridge deposit or
-/// `system_upgrader`, the transactions only the sequencer builds. Fee- and
-/// cap-exempt: none has a payer to charge. Shared by the sequencer (build) and
-/// the transition (replay) so the two can never disagree.
+/// Identified by shape: an empty witness set invoking the bridge deposit,
+/// `system_upgrader`, or a sequencer-stake `Slash` / `FinalizeUnstake`, the
+/// transactions only the sequencer builds. Fee- and cap-exempt: none has a
+/// payer to charge. Shared by the sequencer (build) and the transition (replay)
+/// so the two can never disagree.
+///
+/// The stake shapes authorize nothing by themselves: a `Slash` needs 2/3
+/// committee approvals and removes the key, a `FinalizeUnstake` consumes the
+/// pending unstake of a charged `UnstakeRequest`. Neither replays, and a failing
+/// exempt transaction invalidates its block.
 #[must_use]
 pub fn is_system_injection(tx: &LeeTransaction) -> bool {
     let LeeTransaction::Public(public_tx) = tx else {
@@ -389,6 +395,14 @@ pub fn is_system_injection(tx: &LeeTransaction) -> bool {
             borsh::from_slice::<bridge_core::Message>(message),
             Ok(bridge_core::Message::Deposit { .. })
         );
+    }
+    if program_account_id == programs::sequencer_stake_account_id() {
+        return to.account_id == system_accounts::sequencer_stake_config_account_id()
+            && matches!(
+                borsh::from_slice::<sequencer_stake_core::Message>(message),
+                Ok(sequencer_stake_core::Message::Slash { .. }
+                    | sequencer_stake_core::Message::FinalizeUnstake { .. })
+            );
     }
     crate::system_upgrades::is_system_upgrader_tx(tx)
 }
@@ -409,20 +423,6 @@ pub fn injected_deposit_op_id(tx: &LeeTransaction) -> Option<[u8; 32]> {
         } => Some(l1_deposit_op_id),
         bridge_core::Message::Withdraw { .. } => None,
     }
-}
-
-/// Whether `tx` invokes the sequencer-stake program.
-///
-/// Committee-lifecycle operations (stake, unstake, slash) are fee-exempt: a
-/// staker funds only the stake itself, and these transactions govern who may
-/// produce blocks rather than moving user value. Charging them would demand a
-/// separately funded payer no staker holds.
-#[must_use]
-pub fn is_sequencer_stake_operation(tx: &LeeTransaction) -> bool {
-    let Some((to, _)) = tx.public_call() else {
-        return false;
-    };
-    to.program_account_id == programs::sequencer_stake_account_id()
 }
 
 /// Returns the canonical Fee Program invocation transaction for the given block fee summary.
