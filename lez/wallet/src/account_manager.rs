@@ -919,12 +919,8 @@ impl AccountManager {
     /// The account that pays this transaction's fee: the first public signing
     /// account that holds a balance. Its ordinary signature covers the message,
     /// so it is fee-authorized without a separate fee witness. Non-signing
-    /// public accounts (`secret: None`) are skipped.
-    ///
-    /// If no signing account is funded, falls back to the first signing account.
-    /// A fee-exempt transaction carries a vestigial fee declaration the sequencer
-    /// never charges, so it still needs a payer id to fill. Only a wallet with no
-    /// signing account at all yields `None`.
+    /// public accounts (`secret: None`) are skipped. `None` if no signing account
+    /// is funded.
     pub async fn fee_payer_account_id<C: WalletSequencerClient>(
         &mut self,
         wallet: &WalletCore<C>,
@@ -948,7 +944,6 @@ impl AccountManager {
         F: FnMut(Actor) -> Fut,
         Fut: Future<Output = Result<Account, ExecutionFailureKind>>,
     {
-        let mut first_signer = None;
         for index in 0..self.states.len() {
             let (State::Public {
                 account,
@@ -959,7 +954,6 @@ impl AccountManager {
             else {
                 continue;
             };
-            first_signer.get_or_insert(account.account_id);
             if !account
                 .account
                 .data
@@ -979,7 +973,7 @@ impl AccountManager {
             }
         }
 
-        Ok(first_signer)
+        Ok(None)
     }
 
     /// Whether `account_id` is a public account whose key [`Self::signing_keys`] produces.
@@ -1704,17 +1698,9 @@ mod tests {
     }
 
     #[test]
-    fn an_all_unfunded_wallet_falls_back_to_the_first_signing_account() {
-        // No signing account is funded, but a fee-exempt transaction still needs a
-        // payer id to fill: fall back to the first signing account rather than
-        // refuse to build.
-        let first = public_signing_state(7, 0);
-        let first_id = first.account().account_id;
-        let mut manager = manager(vec![first, public_signing_state(8, 0)]);
-        assert_eq!(
-            payer(&mut manager, answers(&Account::default())),
-            Some(first_id)
-        );
+    fn an_all_unfunded_wallet_has_no_fee_payer() {
+        let mut manager = manager(vec![public_signing_state(7, 0), public_signing_state(8, 0)]);
+        assert_eq!(payer(&mut manager, answers(&Account::default())), None);
     }
 
     #[test]

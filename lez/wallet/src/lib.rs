@@ -2564,8 +2564,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
     /// Sends a public transaction over `accounts`, paid by `payer` if given.
     ///
-    /// `payer: None` picks the first funded signing account in `accounts`, or the first signing
-    /// account if none is funded (see [`AccountManager::fee_payer_account_id`]).
+    /// `payer: None` picks the first funded signing account in `accounts`, and fails if none is
+    /// funded (see [`AccountManager::fee_payer_account_id`]).
     ///
     /// An explicit payer may be one of `accounts`' signing entries, or any other public account
     /// whose signing key the wallet holds: the latter co-signs (nonce and signature appended
@@ -2621,7 +2621,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     .fee_payer_account_id(self)
                     .await?
                     .ok_or_else(|| {
-                        invalid_input("Public transaction has no signing account to pay its fees")
+                        invalid_input(
+                            "Public transaction has no funded signing account to pay its fee: \
+                             fund one or name a fee payer",
+                        )
                     })?,
                 None,
             ),
@@ -4109,7 +4112,7 @@ mod tests {
 
         for destination in [public, bound] {
             SequencerStake(&wallet)
-                .send_unstake_request(ownership, 5, destination)
+                .send_unstake_request(ownership, 5, destination, Some(ownership))
                 .await
                 .unwrap();
             let Some(LeeTransaction::Public(tx)) = submitted.lock().unwrap().pop() else {
@@ -4124,7 +4127,7 @@ mod tests {
 
         assert!(matches!(
             SequencerStake(&wallet)
-                .send_unstake_request(ownership, 5, absent)
+                .send_unstake_request(ownership, 5, absent, None)
                 .await,
             Err(ExecutionFailureKind::TransactionBuildError(
                 lee::error::LeeError::InvalidInput(message)

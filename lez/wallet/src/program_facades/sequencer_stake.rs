@@ -73,11 +73,14 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
             .await
     }
 
+    /// Requests the release of `amount` to `destination`. `payer` covers the fee, `ownership` if
+    /// `None`.
     pub async fn send_unstake_request(
         &self,
         ownership: AccountId,
         amount: Balance,
         destination: AccountId,
+        payer: Option<AccountId>,
     ) -> Result<HashType, ExecutionFailureKind> {
         let payable = self
             .0
@@ -114,7 +117,9 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
             AccountIdentity::PublicNoSign(system_accounts::sequencer_stake_config_account_id())
                 .select_program_actor_state(program),
         ];
-        self.0.send_pub_tx(accounts, 0, message).await
+        self.0
+            .send_pub_tx_paid_by(accounts, 0, message, payer)
+            .await
     }
 
     /// Votes for `params` as the key `ownership` backs. `payer` covers the fee, `ownership` if
