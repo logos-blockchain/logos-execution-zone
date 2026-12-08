@@ -29,6 +29,10 @@ zeroize.workspace = true
 thiserror.workspace = true
 hex.workspace = true
 
+# See `sequencer_ffi_set_module_origin`.
+[target.'cfg(lez_module_backend)'.dependencies]
+logos-rust-sdk.workspace = true
+
 [dev-dependencies]
 lee = { workspace = true, features = ["test-signer"] }
 tempfile.workspace = true

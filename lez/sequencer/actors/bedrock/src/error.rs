@@ -28,6 +28,8 @@ pub enum Error {
 
     #[error("Node request failed")]
     NodeRequestFailed(#[source] anyhow::Error),
+    #[error("Invalid node URL: {0}")]
+    InvalidNodeUrl(String),
 
     #[error("The node holds no final block at slot {0}")]
     FinalBlockMissing(u64),

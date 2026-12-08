@@ -155,6 +155,7 @@
               '';
             }
           );
+          coreFfiModuleBackendPackage = coreFfiPackage.overrideAttrs { RUSTFLAGS = "--cfg lez_module_backend"; };
 
           indexerFfiPackage = craneLib.buildPackage (
             commonArgs
@@ -174,6 +175,7 @@
         in
         {
           core = coreFfiPackage;
+          core-module-backend = coreFfiModuleBackendPackage;
           indexer = indexerFfiPackage;
           default = coreFfiPackage;
         }

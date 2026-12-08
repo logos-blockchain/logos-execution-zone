@@ -33,6 +33,10 @@ impl<N> TimeoutNode<N> {
     pub const fn new(inner: N) -> Self {
         Self { inner }
     }
+
+    pub const fn inner(&self) -> &N {
+        &self.inner
+    }
 }
 
 #[async_trait]

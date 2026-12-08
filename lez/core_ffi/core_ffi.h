@@ -1627,6 +1627,14 @@ InitializedSequencerServiceFFIResult sequencer_ffi_start_sequencer(const struct 
                                                                    const char *overrides_json);
 
 /**
+ * Sets the caller name `blockchain_module` sees; call before [`sequencer_ffi_start_sequencer`].
+ *
+ * # Safety
+ * `module_name` must be a valid C string.
+ */
+enum FfiOperationError sequencer_ffi_set_module_origin(const char *module_name);
+
+/**
  * Whether every task of the sequencer is still running, as its `/health` reports.
  *
  * Gossip is not part of it: without gossip the node keeps running on L1 alone. A sequencer that
