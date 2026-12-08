@@ -11,7 +11,6 @@ use chain_state::{ChainState, ChannelEntry};
 use common::{
     HashType,
     block::{BedrockStatus, Block, BlockMeta, HashableBlockData},
-    test_utils::create_transaction_native_token_transfer_with_fees,
     transaction::{FeePayee, LeeTransaction, clock_invocation, fee_invocation},
 };
 use kameo::{actor::Spawn as _, supervision::RestartPolicy};
@@ -742,11 +741,13 @@ async fn a_reverted_withdraw_releases_nothing_on_l1() {
 #[tokio::test]
 async fn the_builder_orders_by_tip_without_breaking_a_nonce_sequence() {
     let mut sequencer = start_sequencer(setup_sequencer_config()).await;
+    let zone = head_zone(&sequencer).await;
 
     let accounts = initial_pub_accounts_private_keys();
     let transfer = |from: usize, nonce: u128, tip: u64| {
         let (from_id, to_id) = (accounts[from].account_id, accounts[1 - from].account_id);
-        create_transaction_native_token_transfer_with_fees(
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
             from_id,
             nonce,
             to_id,
@@ -796,12 +797,14 @@ fn an_eviction_must_raise_the_priority_by_the_bump() {
 #[tokio::test]
 async fn a_transaction_ahead_of_its_nonce_waits_for_the_gap() {
     let mut sequencer = start_sequencer(setup_sequencer_config()).await;
+    let zone = head_zone(&sequencer).await;
     let (acc1, acc2) = (
         initial_public_user_accounts()[0].account_id,
         initial_public_user_accounts()[1].account_id,
     );
     let transfer = |nonce| {
-        common::test_utils::create_transaction_native_token_transfer(
+        common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             acc1,
             nonce,
             acc2,
@@ -1015,7 +1018,8 @@ async fn a_block_full_of_charged_gas_defers_the_rest() {
             &sign_key,
             lee::FeeDeclaration::new(acc1, fee_core::market::MAX_GAS_EXEC, 0, u128::MAX >> 1),
         ),
-        common::test_utils::create_transaction_native_token_transfer(
+        common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
             acc2,
             0,
             acc1,
