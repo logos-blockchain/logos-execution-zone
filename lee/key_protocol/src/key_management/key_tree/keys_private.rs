@@ -10,6 +10,7 @@ use crate::key_management::{
     KeyChain,
     key_tree::{split_hash, traits::KeyTreeNode},
     secret_holders::{PrivateKeyHolder, SecretSpendingKey},
+    viewing::ViewingSecretKey,
 };
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -61,7 +62,7 @@ impl ChildKeysPrivate {
 
     fn from_ssk_and_ccc(ssk: SecretSpendingKey, ccc: [u8; 32], cci: Option<u32>) -> Self {
         let ask = ssk.generate_authorization_secret_key(cci);
-        let vsk = ssk.generate_viewing_secret_seed_key(cci);
+        let vsk = ViewingSecretKey::derive(&ssk, cci);
 
         let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
         let vpk = ViewingPublicKey::from(&vsk);
@@ -109,7 +110,7 @@ mod tests {
     use lee_core::NullifierSecretKey;
 
     use super::*;
-    use crate::key_management::{self, secret_holders::ViewingSecretKey};
+    use crate::key_management;
 
     const SEED: [u8; 64] = [
         252, 56, 204, 83, 232, 123, 209, 188, 187, 167, 39, 213, 71, 39, 58, 65, 125, 134, 255, 49,

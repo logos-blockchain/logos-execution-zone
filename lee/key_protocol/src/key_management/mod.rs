@@ -5,10 +5,10 @@ use lee_core::{
 use secret_holders::{PrivateKeyHolder, SecretSpendingKey, SeedHolder};
 use serde::{Deserialize, Serialize};
 
-pub mod ephemeral_key_holder;
 pub mod group_key_holder;
 pub mod key_tree;
 pub mod secret_holders;
+pub mod viewing;
 
 pub type PublicAccountSigningKey = [u8; 32];
 
@@ -71,9 +71,7 @@ mod tests {
     use base58::ToBase58 as _;
 
     use super::*;
-    use crate::key_management::{
-        ephemeral_key_holder::EphemeralKeyHolder, key_tree::KeyTreePrivate,
-    };
+    use crate::key_management::{key_tree::KeyTreePrivate, viewing::EphemeralKeyHolder};
 
     #[test]
     fn new_os_random() {
