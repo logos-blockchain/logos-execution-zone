@@ -1155,6 +1155,11 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 }
                 return None;
             }
+            // Slashes and stake releases are rebuilt from the store every turn.
+            if is_stake_injection(tx) {
+                debug!(%tx_hash, "Dropping submitted fee-exempt slash or stake release");
+                return None;
+            }
 
             // The cheap admission screen first: an unfundable or fee-invalid
             // candidate is dropped before paying for the scratch clone and
@@ -2474,7 +2479,8 @@ fn build_finalize_unstake_tx(
 
 /// User transactions of an orphaned block to return to the mempool: everything
 /// except the trailing clock tx, sequencer-generated bridge deposits (replayed
-/// from their own bedrock events) and sequencer-only txs — the fee tx
+/// from their own bedrock events), sequencer-built slashes and stake releases
+/// (rebuilt from the store) and sequencer-only txs — the fee tx
 /// (regenerated every block; the ingress guard rejects them as `User`) and
 /// `system_upgrader`'s `Apply` (rebuilt from the registry). An approved `system_upgrader` change
 /// can't be rebuilt, so it is returned.
@@ -2485,6 +2491,7 @@ fn resubmittable_txs(block: &Block) -> Vec<LeeTransaction> {
     rest.iter()
         .filter(|tx| {
             extract_bridge_deposit_id(tx).is_none()
+                && !is_stake_injection(tx)
                 && (!is_sequencer_only_tx(tx) || is_approved_system_change(tx))
         })
         .cloned()
@@ -2519,6 +2526,15 @@ fn is_sequencer_only_tx(tx: &LeeTransaction) -> bool {
         return false;
     };
     is_sequencer_only_program(to.program_account_id)
+}
+
+/// Whether `tx` is a slash or stake release in the fee-exempt shape the sequencer builds.
+#[must_use]
+fn is_stake_injection(tx: &LeeTransaction) -> bool {
+    common::transaction::is_system_injection(tx)
+        && tx
+            .public_call()
+            .is_some_and(|(to, _)| to.program_account_id == programs::sequencer_stake_account_id())
 }
 
 /// The deposits a block inscription mints, or `None` when it is not a block.
