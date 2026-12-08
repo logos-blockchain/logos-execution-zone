@@ -123,7 +123,7 @@ pub unsafe extern "C" fn wallet_ffi_get_private_account_keys(
     let npk_bytes = key_chain.nullifier_public_key.0;
 
     // VPK is an ML-KEM-768 encapsulation key (1184 bytes)
-    let vpk_ffi_vec = key_chain.viewing_public_key.to_bytes().into();
+    let vpk_ffi_vec = key_chain.viewing.public_key.to_bytes().into();
 
     unsafe {
         (*out_keys).nullifier_public_key.data = npk_bytes;

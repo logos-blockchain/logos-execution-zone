@@ -25,7 +25,7 @@ fn bench_keychain(c: &mut Criterion) {
 fn bench_shared_secret_key(c: &mut Criterion) {
     // One-time setup: recipient's viewing public key (sender side bench).
     let recipient_kc = KeyChain::new_os_random();
-    let vpk = recipient_kc.viewing_public_key;
+    let vpk = recipient_kc.viewing.public_key;
 
     let mut g = c.benchmark_group("shared_secret_key");
     g.sample_size(50).noise_threshold(0.05);
@@ -42,9 +42,9 @@ fn bench_encryption(c: &mut Criterion) {
     let recipient_kc = KeyChain::new_os_random();
     let npk = recipient_kc.nullifier_public_key;
     let account = Account::default();
-    let account_id = AccountId::for_regular_private_account(&npk, &recipient_kc.viewing_public_key);
+    let account_id = AccountId::for_regular_private_account(&npk, &recipient_kc.viewing.public_key);
     let commitment = Commitment::new(&account_id, &account);
-    let (shared, _epk) = SharedSecretKey::encapsulate(&recipient_kc.viewing_public_key);
+    let (shared, _epk) = SharedSecretKey::encapsulate(&recipient_kc.viewing.public_key);
     let kind = PrivateAccountKind::Regular;
 
     let mut g = c.benchmark_group("encryption");

@@ -61,6 +61,50 @@ impl From<&ViewingSecretKey> for ViewingPublicKey {
     }
 }
 
+/// Encryption scheme of a viewing key.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ViewingScheme {
+    MlKem768,
+}
+
+/// A private account's viewing key: decrypts the notes and messages sent to the account.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ViewingKeyPair {
+    pub scheme: ViewingScheme,
+    pub secret_key: ViewingSecretKey,
+    pub public_key: ViewingPublicKey,
+}
+
+impl ViewingKeyPair {
+    #[must_use]
+    pub fn derive(ssk: &SecretSpendingKey, index: Option<u32>) -> Self {
+        Self::from_secret(ViewingSecretKey::derive(ssk, index))
+    }
+
+    #[must_use]
+    pub fn from_secret(secret_key: ViewingSecretKey) -> Self {
+        Self {
+            scheme: ViewingScheme::MlKem768,
+            public_key: ViewingPublicKey::from(&secret_key),
+            secret_key,
+        }
+    }
+
+    #[must_use]
+    pub fn decapsulate(
+        &self,
+        ephemeral_public_key: &EphemeralPublicKey,
+    ) -> Option<SharedSecretKey> {
+        match self.scheme {
+            ViewingScheme::MlKem768 => SharedSecretKey::decapsulate(
+                ephemeral_public_key,
+                &self.secret_key.d,
+                &self.secret_key.z,
+            ),
+        }
+    }
+}
+
 /// Ephemeral key holder for the sender side of a KEM-based shared-secret exchange.
 ///
 /// Non-clonable as intended for one-time use: construction encapsulates once and

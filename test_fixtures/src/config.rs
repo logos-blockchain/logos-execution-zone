@@ -84,7 +84,7 @@ impl InitialPrivateAccountForWallet {
     pub fn account_id(&self) -> AccountId {
         AccountId::from((
             &self.key_chain.nullifier_public_key,
-            &self.key_chain.viewing_public_key,
+            &self.key_chain.viewing.public_key,
         ))
     }
 }
