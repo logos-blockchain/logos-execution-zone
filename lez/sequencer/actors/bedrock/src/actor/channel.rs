@@ -8,7 +8,7 @@ use anyhow::{Context as _, anyhow};
 use chain_state::{L1Order, note_key, timeout_node::TimeoutNode};
 use common::block::Block;
 use logos_blockchain_zone_sdk::{
-    adapter::{Node as _, NodeHttpClient},
+    adapter::Node as _,
     core::{
         mantle::{
             Note, Op, OpProof, OpRef, SignedOps,
@@ -39,6 +39,7 @@ use crate::{
         block_from_inscription,
         delivery::Deliveries,
         finality::{self, ConfigIndex},
+        node::NodeBackend,
         released_notes, verified_keys,
     },
     error::Error,
@@ -67,8 +68,8 @@ pub struct PublishConfig {
 
 /// The channel followed through zone-sdk under a throwaway key, which never holds a turn.
 pub struct FollowedChannel {
-    node: TimeoutNode<NodeHttpClient>,
-    sequencer: ZoneSequencer<TimeoutNode<NodeHttpClient>>,
+    node: TimeoutNode<NodeBackend>,
+    sequencer: ZoneSequencer<TimeoutNode<NodeBackend>>,
     channel_id: ChannelId,
     backfill_batch_slots: NonZero<u64>,
     /// Checkpoint of the last event zone-sdk reported, which [`Self::into_publishing`] restarts
@@ -107,7 +108,7 @@ impl FollowedChannel {
     /// Starts following the channel from `initial_checkpoint`.
     pub async fn follow(
         channel_id: ChannelId,
-        node: TimeoutNode<NodeHttpClient>,
+        node: TimeoutNode<NodeBackend>,
         backfill_batch_slots: NonZero<u64>,
         initial_checkpoint: Option<SequencerCheckpoint>,
     ) -> Result<Self> {
@@ -827,11 +828,14 @@ const fn funding_config(funding_pk: ZkPublicKey, priority_fee_percent: u64) -> F
 }
 
 /// `data` as an inscription, if it fits what an operation may carry in the era
-/// of the node's current slot.
+/// of the node's current slot. A node that reports no limits checks that itself.
 async fn checked_inscription(
-    node: &TimeoutNode<NodeHttpClient>,
+    node: &TimeoutNode<NodeBackend>,
     data: Vec<u8>,
 ) -> Result<Inscription> {
+    if !node.inner().reports_limits() {
+        return Ok(Inscription::new_unchecked(data));
+    }
     let max_op_data_size = node
         .limits()
         .await
@@ -888,10 +892,7 @@ pub(super) fn pinned_notes(
 }
 
 /// `block` as the bytes of an inscription.
-async fn block_inscription(
-    node: &TimeoutNode<NodeHttpClient>,
-    block: &Block,
-) -> Result<Inscription> {
+async fn block_inscription(node: &TimeoutNode<NodeBackend>, block: &Block) -> Result<Inscription> {
     let data = borsh::to_vec(block).map_err(Error::BlockEncodingFailed)?;
     checked_inscription(node, data).await
 }

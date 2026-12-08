@@ -115,7 +115,7 @@ pub struct SequencerConfig {
 pub struct BedrockConfig {
     /// Bedrock channel ID.
     pub channel_id: ChannelId,
-    /// Bedrock Url.
+    /// Bedrock Url, or `logos-module://<module>` to go through that Logos module.
     pub node_url: Url,
     /// Bedrock auth.
     pub auth: Option<BasicAuth>,

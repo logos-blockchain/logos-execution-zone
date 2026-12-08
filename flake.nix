@@ -155,10 +155,12 @@
               '';
             }
           );
+          coreFfiModuleBackendPackage = coreFfiPackage.overrideAttrs { RUSTFLAGS = "--cfg lez_module_backend"; };
 
         in
         {
           core = coreFfiPackage;
+          core-module-backend = coreFfiModuleBackendPackage;
           default = coreFfiPackage;
         }
       );
