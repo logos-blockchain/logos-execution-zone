@@ -127,7 +127,7 @@ pub fn build_initial_state(channel_id: [u8; 32]) -> lee::V03State {
     let base = testnet_initial_state::initial_state().with_zone(channel_id);
 
     // Stamped on fresh genesis and restore-replay: compare against the
-    // indexer's on divergence.
+    // sequencer's finalized state on divergence.
     tracing::info!(
         fingerprint = %hex::encode(base.genesis_fingerprint()),
         "Genesis fingerprint"
@@ -511,8 +511,7 @@ fn build_supply_account_genesis_transaction(
 }
 
 /// Sets the channel posting params in the `sequencer_stake` config account.
-/// Unsigned and replayable, so an indexer reconstructs it from the genesis
-/// block rather than needing the sequencer's config.
+/// Unsigned and replayable.
 fn build_init_channel_params_transaction(
     channel_params: ChannelParams,
     channel_id: [u8; 32],

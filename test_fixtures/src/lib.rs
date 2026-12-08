@@ -1,4 +1,4 @@
-//! Shared test/bench fixtures: spins up bedrock + sequencer + indexer + wallet
+//! Shared test/bench fixtures: spins up bedrock + sequencer + wallet
 //! end-to-end against docker-compose, exposes a `TestContext` callers can drive.
 
 use std::{collections::HashMap, net::SocketAddr, path::Path, sync::LazyLock};
@@ -27,13 +27,12 @@ use wallet::{
 use crate::{
     config::{InitialPrivateAccountForWallet, MultiNodeTestContextConfig, SequencerPartialConfig},
     setup::{
-        SequencerSetup, fund_private_accounts, setup_bedrock_node_with_settings,
-        setup_wallet, sync_wallet_from_prebuilt,
+        SequencerSetup, fund_private_accounts, setup_bedrock_node_with_settings, setup_wallet,
+        sync_wallet_from_prebuilt,
     },
 };
 
 pub mod config;
-pub mod indexer_client;
 pub mod setup;
 
 // TODO: Remove this and control time from tests
@@ -50,7 +49,7 @@ static LOGGER: LazyLock<()> = LazyLock::new(|| {
 /// from genesis.
 pub type StandaloneBedrockActor = sequencer_bedrock_actor::BedrockActor<MockStorageActor>;
 
-/// Recursively-sized bytes on disk for sequencer / indexer / wallet tempdirs.
+/// Recursively-sized bytes on disk for sequencer / wallet tempdirs.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct DiskSizes {
     pub sequencer_bytes: u64,
@@ -256,8 +255,7 @@ impl TestContext {
         self.bedrock_addr
     }
 
-    /// Recursively-sized bytes on disk for sequencer + indexer + wallet tempdirs.
-    /// Indexer bytes are zero if the indexer is disabled.
+    /// Recursively-sized bytes on disk for sequencer + wallet tempdirs.
     /// Wallet bytes are zero if the wallet is disabled.
     #[must_use]
     pub fn disk_sizes(&self) -> DiskSizes {
