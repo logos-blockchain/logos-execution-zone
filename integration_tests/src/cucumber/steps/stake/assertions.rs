@@ -5,16 +5,16 @@
 
 use std::str::FromStr;
 
+use common::block::TransactionReceipt;
 use cucumber::{Parameter, gherkin::Step, then};
 use futures::future::try_join_all;
+use lee::Account;
+use sequencer_service_rpc::RpcClient as _;
 use sequencer_stake_core::{SequencerEntry, SequencerKey, StakeRecord};
 
 use super::{
     super::log_step,
-    helpers::{
-        assert_not_included, config_entry, get_account, native_balance, stake_state,
-        wait_for_inclusion,
-    },
+    helpers::{config_entry, get_account, native_balance, stake_state, wait_for_inclusion},
 };
 use crate::cucumber::{
     error::{StepError, StepResult},
@@ -50,33 +50,45 @@ async fn required_entry(world: &CucumberWorld) -> Result<SequencerEntry, StepErr
         })
 }
 
+/// Waits for the last submission to land and returns its receipt.
+async fn included_receipt(world: &CucumberWorld) -> Result<TransactionReceipt, StepError> {
+    let context = world.lez()?;
+    let scenario = world.stake()?;
+    let hash = scenario.last_submission()?.hash;
+    wait_for_inclusion(context, hash, scenario.wait_timeout()?).await?;
+    context
+        .sequencer_client()
+        .get_transaction_receipt(hash)
+        .await
+        .map_err(StepError::query_failed)?
+        .ok_or_else(|| StepError::AssertionFailed {
+            message: format!("transaction {hash} landed without a receipt"),
+        })
+}
+
 #[then("the stake transaction is accepted")]
 #[then("the donation transaction is accepted")]
 async fn stake_transaction_accepted(world: &mut CucumberWorld, step: &Step) -> StepResult {
     log_step(step);
-    let scenario = world.stake()?;
-    let hash = scenario.last_submission()?.hash;
-    wait_for_inclusion(world.lez()?, hash, scenario.wait_timeout()?).await?;
+    let receipt = included_receipt(world).await?;
+    if !receipt.success {
+        return Err(StepError::AssertionFailed {
+            message: format!("the transaction reverted, expected it to apply: {receipt:?}"),
+        });
+    }
     Ok(())
 }
 
-#[then(expr = "the stake transaction is not included within the next {int} blocks")]
-#[then(expr = "the donation transaction is not included within the next {int} blocks")]
-async fn transaction_not_included(
-    world: &mut CucumberWorld,
-    step: &Step,
-    blocks: u64,
-) -> StepResult {
+#[then("the stake transaction is included as a charged revert")]
+async fn stake_transaction_reverted(world: &mut CucumberWorld, step: &Step) -> StepResult {
     log_step(step);
-    let context = world.lez()?;
-    let scenario = world.stake()?;
-    assert_not_included(
-        context,
-        scenario.last_submission()?,
-        blocks,
-        scenario.wait_timeout()?,
-    )
-    .await
+    let receipt = included_receipt(world).await?;
+    if receipt.success || receipt.fee.fee_base == 0 {
+        return Err(StepError::AssertionFailed {
+            message: format!("expected a reverted transaction that paid its fee: {receipt:?}"),
+        });
+    }
+    Ok(())
 }
 
 #[then("the config entry tracks the staked amount with no pending unstake")]
@@ -235,6 +247,27 @@ async fn accounts_are_unchanged(
     roles: AccountRoles,
 ) -> StepResult {
     log_step(step);
+    assert_accounts_kept(world, roles, |before, after| before == after).await
+}
+
+/// A reverted transaction still advances its signers' nonces, so only the
+/// account data is compared.
+#[then(expr = "the {account_roles} accounts keep their pre-submission state")]
+async fn accounts_keep_their_state(
+    world: &mut CucumberWorld,
+    step: &Step,
+    roles: AccountRoles,
+) -> StepResult {
+    log_step(step);
+    assert_accounts_kept(world, roles, |before, after| before.data == after.data).await
+}
+
+/// Asserts each of `roles`' accounts is `same` as its pre-submission snapshot.
+async fn assert_accounts_kept(
+    world: &CucumberWorld,
+    roles: AccountRoles,
+    same: fn(&Account, &Account) -> bool,
+) -> StepResult {
     let context = world.lez()?;
     let scenario = world.stake()?;
     let snapshot = scenario.snapshot()?;
@@ -245,7 +278,7 @@ async fn accounts_are_unchanged(
     }))
     .await?;
     for (role, before, after) in current {
-        if after != *before {
+        if !same(before, &after) {
             return Err(StepError::AssertionFailed {
                 message: format!(
                     "the {role:?} account differs from its pre-submission snapshot: \
