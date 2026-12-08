@@ -6034,11 +6034,11 @@ fn a_private_withdrawal_to_a_private_destination_is_received_only_by_proof() {
 #[test]
 fn a_private_genesis_allocation_is_a_pending_credit_its_owner_receives_once() {
     let owner = &testnet_initial_state::initial_priv_accounts_private_keys()[0];
-    let holder = &owner.key_chain.private_key_holder;
+    let vsk = &owner.key_chain.viewing.secret_key;
     let keys = TestPrivateKeys {
-        ask: holder.authorization_secret_key,
-        d: holder.viewing_secret_key.d,
-        z: holder.viewing_secret_key.z,
+        ask: owner.key_chain.private_key_holder.authorization_secret_key,
+        d: vsk.d,
+        z: vsk.z,
     };
     let address = owner.account_id();
     let nsk = keys.nsk();
@@ -6075,7 +6075,7 @@ fn a_private_genesis_allocation_is_a_pending_credit_its_owner_receives_once() {
     let recovery = state
         .recovery_binding(address)
         .expect("the allocation's address is bound");
-    let vsk = &owner.key_chain.private_key_holder.viewing_secret_key;
+    let vsk = &owner.key_chain.viewing.secret_key;
     assert_eq!(
         lee::Recipient::recover(address, recovery, &vsk.d, &vsk.z),
         Some(owner.recipient())

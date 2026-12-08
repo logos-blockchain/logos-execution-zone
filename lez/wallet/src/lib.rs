@@ -708,7 +708,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .map(|found| {
                 AccountId::from((
                     &found.key_chain.nullifier_public_key,
-                    &found.key_chain.viewing_public_key,
+                    &found.key_chain.viewing.public_key,
                 ))
             })
             .next()
@@ -900,7 +900,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
     /// Set the wallet's dedicated sealing secret key.
     pub fn set_sealing_secret_key(
         &mut self,
-        key: key_protocol::key_management::secret_holders::ViewingSecretKey,
+        key: key_protocol::key_management::viewing::ViewingSecretKey,
     ) {
         self.storage.key_chain_mut().set_sealing_secret_key(key);
     }
@@ -925,7 +925,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .key_chain()
             .shared_private_account(account_id)?;
         let keys = self.storage.key_chain().derive_shared_account_keys(entry)?;
-        let vpk = keys.generate_viewing_public_key();
+        let vpk = keys.viewing.public_key.clone();
 
         Some(match entry.kind {
             lee_core::PrivateAccountKind::Pda {
@@ -934,11 +934,11 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             } => AccountIdentity::PrivatePdaShared {
                 authority,
                 seed,
-                nsk: keys.nullifier_secret_key(),
+                nsk: keys.private_key_holder.nullifier_secret_key(),
                 vpk,
             },
             lee_core::PrivateAccountKind::Regular => AccountIdentity::PrivateShared {
-                ask: keys.authorization_secret_key,
+                ask: keys.private_key_holder.authorization_secret_key,
                 vpk,
             },
         })
@@ -1001,8 +1001,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .context(format!("Group '{group_name}' not found"))?;
 
         let keys = holder.derive_keys_for_pda(&program_id, &pda_seed);
-        let npk = keys.generate_nullifier_public_key();
-        let vpk = keys.generate_viewing_public_key();
+        let npk = keys.nullifier_public_key;
+        let vpk = keys.viewing.public_key.clone();
         let account_id = AccountId::for_private_pda(
             &AccountId::from_builtin_program(program_id),
             &pda_seed,
@@ -1035,7 +1035,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 Ok(())
             },
             account_id,
-            &keys.nullifier_secret_key(),
+            &keys.private_key_holder.nullifier_secret_key(),
         )
         .await?;
 
@@ -1060,8 +1060,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .context(format!("Group '{group_name}' not found"))?;
 
         let keys = holder.derive_regular_shared_account_keys(&derivation_id);
-        let npk = keys.generate_nullifier_public_key();
-        let vpk = keys.generate_viewing_public_key();
+        let npk = keys.nullifier_public_key;
+        let vpk = keys.viewing.public_key.clone();
         let account_id = AccountId::from((&npk, &vpk));
 
         let joined = !self
@@ -1083,7 +1083,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 Ok(())
             },
             account_id,
-            &keys.nullifier_secret_key(),
+            &keys.private_key_holder.nullifier_secret_key(),
         )
         .await?;
 
@@ -3664,7 +3664,7 @@ mod tests {
         let nsk = key_chain.private_key_holder.nullifier_secret_key();
         let recipient = Recipient {
             npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing_public_key.clone(),
+            vpk: key_chain.viewing.public_key.clone(),
             kind: PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
@@ -3771,7 +3771,7 @@ mod tests {
             transition_message(
                 account_id,
                 &PrivateAccountKind::Regular,
-                &key_chain.viewing_public_key,
+                &key_chain.viewing.public_key,
                 Nullifier::for_account_initialization(
                     &account_id,
                     &key_chain.private_key_holder.nullifier_secret_key(),
@@ -3846,7 +3846,7 @@ mod tests {
         let public = AccountIdentity::Public(AccountId::new([1; 32]));
         let recipient_material = Recipient {
             npk: recipient_keys.nullifier_public_key,
-            vpk: recipient_keys.viewing_public_key,
+            vpk: recipient_keys.viewing.public_key,
             kind: PrivateAccountKind::Regular,
             opening: None,
         };
@@ -4648,7 +4648,7 @@ mod tests {
         let RecoveryBinding { address, note } = RecipientEncryption {
             recipient: Recipient {
                 npk: key_chain.nullifier_public_key,
-                vpk: key_chain.viewing_public_key.clone(),
+                vpk: key_chain.viewing.public_key.clone(),
                 kind: PrivateAccountKind::Regular,
                 opening: None,
             },
@@ -4679,7 +4679,7 @@ mod tests {
                     transition_message(
                         AccountId::new([6; 32]),
                         &PrivateAccountKind::Regular,
-                        &key_chain.viewing_public_key,
+                        &key_chain.viewing.public_key,
                         receipt,
                         &Account::default(),
                     ),
@@ -4712,7 +4712,7 @@ mod tests {
             .next()
             .unwrap();
         let npk = found.key_chain.nullifier_public_key;
-        let vpk = found.key_chain.viewing_public_key.clone();
+        let vpk = found.key_chain.viewing.public_key.clone();
         let nsk = found.key_chain.private_key_holder.nullifier_secret_key();
         let regular = AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular);
         let pda_kind = PrivateAccountKind::Pda {

@@ -84,7 +84,7 @@ impl InitialPrivateAccountForWallet {
     pub fn account_id(&self) -> AccountId {
         AccountId::from((
             &self.key_chain.nullifier_public_key,
-            &self.key_chain.viewing_public_key,
+            &self.key_chain.viewing.public_key,
         ))
     }
 }
@@ -234,17 +234,7 @@ fn deterministic_private_key_chain(entropy: [u8; 32]) -> KeyChain {
         bip39::Mnemonic::from_entropy(&entropy).expect("32 bytes of entropy is valid for bip39");
     let seed_holder = SeedHolder::from_mnemonic(&mnemonic, "");
 
-    let secret_spending_key = seed_holder.produce_top_secret_key_holder();
-    let private_key_holder = secret_spending_key.produce_private_key_holder(None);
-    let nullifier_public_key = private_key_holder.generate_nullifier_public_key();
-    let viewing_public_key = private_key_holder.generate_viewing_public_key();
-
-    KeyChain {
-        secret_spending_key,
-        private_key_holder,
-        nullifier_public_key,
-        viewing_public_key,
-    }
+    KeyChain::from_ssk(seed_holder.produce_top_secret_key_holder(), None)
 }
 
 /// The total value for the shielded pool at genesis.

@@ -132,7 +132,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
         (
             kc.private_key_holder.nullifier_secret_key(),
             kc.nullifier_public_key,
-            kc.viewing_public_key.clone(),
+            kc.viewing.public_key.clone(),
         )
     };
 

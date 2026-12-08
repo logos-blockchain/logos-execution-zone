@@ -67,7 +67,7 @@ impl PrivateAccountPrivateInitialData {
     pub fn recipient(&self) -> Recipient {
         Recipient {
             npk: self.key_chain.nullifier_public_key,
-            vpk: self.key_chain.viewing_public_key.clone(),
+            vpk: self.key_chain.viewing.public_key.clone(),
             kind: self.kind.clone(),
             opening: None,
         }
@@ -93,17 +93,7 @@ pub fn initial_pub_accounts_private_keys() -> Vec<PublicAccountPrivateInitialDat
 }
 
 fn key_chain_from_ssk(ssk: [u8; 32]) -> KeyChain {
-    let secret_spending_key = SecretSpendingKey(ssk);
-    let private_key_holder = secret_spending_key.produce_private_key_holder(None);
-    let nullifier_public_key = private_key_holder.generate_nullifier_public_key();
-    let viewing_public_key = private_key_holder.generate_viewing_public_key();
-
-    KeyChain {
-        secret_spending_key,
-        private_key_holder,
-        nullifier_public_key,
-        viewing_public_key,
-    }
+    KeyChain::from_ssk(SecretSpendingKey(ssk), None)
 }
 
 /// The testnet's private accounts. They start uninitialized: genesis funds them with pending
@@ -238,7 +228,7 @@ pub fn initial_state() -> V03State {
 mod tests {
     use std::str::FromStr as _;
 
-    use key_protocol::key_management::secret_holders::ViewingSecretKey;
+    use key_protocol::key_management::viewing::ViewingSecretKey;
     use program_loader_core::LoaderActorState as _;
 
     use super::*;
@@ -311,17 +301,11 @@ mod tests {
         // `VSK_*` stays pinned separately because it is the last value on the vsk -> vpk leg that
         // a test can compare directly.
         assert_eq!(
-            init_private_accs_keys[0]
-                .key_chain
-                .private_key_holder
-                .viewing_secret_key,
+            init_private_accs_keys[0].key_chain.viewing.secret_key,
             ViewingSecretKey::new(VSK_D_PRIV_ACC_A, VSK_Z_PRIV_ACC_A)
         );
         assert_eq!(
-            init_private_accs_keys[1]
-                .key_chain
-                .private_key_holder
-                .viewing_secret_key,
+            init_private_accs_keys[1].key_chain.viewing.secret_key,
             ViewingSecretKey::new(VSK_D_PRIV_ACC_B, VSK_Z_PRIV_ACC_B)
         );
 
@@ -343,22 +327,17 @@ mod tests {
         assert_eq!(bindings.len(), accounts.len());
 
         for (data, binding) in accounts.iter().zip(&bindings) {
-            let keys = &data.key_chain.private_key_holder;
+            let vsk = &data.key_chain.viewing.secret_key;
             assert_eq!(binding.address, data.account_id());
             assert_eq!(
-                Recipient::recover(
-                    binding.address,
-                    &binding.note,
-                    &keys.viewing_secret_key.d,
-                    &keys.viewing_secret_key.z
-                ),
+                Recipient::recover(binding.address, &binding.note, &vsk.d, &vsk.z),
                 Some(data.recipient())
             );
             assert_eq!(state.recovery_binding(binding.address), Some(&binding.note));
             assert!(
                 !state.is_spent(&lee_core::Nullifier::for_account_initialization(
                     &binding.address,
-                    &keys.nullifier_secret_key()
+                    &data.key_chain.private_key_holder.nullifier_secret_key()
                 ))
             );
         }

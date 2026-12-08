@@ -157,7 +157,7 @@ async fn import_private_account() -> Result<()> {
     let key_chain = KeyChain::new_os_random();
     let account_id = lee::AccountId::from((
         &key_chain.nullifier_public_key,
-        &key_chain.viewing_public_key,
+        &key_chain.viewing.public_key,
     ));
     let account = lee::Account::funded(777);
 
@@ -191,8 +191,8 @@ async fn import_private_account() -> Result<()> {
         key_chain.nullifier_public_key
     );
     assert_eq!(
-        imported_acc.key_chain.viewing_public_key,
-        key_chain.viewing_public_key
+        imported_acc.key_chain.viewing.public_key,
+        key_chain.viewing.public_key
     );
 
     assert_eq!(imported_acc.chain_index, None);
@@ -211,7 +211,7 @@ async fn import_private_account_second_time_overrides_account_data() -> Result<(
     let key_chain = KeyChain::new_os_random();
     let account_id = lee::AccountId::from((
         &key_chain.nullifier_public_key,
-        &key_chain.viewing_public_key,
+        &key_chain.viewing.public_key,
     ));
     let key_chain_json =
         serde_json::to_string(&key_chain).context("Failed to serialize key chain")?;
