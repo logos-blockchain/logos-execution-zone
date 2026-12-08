@@ -417,7 +417,7 @@ impl WalletSequencerClient for SequencerClient {
     }
 
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error> {
-        RpcClient::send_transaction(self, tx).await
+        RpcClient::send_transaction(self, tx.into()).await
     }
 
     async fn get_block(&self, block_id: BlockId) -> Result<Option<Block>, Self::Error> {
@@ -433,11 +433,13 @@ impl WalletSequencerClient for SequencerClient {
     }
 
     async fn get_last_block_id(&self) -> Result<BlockId, Self::Error> {
-        RpcClient::get_last_block_id(self).await
+        RpcClient::get_last_block_id(self)
+            .await
+            .map(|height_opt| height_opt.unwrap_or(0))
     }
 
     async fn get_account_balance(&self, account_id: AccountId) -> Result<u128, Self::Error> {
-        RpcClient::get_account_balance(self, account_id).await
+        RpcClient::get_account_balance(self, account_id, None).await
     }
 
     async fn get_transaction(
@@ -458,14 +460,14 @@ impl WalletSequencerClient for SequencerClient {
         &self,
         account_ids: Vec<AccountId>,
     ) -> Result<Vec<Nonce>, Self::Error> {
-        RpcClient::get_accounts_nonces(self, account_ids).await
+        RpcClient::get_accounts_nonces(self, account_ids, None).await
     }
 
     async fn get_account_view(
         &self,
         actor_state_selector: Actor,
     ) -> Result<Option<Account>, Self::Error> {
-        RpcClient::get_account_view(self, actor_state_selector).await
+        RpcClient::get_account_view(self, actor_state_selector, None).await
     }
 
     async fn get_proofs_and_root(
@@ -480,7 +482,7 @@ impl WalletSequencerClient for SequencerClient {
         ),
         Self::Error,
     > {
-        RpcClient::get_proofs_and_root(self, commitments, message_positions).await
+        RpcClient::get_proofs_and_root(self, commitments, message_positions, None).await
     }
 
     async fn get_fee_state(&self) -> Result<sequencer_service_rpc::FeeStateQuote, Self::Error> {
@@ -488,7 +490,7 @@ impl WalletSequencerClient for SequencerClient {
     }
 
     async fn get_account(&self, account_id: AccountId) -> Result<Option<Account>, Self::Error> {
-        RpcClient::get_account(self, account_id).await
+        RpcClient::get_account(self, account_id, None).await
     }
 
     async fn get_program_ids(&self) -> Result<BTreeMap<String, ProgramId>, Self::Error> {
@@ -500,14 +502,14 @@ impl WalletSequencerClient for SequencerClient {
         from_position: CommitmentPosition,
         limit: PageLimit,
     ) -> Result<PublicationsPage, Self::Error> {
-        RpcClient::get_publications(self, from_position, limit).await
+        RpcClient::get_publications(self, from_position, limit, None).await
     }
 
     async fn get_recovery_binding(
         &self,
         address: AccountId,
     ) -> Result<Option<EncryptedNote>, Self::Error> {
-        RpcClient::get_recovery_binding(self, address).await
+        RpcClient::get_recovery_binding(self, address, None).await
     }
 }
 
@@ -3482,7 +3484,8 @@ mod tests {
 
     use bip39::Mnemonic;
     use common::{
-        PageLimit, block::Block, test_utils::produce_dummy_block, transaction::LeeTransaction,
+        Finality, PageLimit, block::Block, test_utils::produce_dummy_block,
+        transaction::LeeTransaction,
     };
     use jsonrpsee::{
         RpcModule,
@@ -3626,7 +3629,9 @@ mod tests {
         let history: Arc<Mutex<Vec<Block>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&history));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(2_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(2_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getBlockRange", |params, history, _| {
@@ -3722,7 +3727,9 @@ mod tests {
         let included: Arc<Mutex<Option<Block>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&included));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(2_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(2_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getTransaction", |_, included, _| {
@@ -3820,7 +3827,7 @@ mod tests {
         let mut sequencer = RpcModule::new(());
         sequencer
             .register_method("getLastBlockId", |_, (), _| {
-                Ok::<_, ErrorObjectOwned>(1_u64)
+                Ok::<_, ErrorObjectOwned>(Some(1_u64))
             })
             .unwrap();
         let (mut wallet, _home, _sequencer) = served_wallet(sequencer).await;
@@ -4043,23 +4050,31 @@ mod tests {
         let submitted: Arc<Mutex<Vec<LeeTransaction>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&submitted));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(2_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(2_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getAccount", move |params, _, _| {
-                let account_id = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let account_id = params.next::<AccountId>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((account_id == public).then(Account::default))
             })
             .unwrap();
         sequencer
             .register_method("getRecoveryBinding", move |params, _, _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
         sequencer
             .register_method("getAccountView", move |params, _, _| {
-                let actor = params.one::<Actor>()?;
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((actor.account_id == ownership).then(|| staked.clone()))
             })
             .unwrap();
@@ -4135,13 +4150,17 @@ mod tests {
         let mut sequencer = RpcModule::new(Arc::clone(&submitted));
         sequencer
             .register_method("getRecoveryBinding", move |params, _, _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
         sequencer
             .register_method("getAccountView", move |params, _, _| {
-                let actor = params.one::<Actor>()?;
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>(
                     (actor.account_id == sender).then(|| Account::funded(100)),
                 )
@@ -4223,7 +4242,9 @@ mod tests {
         let mut sequencer = RpcModule::new(());
         sequencer
             .register_method("getRecoveryBinding", move |params, (), _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>((address == bound).then(EncryptedNote::default))
             })
             .unwrap();
@@ -4497,7 +4518,9 @@ mod tests {
         let served: Arc<Mutex<Served>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&served));
         sequencer
-            .register_method("getLastBlockId", |_, _, _| Ok::<_, ErrorObjectOwned>(3_u64))
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(3_u64))
+            })
             .unwrap();
         sequencer
             .register_method("getBlockRange", |params, served, _| {
@@ -4516,7 +4539,8 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getPublications", |params, served, _| {
-                let (from_position, limit) = params.parse::<(CommitmentPosition, PageLimit)>()?;
+                let (from_position, limit, _finality) =
+                    params.parse::<(CommitmentPosition, PageLimit, Option<Finality>)>()?;
                 let served = served.lock().unwrap();
                 Ok::<_, ErrorObjectOwned>(PublicationsPage {
                     publications: served
@@ -4532,7 +4556,9 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getRecoveryBinding", |params, served, _| {
-                let address = params.one::<AccountId>()?;
+                let mut params = params.sequence();
+                let address = params.next::<AccountId>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>(
                     served
                         .lock()
@@ -4545,7 +4571,9 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getAccountView", |params, served, _| {
-                let actor = params.one::<Actor>()?;
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Option<Finality>>()?;
                 Ok::<_, ErrorObjectOwned>(
                     served
                         .lock()
@@ -4573,8 +4601,9 @@ mod tests {
             .unwrap();
         sequencer
             .register_method("getProofsAndRoot", |params, served, _| {
-                let (commitments, positions) =
-                    params.parse::<(Vec<Commitment>, Vec<CommitmentPosition>)>()?;
+                let (commitments, positions, _finality) =
+                    params
+                        .parse::<(Vec<Commitment>, Vec<CommitmentPosition>, Option<Finality>)>()?;
                 // One message path is served, under a root computed from it.
                 let paths: Vec<Option<MembershipProof>> = positions
                     .iter()

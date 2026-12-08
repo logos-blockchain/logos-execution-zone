@@ -1,12 +1,12 @@
 use std::str::FromStr as _;
 
-use indexer_service_protocol::{HashType, Transaction};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
 use crate::{
     api,
     components::{PrivacyPreservingTxDetails, PublicTxDetails},
+    types::{HashType, Transaction},
 };
 
 /// Transaction page component
@@ -34,57 +34,23 @@ pub fn TransactionPage() -> impl IntoView {
 
     view! {
         <div class="transaction-page">
-            <Suspense fallback=move || view! { <div class="loading">"Loading transaction..."</div> }>
+            <h1>"Transaction Details"</h1>
+            <Suspense fallback=move || view! { <div class="loading">"Loading..."</div> }>
                 {move || {
                     transaction_resource
                         .get()
                         .map(|result| match result {
-                            Ok((tx, receipt)) => {
-                                let tx_hash = tx.hash().to_string();
-                                let tx_type = match &tx {
-                                    Transaction::Public(_) => "Public Transaction",
-                                    Transaction::PrivacyPreserving(_) => "Privacy-Preserving Transaction",
-                                };
-                                view! {
-                                    <div class="transaction-detail">
-                                        <div class="page-header">
-                                            <h1>"Transaction"</h1>
-                                        </div>
-
-                                        <div class="transaction-info">
-                                            <h2>"Transaction Information"</h2>
-                                            <div class="info-grid">
-                                                <div class="info-row">
-                                                    <span class="info-label">"Hash:"</span>
-                                                    <span class="info-value hash">{tx_hash}</span>
-                                                </div>
-                                                <div class="info-row">
-                                                    <span class="info-label">"Type:"</span>
-                                                    <span class="info-value">{tx_type}</span>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {
-                                            match tx {
-                                                Transaction::Public(ptx) => {
-                                                    view! { <PublicTxDetails tx=ptx receipt=receipt /> }.into_any()
-                                                }
-                                                Transaction::PrivacyPreserving(pptx) => {
-                                                    view! { <PrivacyPreservingTxDetails tx=pptx receipt=receipt /> }.into_any()
-                                                }
-                                            }
-                                        }
-
-                                    </div>
-                                }
+                            Ok((Transaction::Public(tx), receipt)) => {
+                                view! { <PublicTxDetails tx=tx receipt=receipt /> }.into_any()
+                            }
+                            Ok((Transaction::PrivacyPreserving(tx), receipt)) => {
+                                view! { <PrivacyPreservingTxDetails tx=tx receipt=receipt /> }
                                     .into_any()
                             }
                             Err(e) => {
                                 view! {
-                                    <div class="error-page">
-                                        <h1>"Error"</h1>
-                                        <p>{format!("Failed to load transaction: {e}")}</p>
+                                    <div class="error">
+                                        {format!("Failed to load transaction: {e}")}
                                     </div>
                                 }
                                     .into_any()

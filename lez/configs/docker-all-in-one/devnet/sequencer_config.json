@@ -21,7 +21,6 @@
       "max_block_size": 1048576,
       "finality_depth": 35
     },
-    "salt": "6551f572c7b273c01087a660482d09dc4bdd872aaf619f90e8fe7513d31cb04f",
     "actions": [
       {
         "stake_sequencer": {

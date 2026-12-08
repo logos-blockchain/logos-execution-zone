@@ -173,7 +173,6 @@ async fn measure_bedrock_finality(
     ctx: &TestContext,
     timeout: Duration,
 ) -> Result<Option<Duration>> {
-    use indexer_service_rpc::RpcClient as _;
     use jsonrpsee::ws_client::WsClientBuilder;
     use sequencer_service_rpc::RpcClient as _;
 
@@ -182,12 +181,16 @@ async fn measure_bedrock_finality(
         .build(&indexer_url)
         .await
         .context("connect indexer WS")?;
-    let sequencer_tip = ctx.sequencer_client().get_last_block_id().await?;
+    let sequencer_tip = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
 
     let started = std::time::Instant::now();
     let poll = async {
         loop {
-            match indexer_ws.get_last_finalized_block_id().await {
+            match indexer_service_rpc::RpcClient::get_last_finalized_block_id(&indexer_ws).await {
                 Ok(Some(b)) if b >= sequencer_tip => return,
                 Ok(_) => {}
                 Err(err) => eprintln!("indexer last_synced poll error: {err:#}"),

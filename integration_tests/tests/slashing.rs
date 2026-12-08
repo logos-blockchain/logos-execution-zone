@@ -240,7 +240,7 @@ async fn assert_offender_is_slashed(payload: impl Fn(&Block) -> Vec<u8>) -> Resu
             })
             .await?
         {
-            let height = leader_client.get_last_block_id().await?;
+            let height = leader_client.get_last_block_id().await?.unwrap_or(0);
             let tip = leader_client
                 .get_block(height)
                 .await?
@@ -274,7 +274,7 @@ async fn assert_offender_is_slashed(payload: impl Fn(&Block) -> Vec<u8>) -> Resu
     .await?;
 
     // An offending payload never applies, so it takes no block id.
-    let height = leader_client.get_last_block_id().await?;
+    let height = leader_client.get_last_block_id().await?.unwrap_or(0);
     let mut approvals = None;
     for id in 1..=height {
         let block = leader_client.get_block(id).await?.with_context(|| {

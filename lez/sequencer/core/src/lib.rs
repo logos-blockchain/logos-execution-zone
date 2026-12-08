@@ -8,12 +8,13 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow};
-use borsh::BorshDeserialize as _;
-use bridge_core::DepositMetadata;
-use chain_state::{AcceptOutcome, ChainState, ChannelEntry, PublishRecord, full_stake_releases};
+use chain_state::{
+    AcceptOutcome, ChainState, ChannelEntry, L1DepositRecord, L1Order, PublishRecord,
+    full_stake_releases, note_key,
+};
 use common::{
-    HashType,
-    block::{BedrockStatus, Block, BlockMeta, HashableBlockData, TransactionReceipt},
+    Finality, HashType,
+    block::{BedrockStatus, Block, HashableBlockData, TransactionReceipt},
     system_upgrades::ProposalApprovals,
     transaction::{FeePayee, LeeTransaction, clock_invocation, fee_invocation},
 };
@@ -40,40 +41,53 @@ use sequencer_bedrock_actor::{
         PublishOutcome, ViewChange,
     },
 };
-use sequencer_bridge::Credited;
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing};
 use sequencer_slasher_actor::{
-    SlasherActor,
+    SlasherActorTrait,
     protocol::{Propose, Report, ReportedOffence, SetCommittee},
 };
 use sequencer_storage_actor::{
-    StorageActorTrait,
-    protocol::{
-        AtomicUpdate, GetAllBlocks, GetLeeState, GetPendingDepositEvents, GetSystemApprovalsBytes,
-        PendingDepositEventRecord, StoreUpdateOutcome, WithdrawalReconciliationKey,
-    },
+    protocol::{Get, Store, WriteBatch},
+    utils::Pages,
 };
 use sharding_pool_actor::ShardingPoolActor;
 use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
-use crate::logging::{log_rewind, log_update};
+use crate::{
+    logging::{log_rewind, log_update},
+    storage::{
+        CoreStorage, FollowWrites, HeadStateRecord, PublishWrites,
+        blocks::{BlockRecord, StoredChain, chain_writes},
+        bridge::{
+            PendingDepositEventRecord, WithdrawalReconciliationKey, deposit_writes,
+            pending_deposits, withdrawal_writes,
+        },
+    },
+};
 
 pub mod committee_discovery;
 pub mod config;
+pub mod event_filter;
 pub mod faults;
 pub mod fees;
 pub mod logging;
 pub mod pending;
 pub mod release_finality;
+pub mod storage;
 pub mod system_approvals;
 
 /// File in a sequencer home holding the Ed25519 key the node signs its channel inscriptions with,
 /// which is the key its stake accredits.
 pub const CHANNEL_SIGNING_KEY_FILE: &str = "channel_signing_key";
+/// File in a sequencer home holding the salt of the genesis it creates, when its config sets none.
+pub const GENESIS_SALT_FILE: &str = "genesis_salt";
 /// File in a sequencer home holding the public key of the Bedrock wallet key that pays its
 /// inscriptions, in hex.
 pub const BEDROCK_FUNDING_PUBLIC_KEY_FILE: &str = "bedrock_funding_public_key";
+
+/// How many stored blocks one read takes when going over all of them.
+const BLOCKS_PAGE: usize = 64;
 
 /// A number of Bedrock slots, as opposed to a [`Slot`] position.
 type SlotCount = u64;
@@ -162,9 +176,12 @@ pub enum AdmissionError {
     Pending(#[from] pending::PendingRefusal),
     #[error("Invalid privacy-preserving proof")]
     InvalidProof,
+    /// A commitment, nullifier or recovery binding the head already holds.
+    #[error(transparent)]
+    AlreadySeen(lee::error::LeeError),
 }
 
-pub struct SequencerCore<S: StorageActorTrait, B: BedrockActorTrait> {
+pub struct SequencerCore<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
     // TODO: Remove in favor of `sequencer_config` field
     channel_id: ChannelId,
     /// Two-tier chain state: production builds on its head; the publisher's
@@ -196,7 +213,7 @@ pub struct SequencerCore<S: StorageActorTrait, B: BedrockActorTrait> {
     bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
     stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
     /// Records offending inscriptions and proposes the slashes for them.
-    slasher_ref: ActorRef<SlasherActor<S>>,
+    slasher_ref: ActorRef<Sl>,
 }
 
 /// A funded channel config, from the moment zone-sdk funds it to the moment it
@@ -213,7 +230,7 @@ struct ConfigDraft {
     submitted_at: Option<Slot>,
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<S, B, Sl> {
     /// Channel slots a submitted config gets to land before this node funds
     /// another; a margin over observed Bedrock confirmation lag.
     const CONFIG_LANDING_DEADLINE: SlotCount = 30;
@@ -231,16 +248,17 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         storage_ref: ActorRef<S>,
         bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
         stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
-        slasher_ref: ActorRef<SlasherActor<S>>,
+        slasher_ref: ActorRef<Sl>,
         channel_signer: ActorRef<ChannelSigningActor>,
     ) -> Result<Self> {
         let channel_id = config.bedrock_config.channel_id;
 
         let state = storage_ref
-            .ask(GetLeeState)
+            .ask(Get::<HeadStateRecord>::default())
             .await
             .context("Failed to read state from store")?
-            .context("Store holds a chain but no state")?;
+            .context("Store holds a chain but no state")?
+            .into_state();
 
         let stake_config = committee_discovery::read_config(&state).context(
             "sequencer_stake config account is absent or undecodable; this chain's state is not \
@@ -252,10 +270,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             .context("Failed to hand the slasher its committee")?;
 
         let system_approvals = storage_ref
-            .ask(GetSystemApprovalsBytes)
+            .ask(Get::<storage::SystemApprovalsRecord>::default())
             .await
             .context("Failed to read the system_upgrader approvals")?
-            .and_then(|bytes| {
+            .and_then(|storage::SystemApprovalsRecord { bytes }| {
                 let approvals = system_approvals::SystemApprovals::from_bytes(&bytes);
                 if approvals.is_none() {
                     warn!("Dropping persisted system_upgrader approvals that don't decode");
@@ -287,7 +305,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         sequencer_core_metrics::record_mempool_max_size(
             sequencer.sequencer_config.mempool_max_size,
         );
-        sequencer_core_metrics::record_chain_height(sequencer.chain_height().await);
+        sequencer_core_metrics::record_chain_height(sequencer.chain_height().await.unwrap_or(0));
         sequencer
             .refresh_committee()
             .await
@@ -341,13 +359,15 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         // NOTE: Theoretically Zone SDK may re-deliver an already seen deposit or
         // finalization. Both are idempotent here: a deposit already on record is
         // not re-appended, and a finalization only ever moves the tier forward.
-        let deposit_records: Vec<PendingDepositEventRecord> =
-            deposits.iter().map(pending_deposit_event_record).collect();
+        let deposit_records: Vec<PendingDepositEventRecord> = deposits
+            .iter()
+            .map(|(_, deposit)| pending_deposit_event_record(deposit))
+            .collect();
         // A final deposit is minted from its store record from here on.
         self.observed_deposits.retain(|observed_deposit| {
             deposits
                 .iter()
-                .all(|deposit| deposit.op_id != observed_deposit.op_id)
+                .all(|(_, deposit)| deposit.op_id != observed_deposit.op_id)
         });
 
         // A set, because a released note identifies its withdrawal outright: the
@@ -360,9 +380,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
 
         // The lock is held across the persist below so disk writes land in apply
         // order — the produce path persists under this same lock.
-        let (resubmit_txs, outcome, head_height) = {
+        let (resubmit_txs, recorded_deposits, unmatched_withdrawals, head_height) = {
             let mut chain = self.chain.lock().await;
 
+            let stored = StoredChain::of(&chain);
             let head_before: Vec<Block> = chain.head_blocks().cloned().collect();
             let head_tip_before = chain.head_tip().map(|tip| tip.block_id);
             let pin_before = chain.pin();
@@ -370,6 +391,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
 
             // Set before the finalized entries, which apply these held entries to the final tier.
             chain.set_finally_absent_keys(held_finally_absent_keys.iter().cloned());
+            record_l1_deposits(&mut chain, deposits, &self.observed_deposits);
 
             // Finalized first: the view below is what lies above it.
             let mut irreversible_redelivered: Vec<Block> = Vec::new();
@@ -378,11 +400,12 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             for entry in finalized {
                 // A root lineage over a held tier is a store restored without its view.
                 let judgeable = chain.final_tip().is_some() && chain.final_msg() != MsgId::root();
-                let outcome = chain.apply_finalized(
+                let outcome = chain.apply_finalized_at(
                     entry.msg,
                     entry.parent,
                     entry.block.as_ref(),
                     &entry.finally_absent_keys,
+                    entry.final_order(),
                 );
                 let (Some(block), Some(outcome)) = (&entry.block, outcome) else {
                     continue;
@@ -419,9 +442,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             self.report_offences(faults::judge(undecodable, &judged, finalized_signers))
                 .await;
             let newly_final = chain.take_newly_final();
-            let irreversible: Vec<&Block> = newly_final
+            let irreversible: Vec<Block> = newly_final
                 .iter()
                 .chain(&irreversible_redelivered)
+                .cloned()
                 .collect();
 
             match view {
@@ -450,26 +474,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
                 .flat_map(resubmittable_txs)
                 .collect();
 
-            let held_before: HashSet<HashType> =
-                head_before.iter().map(|block| block.header.hash).collect();
-            let mut to_persist = new_head_blocks(&chain, &held_before);
-            to_persist.extend(
-                newly_final
-                    .iter()
-                    .filter(|block| !held_before.contains(&block.header.hash))
-                    .cloned(),
-            );
-
-            // Snapshot the advanced final tier so a restart re-anchors on it.
-            let final_meta = (!newly_final.is_empty()).then(|| {
-                let tip = chain.final_tip().expect("advanced final tier has a tip");
-                BlockMeta::from(&tip)
-            });
             let head_tip_id = head_tip_after.unwrap_or(0);
-
-            // Every block at or below the highest finalized one is irreversible, so
-            // stored blocks there can be marked finalized.
-            let last_finalized = irreversible.iter().map(|block| block.header.block_id).max();
 
             // A deposit observed in a finalized block is permanently minted (its
             // receipt is now in the irreversible tier), so its pending record can be
@@ -483,34 +488,43 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
                 .collect();
             self.tell_final_mints(&finalized_deposit_ids).await;
 
-            let outcome = self
-                .storage_ref
-                .ask(AtomicUpdate {
-                    blocks: to_persist,
-                    final_snapshot: final_meta.map(|meta| (chain.share_final_state(), meta)),
-                    finalized_up_to: last_finalized,
-                    new_deposit_events: deposit_records,
-                    finalized_deposit_records: finalized_deposit_ids,
-                    consumed_withdrawals,
-                    events,
-                    ..chain_update(&chain)
-                })
-                .await
-                .unwrap_or_else(|err| {
-                    panic!("Failed to persist follow update: {:#}", anyhow!(err))
-                });
+            let persisted = async {
+                let (deposit_records_writes, recorded_deposits) =
+                    deposit_writes(&self.storage_ref, deposit_records, &finalized_deposit_ids)
+                        .await?;
+                let (withdrawal_records_writes, unmatched_withdrawals) =
+                    withdrawal_writes(&self.storage_ref, &HashSet::new(), &consumed_withdrawals)
+                        .await?;
+                self.storage_ref
+                    .ask(WriteBatch(FollowWrites {
+                        chain: chain_writes(&stored, &chain, &irreversible, events),
+                        deposits: deposit_records_writes,
+                        withdrawals: withdrawal_records_writes,
+                    }))
+                    .await?;
+                anyhow::Ok((recorded_deposits, unmatched_withdrawals))
+            }
+            .await;
+            let (recorded_deposits, unmatched_withdrawals) =
+                persisted.unwrap_or_else(|err| panic!("Failed to persist follow update: {err:#}"));
 
-            (resubmit_txs, outcome, head_tip_id)
+            (
+                resubmit_txs,
+                recorded_deposits,
+                unmatched_withdrawals,
+                head_tip_id,
+            )
         };
 
         sequencer_core_metrics::record_chain_height(head_height);
 
-        log_recorded_deposits(&outcome);
-        log_unmatched_withdrawals(&outcome);
+        log_recorded_deposits(recorded_deposits);
+        log_unmatched_withdrawals(&unmatched_withdrawals);
 
         self.resubmit_orphaned(resubmit_txs);
 
         self.finalized_config = *finalized_config;
+        self.forget_dropped_deposits().await;
 
         if moved_head {
             self.refresh_committee()
@@ -573,6 +587,46 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
                 self.observed_deposits.push(deposit.clone());
             }
         }
+        record_l1_deposits(&mut *self.chain.lock().await, &[], deposits);
+    }
+
+    /// Forgets the observed deposits a reorg dropped, and the chain's records of them.
+    async fn forget_dropped_deposits(&mut self) {
+        if self.observed_deposits.is_empty() {
+            self.chain
+                .lock()
+                .await
+                .retain_unfinal_l1_deposits(|_| false);
+            return;
+        }
+        let channel_notes = match self
+            .bedrock_pool_ref
+            .ask(GetChannelNotes {
+                channel_id: self.channel_id,
+            })
+            .await
+        {
+            Ok(notes) => notes,
+            Err(err) => {
+                warn!(
+                    error = format_args!("{:#}", anyhow!(err)),
+                    "Keeping observed deposits this update"
+                );
+                return;
+            }
+        };
+        let mut chain = self.chain.lock().await;
+        retain_on_branch(
+            &mut self.observed_deposits,
+            chain.head_state(),
+            &channel_notes,
+        );
+        let observed: HashSet<[u8; 32]> = self
+            .observed_deposits
+            .iter()
+            .map(|deposit| deposit.op_id)
+            .collect();
+        chain.retain_unfinal_l1_deposits(|op_id| observed.contains(op_id));
     }
 
     /// Tells the channel-signing actor which deposits final blocks mint, so it
@@ -618,13 +672,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
                 return Vec::new();
             }
         };
-        self.observed_deposits.retain(|deposit| {
-            deposit_already_minted(state, HashType(deposit.op_id))
-                || deposit
-                    .notes
-                    .iter()
-                    .all(|note| channel_notes.contains(&note.note_id))
-        });
+        retain_on_branch(&mut self.observed_deposits, state, &channel_notes);
 
         self.observed_deposits
             .iter()
@@ -1097,112 +1145,78 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         summary: &mut fee_core::BlockFeeSummary,
     ) -> Option<TransactionReceipt> {
         let tx_hash = tx.hash();
-        let mut receipt = TransactionReceipt::EXEMPT;
-        match origin {
-            // Gossiped transactions arrive from untrusted peers, same as
-            // user-submitted ones, so they get the same full state validation.
-            TransactionOrigin::User | TransactionOrigin::Gossip => {
-                // Only the sequencer mints deposits, from their L1 events.
-                if extract_bridge_deposit_id(tx).is_some() {
-                    if matches!(origin, TransactionOrigin::Gossip) {
-                        debug!(%tx_hash, "Dropping gossiped bridge deposit");
-                    } else {
-                        warn!(%tx_hash, "Dropping user-submitted bridge deposit");
-                    }
-                    return None;
+        if !matches!(origin, TransactionOrigin::Sequencer) {
+            // Only the sequencer mints deposits, from their L1 events.
+            if extract_bridge_deposit_id(tx).is_some() {
+                if matches!(origin, TransactionOrigin::Gossip) {
+                    debug!(%tx_hash, "Dropping gossiped bridge deposit");
+                } else {
+                    warn!(%tx_hash, "Dropping user-submitted bridge deposit");
                 }
-
-                // The cheap admission screen first: an unfundable or fee-invalid
-                // candidate is dropped before paying for the scratch clone and
-                // the settlement's guest executions.
-                if let Err(rejection) = fees::screen(tx, state) {
-                    debug!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(rejection)),
-                        "Dropping candidate at the fee screen"
-                    );
-                    return None;
-                }
-
-                // Settle on a scratch clone: settlement is the single validation
-                // and charging pass (restricted- and bridge-account guards
-                // included), so a transaction that cannot pay, breaches a cap, or
-                // touches a restricted account is dropped, never included.
-                let mut scratch = state.clone();
-                let mut scratch_summary = *summary;
-                match chain_state::apply::settle_transaction(
-                    tx,
-                    &mut scratch,
-                    opening,
-                    block_height,
-                    timestamp,
-                    tx_index,
-                    &mut scratch_summary,
-                ) {
-                    Ok((_events, tx_receipt)) => {
-                        if tx_receipt.success
-                            && let Some(withdraw_data) = extract_bridge_withdraw_data(tx)
-                        {
-                            withdrawals.push(withdraw_data);
-                        }
-                        *state = scratch;
-                        *summary = scratch_summary;
-                        receipt = tx_receipt;
-                    }
-                    Err(err) => {
-                        if matches!(origin, TransactionOrigin::Gossip) {
-                            // A gossiped tx the leader already included is expected to
-                            // fail here (e.g. on nonce) for every other node on its
-                            // turn; that is steady-state noise, not an error.
-                            debug!(
-                                %tx_hash,
-                                error = format_args!("{:#}", anyhow!(err)),
-                                "Transaction failed settlement, skipping it"
-                            );
-                        } else {
-                            // A user-submitted failure is the user's, not the node's,
-                            // so it is only a warning.
-                            warn!(
-                                %tx_hash,
-                                error = format_args!("{:#}", anyhow!(err)),
-                                "Transaction failed settlement, skipping it"
-                            );
-                        }
-                        return None;
-                    }
-                }
+                return None;
             }
-            TransactionOrigin::Sequencer => {
-                let LeeTransaction::Public(public_tx) = tx else {
-                    panic!("Sequencer may only generate Public transactions, found {tx:#?}");
-                };
 
-                // Bridge deposits are deduped by their receipt PDA in chain
-                // state (drained only when unminted, refused on replay), so no
-                // node-local guard is needed here.
-                //
-                // Skip-and-log rather than propagate: a drained deposit is
-                // re-fed from the store every turn and only finality removes it,
-                // so a `?` here would let a single unexecutable mint (e.g. a
-                // bridge escrow under-funded relative to the L1 deposit, which
-                // every sequencer hits identically) abort production on all of
-                // them forever. Skipping keeps the record queued for retry
-                // without halting the node.
-                if let Err(err) =
-                    state.transition_from_public_transaction(public_tx, block_height, timestamp)
-                {
-                    error!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(err)),
-                        "Sequencer-generated transaction failed execution, skipping it"
-                    );
-                    return None;
-                }
+            // The cheap admission screen first: an unfundable or fee-invalid
+            // candidate is dropped before paying for the scratch clone and
+            // the settlement's guest executions.
+            if let Err(rejection) = fees::screen(tx, state) {
+                debug!(
+                    %tx_hash,
+                    error = format_args!("{:#}", anyhow!(rejection)),
+                    "Dropping candidate at the fee screen"
+                );
+                return None;
             }
         }
 
-        debug!(%tx_hash, "Validated transaction, including it in block");
-        Some(receipt)
+        // Settle on a scratch clone, as every adopter does, so a block the
+        // builder emits is one adopters accept.
+        let mut scratch = state.clone();
+        let mut scratch_summary = *summary;
+        match chain_state::apply::settle_transaction(
+            tx,
+            &mut scratch,
+            opening,
+            block_height,
+            timestamp,
+            tx_index,
+            &mut scratch_summary,
+        ) {
+            Ok((_events, receipt)) => {
+                if receipt.success
+                    && let Some(withdraw_data) = extract_bridge_withdraw_data(tx)
+                {
+                    withdrawals.push(withdraw_data);
+                }
+                *state = scratch;
+                *summary = scratch_summary;
+                debug!(%tx_hash, "Validated transaction, including it in block");
+                Some(receipt)
+            }
+            Err(err) => {
+                let error = format_args!("{:#}", anyhow!(err));
+                match origin {
+                    // A gossiped tx the leader already included is expected to
+                    // fail here (e.g. on nonce) for every other node on its turn.
+                    TransactionOrigin::Gossip => {
+                        debug!(%tx_hash, error, "Transaction failed settlement, skipping it");
+                    }
+                    TransactionOrigin::User => {
+                        warn!(%tx_hash, error, "Transaction failed settlement, skipping it");
+                    }
+                    // A drained record is re-fed from the store every turn, so
+                    // a `?` would halt production on every sequencer.
+                    TransactionOrigin::Sequencer => {
+                        error!(
+                            %tx_hash,
+                            error,
+                            "Sequencer-generated transaction failed settlement, skipping it"
+                        );
+                    }
+                }
+                None
+            }
+        }
     }
 
     async fn build_block_from_mempool(&mut self) -> Result<BlockWithMeta> {
@@ -1295,9 +1309,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         //
         // Skip deposits whose receipt has a nonempty bridge actor state.
         // Reverting a block also reverts its receipts, allowing those deposits to be retried.
-        let deposit_records = self
-            .storage_ref
-            .ask(GetPendingDepositEvents)
+        let deposit_records = pending_deposits(&self.storage_ref)
             .await
             .context("Failed to load pending deposit events")?;
         let recorded_op_ids: HashSet<HashType> = deposit_records
@@ -1329,6 +1341,10 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
             pins.insert(tx.hash(), notes);
             pending_deposits.push_back(tx);
         }
+        // A mint to a restricted account can never settle.
+        pending_deposits.retain(|tx| {
+            !extract_bridge_deposit_recipient(tx).is_some_and(is_restricted_recipient)
+        });
         let mut pinned_deposit_notes = Vec::new();
         let mut deferred_withdrawals = Vec::new();
 
@@ -1390,10 +1406,22 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         let mut pending_from_store = pending_deposits;
         pending_from_store.extend(slash_txs);
         pending_from_store.extend(finalize_unstake_txs);
+        // Failed candidates count toward no cap, so time bounds what the mempool adds.
+        let budget = self
+            .sequencer_config
+            .block_create_timeout
+            .checked_div(2)
+            .expect("the divisor is not zero");
+        let loop_start = Instant::now();
         while let Some((origin, tx, from_store)) = pending_from_store
             .pop_front()
             .map(|tx| (TransactionOrigin::Sequencer, tx, true))
-            .or_else(|| self.mempool.pop().map(|(origin, tx)| (origin, tx, false)))
+            .or_else(|| {
+                (loop_start.elapsed() < budget)
+                    .then(|| self.mempool.pop())
+                    .flatten()
+                    .map(|(origin, tx)| (origin, tx, false))
+            })
         {
             let tx_hash = tx.hash();
             if !from_store {
@@ -1760,15 +1788,25 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         })
     }
 
-    /// Reads the current head state under the lock without cloning it, so callers
+    /// Reads the current state at `finality` under the lock without cloning it, so callers
     /// reuse `V03State`'s own API (accounts, nonces, proofs) with no whole-state copy.
-    pub async fn with_state<R>(&self, f: impl FnOnce(&lee::V03State) -> R) -> R {
-        f(self.chain.lock().await.head_state())
+    ///
+    /// `finality`: `None` means head state.
+    pub async fn with_state<R>(
+        &self,
+        f: impl FnOnce(&lee::V03State) -> R,
+        finality: Option<Finality>,
+    ) -> R {
+        match finality.unwrap_or(Finality::Head) {
+            Finality::Head => f(self.chain.lock().await.head_state()),
+            Finality::Final => f(self.chain.lock().await.final_state()),
+        }
     }
 
-    /// Admission against the head state and the mempool's pending slots: the fee screen, then
-    /// the signers' authentication (against pending keys ahead of the head), then the slots, and
-    /// a new privacy-preserving transaction's proof, which its signatures do not cover.
+    /// Admission against the head state and the mempool's pending slots: a privacy-preserving
+    /// transaction's replay check, then the fee screen and the signers' authentication (against
+    /// pending keys ahead of the head), then the slots, and a new one's proof, which its
+    /// signatures do not cover.
     /// Admits nothing: [`Self::record_pending`] does, once the transaction is in the mempool.
     pub async fn admit(
         &mut self,
@@ -1777,6 +1815,11 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
         {
             let chain = self.chain.lock().await;
             let state = chain.head_state();
+            // First, so a replay is refused as one however its proof or fee was altered.
+            if let LeeTransaction::PrivacyPreserving(tx) = tx {
+                tx.check_unseen(state)
+                    .map_err(AdmissionError::AlreadySeen)?;
+            }
             fees::screen(tx, state)?;
             self.pending.prune_signers(tx, state);
             let pending = &self.pending;
@@ -1848,21 +1891,21 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
     async fn persist_system_approvals(&mut self) -> Result<()> {
         if self.system_approvals.take_changed() {
             self.storage_ref
-                .ask(sequencer_storage_actor::protocol::PutSystemApprovalsBytes {
+                .ask(Store::from_value(storage::SystemApprovalsRecord {
                     bytes: self.system_approvals.to_bytes(),
-                })
+                }))
                 .await
                 .context("Failed to persist the system_upgrader approvals")?;
         }
         Ok(())
     }
 
-    pub async fn chain_height(&self) -> u64 {
-        self.chain
-            .lock()
-            .await
-            .head_tip()
-            .map_or(0, |tip| tip.block_id)
+    pub async fn chain_height(&self) -> Option<u64> {
+        self.chain.lock().await.head_tip().map(|tip| tip.block_id)
+    }
+
+    pub async fn chain_finalized_height(&self) -> Option<u64> {
+        self.chain.lock().await.final_tip().map(|tip| tip.block_id)
     }
 
     #[must_use]
@@ -1879,13 +1922,17 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> SequencerCore<S, B> {
 
     /// Returns the list of stored pending blocks.
     pub async fn get_pending_blocks(&self) -> Result<Vec<Block>> {
-        Ok(self
-            .storage_ref
-            .ask(GetAllBlocks)
-            .await?
-            .into_iter()
-            .filter(|block| matches!(block.bedrock_status, BedrockStatus::Pending))
-            .collect())
+        let mut pending = Vec::new();
+        let mut pages = Pages::<_, BlockRecord>::new(&self.storage_ref, None, None, BLOCKS_PAGE);
+        while let Some(records) = pages.next().await? {
+            pending.extend(
+                records
+                    .into_iter()
+                    .map(|(_block_id, record)| record.block)
+                    .filter(|block| matches!(block.bedrock_status, BedrockStatus::Pending)),
+            );
+        }
+        Ok(pending)
     }
 
     /// Whether a block carrying nothing but `tx` and the appended system
@@ -2012,6 +2059,21 @@ type PublishError = kameo::error::SendError<(), sequencer_bedrock_actor::error::
 #[error("Channel moved by an update not applied yet while a block was being built")]
 pub struct ChannelMovedWhileBuilding;
 
+/// Keeps the observed deposits minted on `state` or with every note on the channel's L1 branch.
+fn retain_on_branch(
+    observed: &mut Vec<DepositInfo>,
+    state: &lee::V03State,
+    channel_notes: &HashSet<NoteId>,
+) {
+    observed.retain(|deposit| {
+        deposit_already_minted(state, HashType(deposit.op_id))
+            || deposit
+                .notes
+                .iter()
+                .all(|note| channel_notes.contains(&note.note_id))
+    });
+}
+
 /// Whether `deposit_op_id`'s mint is already reflected in `state` — the bridge
 /// owns its receipt PDA. The receipt is the exactly-once ledger the bridge
 /// program keeps.
@@ -2099,18 +2161,8 @@ fn config_target(
     })
 }
 
-/// Head blocks `chain` holds that are not in `held_before`, to be stored.
-#[must_use]
-pub fn new_head_blocks(chain: &ChainState, held_before: &HashSet<HashType>) -> Vec<Block> {
-    chain
-        .head_blocks()
-        .filter(|block| !held_before.contains(&block.header.hash))
-        .cloned()
-        .collect()
-}
-
 /// Records a block we published in the view of `chain` and persists it.
-pub async fn record_published_block<S: StorageActorTrait>(
+pub async fn record_published_block<S: CoreStorage>(
     chain: &mut ChainState,
     storage_ref: &ActorRef<S>,
     outcome: sequencer_bedrock_actor::protocol::PublishOutcome,
@@ -2120,15 +2172,19 @@ pub async fn record_published_block<S: StorageActorTrait>(
         this_msg,
         parent,
         released_notes,
+        pinned_notes,
     } = outcome;
     let block_id = block.header.block_id;
 
+    let stored = StoredChain::of(chain);
     let record = chain.record_publish(ChannelEntry {
         msg: this_msg,
         parent,
         block: Some(block.clone()),
         finally_absent_keys: full_stake_releases::finalize_unstake_keys(&block),
         final_slot: None,
+        final_index: None,
+        pinned_notes: pinned_notes.iter().map(note_key).collect(),
     });
     match record {
         PublishRecord::Extended | PublishRecord::Skipped => {
@@ -2138,19 +2194,17 @@ pub async fn record_published_block<S: StorageActorTrait>(
                     "Produced block does not apply on the head it was built on"
                 );
             }
+            let published = released_notes
+                .iter()
+                .map(withdrawal_reconciliation_key)
+                .collect();
+            let (withdrawals, _unmatched) =
+                withdrawal_writes(storage_ref, &published, &HashSet::new()).await?;
             storage_ref
-                .ask(AtomicUpdate {
-                    blocks: if record == PublishRecord::Extended {
-                        vec![block.clone()]
-                    } else {
-                        Vec::new()
-                    },
-                    new_withdraw_intents: released_notes
-                        .iter()
-                        .map(withdrawal_reconciliation_key)
-                        .collect(),
-                    ..chain_update(chain)
-                })
+                .ask(WriteBatch(PublishWrites {
+                    chain: chain_writes(&stored, chain, &[], Vec::new()),
+                    withdrawals,
+                }))
                 .await?;
 
             if record == PublishRecord::Extended {
@@ -2172,25 +2226,6 @@ pub async fn record_published_block<S: StorageActorTrait>(
     Ok(())
 }
 
-/// An update carrying the head and the view `chain` holds, and nothing else.
-#[must_use]
-pub fn chain_update(chain: &ChainState) -> AtomicUpdate {
-    AtomicUpdate {
-        blocks: Vec::new(),
-        channel_view: Some(chain.encode_view()),
-        head_tip: chain.head_tip().map(|tip| BlockMeta::from(&tip)),
-        head_state: chain.share_head_state(),
-        final_snapshot: None,
-        finalized_up_to: None,
-        new_deposit_events: Vec::new(),
-        finalized_deposit_records: HashSet::new(),
-        consumed_withdrawals: HashSet::new(),
-        new_withdraw_intents: HashSet::new(),
-        zone_anchor: None,
-        events: Vec::new(),
-    }
-}
-
 /// Placeholder receipts for a transaction being sized and the `system_upgrader` slot `trailing`
 /// reserves, if any; the trailing fee and clock txs carry none.
 fn reserved_receipts(trailing: &[LeeTransaction]) -> impl Iterator<Item = TransactionReceipt> {
@@ -2205,19 +2240,19 @@ pub fn max_transaction_size(state: &lee::V03State) -> Option<u64> {
         .map(|params| params.max_block_size.saturating_sub(config::BLOCK_OVERHEAD))
 }
 
-/// Logs the deposits a store update recorded.
-pub fn log_recorded_deposits(outcome: &StoreUpdateOutcome) {
-    if outcome.accepted_deposits > 0 {
+/// Logs the `recorded` deposits a store update records.
+pub fn log_recorded_deposits(recorded: usize) {
+    if recorded > 0 {
         info!(
-            deposits = outcome.accepted_deposits,
+            deposits = recorded,
             "Recorded Bedrock Deposit events, their mints are drained from the store on our next turn"
         );
     }
 }
 
-/// Logs the withdrawals a store update found no local intent for.
-pub fn log_unmatched_withdrawals(outcome: &StoreUpdateOutcome) {
-    for withdrawal in &outcome.unmatched_withdrawals {
+/// Logs the `unmatched` withdrawals a store update holds no intent for.
+pub fn log_unmatched_withdrawals(unmatched: &[WithdrawalReconciliationKey]) {
+    for withdrawal in unmatched {
         warn!(
             note_id = %hex::encode(withdrawal.released_note_id),
             "Unexpected Bedrock Withdraw event releasing a channel note this node published no withdrawal for"
@@ -2236,6 +2271,52 @@ pub fn released_note_keys(
         .map(withdrawal_reconciliation_key)
 }
 
+/// Records `finalized` and `observed` L1 deposits, each with the mint it backs, before the
+/// finalized entries that may mint them apply.
+pub fn record_l1_deposits(
+    chain: &mut ChainState,
+    finalized: &[(L1Order, DepositInfo)],
+    observed: &[DepositInfo],
+) {
+    chain.record_l1_deposits(
+        finalized
+            .iter()
+            .map(|(at, deposit)| (deposit, Some(*at)))
+            .chain(observed.iter().map(|deposit| (deposit, None)))
+            .filter_map(|(deposit, final_at)| {
+                let mint =
+                    build_bridge_deposit_tx_from_event(&pending_deposit_event_record(deposit))
+                        .ok()?
+                        .hash();
+                Some(L1DepositRecord {
+                    op_id: deposit.op_id,
+                    mint,
+                    notes: deposit
+                        .notes
+                        .iter()
+                        .map(|note| note_key(&note.note_id))
+                        .collect(),
+                    is_final: final_at.is_some(),
+                    final_at,
+                })
+            }),
+    );
+}
+
+/// Records the stored final deposits not yet minted, which a restored view may lack.
+pub fn record_stored_l1_deposits(chain: &mut ChainState, records: &[PendingDepositEventRecord]) {
+    chain.record_l1_deposits(records.iter().filter_map(|record| {
+        let mint = build_bridge_deposit_tx_from_event(record).ok()?.hash();
+        Some(L1DepositRecord {
+            op_id: record.deposit_op_id.0,
+            mint,
+            notes: Vec::new(),
+            is_final: true,
+            final_at: None,
+        })
+    }));
+}
+
 /// The pending record `deposit` leaves until its mint finalizes.
 #[must_use]
 pub fn pending_deposit_event_record(deposit: &DepositInfo) -> PendingDepositEventRecord {
@@ -2248,18 +2329,11 @@ pub fn pending_deposit_event_record(deposit: &DepositInfo) -> PendingDepositEven
 }
 
 fn build_bridge_deposit_tx_from_event(event: &PendingDepositEventRecord) -> Result<LeeTransaction> {
-    let metadata = DepositMetadata::try_from_slice(&event.metadata)
-        .context("Failed to decode finalized Bedrock deposit metadata")?;
-
     // The receipt PDA carries the exactly-once check: the deposit is addressed to it,
     // and its own actor state detects a replay.
     Ok(LeeTransaction::Public(
-        sequencer_bridge::deposit_tx(
-            event.deposit_op_id.0,
-            &Credited::Public(metadata.recipient.evidence()),
-            event.amount,
-        )
-        .context("Failed to build bridge deposit message")?,
+        sequencer_bridge::deposit_mint(event.deposit_op_id.0, event.amount, &event.metadata)
+            .context("Failed to build the bridge deposit mint")?,
     ))
 }
 
@@ -2344,6 +2418,12 @@ fn build_finalize_unstake_txs(
         .into_iter()
         .filter(|(_, sequencer_key, _)| {
             !fully_pending.contains(sequencer_key) || releasable.contains(sequencer_key)
+        })
+        // A restricted, or absent and unbound, destination can never be paid.
+        .filter(|(_, _, destination)| {
+            !is_restricted_recipient(*destination)
+                && (state.get_account_by_id_ref(*destination).is_some()
+                    || state.recovery_binding(*destination).is_some())
         })
         .filter_map(|(ownership_id, sequencer_key, destination)| {
             build_finalize_unstake_tx(state, ownership_id, sequencer_key, destination)
@@ -2471,6 +2551,21 @@ pub fn extract_bridge_deposit_id(tx: &LeeTransaction) -> Option<HashType> {
     }
 }
 
+fn extract_bridge_deposit_recipient(tx: &LeeTransaction) -> Option<AccountId> {
+    let (to, message) = tx.public_call()?;
+    if to.program_account_id != programs::bridge_account_id() {
+        return None;
+    }
+    match borsh::from_slice::<bridge_core::Message>(message).ok()? {
+        bridge_core::Message::Deposit { recipient_id, .. } => Some(recipient_id),
+        bridge_core::Message::Withdraw { .. } => None,
+    }
+}
+
+fn is_restricted_recipient(account_id: AccountId) -> bool {
+    system_accounts::restricted_account_ids().contains(&account_id)
+}
+
 #[must_use]
 fn extract_bridge_withdraw_data(tx: &LeeTransaction) -> Option<WithdrawArg> {
     let (to, message) = tx.public_call()?;
@@ -2566,6 +2661,11 @@ pub fn load_signing_key(path: &Path) -> Result<Ed25519Key> {
 /// Load signing key from file or generate a new one if it doesn't exist.
 pub fn load_or_create_signing_key(path: &Path) -> Result<Ed25519Key> {
     Ok(Ed25519Key::from_bytes(&load_or_create_key_bytes(path)?))
+}
+
+/// Load the salt of the genesis this home creates, or draw one.
+pub fn load_or_create_genesis_salt(path: &Path) -> Result<[u8; 32]> {
+    load_or_create_key_bytes(path)
 }
 
 /// Load the secret owning this sequencer's genesis stake, or generate one.

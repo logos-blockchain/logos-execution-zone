@@ -27,7 +27,10 @@ use core_ffi::{
         SequencerServiceFFI,
         api::{
             lifecycle::InitializedSequencerServiceFFIResult,
-            query::{ExecutorStatusResult, FfiExecutorState, LastBlockIdResult},
+            query::{
+                ExecutorStatusResult, FfiAccountTransactionsCursor, FfiExecutorState,
+                LastBlockIdResult,
+            },
         },
     },
 };
@@ -90,8 +93,10 @@ unsafe extern "C" {
     pub unsafe fn sequencer_ffi_query_transactions_by_account(
         sequencer: *const SequencerServiceFFI,
         account_id: FfiAccountId,
-        offset: u64,
+        cursor: FfiAccountTransactionsCursor,
         limit: u64,
+        newest_first: bool,
+        next_cursor: *mut FfiAccountTransactionsCursor,
     ) -> PointerResult<FfiVec<FfiTransaction>, FfiOperationError>;
 
     pub unsafe fn sequencer_ffi_query_events(

@@ -99,7 +99,8 @@ pub async fn assert_same_chain(a: &SequencerClient, b: &SequencerClient) -> Resu
     let common = a
         .get_last_block_id()
         .await?
-        .min(b.get_last_block_id().await?);
+        .min(b.get_last_block_id().await?)
+        .unwrap_or(0);
     for id in 1..=common {
         let block_a = a
             .get_block(id)
@@ -216,7 +217,7 @@ pub fn private_balance(ctx: &TestContext, account_id: AccountId) -> Result<u128>
 pub async fn account_balance(ctx: &TestContext, account_id: AccountId) -> anyhow::Result<u128> {
     Ok(ctx
         .sequencer_client()
-        .get_account_balance(account_id)
+        .get_account_balance(account_id, None)
         .await?)
 }
 
@@ -224,7 +225,7 @@ pub async fn account_balance(ctx: &TestContext, account_id: AccountId) -> anyhow
 pub async fn get_account(ctx: &TestContext, account_id: AccountId) -> anyhow::Result<lee::Account> {
     Ok(ctx
         .sequencer_client()
-        .get_account(account_id)
+        .get_account(account_id, None)
         .await?
         .unwrap_or_default())
 }
@@ -235,7 +236,7 @@ pub async fn get_account_view(
 ) -> anyhow::Result<lee::Account> {
     Ok(ctx
         .sequencer_client()
-        .get_account_view(actor_state_selector)
+        .get_account_view(actor_state_selector, None)
         .await?
         .unwrap_or_default())
 }

@@ -1,9 +1,9 @@
 //! Starting the executor: creating the channel, and restarting over a store it already holds.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 use anyhow::Result;
-use common::{block::Block, transaction::LeeTransaction};
+use common::{Finality, block::Block, transaction::LeeTransaction};
 use kameo::{
     actor::{ActorRef, Spawn as _},
     error::HookError,
@@ -17,13 +17,14 @@ use sequencer_bedrock_actor::{
     mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
     protocol::{
         ChannelEntry, ChannelEvent, ChannelEventKind, ChannelId, ChannelUpdate, DepositInfo,
-        FollowStart, MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
+        FollowStart, L1Order, MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
     },
 };
-use sequencer_core::config::SequencerConfig;
+use sequencer_core::{config::SequencerConfig, storage::blocks::BlockEventsRecord};
+use sequencer_slasher_actor::SlasherActor;
 use sequencer_storage_actor::{
+    encoding::BigEndian,
     mock::{MockStorageActor, SharedStore},
-    protocol::AtomicUpdate,
 };
 use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
 use tokio::test;
@@ -31,18 +32,22 @@ use tokio::test;
 use super::{
     channel_event, executor_args, feed, finalized_at, finalized_updates, ready, sequencer_config,
     spawn_bedrock_pool, spawn_executor,
-    stored_chain::{block_at, genesis},
+    stored_chain::{
+        block_at, genesis, store_block, store_head_state, stored_anchor, stored_block,
+        stored_blocks, stored_final_snapshot, stored_head_state, stored_pending_deposits,
+        stored_tip,
+    },
 };
 use crate::{
     ExecutorActor,
     error::Error,
     protocol::{
-        ExecutorStatus, GetAccountBalance, GetLastBlockId, GetStatus, GetZoneId, ProduceBlock,
-        Transaction, TransactionOrigin,
+        ExecutorStatus, GetAccountBalance, GetLastBlockId, GetLastFinalizedBlockId, GetStatus,
+        GetZoneId, ProduceBlock, Transaction, TransactionOrigin,
     },
 };
 
-type Executor = ExecutorActor<MockStorageActor, MockBedrockActor>;
+type Executor = ExecutorActor<MockStorageActor, MockBedrockActor, SlasherActor<MockStorageActor>>;
 
 /// Starts an executor over `store`, against a Bedrock serving `channel`.
 async fn start(
@@ -103,6 +108,8 @@ fn entry(block: &Block, parent: &Block) -> ChannelEntry {
         block: Some(block.clone()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
+        final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
@@ -146,8 +153,7 @@ fn assert_carries(block: &Block, user_txs: &[LeeTransaction]) {
 }
 
 fn stored_ids(store: &SharedStore) -> Vec<BlockId> {
-    store
-        .blocks()
+    stored_blocks(&store.values())
         .iter()
         .map(|block| block.header.block_id)
         .collect()
@@ -160,11 +166,12 @@ async fn a_fresh_start_creates_the_channel_on_genesis() -> Result<()> {
     let store = SharedStore::default();
     let executor = start(&config, &store, &CannedChannel::absent().share()).await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(1));
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[0].account_id
+                account_id: accounts[0].account_id,
+                finality: None,
             })
             .await?,
         accounts[0].balance
@@ -172,7 +179,8 @@ async fn a_fresh_start_creates_the_channel_on_genesis() -> Result<()> {
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[1].account_id
+                account_id: accounts[1].account_id,
+                finality: None,
             })
             .await?,
         accounts[1].balance
@@ -276,11 +284,15 @@ async fn a_start_over_a_stored_genesis_bootstraps_from_the_channel() -> Result<(
         &config.genesis_spec(Some(bootstrap_sequencer_key)).unwrap(),
     );
     let store = SharedStore::default();
-    store.lock().apply(AtomicUpdate::from_block(
-        genesis.clone(),
-        Arc::new(genesis_state),
-        vec![(genesis.header.block_id, genesis_events)],
-    ));
+    let values = store.values();
+    store_block(&values, genesis.clone());
+    store_head_state(&values, genesis_state);
+    values.store(
+        &BigEndian::new(&genesis.header.block_id),
+        &BlockEventsRecord {
+            events: genesis_events,
+        },
+    )?;
 
     let channel = CannedChannel {
         tip: Some(mock_msg_of(&genesis)),
@@ -296,7 +308,7 @@ async fn a_start_over_a_stored_genesis_bootstraps_from_the_channel() -> Result<(
     .await?;
     executor.ask(ready(channel_id)).await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 1);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(1));
     Ok(())
 }
 
@@ -345,23 +357,21 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
         block: Some(block.clone()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
+        final_index: None,
+        pinned_notes: std::collections::BTreeSet::new(),
     }
 }
 
 /// The last finalized block in the store.
 fn final_height(store: &SharedStore) -> Option<BlockId> {
-    store
-        .lock()
-        .final_snapshot
-        .as_ref()
-        .map(|(_, meta)| meta.id)
+    stored_final_snapshot(&store.values()).map(|(_, meta)| meta.id)
 }
 
 /// The stored unfinalized entries, oldest first.
 fn stored_view(store: &SharedStore) -> Vec<MsgId> {
     let mut chain = chain_state::ChainState::new(sequencer_genesis::build_initial_state([0; 32]));
-    if let Some(view) = &store.lock().channel_view {
-        chain.restore_view(view).expect("the stored view decodes");
+    if let Some(view) = super::stored_chain::stored_view(store) {
+        chain.restore_view(&view).expect("the stored view decodes");
     }
     chain.view().iter().map(|entry| entry.msg).collect()
 }
@@ -414,7 +424,7 @@ async fn an_empty_chain_goes_online_on_an_unfinalized_genesis() -> Result<()> {
         matches!(online, ExecutorStatus::Online { height: 2, .. }),
         "{online:?}"
     );
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(channel.lock().publisher_inits, 1);
 
     // Finalizing the genesis later keeps the head where it is.
@@ -423,7 +433,7 @@ async fn an_empty_chain_goes_online_on_an_unfinalized_genesis() -> Result<()> {
         finalized_updates(channel_id, [finalized_at(&genesis, 6)]),
     )
     .await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     Ok(())
 }
 
@@ -458,7 +468,7 @@ async fn a_restart_goes_online_on_stored_unfinalized_blocks() -> Result<()> {
             ],
         )
         .await?;
-        assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+        assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
     }
@@ -549,6 +559,8 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
                 view: ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
                 finalized: vec![ChannelEntry {
                     final_slot: Some(4),
+                    final_index: Some(0),
+                    pinned_notes: std::collections::BTreeSet::new(),
                     ..view_entry(&genesis, MsgId::root())
                 }],
                 ..empty_channel_update()
@@ -567,6 +579,112 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
     );
     assert_eq!(final_height(&store), Some(1));
     assert_eq!(stored_view(&store), [mock_msg_of(&second)]);
+    Ok(())
+}
+
+/// Tip and finalized block id are different.
+#[test]
+async fn finalized_non_finalized_id_correctness() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let genesis = genesis();
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip_slot: Some(Slot::from(5)),
+        tip: Some(mock_msg_of(&second)),
+        ..CannedChannel::absent()
+    }
+    .share();
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &channel).await?;
+
+    executor.ask(ready(channel_id)).await?;
+    executor
+        .ask(ChannelEvent {
+            channel_id,
+            event: ChannelEventKind::Update(Box::new(ChannelUpdate {
+                lib_slot: Slot::from(4),
+                view: ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
+                finalized: vec![ChannelEntry {
+                    final_slot: Some(4),
+                    ..view_entry(&genesis, MsgId::root())
+                }],
+                ..empty_channel_update()
+            })),
+        })
+        .await?;
+
+    let last_block_id = executor.ask(GetLastBlockId).await?;
+
+    assert_eq!(last_block_id, Some(2));
+
+    let last_fin_block_id = executor.ask(GetLastFinalizedBlockId).await?;
+
+    assert_eq!(last_fin_block_id, Some(1));
+    Ok(())
+}
+
+/// Tip and finalized states are different.
+#[test]
+async fn finalized_non_finalized_state_correctness() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let store = SharedStore::default();
+    let channel = CannedChannel::absent().share();
+    let accounts = initial_public_user_accounts();
+
+    // Produce block 2 (a user transfer), then stop before it finalizes.
+    let _tx = {
+        let executor = start(&config, &store, &channel).await?;
+        let tx = transfer(&executor, 0, 10).await?;
+        executor
+            .ask(Transaction {
+                transaction: tx.clone(),
+                origin: TransactionOrigin::User,
+            })
+            .await?;
+        executor.ask(ProduceBlock).await?;
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+        tx
+    };
+    let [genesis, _] = <[Block; 2]>::try_from(stored_blocks(&store.values()))
+        .expect("genesis and block 2 are stored");
+
+    // Only genesis is on the channel, so block 2 must come back as *head*, not
+    // final.
+    channel.serve(CannedChannel {
+        tip: Some(mock_msg_of(&genesis)),
+        ..CannedChannel::empty()
+    });
+    let executor = start(&config, &store, &channel).await?;
+    replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
+
+    let last_block_id = executor.ask(GetLastBlockId).await?;
+
+    assert_eq!(last_block_id, Some(2));
+
+    let last_fin_block_id = executor.ask(GetLastFinalizedBlockId).await?;
+
+    assert_eq!(last_fin_block_id, Some(1));
+
+    assert!(
+        executor
+            .ask(GetAccountBalance {
+                account_id: accounts[0].account_id,
+                finality: None,
+            })
+            .await?
+            < accounts[0].balance - 10
+    );
+    assert_eq!(
+        executor
+            .ask(GetAccountBalance {
+                account_id: accounts[0].account_id,
+                finality: Some(Finality::Final),
+            })
+            .await?,
+        accounts[0].balance
+    );
     Ok(())
 }
 
@@ -605,7 +723,7 @@ async fn a_stored_unfinalized_genesis_finalizes_on_restart() -> Result<()> {
         executor.wait_for_shutdown().await;
     }
     assert_eq!(final_height(&store), None);
-    let head_state = store.lock().head_state.clone();
+    let head_state = stored_head_state(&store.values());
 
     let executor = start(&config, &store, &channel).await?;
     feed(
@@ -617,11 +735,11 @@ async fn a_stored_unfinalized_genesis_finalizes_on_restart() -> Result<()> {
     assert_eq!(final_height(&store), Some(1));
     assert_eq!(stored_view(&store), [mock_msg_of(&second)]);
     assert!(
-        store.lock().head_state == head_state,
+        stored_head_state(&store.values()) == head_state,
         "finalizing the genesis does not change the head state"
     );
     assert_eq!(
-        store.lock().anchor.map(|anchor| anchor.block_id),
+        stored_anchor(&store).map(|anchor| anchor.block_id),
         Some(1),
         "the anchor moves to the finalized genesis"
     );
@@ -673,6 +791,8 @@ async fn an_unfinalized_genesis_that_does_not_apply_is_fatal_once_final() -> Res
             lib_slot: Slot::from(6),
             finalized: vec![ChannelEntry {
                 final_slot: Some(6),
+                final_index: Some(0),
+                pinned_notes: std::collections::BTreeSet::new(),
                 ..view_entry(&orphan, MsgId::root())
             }],
             ..empty_channel_update()
@@ -726,7 +846,7 @@ async fn a_chain_with_finalized_blocks_goes_online_at_ready() -> Result<()> {
             ViewChange::Extension(vec![view_entry(&second, mock_msg_of(&genesis))]),
         ))
         .await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(channel.lock().publisher_inits, 1);
     Ok(())
 }
@@ -785,7 +905,9 @@ async fn bootstrapping_records_replayed_deposits() -> Result<()> {
 
     for mut update in finalized_updates(channel_id, [finalized_at(&genesis, 10)]) {
         if let ChannelEventKind::Update(channel_update) = &mut update.event {
-            channel_update.deposits.push(deposit([1; 32]));
+            channel_update
+                .deposits
+                .push((L1Order { slot: 0, index: 0 }, deposit([1; 32])));
         }
         executor.ask(update).await?;
     }
@@ -794,9 +916,7 @@ async fn bootstrapping_records_replayed_deposits() -> Result<()> {
         ExecutorStatus::Bootstrapping { .. }
     ));
 
-    let recorded: Vec<[u8; 32]> = store
-        .lock()
-        .pending_deposits
+    let recorded: Vec<[u8; 32]> = stored_pending_deposits(&store.values())
         .iter()
         .map(|record| record.deposit_op_id.0)
         .collect();
@@ -824,14 +944,14 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
             })
             .await?;
         executor.ask(ProduceBlock).await?;
-        assert_carries(store.blocks().last().unwrap(), &[tx]);
+        assert_carries(stored_blocks(&store.values()).last().unwrap(), &[tx]);
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
         zone
     };
 
     let executor = start(&config, &store, &channel).await?;
-    replay(&config, &executor, &store.blocks()).await?;
+    replay(&config, &executor, &stored_blocks(&store.values())).await?;
     assert_eq!(executor.ask(GetZoneId).await?, zone);
     assert_ne!(&zone, config.bedrock_config.channel_id.as_ref());
 
@@ -839,7 +959,8 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
     assert!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[0].account_id
+                account_id: accounts[0].account_id,
+                finality: None,
             })
             .await?
             < accounts[0].balance - balance_to_move
@@ -847,7 +968,8 @@ async fn a_restart_restores_the_state_from_storage() -> Result<()> {
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: accounts[1].account_id
+                account_id: accounts[1].account_id,
+                finality: None,
             })
             .await?,
         accounts[1].balance + balance_to_move
@@ -873,10 +995,10 @@ async fn a_block_produced_after_a_restart_chains_on_the_stored_tip() -> Result<(
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
     }
-    let expected_prev_meta = store.lock().tip().expect("block 2 is stored");
+    let expected_prev_meta = stored_tip(&store.values()).expect("block 2 is stored");
 
     let executor = start(&config, &store, &channel).await?;
-    replay(&config, &executor, &store.blocks()).await?;
+    replay(&config, &executor, &stored_blocks(&store.values())).await?;
 
     let tx = transfer(&executor, 1, 50).await?;
     executor
@@ -887,7 +1009,9 @@ async fn a_block_produced_after_a_restart_chains_on_the_stored_tip() -> Result<(
         .await?;
     executor.ask(ProduceBlock).await?;
 
-    let new_block = store.blocks().pop().expect("block 3 is stored");
+    let new_block = stored_blocks(&store.values())
+        .pop()
+        .expect("block 3 is stored");
     assert_eq!(new_block.header.block_id, 3);
     assert_eq!(
         new_block.header.prev_block_hash, expected_prev_meta.hash,
@@ -922,8 +1046,8 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
         executor.wait_for_shutdown().await;
         store_before_publish
     };
-    let [genesis, block2] =
-        <[Block; 2]>::try_from(store.blocks()).expect("genesis and block 2 are stored");
+    let [genesis, block2] = <[Block; 2]>::try_from(stored_blocks(&store.values()))
+        .expect("genesis and block 2 are stored");
     *store.lock() = store_before_publish;
     channel.lock().pending_blocks = vec![PendingBlock {
         block: block2.clone(),
@@ -931,6 +1055,7 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
             this_msg: mock_msg_of(&block2),
             parent: mock_msg_of(&genesis),
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         },
     }];
 
@@ -940,7 +1065,8 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: recipient.account_id
+                account_id: recipient.account_id,
+                finality: None,
             })
             .await?,
         recipient.balance + balance_to_move,
@@ -948,7 +1074,9 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
     );
 
     executor.ask(ProduceBlock).await?;
-    let block3 = store.blocks().pop().expect("block 3 is stored");
+    let block3 = stored_blocks(&store.values())
+        .pop()
+        .expect("block 3 is stored");
     assert_eq!(block3.header.block_id, 3);
     assert_eq!(
         block3.header.prev_block_hash, block2.header.hash,
@@ -969,14 +1097,15 @@ async fn a_restart_keeps_a_pending_block_the_store_holds() -> Result<()> {
         executor.stop_gracefully().await?;
         executor.wait_for_shutdown().await;
     }
-    let [genesis, block2] =
-        <[Block; 2]>::try_from(store.blocks()).expect("genesis and block 2 are stored");
+    let [genesis, block2] = <[Block; 2]>::try_from(stored_blocks(&store.values()))
+        .expect("genesis and block 2 are stored");
     channel.lock().pending_blocks = vec![PendingBlock {
         block: block2.clone(),
         outcome: PublishOutcome {
             this_msg: mock_msg_of(&block2),
             parent: mock_msg_of(&genesis),
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         },
     }];
 
@@ -986,7 +1115,10 @@ async fn a_restart_keeps_a_pending_block_the_store_holds() -> Result<()> {
 
     assert_eq!(stored_ids(&store), [1, 2, 3]);
     assert_eq!(
-        store.lock().blocks[&3].header.prev_block_hash,
+        stored_block(&store.values(), 3)
+            .expect("block 3 is stored")
+            .header
+            .prev_block_hash,
         block2.header.hash,
         "block 3 must chain on the pending block"
     );
@@ -1005,7 +1137,7 @@ async fn the_pin_the_genesis_publish_leaves_survives_a_lagging_channel_read() ->
 
     // The read does not show our genesis yet.
     channel.serve(CannedChannel {
-        tip: Some(mock_msg_of(&store.blocks()[0])),
+        tip: Some(mock_msg_of(&stored_blocks(&store.values())[0])),
         stale_tip_read: Some(MsgId::from([42_u8; 32])),
         ..CannedChannel::absent()
     });
@@ -1040,8 +1172,8 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
         executor.wait_for_shutdown().await;
         tx
     };
-    let [genesis, block2] =
-        <[Block; 2]>::try_from(store.blocks()).expect("genesis and block 2 are stored");
+    let [genesis, block2] = <[Block; 2]>::try_from(stored_blocks(&store.values()))
+        .expect("genesis and block 2 are stored");
 
     // Only genesis is on the channel, so block 2 must come back as *head*, not
     // final — the L1 can still orphan it.
@@ -1051,7 +1183,7 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
     });
     let executor = start(&config, &store, &channel).await?;
     replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
 
     // The L1 orphans block 2 and adopts a competing empty block 2'.
     let block2_prime =
@@ -1076,23 +1208,29 @@ async fn a_restart_restores_the_head_tier_and_recovers_from_an_orphan() -> Resul
 
     // The head reorged onto 2': transfer reverted, store overwritten, and the
     // orphaned user tx returned to the mempool.
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(
         executor
             .ask(GetAccountBalance {
-                account_id: initial_public_user_accounts()[0].account_id
+                account_id: initial_public_user_accounts()[0].account_id,
+                finality: None,
             })
             .await?,
         initial_public_user_accounts()[0].balance,
         "the orphaned transfer must be reverted"
     );
     assert_eq!(
-        store.lock().blocks[&2].header.hash,
+        stored_block(&store.values(), 2)
+            .expect("block 2 is stored")
+            .header
+            .hash,
         block2_prime.header.hash,
         "block 2' replaces block 2 in the store"
     );
     executor.ask(ProduceBlock).await?;
-    let block3 = store.blocks().pop().expect("block 3 is stored");
+    let block3 = stored_blocks(&store.values())
+        .pop()
+        .expect("block 3 is stored");
     assert_eq!(block3.header.prev_block_hash, block2_prime.header.hash);
     assert_carries(&block3, &[tx]);
 
@@ -1116,12 +1254,14 @@ async fn a_restart_reanchors_on_the_persisted_final_snapshot() -> Result<()> {
             })
             .await?;
         executor.ask(ProduceBlock).await?;
-        let block2 = store.blocks().pop().expect("block 2 is stored");
+        let block2 = stored_blocks(&store.values())
+            .pop()
+            .expect("block 2 is stored");
         executor
             .ask(ChannelEvent {
                 channel_id: config.bedrock_config.channel_id,
                 event: ChannelEventKind::Update(Box::new(ChannelUpdate {
-                    finalized: vec![entry(&block2, &store.blocks()[0])],
+                    finalized: vec![entry(&block2, &stored_blocks(&store.values())[0])],
                     ..empty_channel_update()
                 })),
             })
@@ -1130,11 +1270,7 @@ async fn a_restart_reanchors_on_the_persisted_final_snapshot() -> Result<()> {
         executor.wait_for_shutdown().await;
     }
     assert_eq!(
-        store
-            .lock()
-            .final_snapshot
-            .as_ref()
-            .map(|(_, meta)| meta.id),
+        stored_final_snapshot(&store.values()).map(|(_, meta)| meta.id),
         Some(2),
         "block 2's finalization is persisted"
     );
@@ -1142,7 +1278,7 @@ async fn a_restart_reanchors_on_the_persisted_final_snapshot() -> Result<()> {
     // Restart: the final tier re-anchors on the snapshot, so block 2 is final
     // and an orphan report can no longer revert it.
     let executor = start(&config, &store, &channel).await?;
-    let blocks = store.blocks();
+    let blocks = stored_blocks(&store.values());
     replay(&config, &executor, &blocks).await?;
     executor
         .ask(channel_event(
@@ -1157,9 +1293,12 @@ async fn a_restart_reanchors_on_the_persisted_final_snapshot() -> Result<()> {
         ))
         .await?;
 
-    assert_eq!(executor.ask(GetLastBlockId).await?, 2);
+    assert_eq!(executor.ask(GetLastBlockId).await?, Some(2));
     assert_eq!(
-        store.lock().blocks[&2].header.hash,
+        stored_block(&store.values(), 2)
+            .expect("block 2 is stored")
+            .header
+            .hash,
         blocks[1].header.hash,
         "a finalized block stays stored"
     );

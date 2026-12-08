@@ -172,7 +172,7 @@ pub fn sequencer_config(
         retry_pending_blocks_timeout: Duration::from_secs(5),
         genesis: Some(GenesisConfig {
             channel_params,
-            salt: GENESIS_SALT,
+            salt: Some(GENESIS_SALT),
             actions: genesis_transactions,
         }),
         bedrock_config: BedrockConfig {

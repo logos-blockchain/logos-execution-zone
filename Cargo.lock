@@ -1475,6 +1475,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "borsh",
+ "bridge_core",
  "clock_core",
  "common",
  "fee_core",
@@ -1485,6 +1486,7 @@ dependencies = [
  "logos-blockchain-zone-sdk",
  "program_loader_core",
  "programs",
+ "sequencer_bridge",
  "sequencer_stake_core",
  "serde",
  "serde_json",
@@ -1746,7 +1748,9 @@ dependencies = [
  "lee_core",
  "logos-blockchain-zone-sdk",
  "programs",
+ "sequencer_stake_core",
  "serde",
+ "serde_json",
  "serde_with",
  "sha2 0.10.9",
  "system_accounts",
@@ -1962,6 +1966,7 @@ dependencies = [
  "bip39",
  "cbindgen",
  "common",
+ "hex",
  "kameo",
  "key_protocol",
  "lee",
@@ -2899,26 +2904,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "enum-iterator"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4549325971814bda7a44061bf3fe7e487d447cba01e4220a4b454d630d7a016"
-dependencies = [
- "enum-iterator-derive",
-]
-
-[[package]]
-name = "enum-iterator-derive"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "685adfa4d6f3d765a26bc5dbc936577de9abf756c1feeb3089b01dd395034842"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "enum-map"
 version = "2.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3054,25 +3039,28 @@ name = "explorer_service"
 version = "0.1.0"
 dependencies = [
  "axum 0.8.9",
+ "base58",
  "chrono",
  "clap",
+ "common",
  "console_error_panic_hook",
  "console_log",
  "hex",
- "jsonrpsee",
+ "lee",
+ "lee_core",
  "leptos",
  "leptos_axum",
  "leptos_meta",
  "leptos_router",
  "log",
  "logging",
+ "sequencer_service_protocol",
+ "sequencer_service_rpc",
  "serde",
+ "serde_with",
  "tokio",
  "tracing",
- "url",
- "urlencoding",
  "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -4534,6 +4522,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4250ce6452e92010fdf7268ccc5d14faa80bb12fc741938534c58f16804e03c7"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "insta"
+version = "1.49.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b67d3d2e287e4b86c10b3f3b641033d1f89b74bdb39d05f34952e2b9a6fe21cd"
+dependencies = [
+ "console",
+ "once_cell",
+ "similar",
+ "tempfile",
 ]
 
 [[package]]
@@ -10871,6 +10871,7 @@ name = "sequencer_bedrock_actor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ark-bn254",
  "borsh",
  "chain_state",
  "common",
@@ -10886,6 +10887,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "trait-set",
  "url",
 ]
 
@@ -10893,6 +10895,8 @@ dependencies = [
 name = "sequencer_bridge"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "borsh",
  "bridge_core",
  "lee",
  "programs",
@@ -10957,6 +10961,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "trait-set",
  "url",
 ]
 
@@ -10993,6 +10998,7 @@ dependencies = [
  "programs",
  "sequencer_actors_common",
  "sequencer_bedrock_actor",
+ "sequencer_bridge",
  "sequencer_channel_signing_actor",
  "sequencer_core",
  "sequencer_core_metrics",
@@ -11051,6 +11057,7 @@ dependencies = [
  "hex",
  "kameo",
  "lee",
+ "lee_core",
  "libp2p",
  "logos-blockchain-zone-sdk",
  "mempool",
@@ -11116,7 +11123,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "programs",
- "rand 0.8.6",
  "sequencer_bedrock_actor",
  "sequencer_channel_signing_actor",
  "sequencer_core",
@@ -11133,6 +11139,7 @@ dependencies = [
  "sharding_pool_actor",
  "system_accounts",
  "system_upgrader_core",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
@@ -11188,6 +11195,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "trait-set",
 ]
 
 [[package]]
@@ -11213,24 +11221,29 @@ dependencies = [
 name = "sequencer_storage_actor"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "borsh",
- "common",
- "enum-iterator",
- "itertools 0.14.0",
+ "insta",
  "kameo",
- "lee",
- "lee_core",
  "mockall",
  "num-traits",
  "rocksdb",
  "sequencer_actors_common",
+ "sequencer_storage_actor_derive",
  "strum 0.28.0",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
+ "trait-set",
  "zstd",
+]
+
+[[package]]
+name = "sequencer_storage_actor_derive"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]
@@ -11630,6 +11643,12 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "similar"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
 
 [[package]]
 name = "siphasher"
@@ -13122,6 +13141,17 @@ dependencies = [
  "tracing-core",
  "tracing-log",
  "tracing-serde",
+]
+
+[[package]]
+name = "trait-set"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b79e2e9c9ab44c6d7c20d5976961b47e8f49ac199154daa514b77cd1ab536625"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 1.0.109",
 ]
 
 [[package]]

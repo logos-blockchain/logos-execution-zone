@@ -81,7 +81,8 @@ async fn wait_for_block_id(
             let id = client
                 .get_last_block_id()
                 .await
-                .context("Failed to read sequencer last block id")?;
+                .context("Failed to read sequencer last block id")?
+                .unwrap_or(0);
             if id >= target {
                 return Ok::<_, anyhow::Error>(id);
             }
@@ -157,7 +158,7 @@ async fn empty_local_and_empty_bedrock_bootstraps_from_genesis() -> Result<()> {
     // Fresh store + empty channel: startup bootstrapped genesis state directly.
     assert_eq!(
         client
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         12_345,
@@ -240,7 +241,8 @@ async fn empty_local_reconstructs_from_populated_bedrock() -> Result<()> {
     let tip_b = client_b
         .get_last_block_id()
         .await
-        .context("Failed to read the restarted sequencer's last block id")?;
+        .context("Failed to read the restarted sequencer's last block id")?
+        .unwrap_or(0);
     assert!(
         tip_b >= finalized,
         "B should reconstruct at least the finalized blocks; tip_b={tip_b}, finalized={finalized}"
@@ -253,7 +255,7 @@ async fn empty_local_reconstructs_from_populated_bedrock() -> Result<()> {
     // Genesis state was rebuilt as part of the reconstruction.
     assert_eq!(
         client_b
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         7_777,
@@ -380,7 +382,8 @@ async fn local_ahead_of_channel_resumes() -> Result<()> {
     let tip_before = client_a
         .get_last_block_id()
         .await
-        .context("Failed to read sequencer A's last block id")?;
+        .context("Failed to read sequencer A's last block id")?
+        .unwrap_or(0);
     assert!(
         tip_before > finalized,
         "local tip {tip_before} should lead the finalized tip {finalized}"
@@ -400,14 +403,15 @@ async fn local_ahead_of_channel_resumes() -> Result<()> {
     let tip_b = client_b
         .get_last_block_id()
         .await
-        .context("Failed to read the restarted sequencer's last block id")?;
+        .context("Failed to read the restarted sequencer's last block id")?
+        .unwrap_or(0);
     assert!(
         tip_b >= tip_before,
         "restart must not lose locally-produced blocks; tip_b={tip_b}, before={tip_before}"
     );
     assert_eq!(
         client_b
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         4_242,
@@ -507,7 +511,8 @@ async fn local_behind_channel_reconstructs_forward() -> Result<()> {
     let tip = client
         .get_last_block_id()
         .await
-        .context("Failed to read the restarted sequencer's last block id")?;
+        .context("Failed to read the restarted sequencer's last block id")?
+        .unwrap_or(0);
     assert!(
         tip >= finalized,
         "lagging store must reconstruct forward to the finalized tip; tip={tip}, finalized={finalized}"
@@ -518,7 +523,7 @@ async fn local_behind_channel_reconstructs_forward() -> Result<()> {
     );
     assert_eq!(
         client
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         5_005,

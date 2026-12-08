@@ -91,7 +91,10 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
         Ok(self
             .0
             .executor_ref()
-            .ask(GetAccount { account_id })
+            .ask(GetAccount {
+                account_id,
+                finality: None,
+            })
             .send()
             .await?)
     }
@@ -100,7 +103,10 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
         Ok(self
             .0
             .executor_ref()
-            .ask(GetAccountBalance { account_id })
+            .ask(GetAccountBalance {
+                account_id,
+                finality: None,
+            })
             .send()
             .await?)
     }
@@ -112,7 +118,10 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
         Ok(self
             .0
             .executor_ref()
-            .ask(GetAccountNonces { account_ids })
+            .ask(GetAccountNonces {
+                account_ids,
+                finality: None,
+            })
             .send()
             .await?)
     }
@@ -147,7 +156,13 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
     }
 
     async fn get_last_block_id(&self) -> Result<lee_core::BlockId, Self::Error> {
-        Ok(self.0.executor_ref().ask(GetLastBlockId {}).send().await?)
+        Ok(self
+            .0
+            .executor_ref()
+            .ask(GetLastBlockId {})
+            .send()
+            .await?
+            .unwrap_or(0))
     }
 
     async fn get_transaction(
@@ -222,6 +237,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .executor_ref()
             .ask(GetAccountView {
                 actor_state_selector,
+                finality: None,
             })
             .send()
             .await?)
@@ -257,6 +273,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .ask(GetProofsAndRoot {
                 commitments,
                 message_positions,
+                finality: None,
             })
             .send()
             .await?;
@@ -289,6 +306,7 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
             .ask(GetPublications {
                 from_position,
                 limit,
+                finality: None,
             })
             .send()
             .await?
@@ -302,7 +320,10 @@ impl WalletSequencerClient for SequencerServiceFFIWrapper {
         Ok(self
             .0
             .executor_ref()
-            .ask(GetRecoveryBinding { address })
+            .ask(GetRecoveryBinding {
+                address,
+                finality: None,
+            })
             .send()
             .await?)
     }

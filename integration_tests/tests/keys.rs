@@ -209,11 +209,11 @@ async fn restore_keys_from_seed() -> Result<()> {
     // Verify public account balances
     let acc3 = ctx
         .sequencer_client()
-        .get_account_balance(to_account_id3)
+        .get_account_balance(to_account_id3, None)
         .await?;
     let acc4 = ctx
         .sequencer_client()
-        .get_account_balance(to_account_id4)
+        .get_account_balance(to_account_id4, None)
         .await?;
 
     // The recipient gains exactly the transferred amount; the sender pays that
