@@ -2,7 +2,7 @@ use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
 use anyhow::{Context as _, Result};
 use indexer_service::{ChannelId, ClientConfig, EventFilterConfig, IndexerConfig};
-use key_protocol::key_management::{KeyChain, secret_holders::SeedHolder};
+use key_protocol::key_management::KeyChain;
 use lee::{
     AccountId, PublicAccountEvidence,
     signature::{PublicAccountSecret, initial_key, public_account_id},
@@ -228,23 +228,12 @@ pub fn default_private_accounts_for_wallet() -> Vec<InitialPrivateAccountForWall
         .collect()
 }
 
-/// Deterministic [`KeyChain`] from fixed entropy (mirrors `KeyChain::new_os_random`, seeded).
+/// Deterministic [`KeyChain`] from fixed entropy.
 fn deterministic_private_key_chain(entropy: [u8; 32]) -> KeyChain {
     let mnemonic =
         bip39::Mnemonic::from_entropy(&entropy).expect("32 bytes of entropy is valid for bip39");
-    let seed_holder = SeedHolder::from_mnemonic(&mnemonic, "");
 
-    let secret_spending_key = seed_holder.produce_top_secret_key_holder();
-    let private_key_holder = secret_spending_key.produce_private_key_holder(None);
-    let nullifier_public_key = private_key_holder.generate_nullifier_public_key();
-    let viewing_public_key = private_key_holder.generate_viewing_public_key();
-
-    KeyChain {
-        secret_spending_key,
-        private_key_holder,
-        nullifier_public_key,
-        viewing_public_key,
-    }
+    KeyChain::from_mnemonic(&mnemonic, "")
 }
 
 /// The total value for the shielded pool at genesis.

@@ -9,7 +9,7 @@ publish = false
 workspace = true
 
 [dev-dependencies]
-key_protocol.workspace = true
+key_protocol = { workspace = true, features = ["test_utils"] }
 lee_core = { workspace = true, features = ["host"] }
 criterion.workspace = true
 
