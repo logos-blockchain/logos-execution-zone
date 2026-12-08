@@ -16,7 +16,7 @@ use wallet::{
 
 use crate::{
     error::{FfiOperationError, print_error},
-    primitives::types::{FfiBytes32, FfiPrivateAccountKeys},
+    primitives::types::{FfiBytes32, FfiPrivateAccountKeys, FfiSigningKeyState},
     wallet::{
         block_on, c_string_or_null,
         fees::SendResult as _,
@@ -71,6 +71,53 @@ pub unsafe extern "C" fn wallet_ffi_transfer_public(
     amount: *const [u8; 16],
     out_result: *mut FfiTransferResult,
 ) -> FfiOperationError {
+    unsafe {
+        transfer_public(handle, from, to, amount, out_result, |to| {
+            Ok(AccountIdentity::PublicNoSign(AccountId::new((*to).data)))
+        })
+    }
+}
+
+/// Send a public token transfer to a recipient identified by its initial key.
+///
+/// This supports the first credit of a public account whose signing key is not held
+/// by the sending wallet, using the same admission logic as the wallet CLI.
+///
+/// # Memory
+/// The result must be freed with `wallet_ffi_free_transfer_result()`.
+///
+/// # Safety
+/// - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+/// - `from` must be a valid pointer to a `FfiBytes32` struct
+/// - `to_initial_key` must be a valid pointer to a `FfiSigningKeyState` struct
+/// - `amount` must be a valid pointer to a `[u8; 16]` array
+/// - `out_result` must be a valid pointer to a `FfiTransferResult` struct
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wallet_ffi_transfer_public_with_initial_key(
+    handle: *mut WalletHandle,
+    from: *const FfiBytes32,
+    to_initial_key: *const FfiSigningKeyState,
+    amount: *const [u8; 16],
+    out_result: *mut FfiTransferResult,
+) -> FfiOperationError {
+    unsafe {
+        transfer_public(handle, from, to_initial_key, amount, out_result, |key| {
+            AccountIdentity::public_foreign((*key).into()).ok_or_else(|| {
+                print_error("Invalid recipient initial key");
+                FfiOperationError::InvalidKeyValue
+            })
+        })
+    }
+}
+
+unsafe fn transfer_public<T>(
+    handle: *mut WalletHandle,
+    from: *const FfiBytes32,
+    to: *const T,
+    amount: *const [u8; 16],
+    out_result: *mut FfiTransferResult,
+    resolve_recipient: impl FnOnce(*const T) -> Result<AccountIdentity, FfiOperationError>,
+) -> FfiOperationError {
     let wrapper = match get_wallet(handle) {
         Ok(w) => w,
         Err(e) => return e,
@@ -90,14 +137,18 @@ pub unsafe extern "C" fn wallet_ffi_transfer_public(
     };
 
     let from_id = AccountId::new(unsafe { (*from).data });
-    let to_id = AccountId::new(unsafe { (*to).data });
     let amount = u128::from_le_bytes(unsafe { *amount });
+
+    let recipient = match resolve_recipient(to) {
+        Ok(recipient) => recipient,
+        Err(e) => return e,
+    };
 
     let transfer = NativeTokenTransfer(&wallet);
 
     let sent = block_on(transfer.transfer(
         AccountIdentity::Public(from_id),
-        AccountIdentity::PublicNoSign(to_id),
+        recipient,
         amount,
         CreditDelivery::Automatic,
     ))

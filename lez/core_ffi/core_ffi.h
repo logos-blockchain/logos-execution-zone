@@ -3251,6 +3251,28 @@ enum FfiOperationError wallet_ffi_transfer_public(struct WalletHandle *handle,
                                                   struct FfiTransferResult *out_result);
 
 /**
+ * Send a public token transfer to a recipient identified by its initial key.
+ *
+ * This supports the first credit of a public account whose signing key is not held
+ * by the sending wallet, using the same admission logic as the wallet CLI.
+ *
+ * # Memory
+ * The result must be freed with `wallet_ffi_free_transfer_result()`.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `from` must be a valid pointer to a `FfiBytes32` struct
+ * - `to_initial_key` must be a valid pointer to a `FfiSigningKeyState` struct
+ * - `amount` must be a valid pointer to a `[u8; 16]` array
+ * - `out_result` must be a valid pointer to a `FfiTransferResult` struct
+ */
+enum FfiOperationError wallet_ffi_transfer_public_with_initial_key(struct WalletHandle *handle,
+                                                                   const struct FfiBytes32 *from,
+                                                                   const struct FfiSigningKeyState *to_initial_key,
+                                                                   const uint8_t (*amount)[16],
+                                                                   struct FfiTransferResult *out_result);
+
+/**
  * Send a shielded token transfer.
  *
  * Transfers tokens from a public account to a private account.

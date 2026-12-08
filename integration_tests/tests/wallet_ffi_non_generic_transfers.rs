@@ -15,7 +15,9 @@ use std::time::Duration;
 use anyhow::Result;
 use core_ffi::{
     error,
-    primitives::types::{FfiBytes32, FfiPrivateAccountKeys, account::FfiAccount},
+    primitives::types::{
+        FfiBytes32, FfiPrivateAccountKeys, FfiSigningKeyState, account::FfiAccount,
+    },
     wallet::{
         FfiTransferResult,
         fees::{FfiFeeKind, FfiFeeParams, FfiFeeState},
@@ -177,6 +179,132 @@ fn wallet_ffi_public_transfer_to_an_account_the_wallet_does_not_own() -> Result<
 
     unsafe {
         wallet_ffi_free_transfer_result(&raw mut funding);
+        wallet_ffi_free_transfer_result(&raw mut transfer);
+        wallet_ffi_destroy(owner);
+        wallet_ffi_destroy(sender);
+    }
+
+    // SAFETY: sequencer_ffi created by FFI, it is valid.
+    unsafe {
+        sequencer_ffi_helpers::sequencer_ffi_stop_sequencer(sequencer_ffi_res.value);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn wallet_ffi_public_transfer_to_a_foreign_initial_key() -> Result<()> {
+    let sequencer_ffi_helpers::JoiningSetup {
+        ctx,
+        node: _,
+        ownership_id: _,
+        sequencer_ffi: sequencer_ffi_res,
+        sequencer_home,
+    } = sequencer_ffi_helpers::joining_setup(true)?;
+
+    tracing::info!(?sequencer_home, "Joining sequencer home");
+
+    let owner_home = tempfile::tempdir()?;
+    let FfiCreateWalletOutput {
+        wallet: owner,
+        mnemonic: _,
+    } = new_wallet_ffi_with_test_context_config(&ctx, owner_home.path(), sequencer_ffi_res.value)?;
+
+    let mut to = FfiBytes32::from_bytes([0; 32]);
+    let mut initial_key = FfiSigningKeyState::default();
+    unsafe {
+        wallet_ffi_create_account_public(owner, &raw mut to).unwrap();
+        wallet_ffi_get_public_account_initial_key(owner, &raw const to, &raw mut initial_key)
+            .unwrap();
+    }
+
+    // The sender has no signing key for the newly created recipient.
+    let sender_home = tempfile::tempdir()?;
+    let FfiCreateWalletOutput {
+        wallet: sender,
+        mnemonic: _,
+    } = new_wallet_ffi_with_test_context_config(&ctx, sender_home.path(), sequencer_ffi_res.value)?;
+
+    let from: FfiBytes32 = ctx.ctx().existing_public_accounts()[0].into();
+    let amount = 100_u128.to_le_bytes();
+    let mut absent = FfiAccount::default();
+
+    unsafe {
+        assert_eq!(
+            wallet_ffi_get_account_public(sender, &raw const to, &raw mut absent),
+            error::FfiOperationError::AccountNotFound
+        );
+    }
+
+    let before = ffi_balance(sender, &from, true);
+    let mut preview = FfiTransferResult::default();
+
+    unsafe {
+        assert_eq!(
+            wallet_ffi_transfer_public_with_initial_key(
+                sender,
+                &raw const from,
+                std::ptr::null(),
+                &raw const amount,
+                &raw mut preview,
+            ),
+            error::FfiOperationError::NullPointer
+        );
+
+        wallet_ffi_set_dry_run(sender, true).unwrap();
+        wallet_ffi_transfer_public_with_initial_key(
+            sender,
+            &raw const from,
+            &raw const initial_key,
+            &raw const amount,
+            &raw mut preview,
+        )
+        .unwrap();
+    }
+
+    assert!(preview.success && preview.is_dry_run);
+    assert!(preview.tx_hash.is_null());
+    assert!(preview.dry_run.revert_reason.is_null());
+    assert_eq!(preview.fee.kind, FfiFeeKind::Public);
+    assert_eq!(preview.fee.public_fee.payer, from);
+    assert_eq!(ffi_balance(sender, &from, true), before);
+
+    unsafe {
+        assert_eq!(
+            wallet_ffi_get_account_public(sender, &raw const to, &raw mut absent),
+            error::FfiOperationError::AccountNotFound
+        );
+        wallet_ffi_free_transfer_result(&raw mut preview);
+        wallet_ffi_set_dry_run(sender, false).unwrap();
+    }
+
+    let mut transfer = FfiTransferResult::default();
+    unsafe {
+        wallet_ffi_transfer_public_with_initial_key(
+            sender,
+            &raw const from,
+            &raw const initial_key,
+            &raw const amount,
+            &raw mut transfer,
+        )
+        .unwrap();
+    }
+
+    assert!(transfer.success && !transfer.is_dry_run);
+    assert!(!transfer.tx_hash.is_null());
+    wait_for_inclusion(sender, &transfer);
+
+    let account: Account = unsafe {
+        let mut out_account = FfiAccount::default();
+        wallet_ffi_get_account_public(sender, &raw const to, &raw mut out_account).unwrap();
+        let account = (&out_account).try_into().unwrap();
+        wallet_ffi_free_account_data(&raw mut out_account);
+        account
+    };
+
+    assert_eq!(account.data, Account::funded(100).data);
+
+    unsafe {
         wallet_ffi_free_transfer_result(&raw mut transfer);
         wallet_ffi_destroy(owner);
         wallet_ffi_destroy(sender);
