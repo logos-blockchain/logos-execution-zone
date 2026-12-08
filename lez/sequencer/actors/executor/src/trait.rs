@@ -9,19 +9,18 @@ use lee_core::{
     account::{Balance, Nonce},
 };
 use sequencer_actors_common::Reply;
-use sequencer_storage_actor::protocol::AccountTransactionsPage;
 
 use crate::{
     Result,
     error::Error,
     protocol::{
-        AccountSummary, ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance,
-        GetAccountNonces, GetAccountSummary, GetAccountTransactions, GetAccountView, GetBlock,
-        GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId,
-        GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply,
-        GetPublications, GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
-        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
-        SubmitSystemApproval, Transaction,
+        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
+        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
+        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
+        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
+        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
+        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
     },
 };
 

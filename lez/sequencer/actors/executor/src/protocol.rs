@@ -8,10 +8,12 @@ use lee_core::{
     account::{AccountId, Actor, Balance, Nonce},
 };
 pub use sequencer_bedrock_actor::protocol::{ChannelId, MsgId, Slot};
-pub use sequencer_storage_actor::protocol::{AccountTransactionsCursor, AccountTransactionsPage};
 
 /// The widest range a [`GetBlockRange`] may span.
 pub const MAX_BLOCK_RANGE_LEN: usize = 1024;
+
+/// Most transactions one [`GetAccountTransactions`] returns; each can cost a whole block read.
+pub const MAX_ACCOUNT_TRANSACTIONS_PAGE: u64 = 100;
 
 #[derive(Copy, Clone)]
 pub struct ProduceBlock;
@@ -239,4 +241,19 @@ pub struct GetAccountTransactions {
     /// Whether the pages go from the account's latest transaction back rather than from its
     /// first on.
     pub newest_first: bool,
+}
+
+/// A place in an account's transactions: the id of a block affecting the account, and how many of
+/// the block's transactions affecting it were already read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountTransactionsCursor {
+    pub entry: BlockId,
+    pub tx: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountTransactionsPage {
+    pub transactions: Vec<LeeTransaction>,
+    /// [`None`] once the page reached the end of the account's transactions.
+    pub next_cursor: Option<AccountTransactionsCursor>,
 }
