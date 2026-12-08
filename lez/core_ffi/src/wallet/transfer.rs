@@ -82,6 +82,23 @@ pub unsafe extern "C" fn wallet_ffi_transfer_public(
 ///
 /// This supports the first credit of a public account whose signing key is not held
 /// by the sending wallet, using the same admission logic as the wallet CLI.
+/// Already-admitted recipients are also supported; their admission evidence
+/// is not needed and is discarded.
+///
+/// # Parameters
+/// - `handle`: Valid wallet handle
+/// - `from`: Source account ID (must be owned by this wallet)
+/// - `to_initial_key`: Recipient's initial signing key state
+/// - `amount`: Amount to transfer as little-endian [u8; 16]
+/// - `out_result`: Output pointer for transfer result
+///
+/// # Returns
+/// - `Success` if the transfer was submitted successfully
+/// - `InsufficientFunds` if the source account doesn't have enough balance
+/// - `KeyNotFound` if the source account's signing key is not in this wallet
+/// - `InvalidKeyValue` if the recipient's initial key is invalid
+/// - `NullPointer` if a required pointer argument is null
+/// - Error code on other failures
 ///
 /// # Memory
 /// The result must be freed with `wallet_ffi_free_transfer_result()`.

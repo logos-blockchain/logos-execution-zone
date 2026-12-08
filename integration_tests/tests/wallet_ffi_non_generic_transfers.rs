@@ -315,7 +315,35 @@ fn wallet_ffi_public_transfer_to_a_foreign_initial_key() -> Result<()> {
 
     assert_eq!(account.data, Account::funded(100).data);
 
+    // The same initial key remains usable after recipient admission.
+    let mut second_transfer = FfiTransferResult::default();
     unsafe {
+        wallet_ffi_transfer_public_with_initial_key(
+            sender,
+            &raw const from,
+            &raw const initial_key,
+            &raw const amount,
+            &raw mut second_transfer,
+        )
+        .unwrap();
+    }
+
+    assert!(second_transfer.success && !second_transfer.is_dry_run);
+    assert!(!second_transfer.tx_hash.is_null());
+    wait_for_inclusion(sender, &second_transfer);
+
+    let after: Account = unsafe {
+        let mut out_account = FfiAccount::default();
+        wallet_ffi_get_account_public(sender, &raw const to, &raw mut out_account).unwrap();
+        let account = (&out_account).try_into().unwrap();
+        wallet_ffi_free_account_data(&raw mut out_account);
+        account
+    };
+    assert_eq!(after.data, Account::funded(200).data);
+    assert_eq!(after.nonce, account.nonce, "the recipient does not sign");
+
+    unsafe {
+        wallet_ffi_free_transfer_result(&raw mut second_transfer);
         wallet_ffi_free_transfer_result(&raw mut transfer);
         wallet_ffi_destroy(owner);
         wallet_ffi_destroy(sender);
