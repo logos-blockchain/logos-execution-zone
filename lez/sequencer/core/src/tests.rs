@@ -2048,14 +2048,35 @@ fn resubmittable_txs_drops_clock_and_bridge_deposits() {
         ))
     };
 
+    let release_tx = {
+        let config = Actor::new(
+            system_accounts::sequencer_stake_config_account_id(),
+            programs::sequencer_stake_account_id(),
+        );
+        let message = lee::public_transaction::Message::try_new(
+            config,
+            [(config, lee::Authority::None)],
+            BTreeMap::new(),
+            sequencer_stake_core::Message::FinalizeUnstake {
+                sequencer_key: test_sequencer_key(0x46),
+            },
+        )
+        .unwrap();
+        LeeTransaction::Public(PublicTransaction::new(
+            message,
+            lee::public_transaction::WitnessSet::from_raw_parts(vec![]),
+        ))
+    };
+
     let block = common::test_utils::produce_dummy_block(
         2,
         Some(HashType([1; 32])),
-        vec![user_tx.clone(), deposit_tx, withdraw_tx.clone()],
+        vec![user_tx.clone(), deposit_tx, release_tx, withdraw_tx.clone()],
     );
 
-    // The trailing clock tx and the sequencer-generated deposit are dropped;
-    // user txs (withdrawals included) are returned.
+    // The trailing clock tx, the sequencer-generated deposit and the
+    // sequencer-built stake release are dropped; user txs (withdrawals
+    // included) are returned.
     assert_eq!(resubmittable_txs(&block), vec![user_tx, withdraw_tx]);
 }
 
@@ -6342,6 +6363,90 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
         crate::pending::Admission::New,
         "the left-out transaction's slot is free again"
     );
+}
+
+#[tokio::test]
+async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
+    type Core = SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>;
+
+    let (sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
+    let amount = system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
+    let funded = amount + u128::from(u64::MAX);
+    let (ownership_id, ownership_key) = committee_ownership(0x46);
+    let funding_key = TestSigner::new(41);
+    let funding_id = funding_key.account_id();
+    let mut state = sequencer.chain().lock().await.head_state().clone();
+    state.force_insert_account(funding_id, Account::funded(funded));
+
+    let fee_less = stake_transaction(
+        &state,
+        (funding_id, &funding_key),
+        (ownership_id, &ownership_key),
+        test_sequencer_key(0x46),
+        amount,
+    );
+    let message = lee::public_transaction::Message {
+        fee: Some(common::test_utils::test_fee_declaration(funding_id)),
+        ..fee_less.message().clone()
+    };
+    let witness_set = witness_for_zone(&message, &state.zone(), &[&funding_key, &ownership_key]);
+    let paying = PublicTransaction::new(message, witness_set);
+
+    let opening = chain_state::apply::opening_fee_state(&state);
+    let mut apply = |tx: PublicTransaction| {
+        Core::apply_mempool_transaction(
+            &mut state,
+            TransactionOrigin::User,
+            &LeeTransaction::Public(tx),
+            2,
+            0,
+            &mut Vec::new(),
+            &opening,
+            0,
+            &mut fee_core::BlockFeeSummary::default(),
+        )
+    };
+
+    assert!(apply(fee_less).is_none());
+    let receipt = apply(paying).expect("a fee-paying stake is included");
+    assert!(receipt.success);
+    let balance = state
+        .get_account_by_id(funding_id)
+        .data
+        .native_balance()
+        .unwrap();
+    assert!(balance < funded - amount, "the funder pays the stake and the fee");
+}
+
+#[tokio::test]
+async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
+    type Core = SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>;
+
+    let (sequencer, _mempool_handle) =
+        sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
+    let state = sequencer.chain().lock().await.head_state().clone();
+    let (ownership_id, _) = committee_ownership(0x46);
+    let release =
+        build_finalize_unstake_tx(&state, ownership_id, test_sequencer_key(0x46), ownership_id)
+            .unwrap();
+    let opening = chain_state::apply::opening_fee_state(&state);
+    let apply = |origin| {
+        Core::apply_mempool_transaction(
+            &mut state.clone(),
+            origin,
+            &release,
+            2,
+            0,
+            &mut Vec::new(),
+            &opening,
+            0,
+            &mut fee_core::BlockFeeSummary::default(),
+        )
+    };
+
+    assert!(apply(TransactionOrigin::User).is_none());
+    assert!(apply(TransactionOrigin::Gossip).is_none());
+    assert!(apply(TransactionOrigin::Sequencer).is_some());
 }
 
 #[tokio::test]
