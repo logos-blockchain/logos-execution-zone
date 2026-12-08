@@ -251,6 +251,17 @@ fn wallet_ffi_public_transfer_to_a_foreign_initial_key() -> Result<()> {
             error::FfiOperationError::NullPointer
         );
 
+        assert_eq!(
+            wallet_ffi_transfer_public(
+                sender,
+                &raw const from,
+                std::ptr::null(),
+                &raw const amount,
+                &raw mut preview,
+            ),
+            error::FfiOperationError::NullPointer
+        );
+
         wallet_ffi_set_dry_run(sender, true).unwrap();
         wallet_ffi_transfer_public_with_initial_key(
             sender,

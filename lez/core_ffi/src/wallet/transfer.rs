@@ -73,7 +73,7 @@ pub unsafe extern "C" fn wallet_ffi_transfer_public(
 ) -> FfiOperationError {
     unsafe {
         transfer_public(handle, from, to, amount, out_result, |to| {
-            Ok(AccountIdentity::PublicNoSign(AccountId::new((*to).data)))
+            Ok(AccountIdentity::PublicNoSign(AccountId::new(to.data)))
         })
     }
 }
@@ -116,7 +116,7 @@ unsafe fn transfer_public<T>(
     to: *const T,
     amount: *const [u8; 16],
     out_result: *mut FfiTransferResult,
-    resolve_recipient: impl FnOnce(*const T) -> Result<AccountIdentity, FfiOperationError>,
+    resolve_recipient: impl FnOnce(&T) -> Result<AccountIdentity, FfiOperationError>,
 ) -> FfiOperationError {
     let wrapper = match get_wallet(handle) {
         Ok(w) => w,
@@ -139,7 +139,7 @@ unsafe fn transfer_public<T>(
     let from_id = AccountId::new(unsafe { (*from).data });
     let amount = u128::from_le_bytes(unsafe { *amount });
 
-    let recipient = match resolve_recipient(to) {
+    let recipient = match resolve_recipient(unsafe { &*to }) {
         Ok(recipient) => recipient,
         Err(e) => return e,
     };
