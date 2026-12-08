@@ -1,9 +1,7 @@
-use lee_core::{
-    NullifierPublicKey, SharedSecretKey,
-    encryption::{EphemeralPublicKey, ViewingPublicKey},
-};
+use lee_core::NullifierPublicKey;
 use secret_holders::{PrivateKeyHolder, SecretSpendingKey};
 use serde::{Deserialize, Serialize};
+use viewing::ViewingKeyPair;
 
 pub mod group_key_holder;
 pub mod key_tree;
@@ -18,7 +16,7 @@ pub struct KeyChain {
     pub secret_spending_key: SecretSpendingKey,
     pub private_key_holder: PrivateKeyHolder,
     pub nullifier_public_key: NullifierPublicKey,
-    pub viewing_public_key: ViewingPublicKey,
+    pub viewing: ViewingKeyPair,
 }
 
 impl KeyChain {
@@ -46,18 +44,24 @@ impl KeyChain {
     }
 
     #[must_use]
-    pub fn calculate_shared_secret_receiver(
-        &self,
-        ephemeral_public_key_sender: &EphemeralPublicKey,
-    ) -> Option<SharedSecretKey> {
-        let vsk = &self.private_key_holder.viewing_secret_key;
-        SharedSecretKey::decapsulate(ephemeral_public_key_sender, &vsk.d, &vsk.z)
+    pub fn from_ssk(secret_spending_key: SecretSpendingKey, index: Option<u32>) -> Self {
+        let private_key_holder = secret_spending_key.produce_private_key_holder(index);
+        let nullifier_public_key = private_key_holder.generate_nullifier_public_key();
+        let viewing = ViewingKeyPair::derive(&secret_spending_key, index);
+
+        Self {
+            secret_spending_key,
+            private_key_holder,
+            nullifier_public_key,
+            viewing,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use base58::ToBase58 as _;
+    use lee_core::{SharedSecretKey, encryption::EphemeralPublicKey};
 
     use super::*;
     use crate::key_management::{
@@ -77,32 +81,28 @@ mod tests {
     }
 
     #[test]
-    fn calculate_shared_secret_receiver() {
+    fn viewing_key_decapsulates() {
         let account_id_key_holder = KeyChain::new_os_random();
 
         // Create a proper KEM ciphertext by encapsulating toward this key chain's VPK.
-        let (_, epk) = SharedSecretKey::encapsulate(&account_id_key_holder.viewing_public_key);
+        let (_, epk) = SharedSecretKey::encapsulate(&account_id_key_holder.viewing.public_key);
 
-        let _shared_secret = account_id_key_holder.calculate_shared_secret_receiver(&epk);
+        let _shared_secret = account_id_key_holder.viewing.decapsulate(&epk);
     }
 
     #[test]
-    fn calculate_shared_secret_receiver_returns_none_for_malformed_epk() {
+    fn viewing_key_decapsulate_returns_none_for_malformed_epk() {
         let key_chain = KeyChain::new_os_random();
 
         let short_epk = EphemeralPublicKey(vec![42_u8; 100]);
         assert!(
-            key_chain
-                .calculate_shared_secret_receiver(&short_epk)
-                .is_none(),
+            key_chain.viewing.decapsulate(&short_epk).is_none(),
             "short EphemeralPublicKey must return None"
         );
 
         let long_epk = EphemeralPublicKey(vec![42_u8; 1089]);
         assert!(
-            key_chain
-                .calculate_shared_secret_receiver(&long_epk)
-                .is_none(),
+            key_chain.viewing.decapsulate(&long_epk).is_none(),
             "long EphemeralPublicKey must return None"
         );
     }
@@ -113,7 +113,7 @@ mod tests {
         let top_secret_key_holder = &key_chain.secret_spending_key;
         let utxo_secret_key_holder = &key_chain.private_key_holder;
         let nullifier_public_key = key_chain.nullifier_public_key;
-        let viewing_public_key = &key_chain.viewing_public_key;
+        let viewing_public_key = &key_chain.viewing.public_key;
 
         let account = lee::signature::public_account_id(
             &lee::signature::PublicAccountSecret::new_os_random(),
@@ -168,11 +168,12 @@ mod tests {
     fn non_trivial_chain_index() {
         let keys = account_with_chain_index_2_for_tests();
 
-        let eph_key_holder = EphemeralKeyHolder::new(&keys.viewing_public_key);
+        let eph_key_holder = EphemeralKeyHolder::new(&keys.viewing.public_key);
 
         let key_sender = eph_key_holder.calculate_shared_secret_sender();
-        let key_receiver =
-            keys.calculate_shared_secret_receiver(eph_key_holder.ephemeral_public_key());
+        let key_receiver = keys
+            .viewing
+            .decapsulate(eph_key_holder.ephemeral_public_key());
 
         assert_eq!(key_sender.0, key_receiver.unwrap().0);
     }

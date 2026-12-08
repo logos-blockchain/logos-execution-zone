@@ -1,16 +1,13 @@
 use std::collections::BTreeMap;
 
-use lee_core::{
-    NullifierPublicKey, NullifierSecretKey, PrivateAccountKind, encryption::ViewingPublicKey,
-};
+use lee_core::PrivateAccountKind;
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
 use crate::key_management::{
     KeyChain,
     key_tree::{split_hash, traits::KeyTreeNode},
-    secret_holders::{PrivateKeyHolder, SecretSpendingKey},
-    viewing::ViewingSecretKey,
+    secret_holders::SecretSpendingKey,
 };
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -61,23 +58,9 @@ impl ChildKeysPrivate {
     }
 
     fn from_ssk_and_ccc(ssk: SecretSpendingKey, ccc: [u8; 32], cci: Option<u32>) -> Self {
-        let ask = ssk.generate_authorization_secret_key(cci);
-        let vsk = ViewingSecretKey::derive(&ssk, cci);
-
-        let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
-        let vpk = ViewingPublicKey::from(&vsk);
-
         Self {
             value: (
-                KeyChain {
-                    secret_spending_key: ssk,
-                    nullifier_public_key: npk,
-                    viewing_public_key: vpk,
-                    private_key_holder: PrivateKeyHolder {
-                        authorization_secret_key: ask,
-                        viewing_secret_key: vsk,
-                    },
-                },
+                KeyChain::from_ssk(ssk, cci),
                 BTreeMap::from_iter([(PrivateAccountKind::Regular, lee::Account::default())]),
             ),
             ccc,
@@ -97,7 +80,7 @@ impl KeyTreeNode for ChildKeysPrivate {
 
     fn account_ids(&self) -> impl Iterator<Item = lee::AccountId> {
         let npk = self.value.0.nullifier_public_key;
-        let vpk = self.value.0.viewing_public_key.clone();
+        let vpk = self.value.0.viewing.public_key.clone();
         self.value
             .1
             .keys()
@@ -110,7 +93,10 @@ mod tests {
     use lee_core::NullifierSecretKey;
 
     use super::*;
-    use crate::key_management;
+    use crate::key_management::{
+        self,
+        viewing::{ViewingKeyPair, ViewingSecretKey},
+    };
 
     const SEED: [u8; 64] = [
         252, 56, 204, 83, 232, 123, 209, 188, 187, 167, 39, 213, 71, 39, 58, 65, 125, 134, 255, 49,
@@ -237,13 +223,10 @@ mod tests {
             keys.value.0.private_key_holder.nullifier_secret_key()
         );
         assert_eq!(expected_npk, keys.value.0.nullifier_public_key);
-        assert_eq!(
-            expected_vsk,
-            keys.value.0.private_key_holder.viewing_secret_key
-        );
+        assert_eq!(expected_vsk, keys.value.0.viewing.secret_key);
         assert_eq!(
             expected_vpk.to_vec(),
-            keys.value.0.viewing_public_key.to_bytes()
+            keys.value.0.viewing.public_key.to_bytes()
         );
     }
 
@@ -371,13 +354,10 @@ mod tests {
             child_node.value.0.private_key_holder.nullifier_secret_key()
         );
         assert_eq!(expected_npk, child_node.value.0.nullifier_public_key);
-        assert_eq!(
-            expected_vsk,
-            child_node.value.0.private_key_holder.viewing_secret_key
-        );
+        assert_eq!(expected_vsk, child_node.value.0.viewing.secret_key);
         assert_eq!(
             expected_vpk.to_vec(),
-            child_node.value.0.viewing_public_key.to_bytes()
+            child_node.value.0.viewing.public_key.to_bytes()
         );
     }
 
@@ -388,8 +368,8 @@ mod tests {
         let mut tampered = root_node.clone();
         tampered.value.0.secret_spending_key =
             key_management::secret_holders::SecretSpendingKey([7; 32]);
-        tampered.value.0.private_key_holder.viewing_secret_key =
-            ViewingSecretKey::new([7; 32], [8; 32]);
+        tampered.value.0.viewing =
+            ViewingKeyPair::from_secret(ViewingSecretKey::new([7; 32], [8; 32]));
 
         assert_eq!(root_node.nth_child(3), tampered.nth_child(3));
 

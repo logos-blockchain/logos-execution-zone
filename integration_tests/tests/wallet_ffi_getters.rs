@@ -385,7 +385,7 @@ fn test_wallet_ffi_get_private_account_keys() -> Result<()> {
 
     let key_chain = account.key_chain;
     let expected_npk = &key_chain.nullifier_public_key;
-    let expected_vpk = &key_chain.viewing_public_key;
+    let expected_vpk = &key_chain.viewing.public_key;
 
     assert_eq!(&keys.npk(), expected_npk);
     assert_eq!(&keys.vpk().unwrap(), expected_vpk);
