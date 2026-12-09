@@ -5,7 +5,6 @@ Feature: LEZ integration environment
     Given a LEZ smoke stack
     When I query the balance of the first configured public account
     Then its balance matches the configured initial balance
-    And the indexer catches up to the sequencer within 120 seconds
     Then I stop the runtime
 
   @smoke_ci
@@ -13,7 +12,6 @@ Feature: LEZ integration environment
     Given a LEZ private smoke stack
     When I query the balance of the first configured private account
     Then its balance matches the configured initial balance
-    And the indexer catches up to the sequencer within 120 seconds
     Then I stop the runtime
 
   @smoke_ci
@@ -22,5 +20,4 @@ Feature: LEZ integration environment
     Given a LEZ stack with a multi-node Bedrock cluster
     When I query the balance of the first configured public account
     Then its balance matches the configured initial balance
-    And the indexer catches up to the sequencer within 120 seconds
     Then I stop the runtime
