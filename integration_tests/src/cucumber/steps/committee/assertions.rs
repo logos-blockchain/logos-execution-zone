@@ -79,7 +79,10 @@ async fn assert_committee_transfer_is_included(
 #[then(
     expr = "sequencer {string} observes the receiver balance increase for transfer {string} by {int} within {int} seconds"
 )]
-#[expect(clippy::needless_pass_by_ref_mut, reason = "Necessary for this function signature")]
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "Necessary for this function signature"
+)]
 async fn sequencer_observes_receiver_balance_increase(
     world: &mut CucumberWorld,
     step: &Step,
