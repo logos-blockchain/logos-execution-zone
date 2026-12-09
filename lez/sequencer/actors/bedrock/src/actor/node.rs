@@ -13,6 +13,7 @@ use logos_blockchain_zone_sdk::{
 };
 #[cfg(lez_module_backend)]
 use logos_blockchain_zone_sdk_module_backend::NodeModuleClient;
+use tracing::warn;
 use url::Url;
 
 use crate::error::Error;
@@ -49,6 +50,9 @@ impl NodeBackend {
             .host_str()
             .filter(|module| !module.is_empty())
             .ok_or_else(|| Error::InvalidNodeUrl(format!("{node_url} names no module")))?;
+        if basic_auth.is_some() {
+            warn!("Ignoring node basic auth: {node_url} goes through a module, not HTTP");
+        }
         #[cfg(lez_module_backend)]
         return Ok(Self::Module(NodeModuleClient::bind(module)));
         #[cfg(not(lez_module_backend))]
@@ -125,5 +129,39 @@ impl Node for NodeBackend {
         request: WalletFundRequestBody,
     ) -> Result<WalletFundResponseBody, NodeError> {
         on_backend!(self, node => node.fund_tx(request).await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn backend(url: &str) -> Result<NodeBackend, Error> {
+        NodeBackend::new(Url::parse(url).unwrap(), None)
+    }
+
+    #[test]
+    fn http_url_gives_http_backend() {
+        assert!(matches!(
+            backend("http://localhost:18080"),
+            Ok(NodeBackend::Http(_))
+        ));
+    }
+
+    #[test]
+    fn module_url_without_module_is_invalid() {
+        assert!(matches!(
+            backend("logos-module:"),
+            Err(Error::InvalidNodeUrl(_))
+        ));
+    }
+
+    #[cfg(not(lez_module_backend))]
+    #[test]
+    fn module_url_needs_module_backend() {
+        assert!(matches!(
+            backend("logos-module://blockchain_module"),
+            Err(Error::InvalidNodeUrl(_))
+        ));
     }
 }

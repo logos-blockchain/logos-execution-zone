@@ -140,7 +140,7 @@
             '';
           };
 
-          coreFfiPackage = craneLib.buildPackage (
+          mkCoreFfi = extra: craneLib.buildPackage (
             commonArgs
             // {
               pname = "logos-execution-zone-core-ffi";
@@ -154,8 +154,11 @@
                 install_name_tool -id @rpath/libcore_ffi.dylib $out/lib/libcore_ffi.dylib
               '';
             }
+            // extra
           );
-          coreFfiModuleBackendPackage = coreFfiPackage.overrideAttrs { RUSTFLAGS = "--cfg lez_module_backend"; };
+          coreFfiPackage = mkCoreFfi { };
+          # In the build args, not overrideAttrs, so crane builds the deps with the same flags.
+          coreFfiModuleBackendPackage = mkCoreFfi { RUSTFLAGS = "--cfg lez_module_backend"; };
 
           indexerFfiPackage = craneLib.buildPackage (
             commonArgs
