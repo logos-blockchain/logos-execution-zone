@@ -250,8 +250,8 @@ async fn accounts_are_unchanged(
     assert_accounts_kept(world, roles, |before, after| before == after).await
 }
 
-/// A reverted transaction still advances its signers' nonces, so only the
-/// account data is compared.
+/// A reverted transaction still advances its signers' nonces and records their
+/// keys, so only the native balance and the stake state are compared.
 #[then(expr = "the {account_roles} accounts keep their pre-submission state")]
 async fn accounts_keep_their_state(
     world: &mut CucumberWorld,
@@ -259,7 +259,11 @@ async fn accounts_keep_their_state(
     roles: AccountRoles,
 ) -> StepResult {
     log_step(step);
-    assert_accounts_kept(world, roles, |before, after| before.data == after.data).await
+    assert_accounts_kept(world, roles, |before, after| {
+        before.data.native_balance().ok() == after.data.native_balance().ok()
+            && stake_state(before) == stake_state(after)
+    })
+    .await
 }
 
 /// Asserts each of `roles`' accounts is `same` as its pre-submission snapshot.
