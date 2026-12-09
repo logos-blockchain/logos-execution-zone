@@ -32,13 +32,7 @@ pub type KeyTreePrivate = KeyTree<ChildKeysPrivate>;
 impl<N: KeyTreeNode> KeyTree<N> {
     #[must_use]
     pub fn new(seed: &SeedHolder) -> Self {
-        let seed_fit: [u8; 64] = seed
-            .seed
-            .clone()
-            .try_into()
-            .expect("SeedHolder seed is 64 bytes long");
-
-        Self::new_from_root(N::from_seed(seed_fit))
+        Self::new_from_root(N::from_seed(seed.seed_bytes()))
     }
 
     pub fn new_from_root(root: N) -> Self {
