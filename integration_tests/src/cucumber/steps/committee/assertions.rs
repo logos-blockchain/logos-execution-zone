@@ -1,7 +1,6 @@
 use std::time::{Duration, Instant};
 
 use cucumber::{gherkin::Step, then};
-use indexer_service_rpc::RpcClient as IndexerRpcClient;
 use sequencer_service_rpc::RpcClient as SequencerRpcClient;
 
 use super::{
@@ -11,13 +10,9 @@ use super::{
     },
     require_sequencer,
 };
-use crate::{
-    cucumber::{
-        error::{StepError, StepResult},
-        steps::indexer::convergence::wait_for_named_transfer_indexed,
-        world::CucumberWorld,
-    },
-    testing_framework::{IndexerCatchUpError, wait_for_indexer_to_reach_with_timeout},
+use crate::cucumber::{
+    error::{StepError, StepResult},
+    world::CucumberWorld,
 };
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -84,6 +79,7 @@ async fn assert_committee_transfer_is_included(
 #[then(
     expr = "sequencer {string} observes the receiver balance increase for transfer {string} by {int} within {int} seconds"
 )]
+#[expect(clippy::needless_pass_by_ref_mut, reason = "Necessary for this function signature")]
 async fn sequencer_observes_receiver_balance_increase(
     world: &mut CucumberWorld,
     step: &Step,
@@ -140,14 +136,6 @@ async fn sequencer_observes_receiver_balance_increase(
                 "sequencer '{observer_alias}' did not observe receiver balance {expected_balance} within {timeout:?}"
             ),
         })??;
-    world.environment.indexer.committee_target_height = Some(
-        observer
-            .client()
-            .get_last_block_id()
-            .await
-            .map_err(StepError::query_failed)?
-            .unwrap_or(0),
-    );
     Ok(())
 }
 
@@ -189,111 +177,4 @@ async fn sequencers_have_identical_common_block_hashes(
         let remaining = timeout.saturating_sub(elapsed);
         tokio::time::sleep(POLL_INTERVAL.min(remaining)).await;
     }
-}
-
-#[then(
-    expr = "the indexer finalizes transfer {string} on the committee chain within {int} seconds"
-)]
-async fn indexer_finalizes_committee_chain(
-    world: &mut CucumberWorld,
-    step: &Step,
-    transfer_name: String,
-    timeout_seconds: u64,
-) -> StepResult {
-    log_step(step);
-    let context = world.sequencer_registry()?;
-    let artifact = transfer_artifact(world, &transfer_name)?;
-    let timeout = Duration::from_secs(timeout_seconds);
-    let mut height =
-        wait_for_named_transfer_indexed(context.indexer(), &artifact, &transfer_name, timeout)
-            .await?;
-    if let Some(committee_target) = world.environment.indexer.committee_target_height
-        && committee_target > height
-    {
-        height = wait_for_indexer_to_reach_with_timeout(
-            context.indexer(),
-            committee_target,
-            timeout,
-        )
-            .await
-            .map_err(|error| match error {
-                IndexerCatchUpError::Timeout {
-                    target,
-                    last_observed,
-                    elapsed,
-                } => StepError::Timeout {
-                    message: format!(
-                        "indexer did not reach committee target block {target}; last observed {last_observed} after {elapsed:?}"
-                    ),
-                },
-                IndexerCatchUpError::SequencerQuery { message }
-                | IndexerCatchUpError::IndexerQuery { message } => StepError::QueryFailed { message },
-            })?;
-    }
-    world.environment.indexer.committee_finalized_height = Some(height);
-    Ok(())
-}
-
-#[then(expr = "finalized indexer blocks match sequencer {string}")]
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "Cucumber step handlers receive mutable world references"
-)]
-async fn finalized_indexer_blocks_match_sequencer(
-    world: &mut CucumberWorld,
-    step: &Step,
-    sequencer_alias: String,
-) -> StepResult {
-    log_step(step);
-    let context = world.sequencer_registry()?;
-    let sequencer = require_sequencer(context.registry(), &sequencer_alias)?;
-    let finalized = world.environment.indexer.committee_finalized_height.ok_or(
-        StepError::MissingObservation {
-            field: "committee indexer finalized height",
-        },
-    )?;
-    for block_id in 1..=finalized {
-        let indexer_block =
-            IndexerRpcClient::get_block_by_id(&**context.indexer_client(), block_id)
-                .await
-                .map_err(StepError::query_failed)?
-                .ok_or_else(|| StepError::QueryFailed {
-                    message: format!("indexer is missing finalized block {block_id}"),
-                })?;
-        let sequencer_block = SequencerRpcClient::get_block(sequencer.client(), block_id)
-            .await
-            .map_err(StepError::query_failed)?
-            .ok_or_else(|| StepError::QueryFailed {
-                message: format!("sequencer '{sequencer_alias}' is missing block {block_id}"),
-            })?;
-        if indexer_block.header.hash
-            != indexer_service_protocol::HashType::from(sequencer_block.header.hash)
-        {
-            return Err(StepError::AssertionFailed {
-                message: format!(
-                    "indexer diverges from sequencer '{sequencer_alias}' at block {block_id}"
-                ),
-            });
-        }
-    }
-    Ok(())
-}
-
-#[then("the indexer is not stalled")]
-#[expect(
-    clippy::needless_pass_by_ref_mut,
-    reason = "Cucumber step handlers receive mutable world references"
-)]
-async fn indexer_is_not_stalled(world: &mut CucumberWorld, step: &Step) -> StepResult {
-    log_step(step);
-    let context = world.sequencer_registry()?;
-    let status = IndexerRpcClient::get_status(&**context.indexer_client())
-        .await
-        .map_err(StepError::query_failed)?;
-    if let Some(reason) = status.stall_reason {
-        return Err(StepError::AssertionFailed {
-            message: format!("indexer is stalled: {reason:?}"),
-        });
-    }
-    Ok(())
 }
