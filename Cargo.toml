@@ -48,6 +48,7 @@ members = [
   "lez/mempool",
   "lez/wallet",
   "lez/common",
+  "lez/receive_codec",
   "lez/logging",
   "lez/programs",
   "lez/programs/bridge",

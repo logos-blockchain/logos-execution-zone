@@ -1,0 +1,13 @@
+[package]
+name = "receive_codec"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lee_core = { workspace = true, features = ["host"] }
+bech32 = "=0.11.1"
+thiserror.workspace = true
