@@ -304,7 +304,7 @@ pub const fn default_stale_refund_slots() -> u64 {
 
 #[must_use]
 pub const fn default_backfill_batch_slots() -> NonZero<u64> {
-    chain_state::zone_indexer::DEFAULT_BACKFILL_BATCH_SLOTS
+    NonZero::new(10_000).expect("nonzero")
 }
 
 /// Production defaults for the values genesis sets.

@@ -30,7 +30,6 @@ bip39.workspace = true
 logging.workspace = true
 futures.workspace = true
 hex.workspace = true
-jsonrpsee = { workspace = true, features = ["ws-client"] }
 kameo.workspace = true
 tracing.workspace = true
 num-bigint.workspace = true
@@ -39,7 +38,6 @@ serde_json.workspace = true
 tempfile.workspace = true
 testcontainers = { version = "0.28", features = ["docker-compose"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-tokio-util.workspace = true
 url.workspace = true
 time.workspace = true
 
