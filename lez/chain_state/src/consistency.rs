@@ -1,21 +1,9 @@
 //! Startup check that a local store still belongs to the chain the connected
 //! channel serves.
 
-use std::num::NonZero;
-
-use anyhow::Result;
 use common::{HashType, block::Block};
-use futures::StreamExt as _;
 use lee_core::BlockId;
-use logos_blockchain_zone_sdk::{
-    Slot, ZoneMessage, adapter, core::mantle::ops::channel::ChannelId,
-};
-use tracing::warn;
-
-use crate::zone_indexer::ZoneIndexer;
-
-/// Upper bound on the channel reads of the startup consistency check.
-const CHANNEL_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+use logos_blockchain_zone_sdk::Slot;
 
 /// Result of comparing a caller's stored chain against the channel.
 pub enum ChainConsistency {
@@ -238,82 +226,6 @@ enum AnchorProbe {
     /// scanning without a verdict.
     Bail,
     KeepLooking,
-}
-
-/// Detects when a local store belongs to a different chain than the connected
-/// L1 (e.g. a wiped/restarted Bedrock) so startup can react instead of silently
-/// diverging.
-///
-/// Verifies the channel still carries the anchor block at its slot. The anchor
-/// was finalized at `anchor.slot`, so the same chain must still serve it there,
-/// while a reset chain re-inscribes its content only at later wall-clock slots.
-/// Only positive evidence of a different chain yields
-/// [`ChainConsistency::Inconsistent`]; absence of data stays
-/// [`ChainConsistency::Inconclusive`].
-///
-/// `node` need only implement the zone-sdk [`adapter::Node`] trait; a throwaway
-/// [`ZoneIndexer`] reading `batch_slots` per request is built internally for the channel read.
-pub async fn verify_chain_consistency<N>(
-    node: &N,
-    channel_id: ChannelId,
-    anchor: &Anchor,
-    batch_slots: NonZero<u64>,
-) -> Result<ChainConsistency>
-where
-    N: adapter::Node + Clone + Sync,
-{
-    let mut check = AnchorConsistencyCheck::new(anchor.clone());
-    match node.channel_state(channel_id).await {
-        Ok(state) => check.check_frontier(state.map(|s| s.tip_slot)),
-        Err(err) => warn!(
-            error = format_args!("{err:#}"),
-            "Failed to read channel state for the consistency check"
-        ),
-    }
-    if check.verdict().is_some() {
-        return Ok(check.finish());
-    }
-
-    // `next_messages` is exclusive, so `slot - 1` includes the anchor slot.
-    let Some(from_slot) = anchor.slot.into_inner().checked_sub(1) else {
-        return Ok(ChainConsistency::Inconclusive);
-    };
-
-    let zone_indexer = ZoneIndexer::new(channel_id, node.clone(), batch_slots);
-    let scan = async {
-        let stream = zone_indexer
-            .next_messages(Some(Slot::from(from_slot)))
-            .await?;
-        let mut stream = std::pin::pin!(stream);
-
-        while let Some(item) = stream.next().await {
-            let (msg, slot) = item?;
-            let block = match msg {
-                ZoneMessage::Block(zone_block) => borsh::from_slice::<Block>(&zone_block.data).ok(),
-                ZoneMessage::Deposit(_) | ZoneMessage::Withdraw(_) => None,
-            };
-
-            if check.observe(block.as_ref(), slot).is_some() {
-                break;
-            }
-        }
-        Ok::<_, anyhow::Error>(())
-    };
-
-    match tokio::time::timeout(CHANNEL_READ_TIMEOUT, scan).await {
-        Ok(Ok(())) => Ok(check.finish()),
-        Ok(Err(err)) => {
-            warn!(
-                error = format_args!("{err:#}"),
-                "Failed to read the anchor slot for the consistency check, proceeding"
-            );
-            Ok(ChainConsistency::Inconclusive)
-        }
-        Err(_elapsed) => {
-            warn!("Timed out reading the anchor slot for the consistency check, proceeding");
-            Ok(ChainConsistency::Inconclusive)
-        }
-    }
 }
 
 /// Checks the channel frontier against the anchor slot.

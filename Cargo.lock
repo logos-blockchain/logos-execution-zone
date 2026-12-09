@@ -4544,7 +4544,6 @@ dependencies = [
  "borsh",
  "clap",
  "common",
- "jsonrpsee",
  "lee",
  "programs",
  "sequencer_service_rpc",
@@ -11826,17 +11825,13 @@ name = "storage"
 version = "0.1.0"
 dependencies = [
  "borsh",
- "chain_state",
  "common",
- "fee_core",
  "lee",
  "lee_core",
  "programs",
  "rocksdb",
  "system_accounts",
- "tempfile",
  "thiserror 2.0.18",
- "tracing",
 ]
 
 [[package]]
@@ -12256,7 +12251,6 @@ dependencies = [
  "fee_core",
  "futures",
  "hex",
- "jsonrpsee",
  "kameo",
  "key_protocol",
  "lee",
@@ -12279,7 +12273,6 @@ dependencies = [
  "testcontainers",
  "time",
  "tokio",
- "tokio-util",
  "tracing",
  "url",
  "wallet",
