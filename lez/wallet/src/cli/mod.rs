@@ -40,6 +40,7 @@ pub mod group;
 #[cfg(keycard)]
 pub mod keycard;
 pub mod network;
+pub mod receive_code;
 pub mod pending;
 pub mod programs;
 
@@ -54,6 +55,9 @@ pub(crate) trait WalletSubcommand {
 #[derive(Subcommand, Debug, Clone)]
 #[clap(about)]
 pub enum Command {
+    /// Encode or inspect an experimental public receive identifier.
+    #[command(subcommand)]
+    ReceiveCode(receive_code::ReceiveCodeCommand),
     /// Authenticated transfer subcommand.
     #[command(subcommand)]
     AuthTransfer(AuthTransferSubcommand),
@@ -324,6 +328,10 @@ pub async fn execute_subcommand<C: WalletSequencerClient>(
         }
         Command::Config(config_subcommand) => {
             config_subcommand.handle_subcommand(wallet_core).await?
+        }
+        Command::ReceiveCode(command) => {
+            command.handle()?;
+            SubcommandReturnValue::Empty
         }
         Command::ChangeNetwork { network } => {
             let sequencer_addr: url::Url = network.try_into().context("Invalid sequencer URL")?;
