@@ -123,6 +123,9 @@ impl ReceiveCode {
     }
 }
 
+#[cfg(feature = "bridge")]
+pub mod bridge;
+
 #[cfg(test)]
 mod tests {
     use super::*;

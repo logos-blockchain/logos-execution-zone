@@ -9972,7 +9972,11 @@ dependencies = [
 name = "receive_codec"
 version = "0.1.0"
 dependencies = [
+ "base58",
  "bech32",
+ "borsh",
+ "bridge_core",
+ "lee",
  "lee_core",
  "thiserror 2.0.18",
 ]

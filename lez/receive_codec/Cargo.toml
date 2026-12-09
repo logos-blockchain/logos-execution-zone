@@ -11,3 +11,11 @@ workspace = true
 lee_core = { workspace = true, features = ["host"] }
 bech32 = "=0.11.1"
 thiserror.workspace = true
+
+base58 = { workspace = true, optional = true }
+borsh = { workspace = true, optional = true }
+lee = { workspace = true, optional = true }
+bridge_core = { workspace = true, features = ["host"], optional = true }
+
+[features]
+bridge = ["dep:base58", "dep:borsh", "dep:lee", "dep:bridge_core"]
