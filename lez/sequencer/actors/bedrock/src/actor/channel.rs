@@ -828,21 +828,24 @@ const fn funding_config(funding_pk: ZkPublicKey, priority_fee_percent: u64) -> F
 }
 
 /// `data` as an inscription, if it fits what an operation may carry in the era
-/// of the node's current slot. A node that reports no limits checks that itself.
+/// of the node's current slot, or the default deployment's smallest limit for a
+/// node that reports none.
 async fn checked_inscription(
     node: &TimeoutNode<NodeBackend>,
     data: Vec<u8>,
 ) -> Result<Inscription> {
-    if !node.inner().reports_limits() {
-        return Ok(Inscription::new_unchecked(data));
-    }
-    let max_op_data_size = node
-        .limits()
-        .await
-        .context("Failed to fetch the node's limits")
-        .map_err(Error::NodeRequestFailed)?
-        .max_op_data_size;
-    if u32::try_from(data.len()).map_or(true, |len| len > max_op_data_size) {
+    let max_op_data_size = if node.inner().reports_limits() {
+        u64::from(
+            node.limits()
+                .await
+                .context("Failed to fetch the node's limits")
+                .map_err(Error::NodeRequestFailed)?
+                .max_op_data_size,
+        )
+    } else {
+        sequencer_stake_core::MAX_MAX_BLOCK_SIZE
+    };
+    if u64::try_from(data.len()).map_or(true, |len| len > max_op_data_size) {
         return Err(Error::InscriptionTooLarge);
     }
     Ok(Inscription::new_unchecked(data))
