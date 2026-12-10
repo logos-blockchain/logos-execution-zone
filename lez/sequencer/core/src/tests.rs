@@ -5496,7 +5496,7 @@ fn restake(
     sequencer_key: sequencer_stake_core::SequencerKey,
     amount: u128,
     block_id: u64,
-) {
+) -> Result<(), lee::error::LeeError> {
     let funding_key = TestSigner::new(43);
     let funding_id = funding_key.account_id();
     state.force_insert_account(funding_id, Account::funded(amount));
@@ -5509,11 +5509,11 @@ fn restake(
     );
     state
         .transition_from_public_transaction(&stake, block_id, 0)
-        .expect("the same ownership account should stake again");
+        .map(|_events| ())
 }
 
 #[test]
-fn an_old_unstake_request_never_releases_a_restake_after_a_slash() {
+fn a_slashed_key_cannot_stake_again_nor_release_an_old_unstake_request() {
     let amount = system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
     let (mut state, sequencer_key, ownership_id, ownership_key) = slashable_state(amount);
     let destination = signed_destination(&mut state, 79);
@@ -5544,36 +5544,31 @@ fn an_old_unstake_request_never_releases_a_restake_after_a_slash() {
     state
         .transition_from_public_transaction(&slash, 5, 0)
         .expect("Slash should succeed");
-    restake(
+    // With an entry again, the same approvals would slash the key a second time.
+    let err = restake(
         &mut state,
         (ownership_id, &ownership_key),
         sequencer_key,
         amount,
         6,
-    );
-
-    let err = state
-        .transition_from_public_transaction(&finalize, 5, 0)
-        .expect_err("the request died with the slashed entry");
+    )
+    .expect_err("a slashed key must not stake again");
     assert!(
-        format!("{err:?}").contains("no unstake request pending for this key"),
+        format!("{err:?}").contains("a slashed sequencer key cannot stake again"),
         "rejected for the wrong reason: {err:?}"
     );
+
+    state
+        .transition_from_public_transaction(&finalize, 6, 0)
+        .expect_err("the request died with the slashed entry");
     assert_eq!(
         balance_of(
             &state,
             system_accounts::stake_funds_account_id(&ownership_id)
         ),
-        amount
+        0
     );
-    assert_eq!(
-        stake_entry(&state, sequencer_key),
-        Some(sequencer_stake_core::SequencerEntry {
-            account_id: ownership_id,
-            total_staked: amount,
-            pending_unstake: None,
-        })
-    );
+    assert_eq!(stake_entry(&state, sequencer_key), None);
     assert_eq!(balance_of(&state, destination), 0);
 }
 
@@ -5609,7 +5604,8 @@ fn a_released_unstake_request_never_releases_a_restake() {
         sequencer_key,
         amount,
         6,
-    );
+    )
+    .expect("the same ownership account should stake again");
 
     let err = state
         .transition_from_public_transaction(&finalize, 7, 0)
