@@ -107,6 +107,9 @@
 /lez/system_accounts/                         @arjentix @schouhy @erhant
 /lez/testnet_initial_state/                   @agureev @Pravdyvy
 
+## Explorer
+/lez/explorer_service/                        @arjentix @schouhy @agureev
+
 ## FFI bindings
 /lez/core_ffi/                                @Pravdyvy
 
