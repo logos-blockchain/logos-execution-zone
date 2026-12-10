@@ -104,7 +104,7 @@ The fee program holds the fee market's state ([How fees are priced](transactions
 
 ## Bridge
 
-The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per L1 deposit, once the deposit is final on L1, or earlier in a pinned block: a zone block inscribed in the same L1 transaction as a transfer that re-creates the deposit's notes unchanged, so the block lands on L1 only where the deposit does. Other sequencers and the indexer rebuild each injected deposit from their own view of L1 and refuse a block whose deposit they cannot rebuild byte for byte (`check_injected_deposits`, `lez/chain_state/src/apply.rs`).
+The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per L1 deposit, once the deposit is final on L1, or earlier in a pinned block: a zone block inscribed in the same L1 transaction as a transfer that re-creates the deposit's notes unchanged, so the block lands on L1 only where the deposit does. Other sequencers rebuild each injected deposit from their own view of L1 and refuse a block whose deposit they cannot rebuild byte for byte (`check_injected_deposits`, `lez/chain_state/src/apply.rs`).
 
 Withdrawals are not available: `wallet bridge withdraw` exists, but the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone but not yet back off it.
 

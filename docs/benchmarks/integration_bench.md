@@ -1,6 +1,6 @@
 # integration_bench
 
-End-to-end LEZ scenarios driven through the wallet against a docker-compose Bedrock node + in-process sequencer + indexer (via `test_fixtures::TestContext`). Times each step and records borsh sizes per block, split by tx variant.
+End-to-end LEZ scenarios driven through the wallet against a docker-compose Bedrock node + in-process sequencer (via `test_fixtures::TestContext`). Times each step and records borsh sizes per block, split by tx variant.
 
 Numbers below are from a single-host docker-compose run on a 12th Gen Intel Core i7-1270P (CPU only, no GPU acceleration), Linux 7.0, Rust 1.98.1, Risc0 3.1.0. Absolute wall time and block sizes depend heavily on the bedrock config (block cadence and confirmation depth) and on dev-mode vs real proving; re-run the bench locally to characterise your own setup.
 
@@ -33,7 +33,7 @@ Tables below report dev mode for all three scenarios. A real-proving sweep is no
 
 Per scenario, every produced block is fetched via `getBlock(BlockId)` and serialized with `borsh::to_vec(&Block)`. Each transaction is serialized individually and counted by variant. Empty clock-only ticks give the per-block fixed-cost baseline. Wall time is captured per step (submit + inclusion + wallet sync) and aggregated to the per-scenario `total_s`. The one-time stack-setup cost (`shared_setup_s` at the run level) and the closing bedrock finality wait (`bedrock_finality_s` per scenario) are reported separately, not folded into `total_s`.
 
-`bedrock_finality_s` is the time for the indexer's L1-finalised block id to reach the sequencer tip. If it does not within `--finality-timeout-s` (default 300), the scenario records it as unmeasured rather than reporting the deadline as a latency.
+`bedrock_finality_s` is the time for the sequencer's L1-finalised block id to reach the sequencer tip. If it does not within `--finality-timeout-s` (default 300), the scenario records it as unmeasured rather than reporting the deadline as a latency.
 
 ## Step latencies, dev mode (`RISC0_DEV_MODE=1`)
 
@@ -45,7 +45,7 @@ Per scenario, every produced block is fetched via `getBlock(BlockId)` and serial
 
 Shared TestContext setup: 15.68 s (paid once per run). Total dev-mode wall time across all three scenarios: 1910.6 s, of which 900 s is the three finality waits.
 
-In this run the indexer did not reach the sequencer tip within the 300 s `--finality-timeout-s` after any scenario, so finality is unmeasured.
+In this run the sequencer finality did not reach its tip within the 300 s `--finality-timeout-s` after any scenario, so finality is unmeasured.
 
 Per-step breakdown for `private_chained_flow`:
 
@@ -97,4 +97,4 @@ JSON output: `target/integration_bench_dev.json` / `target/integration_bench_pro
 - Dev-mode `ppe_tx_bytes` and PPE-step latencies are not representative of production. Any fee-model input touching storage or prover cost must come from a real-proving run.
 - Single-host run, no GPU acceleration. Production prover hardware will move per-step latencies by orders of magnitude; byte counts will not change.
 - Bedrock runs locally via docker-compose, so there is no network latency between sequencer and Bedrock, and `bedrock_finality_s` is set by that config's block cadence and confirmation depth.
-- All scenarios share one TestContext for the run (a single Bedrock, sequencer, indexer and wallet, with chain state accumulating across scenarios), which matches how the node runs in production.
+- All scenarios share one TestContext for the run (a single Bedrock, sequencer and wallet, with chain state accumulating across scenarios), which matches how the node runs in production.
