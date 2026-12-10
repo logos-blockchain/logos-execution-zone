@@ -154,6 +154,34 @@ pub unsafe extern "C" fn sequencer_ffi_start_sequencer(
     )
 }
 
+/// Sets the caller name `blockchain_module` sees; call before [`sequencer_ffi_start_sequencer`].
+///
+/// # Safety
+/// `module_name` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sequencer_ffi_set_module_origin(
+    module_name: *const c_char,
+) -> FfiOperationError {
+    // SAFETY: the caller guarantees `module_name` is a valid C string.
+    let module_name = match unsafe { optional_str(module_name, "module_name") } {
+        Ok(Some(module_name)) => module_name,
+        Ok(None) => return FfiOperationError::NullPointer,
+        Err(e) => return e,
+    };
+    #[cfg(lez_module_backend)]
+    if logos_rust_sdk::set_module_origin(&module_name) {
+        FfiOperationError::Success
+    } else {
+        tracing::error!(module_name, "Another module origin is set already");
+        FfiOperationError::InvalidArgument
+    }
+    #[cfg(not(lez_module_backend))]
+    {
+        tracing::error!(module_name, "Built without `--cfg lez_module_backend`");
+        FfiOperationError::InvalidArgument
+    }
+}
+
 /// Use the caller's runtime if one was supplied, otherwise create (and own)
 /// our own. The `Runtime` wrapper drops the underlying tokio runtime only
 /// when we own it; a borrowed one is left to its external owner.

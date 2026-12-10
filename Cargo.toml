@@ -234,7 +234,10 @@ async-stream = "0.3.6"
 strum = { version = "0.28.0", features = ["derive"] }
 mockall = "0.15.0"
 
-logos-blockchain-zone-sdk = { git = "https://github.com/logos-blockchain/logos-zone-sdk.git", tag = "v0.2.1" }
+logos-blockchain-zone-sdk = { git = "https://github.com/logos-blockchain/logos-zone-sdk.git", rev = "61d17c360a4d5bdaae23dd0b4eba62353e316aea" }
+logos-blockchain-zone-sdk-module-backend = { git = "https://github.com/logos-blockchain/logos-zone-sdk.git", rev = "61d17c360a4d5bdaae23dd0b4eba62353e316aea" }
+# On the pin of the module backend's `logos-blockchain-client`, so the tree builds one copy.
+logos-rust-sdk = { git = "https://github.com/logos-co/logos-rust-sdk", rev = "b572e8172ca512b41c102d555f00258b859629c0" }
 
 keycard-rs = { git = "https://github.com/keycard-tech/keycard-rs", rev = "9535a657ba04b1e6916de51777e22b4837c1a84d" }
 
@@ -308,7 +311,10 @@ debug = "line-tables-only"
 
 [workspace.lints.rust]
 warnings = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(keycard)"] }
+unexpected_cfgs = { level = "warn", check-cfg = [
+  "cfg(keycard)",
+  "cfg(lez_module_backend)",
+] }
 
 [workspace.lints]
 clippy.all = { level = "deny", priority = -1 }
