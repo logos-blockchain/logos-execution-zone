@@ -1,6 +1,6 @@
 //! Core types for the `sequencer_stake` program.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use ed25519_dalek;
 pub use lee_core::program::PdaSeed;
@@ -86,7 +86,8 @@ impl borsh::BorshDeserialize for SequencerKey {
 #[derive(Clone, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
 pub enum Message {
     /// Locks `amount` into the stake funds account of `sequencer_key`'s ownership account.
-    /// First use initializes the ownership account's actor state for this program.
+    /// First use initializes the ownership account's actor state for this program. Refused for
+    /// a key that was slashed.
     Stake {
         sequencer_key: SequencerKey,
         amount: Balance,
@@ -110,7 +111,7 @@ pub enum Message {
     FinalizeUnstake { sequencer_key: SequencerKey },
 
     /// Burns the key's whole tracked stake, pending unstake included, to the sink and removes
-    /// its entry.
+    /// its entry for good: the key cannot stake again.
     ///
     /// Only `approvals` authorize this. The reason for the offence is not checked.
     Slash {
@@ -268,6 +269,9 @@ pub struct SequencerStakeConfig {
     pub entries: BTreeMap<SequencerKey, SequencerEntry>,
     /// Each key's standing [`Message::VoteChannelParams`] vote.
     pub params_votes: BTreeMap<SequencerKey, ChannelParams>,
+    /// Keys a [`Message::Slash`] removed. None may stake again, or the approvals that slashed
+    /// it would slash it again.
+    pub slashed: BTreeSet<SequencerKey>,
 }
 
 impl SequencerStakeConfig {
@@ -389,7 +393,8 @@ const fn two_thirds_rounded_up(n: usize) -> usize {
 }
 
 /// Bytes an approver signs. The channel id and the genesis salt keep the approval to one zone and
-/// the inscription keeps it single use.
+/// the inscription names the offence. Nothing here makes it single use: a slashed key never
+/// stakes again, so no second `Slash` finds an entry to burn.
 #[must_use]
 pub fn slash_approval_message(
     channel_id: [u8; 32],
@@ -544,6 +549,7 @@ mod tests {
                     finality_depth: 5,
                 },
             )]),
+            slashed: BTreeSet::from([test_key(3)]),
         }
     }
 
@@ -746,6 +752,7 @@ mod tests {
             salt: [0x5A; 32],
             entries: BTreeMap::from([(staying, entry(1_000, 0)), (leaving, entry(1_000, 1_000))]),
             params_votes: BTreeMap::new(),
+            slashed: BTreeSet::new(),
         };
 
         assert!(config.is_accredited_committee_member(&staying));
