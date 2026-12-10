@@ -59,7 +59,7 @@ Every field is optional, except that a `getEvents` call must carry `tx_hash` or 
 
 A ranged query is checked against the tip first, so `FromPastTip`, `ToPastTip` or `Inverted` come first: on a fresh sequencer, blocks 0 to 2000 give `to_block 2000 exceeds the indexed tip 0`, not a span error. Only a range inside the tip that asks for more than 1000 blocks at once fails with `SpanExceeded`. The response is separately capped at 8 MiB of estimated encoded size, past which the call fails with `EventResponseTooLarge`, so a client reads history in pages of ranges.
 
-Source: `lez/sequencer/service/protocol/src/lib.rs` and `lez/sequencer/service/src/service.rs`.
+Source: `lez/sequencer/service/protocol/src/lib.rs`.
 
 ## The rule that shapes designs
 

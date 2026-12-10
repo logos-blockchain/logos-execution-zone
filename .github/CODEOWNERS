@@ -109,7 +109,6 @@
 
 ## FFI bindings
 /lez/core_ffi/                                @Pravdyvy
-/lez/ffi_types/                               @Pravdyvy
 
 ## Wallet
 /lez/wallet/                                  @Pravdyvy @moudyellaz @arjentix @erhant @schouhy
