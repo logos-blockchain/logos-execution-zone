@@ -335,6 +335,7 @@ fn prepare_mock_storage_with_stake(
                 salt: [0; 32],
                 entries,
                 params_votes: BTreeMap::new(),
+                slashed: std::collections::BTreeSet::new(),
             }
             .to_bytes()
             .into(),
