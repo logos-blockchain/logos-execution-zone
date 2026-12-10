@@ -18,6 +18,7 @@
 /CONTRIBUTING.md
 /LICENSE
 /.gitignore
+/.gitattributes
 
 ## CI and build tooling
 /.github/                                     @moudyellaz @arjentix
