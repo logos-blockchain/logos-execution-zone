@@ -5177,7 +5177,6 @@ dependencies = [
  "base58",
  "bincode",
  "bip39",
- "common",
  "hex",
  "hmac-sha512",
  "itertools 0.14.0",

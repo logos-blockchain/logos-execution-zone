@@ -17,7 +17,7 @@ sequencer_core.workspace = true
 sequencer_bedrock_actor = { workspace = true, features = ["actor"] }
 wallet.workspace = true
 common = { workspace = true, features = ["test-utils"] }
-key_protocol.workspace = true
+key_protocol = { workspace = true, features = ["test_utils"] }
 serde_json.workspace = true
 bridge_core.workspace = true
 sequencer_service_rpc = { workspace = true, features = ["client"] }
