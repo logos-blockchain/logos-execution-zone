@@ -1,8 +1,7 @@
 //! Criterion microbenchmarks for client/wallet cryptographic primitives.
 //!
 //! Measures:
-//! - `KeyChain::new_os_random` (mnemonic → SSK → NSK/VSK + public keys)
-//! - `KeyChain::new_mnemonic` (same, but mnemonic exposed)
+//! - `KeyChain::new_os_random` (mnemonic → HD root SSK → NSK/VSK + public keys)
 //! - `SharedSecretKey::encapsulate` (ML-KEM-768 encapsulation, the per-recipient cost)
 //! - `EncryptionScheme::encrypt` / `decrypt` (Account note encryption)
 
@@ -20,11 +19,6 @@ fn bench_keychain(c: &mut Criterion) {
     let mut g = c.benchmark_group("keychain");
     g.sample_size(50).noise_threshold(0.05);
     g.bench_function("new_os_random", |b| b.iter(KeyChain::new_os_random));
-    g.bench_function("new_mnemonic", |b| {
-        b.iter(|| {
-            let (_kc, _mnemonic) = KeyChain::new_mnemonic("");
-        });
-    });
     g.finish();
 }
 
