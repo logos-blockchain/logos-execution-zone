@@ -392,7 +392,9 @@ const fn two_thirds_rounded_up(n: usize) -> usize {
     n.saturating_sub(n.checked_div(3).expect("the divisor is not zero"))
 }
 
-/// Bytes an approver signs. The channel id and the genesis salt keep the approval to one zone and
+/// Bytes an approver signs.
+///
+/// The channel id and the genesis salt keep the approval to one zone and
 /// the inscription names the offence. Nothing here makes it single use: a slashed key never
 /// stakes again, so no second `Slash` finds an entry to burn.
 #[must_use]
