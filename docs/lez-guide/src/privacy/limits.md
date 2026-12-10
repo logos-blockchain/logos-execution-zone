@@ -70,7 +70,7 @@ Way around: Receiving handlers for value must accept every legitimate message, o
 
 A private handler's events are not published.
 
-Way around: If an indexer must see something, send it to a public actor that emits the event.
+Way around: If an sequencer must see something, send it to a public actor that emits the event.
 
 ## No randomness, no oracles
 

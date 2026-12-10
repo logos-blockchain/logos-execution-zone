@@ -4,7 +4,7 @@ A LEZ transaction passes through two states, and a client that treats the first 
 
 It is included when the sequencer settles it into a zone block, running its public part against live state. A failure that something pays for is included as a revert and still charged; one that nothing pays for, or a malformed transaction, is dropped ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). For a private transaction this can be long after proving. It is final when the Logos L1 channel carrying that zone block has itself become immutable.
 
-Only the second is irreversible, and only it is what the indexer's `getLastFinalizedBlockId` reports.
+Only the second is irreversible, and only it is what the sequencer's `getLastFinalizedBlockId` reports.
 
 ## Where finality comes from
 
@@ -52,11 +52,10 @@ Before the channel message is final, the zone's recent history can change. The L
 
 ## What a client should do
 
-Read the watermark from the indexer, or subscribe to it:
+Read the watermark from the sequencer:
 
 ```
 getLastFinalizedBlockId      -> Option<BlockId>
-subscribeToFinalizedBlocks   -> stream of finalized block ids
 ```
 
 For anything with value attached, show the transaction once included, label it pending, and treat it as done only once its block id is at or below the watermark. The wait is `k` L1 blocks plus however long the channel takes to carry the zone block, substantial on a 120-deep testnet.
