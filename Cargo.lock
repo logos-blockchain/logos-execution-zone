@@ -7965,7 +7965,7 @@ dependencies = [
 [[package]]
 name = "ml-kem"
 version = "0.3.7"
-source = "git+https://github.com/agureev/KEMs?rev=f8a2205838ade4841c89a294a2bbe5bbab04a316#f8a2205838ade4841c89a294a2bbe5bbab04a316"
+source = "git+https://github.com/logos-blockchain/KEMs?rev=62b3c2de2432961e1a1fba52196f814b218f163d#62b3c2de2432961e1a1fba52196f814b218f163d"
 dependencies = [
  "hybrid-array",
  "kem",
@@ -8005,7 +8005,7 @@ dependencies = [
 [[package]]
 name = "module-lattice"
 version = "0.2.6"
-source = "git+https://github.com/agureev/KEMs?rev=f8a2205838ade4841c89a294a2bbe5bbab04a316#f8a2205838ade4841c89a294a2bbe5bbab04a316"
+source = "git+https://github.com/logos-blockchain/KEMs?rev=62b3c2de2432961e1a1fba52196f814b218f163d#62b3c2de2432961e1a1fba52196f814b218f163d"
 dependencies = [
  "ctutils",
  "hybrid-array",

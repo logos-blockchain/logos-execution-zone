@@ -287,7 +287,7 @@ codegen-units = 1
 # Keccak speedup for in-guest ML KEM
 [patch.crates-io]
 keccak = { git = "https://github.com/logos-blockchain/sponges", rev = "3a56e99771beedf04946eab21a4a62adc2951377" }
-ml-kem = { git = "https://github.com/agureev/KEMs", rev = "f8a2205838ade4841c89a294a2bbe5bbab04a316" }
+ml-kem = { git = "https://github.com/logos-blockchain/KEMs", rev = "62b3c2de2432961e1a1fba52196f814b218f163d" }
 curve25519-dalek = { git = "https://github.com/risc0/curve25519-dalek", rev = "385adda1fa3b66d9aaa8b8fcc99ddc324d33ba32" }
 crypto-bigint = { git = "https://github.com/risc0/RustCrypto-crypto-bigint", rev = "3ab63a6f1048833f7047d5a50532e4a4cc789384" }
 
