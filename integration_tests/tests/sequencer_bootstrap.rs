@@ -43,7 +43,7 @@ fn slow_blocks() -> SequencerPartialConfig {
 }
 
 /// Polls the sequencer's last finalized block id until it reaches `target`. The
-/// sequencer reads finalized channel history, so this is our oracle for "block
+/// sequencer observes finalizations through channel updates, so this is our oracle for "block
 /// `target` is finalized on Bedrock" — exactly what a reconstructing sequencer
 /// can read back.
 async fn wait_for_finalized(

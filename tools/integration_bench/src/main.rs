@@ -60,7 +60,7 @@ struct Cli {
     #[arg(long)]
     json_out: Option<PathBuf>,
 
-    /// How long to wait for the sequencer to reach the tip before recording the
+    /// How long to wait for the sequencer to observe the tip finalization before recording the
     /// scenario's finality as unmeasured.
     #[arg(long, default_value_t = 300)]
     finality_timeout_s: u64,

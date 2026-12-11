@@ -1,4 +1,4 @@
-//! Storage-free chain-state core shared by the LEZ sequencer:
+//! Storage-free chain-state core used by the LEZ sequencer:
 //! the [`apply_block`] entry point plus [`BlockIngestError`], [`StallReason`],
 //! [`Tip`], and [`AcceptOutcome`]. See [`ChainState`] for the two-tier model.
 

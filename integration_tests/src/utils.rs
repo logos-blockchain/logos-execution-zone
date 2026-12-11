@@ -26,7 +26,7 @@ use wallet::{
     storage::key_chain::FoundPrivateAccount,
 };
 
-/// Maximum time to wait for the sequencer to catch up to the finality.
+/// Maximum time to wait for the sequencer to observe block finalization.
 pub const L2_TO_L1_TIMEOUT: Duration = Duration::from_mins(6);
 /// Maximum time a single [`wait_until`] may poll before giving up.
 const PHASE_TIMEOUT: Duration = Duration::from_secs(360);

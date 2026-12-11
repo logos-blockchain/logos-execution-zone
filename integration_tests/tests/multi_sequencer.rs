@@ -5,7 +5,7 @@
 
 //! Two sequencers share one channel: both are staked at genesis, so the channel
 //! is created already accrediting `[A, B]`, B syncs the chain A began, both
-//! produce on their turns, and A, B converge on the same chain.
+//! produce on their turns, then A and B converge on the same chain.
 
 use std::time::Duration;
 

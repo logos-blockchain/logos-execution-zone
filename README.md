@@ -235,7 +235,7 @@ just resolve-bedrock-node
 docker compose up                          # add --profile monitoring for Prometheus, Loki + Grafana
 ```
 
-Bedrock and sequencer state persist in volumes, so `docker compose stop`/`start` and
+Bedrock and sequencer states persist in volumes, so `docker compose stop`/`start` and
 rebuilds resume where they left off. To start over from a fresh chain:
 
 ```bash

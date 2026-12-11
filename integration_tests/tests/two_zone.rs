@@ -77,7 +77,7 @@ async fn two_zones_share_one_bedrock_and_both_advance() -> Result<()> {
     Ok(())
 }
 
-/// Wait for the sequencer to produce past genesis and the sequencer to finalize up
+/// Wait for the sequencer to produce past genesis and the observe finalizations up
 /// to it. Returns the sequencer's finalized block id.
 async fn wait_until_zone_live(label: &str, sequencer_client: &SequencerClient) -> Result<u64> {
     let wait = async {

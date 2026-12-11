@@ -1,7 +1,7 @@
 # Shared build base: Rust toolchain + risc0 r0vm.
 #
 # This is the single source of truth for the r0vm install that the sequencer
-# service images depend on. It is consumed as a named build context
+# service image depends on. It is consumed as a named build context
 # called `risc0_base` (the service Dockerfiles start with `FROM risc0_base`).
 #
 # Wiring:
