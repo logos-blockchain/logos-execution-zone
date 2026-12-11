@@ -6,7 +6,7 @@ Source: `lez/sequencer/service/rpc/src/lib.rs` for the interface, `lez/sequencer
 
 ## The sequencer's own RPC
 
-The sequencer can answer clients about both the latest and finalized state**,** and supports the following methods:
+The sequencer can answer clients about both the latest and finalized state, and supports the following methods:
 
 | Method | Returns |
 |---|---|
