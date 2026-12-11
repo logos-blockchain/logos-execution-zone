@@ -2871,6 +2871,40 @@ enum FfiOperationError wallet_ffi_receive_pending_message_with(struct WalletHand
                                                                struct FfiTransferResult *out_result);
 
 /**
+ * Encode an initial Schnorr key commitment as an experimental LEZ Code.
+ *
+ * Network: 0 = mainnet, 1 = testnet.
+ * The returned string must be released with primitives_ffi_free_cstring.
+ * No wallet or network access is performed.
+ *
+ * # Safety
+ * All pointers must be valid, aligned and non-overlapping.
+ * out_code must point to writable pointer storage.
+ * commitment must point to a readable FfiBytes32.
+ */
+enum FfiOperationError wallet_ffi_encode_receive_code(uint8_t network,
+                                                      const struct FfiBytes32 *commitment,
+                                                      char **out_code);
+
+/**
+ * Decode an experimental LEZ Code using an explicit expected network.
+ *
+ * Network: 0 = mainnet, 1 = testnet.
+ * Outputs are written only on success.
+ * No wallet or network access is performed.
+ *
+ * # Safety
+ * code must point to len readable bytes.
+ * Output pointers must be valid, aligned and writable.
+ * Input and output regions must not overlap.
+ */
+enum FfiOperationError wallet_ffi_decode_receive_code(uint8_t network,
+                                                      const uint8_t *code,
+                                                      uintptr_t len,
+                                                      struct FfiSigningKeyState *out_initial_key,
+                                                      struct FfiBytes32 *out_account_id);
+
+/**
  * Writes one `program_loader` bytecode segment.
  *
  * # Safety
