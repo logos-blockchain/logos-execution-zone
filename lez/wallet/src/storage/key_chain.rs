@@ -11,7 +11,7 @@ use key_protocol::key_management::{
     KeyChain,
     group_key_holder::GroupKeyHolder,
     key_tree::{KeyTreePrivate, KeyTreePublic, chain_index::ChainIndex, traits::KeyTreeNode as _},
-    secret_holders::SeedHolder,
+    secret_holders::{SecretSpendingKey, SeedHolder},
     viewing::ViewingSecretKey,
 };
 use lee::{
@@ -411,26 +411,57 @@ impl UserKeyChain {
                 )
             })
             .chain(self.shared_private_accounts.values().filter_map(|entry| {
-                let keys = self.derive_shared_account_keys(entry)?;
+                let ssk = self.shared_account_secret_spending_key(entry)?;
+                let private_key_holder = ssk.produce_private_key_holder(None);
                 Some((
-                    keys.nullifier_public_key,
-                    keys.viewing.secret_key.clone(),
-                    keys.private_key_holder.nullifier_secret_key(),
+                    private_key_holder.generate_nullifier_public_key(),
+                    ViewingSecretKey::derive(&ssk, None),
+                    private_key_holder.nullifier_secret_key(),
                 ))
             }))
     }
 
-    /// Re-derives the [`KeyChain`] for a shared account `entry`, dispatching on PDA vs
-    /// regular. `None` if the group key holder is absent.
+    /// Re-derives the [`KeyChain`] for a shared account `entry`. `None` if the group key holder
+    /// is absent.
     #[must_use]
     pub fn derive_shared_account_keys(&self, entry: &SharedAccountEntry) -> Option<KeyChain> {
+        self.shared_account_secret_spending_key(entry)
+            .map(|ssk| KeyChain::from_ssk(ssk, None))
+    }
+
+    /// The viewing secret key and nullifier secret key of an owned or shared account, without
+    /// deriving its viewing public key.
+    fn viewing_and_nullifier_secret_keys(
+        &self,
+        account_id: AccountId,
+    ) -> Option<(ViewingSecretKey, NullifierSecretKey)> {
+        if let Some(found) = self.private_account(account_id) {
+            return Some((
+                found.key_chain.viewing.secret_key.clone(),
+                found.key_chain.private_key_holder.nullifier_secret_key(),
+            ));
+        }
+        let entry = self.shared_private_account(account_id)?;
+        let ssk = self.shared_account_secret_spending_key(entry)?;
+        Some((
+            ViewingSecretKey::derive(&ssk, None),
+            ssk.produce_private_key_holder(None).nullifier_secret_key(),
+        ))
+    }
+
+    /// The [`SecretSpendingKey`] of a shared account `entry`, dispatching on PDA vs regular,
+    /// for callers that need no viewing public key. `None` if the group key holder is absent.
+    fn shared_account_secret_spending_key(
+        &self,
+        entry: &SharedAccountEntry,
+    ) -> Option<SecretSpendingKey> {
         let holder = self.group_key_holder(&entry.group_label)?;
         Some(match &entry.derivation {
             SharedAccountDerivation::Regular { derivation_id } => {
-                holder.derive_regular_shared_account_keys(derivation_id)
+                holder.regular_shared_account_secret_spending_key(derivation_id)
             }
             SharedAccountDerivation::Pda { seed, program_id } => {
-                holder.derive_keys_for_pda(program_id, seed)
+                holder.secret_spending_key_for_pda(program_id, seed)
             }
         })
     }
@@ -476,10 +507,10 @@ impl UserKeyChain {
 
         // Same for the shared accounts.
         for (&account_id, entry) in self.shared_private_accounts_iter() {
-            let Some(keys) = self.derive_shared_account_keys(entry) else {
+            let Some(ssk) = self.shared_account_secret_spending_key(entry) else {
                 continue;
             };
-            let nsk = keys.private_key_holder.nullifier_secret_key();
+            let nsk = ssk.produce_private_key_holder(None).nullifier_secret_key();
             index.track(account_id, &entry.account, &nsk);
         }
 
@@ -614,8 +645,12 @@ impl UserKeyChain {
             .shared_private_accounts
             .values()
             .find(|entry| {
-                self.derive_shared_account_keys(entry)
-                    .is_some_and(|keys| keys.nullifier_public_key == recipient.npk)
+                self.shared_account_secret_spending_key(entry)
+                    .is_some_and(|ssk| {
+                        ssk.produce_private_key_holder(None)
+                            .generate_nullifier_public_key()
+                            == recipient.npk
+                    })
             })
             .cloned()
         else {
@@ -711,9 +746,9 @@ impl UserKeyChain {
             &Commitment,
         ) -> Option<(PrivateAccountKind, Account)>,
     ) -> Option<Nullifier> {
-        let keys = self.managed_private_account(account_id)?.keys;
-        let secret = keys.viewing.decapsulate(&action.encrypted_post_state.epk)?;
-        let nsk = keys.private_key_holder.nullifier_secret_key();
+        let (vsk, nsk) = self.viewing_and_nullifier_secret_keys(account_id)?;
+        let secret =
+            SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &vsk.d, &vsk.z)?;
 
         // Commitments are shuffled apart from their notes: try each, keeping the state it commits.
         let (kind, new_account) = committed.iter().find_map(|commitment| {

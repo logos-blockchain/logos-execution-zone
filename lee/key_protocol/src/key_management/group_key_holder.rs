@@ -122,7 +122,8 @@ impl GroupKeyHolder {
     /// Each distinct `(program_id, pda_seed)` pair produces a distinct SSK in the full 256-bit
     /// space, so adversarial seed-grinding cannot collide two PDAs' derived keys under the same
     /// group. Uses the codebase's 32-byte protocol-versioned domain-separation convention.
-    fn secret_spending_key_for_pda(
+    #[must_use]
+    pub fn secret_spending_key_for_pda(
         &self,
         program_id: &ProgramId,
         pda_seed: &PdaSeed,
@@ -154,12 +155,24 @@ impl GroupKeyHolder {
     /// (e.g. derived deterministically from the account's derivation id).
     #[must_use]
     pub fn derive_keys_for_shared_account(&self, derivation_seed: &[u8; 32]) -> KeyChain {
+        KeyChain::from_ssk(
+            self.secret_spending_key_for_shared_account(derivation_seed),
+            None,
+        )
+    }
+
+    /// The [`SecretSpendingKey`] behind [`Self::derive_keys_for_shared_account`].
+    #[must_use]
+    pub fn secret_spending_key_for_shared_account(
+        &self,
+        derivation_seed: &[u8; 32],
+    ) -> SecretSpendingKey {
         const PREFIX: &[u8; 32] = b"/LEE/v0.3/GroupKeyDerivation/SHA";
         let mut hasher = sha2::Sha256::new();
         hasher.update(PREFIX);
         hasher.update(self.gms);
         hasher.update(derivation_seed);
-        KeyChain::from_ssk(SecretSpendingKey(hasher.finalize_fixed().into()), None)
+        SecretSpendingKey(hasher.finalize_fixed().into())
     }
 
     /// Derive keys for a shared regular account from its wallet-local `derivation_id`.
@@ -168,12 +181,24 @@ impl GroupKeyHolder {
     /// to [`Self::derive_keys_for_shared_account`].
     #[must_use]
     pub fn derive_regular_shared_account_keys(&self, derivation_id: &[u8; 32]) -> KeyChain {
+        KeyChain::from_ssk(
+            self.regular_shared_account_secret_spending_key(derivation_id),
+            None,
+        )
+    }
+
+    /// The [`SecretSpendingKey`] behind [`Self::derive_regular_shared_account_keys`].
+    #[must_use]
+    pub fn regular_shared_account_secret_spending_key(
+        &self,
+        derivation_id: &[u8; 32],
+    ) -> SecretSpendingKey {
         const PREFIX: &[u8; 32] = b"/LEE/v0.3/SharedAccountTag/\x00\x00\x00\x00\x00";
         let mut hasher = sha2::Sha256::new();
         hasher.update(PREFIX);
         hasher.update(derivation_id);
         let derivation_seed: [u8; 32] = hasher.finalize().into();
-        self.derive_keys_for_shared_account(&derivation_seed)
+        self.secret_spending_key_for_shared_account(&derivation_seed)
     }
 
     /// Encrypts this holder's GMS under the recipient's [`SealingPublicKey`].
