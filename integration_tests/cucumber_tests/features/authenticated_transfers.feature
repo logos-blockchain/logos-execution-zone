@@ -3,8 +3,7 @@ Feature: Authenticated transfers
   @auth_transfer_ci
   # Mirrors integration_tests/tests/native_transfer/public.rs::successful_transfer_to_existing_account.
   # Coverage is equivalent for the transfer behavior and stronger for lifecycle coverage:
-  # It uses balance
-  # deltas instead of the legacy test's fixed 9900/20100 values.
+  # It uses balance deltas instead of the legacy test's fixed 9900/20100 values.
   Scenario: Transfer funds between configured public accounts
     Given a LEZ stack with configured public accounts
     When I transfer 100 from the first configured public account to the second as "PUBLIC_TRANSFER"

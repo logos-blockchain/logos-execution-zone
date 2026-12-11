@@ -1,6 +1,6 @@
 # Running a node
 
-A local stack is three processes: a Logos blockchain node (Bedrock, the L1 node) and the LEZ sequencer. The sequencer needs a channel on the L1 node, which it creates once during setup.
+A local stack is two processes: a Logos blockchain node (Bedrock, the L1 node) and the LEZ sequencer. The sequencer needs a channel on the L1 node, which it creates once during setup.
 
 The canonical commands are in the repository `README.md` under "Run the sequencer and node".
 

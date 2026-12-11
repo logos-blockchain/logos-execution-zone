@@ -191,13 +191,13 @@ We provide a `Justfile` for developer and user needs, you can run the whole setu
 just run-bedrock
 ```
 
-#### 2'rd Terminal
+#### 2'nd Terminal
 
 ```bash
 just run-sequencer
 ```
 
-#### 3'th Terminal
+#### 3'rd Terminal
 
 ```bash
 just run-explorer

@@ -302,6 +302,8 @@ pub const fn default_stale_refund_slots() -> u64 {
     300
 }
 
+/// Slots of finalized history each read covers by default. Bedrock slots follow the wall clock,
+/// so history is mostly empty slots that wide batches cross in few requests.
 #[must_use]
 pub const fn default_backfill_batch_slots() -> NonZero<u64> {
     NonZero::new(10_000).expect("nonzero")
