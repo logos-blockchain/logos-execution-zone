@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 
-use key_protocol::key_management::{
-    KeyChain, key_tree::chain_index::ChainIndex, secret_holders::SecretSpendingKey,
-};
+use key_protocol::key_management::{KeyChain, key_tree::chain_index::ChainIndex};
 use lee::{
-    Account, AccountId, Recipient, RecoveryBinding, V03State,
+    Account, AccountId, Recipient, V03State,
     program::Program,
     signature::{PublicAccountSecret, public_account_id},
 };
@@ -19,16 +17,6 @@ const PRIVATE_KEY_PUB_ACC_A: [u8; 32] = [
 const PRIVATE_KEY_PUB_ACC_B: [u8; 32] = [
     113, 121, 64, 177, 204, 85, 229, 214, 178, 6, 109, 191, 29, 154, 63, 38, 242, 18, 244, 219, 8,
     208, 35, 136, 23, 127, 207, 237, 216, 169, 190, 27,
-];
-
-const SSK_PRIV_ACC_A: [u8; 32] = [
-    93, 13, 190, 240, 250, 33, 108, 195, 176, 40, 144, 61, 4, 28, 58, 112, 53, 161, 42, 238, 155,
-    27, 23, 176, 208, 121, 15, 229, 165, 180, 99, 143,
-];
-
-const SSK_PRIV_ACC_B: [u8; 32] = [
-    48, 175, 124, 10, 230, 240, 166, 14, 249, 254, 157, 226, 208, 124, 122, 177, 203, 139, 192,
-    180, 43, 120, 55, 151, 50, 21, 113, 22, 254, 83, 148, 56,
 ];
 
 // LGO-scale balances (10^9 atomic units per LGO): once transactions pay real
@@ -92,54 +80,6 @@ pub fn initial_pub_accounts_private_keys() -> Vec<PublicAccountPrivateInitialDat
     ]
 }
 
-fn key_chain_from_ssk(ssk: [u8; 32]) -> KeyChain {
-    let secret_spending_key = SecretSpendingKey(ssk);
-    let private_key_holder = secret_spending_key.produce_private_key_holder(None);
-    let nullifier_public_key = private_key_holder.generate_nullifier_public_key();
-    let viewing_public_key = private_key_holder.generate_viewing_public_key();
-
-    KeyChain {
-        secret_spending_key,
-        private_key_holder,
-        nullifier_public_key,
-        viewing_public_key,
-    }
-}
-
-/// The testnet's private accounts. They start uninitialized: genesis funds them with pending
-/// credits that their owners receive.
-#[must_use]
-pub fn initial_priv_accounts_private_keys() -> Vec<PrivateAccountPrivateInitialData> {
-    let key_chain_1 = key_chain_from_ssk(SSK_PRIV_ACC_A);
-    let key_chain_2 = key_chain_from_ssk(SSK_PRIV_ACC_B);
-
-    vec![
-        PrivateAccountPrivateInitialData {
-            account: Account::default(),
-            key_chain: key_chain_1,
-            chain_index: None,
-            kind: PrivateAccountKind::Regular,
-        },
-        PrivateAccountPrivateInitialData {
-            account: Account::default(),
-            key_chain: key_chain_2,
-            chain_index: None,
-            kind: PrivateAccountKind::Regular,
-        },
-    ]
-}
-
-/// The recovery bindings of the private accounts' canonical addresses.
-///
-/// Generated once under fresh encapsulation randomness by `regenerate_genesis_recovery_bindings`
-/// and pinned, so every node builds the same genesis and genesis credits to these addresses
-/// publish.
-#[must_use]
-pub fn initial_recovery_bindings() -> Vec<RecoveryBinding> {
-    borsh::from_slice(include_bytes!("genesis_recovery_bindings.bin"))
-        .expect("the pinned recovery bindings decode")
-}
-
 #[must_use]
 pub fn initial_public_user_accounts() -> Vec<PublicAccountPublicInitialData> {
     let initial_account_ids = initial_pub_accounts_private_keys()
@@ -160,30 +100,28 @@ pub fn initial_public_user_accounts() -> Vec<PublicAccountPublicInitialData> {
 }
 
 fn initial_public_accounts() -> HashMap<AccountId, Account> {
-    initial_public_user_accounts()
-        .iter()
-        .map(|acc_data| (acc_data.account_id, Account::funded(acc_data.balance)))
-        .chain([(
+    [
+        (
             system_accounts::bridge_account_id(),
             system_accounts::bridge_account(),
-        )])
-        .chain([(
+        ),
+        (
             system_accounts::clock_account_id(),
             system_accounts::clock_account(),
-        )])
-        .chain([(
+        ),
+        (
             system_accounts::sequencer_stake_config_account_id(),
             system_accounts::sequencer_stake_config_account(None, None),
-        )])
-        .chain([
-            (
-                system_accounts::fee_state_account_id(),
-                system_accounts::fee_state_account(),
-            ),
-            (system_accounts::fee_escrow_account_id(), Account::default()),
-            (system_accounts::fee_inbox_account_id(), Account::default()),
-        ])
-        .collect()
+        ),
+        (
+            system_accounts::fee_state_account_id(),
+            system_accounts::fee_state_account(),
+        ),
+        (system_accounts::fee_escrow_account_id(), Account::default()),
+        (system_accounts::fee_inbox_account_id(), Account::default()),
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// System programs changed only by a protocol upgrade, seeded immutable: `system_upgrader`, the
@@ -212,13 +150,28 @@ fn system_registry() -> (AccountId, Account) {
     )
 }
 
-/// The pre-genesis state.
+/// The pre-genesis state: system accounts and programs, no user account.
 #[must_use]
 pub fn initial_state() -> V03State {
+    genesis_builder().build()
+}
+
+/// [`initial_state`] with the test accounts funded, for tests.
+#[must_use]
+pub fn test_initial_state() -> V03State {
+    genesis_builder()
+        .with_public_accounts(
+            initial_public_user_accounts()
+                .into_iter()
+                .map(|data| (data.account_id, Account::funded(data.balance))),
+        )
+        .build()
+}
+
+fn genesis_builder() -> lee::GenesisBuilder {
     lee::GenesisBuilder::new()
         .with_public_accounts(initial_public_accounts())
         .with_public_accounts([system_registry()])
-        .with_recovery_bindings(initial_recovery_bindings())
         .with_programs_at(
             protocol_upgradable_programs()
                 .into_iter()
@@ -231,43 +184,18 @@ pub fn initial_state() -> V03State {
                         }),
                 ),
         )
-        .build()
 }
 
 #[cfg(test)]
 mod tests {
     use std::str::FromStr as _;
 
-    use key_protocol::key_management::secret_holders::ViewingSecretKey;
     use program_loader_core::LoaderActorState as _;
 
     use super::*;
 
-    const VSK_D_PRIV_ACC_A: [u8; 32] = [
-        37, 79, 203, 133, 143, 28, 149, 228, 53, 195, 241, 240, 40, 28, 11, 81, 126, 209, 253, 79,
-        167, 213, 4, 162, 9, 183, 132, 78, 248, 92, 134, 198,
-    ];
-
-    const VSK_Z_PRIV_ACC_A: [u8; 32] = [
-        197, 94, 192, 175, 68, 106, 201, 229, 125, 33, 51, 144, 81, 154, 230, 37, 209, 230, 150,
-        29, 73, 203, 166, 56, 65, 178, 205, 15, 101, 81, 111, 150,
-    ];
-
-    const VSK_D_PRIV_ACC_B: [u8; 32] = [
-        221, 28, 168, 185, 246, 234, 210, 245, 219, 3, 116, 190, 178, 31, 49, 79, 246, 147, 101,
-        161, 120, 32, 218, 191, 23, 209, 8, 38, 184, 92, 104, 177,
-    ];
-
-    const VSK_Z_PRIV_ACC_B: [u8; 32] = [
-        167, 68, 2, 131, 197, 10, 239, 237, 52, 80, 87, 51, 21, 153, 205, 222, 117, 159, 204, 16,
-        66, 136, 209, 158, 243, 254, 168, 14, 19, 222, 8, 97,
-    ];
-
     const PUB_ACC_A_TEXT_ADDR: &str = "8EBjKBe6VuFaVvqvapjFPVvGbRXKbJ8XqyQsUXGpGLKf";
     const PUB_ACC_B_TEXT_ADDR: &str = "C9rb1MjdEzhFxHy3wxN2gnZQmuLE4eaVDFKxbcVG2eVq";
-
-    const PRIV_ACC_A_TEXT_ADDR: &str = "44KVvzvh2ephQU9aR5snboGUXKgS1FnPYh1W4KZKwmhm";
-    const PRIV_ACC_B_TEXT_ADDR: &str = "478hD6LXFTYu5gRRkWkCyXPRsWgCwAfRredoCUfxr5b9";
 
     #[test]
     fn pub_state_consistency() {
@@ -302,64 +230,20 @@ mod tests {
     }
 
     #[test]
-    fn private_state_consistency() {
-        let init_private_accs_keys = initial_priv_accounts_private_keys();
-
-        // `nsk`/`npk` carry no constants of their own: the key chains derive from `SSK_*`, and the
-        // two address canaries below pin H(PREFIX || npk || vpk), so drift anywhere
-        // in ask -> nsk -> npk or in vsk -> vpk moves one of them. Nothing is left unpinned.
-        // `VSK_*` stays pinned separately because it is the last value on the vsk -> vpk leg that
-        // a test can compare directly.
-        assert_eq!(
-            init_private_accs_keys[0]
-                .key_chain
-                .private_key_holder
-                .viewing_secret_key,
-            ViewingSecretKey::new(VSK_D_PRIV_ACC_A, VSK_Z_PRIV_ACC_A)
-        );
-        assert_eq!(
-            init_private_accs_keys[1]
-                .key_chain
-                .private_key_holder
-                .viewing_secret_key,
-            ViewingSecretKey::new(VSK_D_PRIV_ACC_B, VSK_Z_PRIV_ACC_B)
-        );
-
-        assert_eq!(
-            init_private_accs_keys[0].account_id().to_string(),
-            PRIV_ACC_A_TEXT_ADDR
-        );
-        assert_eq!(
-            init_private_accs_keys[1].account_id().to_string(),
-            PRIV_ACC_B_TEXT_ADDR
-        );
+    fn the_initial_state_holds_no_test_account() {
+        let state = initial_state();
+        for data in initial_public_user_accounts() {
+            assert_eq!(state.get_account_by_id(data.account_id), Account::default());
+        }
     }
 
     #[test]
-    fn the_pinned_recovery_bindings_name_the_private_accounts_none_of_them_funded() {
-        let state = initial_state();
-        let accounts = initial_priv_accounts_private_keys();
-        let bindings = initial_recovery_bindings();
-        assert_eq!(bindings.len(), accounts.len());
-
-        for (data, binding) in accounts.iter().zip(&bindings) {
-            let keys = &data.key_chain.private_key_holder;
-            assert_eq!(binding.address, data.account_id());
+    fn the_test_initial_state_funds_the_test_accounts() {
+        let state = test_initial_state();
+        for data in initial_public_user_accounts() {
             assert_eq!(
-                Recipient::recover(
-                    binding.address,
-                    &binding.note,
-                    &keys.viewing_secret_key.d,
-                    &keys.viewing_secret_key.z
-                ),
-                Some(data.recipient())
-            );
-            assert_eq!(state.recovery_binding(binding.address), Some(&binding.note));
-            assert!(
-                !state.is_spent(&lee_core::Nullifier::for_account_initialization(
-                    &binding.address,
-                    &keys.nullifier_secret_key()
-                ))
+                state.get_account_by_id(data.account_id),
+                Account::funded(data.balance)
             );
         }
     }

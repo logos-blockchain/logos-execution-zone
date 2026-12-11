@@ -173,6 +173,8 @@ pub struct V03State {
         deserialize_with = "crate::encoding::persistent::deserialize_ordered_map"
     )]
     recovery_bindings: RedBlackTreeMapSync<AccountId, EncryptedNote>,
+    /// The id of the zone this state belongs to, which every signature is bound to.
+    zone: [u8; 32],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -193,6 +195,7 @@ impl Default for V03State {
             private_state,
             publications: RedBlackTreeMapSync::new_sync(),
             recovery_bindings: RedBlackTreeMapSync::new_sync(),
+            zone: [0; 32],
         }
     }
 }
@@ -201,6 +204,17 @@ impl V03State {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub const fn zone(&self) -> [u8; 32] {
+        self.zone
+    }
+
+    #[must_use]
+    pub const fn with_zone(mut self, zone: [u8; 32]) -> Self {
+        self.zone = zone;
+        self
     }
 
     #[must_use]
@@ -471,6 +485,7 @@ impl V03State {
             private_state: (commitment_set, nullifier_set),
             publications,
             recovery_bindings,
+            zone,
         } = self;
 
         let mut accounts: Vec<(&AccountId, &Account)> = public_state.iter().collect();
@@ -486,6 +501,7 @@ impl V03State {
             hasher.update(len.to_le_bytes());
             hasher.update(&bytes);
         }
+        hasher.update(zone);
         hasher.update(commitment_set.digest());
         let mut encoded = Vec::new();
         serialize_map(&commitment_set.commitments, &mut encoded)
@@ -514,14 +530,25 @@ impl V03State {
         Ok(())
     }
 
+    pub(crate) fn check_nullifiers_are_unspent(
+        &self,
+        new_nullifiers: &[(Nullifier, CommitmentSetDigest)],
+    ) -> Result<(), LeeError> {
+        if new_nullifiers
+            .iter()
+            .any(|(nullifier, _)| self.private_state.1.contains(nullifier))
+        {
+            return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_nullifiers_are_valid(
         &self,
         new_nullifiers: &[(Nullifier, CommitmentSetDigest)],
     ) -> Result<(), LeeError> {
-        for (nullifier, digest) in new_nullifiers {
-            if self.private_state.1.contains(nullifier) {
-                return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
-            }
+        self.check_nullifiers_are_unspent(new_nullifiers)?;
+        for (_, digest) in new_nullifiers {
             if !self.is_known_commitment_root(digest) {
                 return Err(LeeError::InvalidInput(
                     "Unrecognized commitment set digest".to_owned(),
@@ -534,6 +561,22 @@ impl V03State {
     /// Whether `digest` is a root the commitment tree has actually had at some point.
     pub(crate) fn is_known_commitment_root(&self, digest: &CommitmentSetDigest) -> bool {
         self.private_state.0.root_history.contains(digest)
+    }
+
+    pub(crate) fn check_recovery_bindings_are_unbound(
+        &self,
+        bindings: &[RecoveryBinding],
+    ) -> Result<(), LeeError> {
+        for binding in bindings {
+            ensure!(
+                !self.recovery_bindings.contains_key(&binding.address),
+                LeeError::InvalidInput(format!(
+                    "A recovery binding for {} already exists",
+                    binding.address
+                ))
+            );
+        }
+        Ok(())
     }
 
     pub(crate) fn check_recovery_bindings_are_new(
@@ -569,6 +612,21 @@ impl V03State {
                 .into_iter()
                 .map(|(account_id, balance)| (account_id, Account::funded(balance))),
         )
+    }
+
+    /// Initializes state with given publications, as a transaction publishing them would.
+    #[must_use]
+    pub fn with_publications(
+        mut self,
+        publications: impl IntoIterator<Item = Publication>,
+    ) -> Self {
+        let publications: Vec<Publication> = publications.into_iter().collect();
+        let messages: Vec<Commitment> = publications.iter().map(Publication::commitment).collect();
+        let positions = self.private_state.0.append(&[], &messages);
+        for (position, publication) in positions.into_iter().zip(publications) {
+            self.publications.insert_mut(position, publication);
+        }
+        self
     }
 
     pub fn force_insert_account(&mut self, account_id: AccountId, account: Account) {

@@ -119,6 +119,18 @@ impl TestContext {
             .await
     }
 
+    /// The zone id of the default zone, which its signatures are bound to.
+    ///
+    /// Panics in case if there is more than one zone.
+    pub async fn default_zone_id(&self) -> Result<[u8; 32]> {
+        Ok(self
+            .sequencer_client()
+            .get_zone_id()
+            .await
+            .context("Failed to get the zone id")?
+            .0)
+    }
+
     /// Reference for the default zone(in case if only one present).
     ///
     /// Panics in case if there is more than one zone.
@@ -648,6 +660,7 @@ impl ZoneTestContextBuilder {
             // founding stakes must clear.
             let mut actions = config::genesis_sequencer_stakes(
                 &sequencer_keys,
+                mn_config.bedrock_channel,
                 sequencer_partial_config.unwrap_or_default().channel_params,
             )
             .context("Failed to build the founding sequencer stakes")?;
@@ -1045,7 +1058,7 @@ pub async fn verify_commitment_is_in_state(
     seq_client: &SequencerClient,
 ) -> bool {
     seq_client
-        .get_proofs_and_root(vec![commitment], Vec::new())
+        .get_proofs_and_root(vec![commitment], Vec::new(), None)
         .await
         .ok()
         .and_then(|(proofs, _, _)| proofs.into_iter().next().flatten())
@@ -1084,7 +1097,7 @@ async fn wait_until_genesis(client: &SequencerClient) -> Result<()> {
 
     let wait = async {
         loop {
-            if client.get_last_block_id().await? >= 1 {
+            if client.get_last_block_id().await?.unwrap_or(0) >= 1 {
                 return Ok::<(), anyhow::Error>(());
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
@@ -1103,17 +1116,7 @@ pub fn spawn_standalone_bedrock_actor(
     bedrock_addr: SocketAddr,
     channel_id: ChannelId,
 ) -> Result<ActorRef<StandaloneBedrockActor>> {
-    let mut storage = MockStorageActor::default();
-    storage
-        .expect_handle_get_zone_checkpoint()
-        .returning(|_msg, _ctx| Ok(None));
-    storage
-        .expect_handle_put_final_configs_bytes()
-        .returning(|_msg, _ctx| Ok(()));
-    storage
-        .expect_handle_update_zone_checkpoint()
-        .returning(|_msg, _ctx| Ok(()));
-    let storage_ref = MockStorageActor::spawn(storage);
+    let storage_ref = MockStorageActor::spawn(MockStorageActor::new());
 
     Ok(StandaloneBedrockActor::spawn(
         sequencer_bedrock_actor::actor::Args {

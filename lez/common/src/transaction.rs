@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use borsh::{BorshDeserialize, BorshSerialize};
-use lee::{AccountId, Actor, Authority, SignedTransaction as _, V03State, ValidatedStateDiff};
+use lee::{
+    AccountId, Actor, Authority, SignedTransaction as _, V03State, ValidatedStateDiff,
+    encoding::privacy_preserving_transaction::MAX_BOUNDARY_STEPS,
+};
 use lee_core::{
     BlockId, Timestamp,
     account::Balance,
@@ -13,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::HashType;
+
+/// The largest `max_block_size` any chain can set, so no includable transaction is bigger.
+pub const MAX_SUBMITTED_LEN: u64 = sequencer_stake_core::MAX_MAX_BLOCK_SIZE;
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[expect(
@@ -34,6 +40,26 @@ impl Serialize for LeeTransaction {
 impl<'de> Deserialize<'de> for LeeTransaction {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         crate::borsh_base64::deserialize(deserializer)
+    }
+}
+
+/// The ingress form of [`LeeTransaction`]: same JSON, decoded under a byte cap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct SubmittedTransaction(pub LeeTransaction);
+
+impl From<LeeTransaction> for SubmittedTransaction {
+    fn from(tx: LeeTransaction) -> Self {
+        Self(tx)
+    }
+}
+
+impl<'de> Deserialize<'de> for SubmittedTransaction {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes = crate::borsh_base64::decode(deserializer, MAX_SUBMITTED_LEN)?;
+        LeeTransaction::from_ingress_bytes(&bytes)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -131,9 +157,28 @@ impl LeeTransaction {
     pub fn transaction_stateless_check(self) -> Result<Self, TransactionMalformationError> {
         match &self {
             Self::Public(tx) => tx.check_stateless()?,
-            Self::PrivacyPreserving(tx) => tx.check_stateless()?,
+            Self::PrivacyPreserving(tx) => {
+                let steps = tx.longest_boundary();
+                if steps > MAX_BOUNDARY_STEPS {
+                    return Err(TransactionMalformationError::BoundaryTooLong {
+                        steps,
+                        max: MAX_BOUNDARY_STEPS,
+                    });
+                }
+                tx.check_stateless()?
+            }
         };
         Ok(self)
+    }
+
+    /// Bounded decode for submitted transactions only; blocks keep the canonical decode.
+    pub fn from_ingress_bytes(bytes: &[u8]) -> Result<Self, lee::error::LeeError> {
+        match bytes.split_first() {
+            Some((1, inner)) => Ok(Self::PrivacyPreserving(
+                lee::PrivacyPreservingTransaction::from_ingress_bytes(inner)?,
+            )),
+            _ => Ok(borsh::from_slice(bytes)?),
+        }
     }
 
     /// Authenticates the signers against `state` and, ahead of it, against `pending` keys (see
@@ -253,6 +298,8 @@ pub enum TransactionMalformationError {
     FailedToDecode { tx: HashType },
     #[error("Transaction size {size} exceeds maximum allowed size of {max} bytes")]
     TransactionTooLarge { size: usize, max: usize },
+    #[error("Boundary of {steps} steps exceeds the admitted {max}")]
+    BoundaryTooLong { steps: usize, max: usize },
 }
 
 /// A struct encoding a vector of transaction events alongside a fingerprint of a
@@ -346,6 +393,24 @@ pub fn is_system_injection(tx: &LeeTransaction) -> bool {
     crate::system_upgrades::is_system_upgrader_tx(tx)
 }
 
+/// The L1 op id of the deposit `tx` mints, when it is an injected bridge deposit.
+#[must_use]
+pub fn injected_deposit_op_id(tx: &LeeTransaction) -> Option<[u8; 32]> {
+    if !is_system_injection(tx) {
+        return None;
+    }
+    let (to, message) = tx.public_call()?;
+    if to.program_account_id != programs::bridge_account_id() {
+        return None;
+    }
+    match borsh::from_slice::<bridge_core::Message>(message).ok()? {
+        bridge_core::Message::Deposit {
+            l1_deposit_op_id, ..
+        } => Some(l1_deposit_op_id),
+        bridge_core::Message::Withdraw { .. } => None,
+    }
+}
+
 /// Whether `tx` invokes the sequencer-stake program.
 ///
 /// Committee-lifecycle operations (stake, unstake, slash) are fee-exempt: a
@@ -437,8 +502,8 @@ fn fee_state_actor() -> Actor {
 ///
 /// This is needed because the producer chooses its own payout account.
 pub fn validate_reward_target(target: AccountId) -> Result<(), String> {
-    let is_restricted = std::iter::once(system_accounts::clock_account_id())
-        .chain(system_accounts::fee_account_ids())
+    let is_restricted = system_accounts::restricted_account_ids()
+        .into_iter()
         .chain(std::iter::once(system_accounts::bridge_account_id()))
         .any(|id| id == target);
     if is_restricted {
@@ -531,9 +596,7 @@ fn validate_no_restricted_account_modification(
     diff: &ValidatedStateDiff,
 ) -> Result<(), lee::error::LeeError> {
     let fee_inbox = system_accounts::fee_inbox_account_id();
-    let restricted_modification_accounts = std::iter::once(system_accounts::clock_account_id())
-        .chain(system_accounts::fee_account_ids());
-    for account_id in restricted_modification_accounts {
+    for account_id in system_accounts::restricted_account_ids() {
         let in_proof_fee = account_id == fee_inbox
             && matches!(tx, LeeTransaction::PrivacyPreserving(private_tx) if private_tx.message().fee.is_none())
             && diff.public_diff().get(&account_id).is_some_and(|post| {
@@ -598,6 +661,20 @@ fn validate_bridge_account_modification(
     diff: &ValidatedStateDiff,
     is_public_tx: bool,
 ) -> Result<(), lee::error::LeeError> {
+    // Bridge state, deposit receipts included, is written only by an injected deposit.
+    let bridge_program = programs::bridge_account_id();
+    if let Some(account_id) = diff.public_diff().iter().find_map(|(account_id, post)| {
+        (state
+            .get_account_by_id_ref(*account_id)
+            .and_then(|pre| pre.data.actor_states.get(&bridge_program))
+            != post.data.actor_states.get(&bridge_program))
+        .then_some(account_id)
+    }) {
+        return Err(lee::error::LeeError::InvalidInput(format!(
+            "Transaction writes bridge state on {account_id}"
+        )));
+    }
+
     let bridge_account_id = system_accounts::bridge_account_id();
     let pre = state.get_account_by_id(bridge_account_id);
     let Some(post) = diff.public_diff().get(&bridge_account_id) else {
@@ -817,6 +894,31 @@ mod tests {
             validate_bridge_account_modification(&state, &diff, false).is_err(),
             "a non-public transaction must not be allowed to modify the bridge account",
         );
+    }
+
+    #[test]
+    fn bridge_guard_rejects_writing_a_deposit_receipt() {
+        let receipt_id =
+            bridge_core::deposit_receipt_account_id(programs::bridge_account_id(), [3; 32]);
+        let pre = Account::default();
+        let post = Account {
+            nonce: pre.nonce,
+            data: pre
+                .data
+                .clone()
+                .with_actor_state(programs::bridge_account_id(), vec![1].into()),
+        };
+        let (state, diff) = state_and_diff(receipt_id, pre, post);
+
+        for is_public_tx in [true, false] {
+            assert!(
+                validate_bridge_account_modification(&state, &diff, is_public_tx).is_err(),
+                "only an injected deposit may write a receipt",
+            );
+        }
+        validate_user_state_modification(&injected_deposit(), &state, &diff)
+            .expect("an injected deposit writes its receipt");
+        assert!(validate_user_state_modification(&signed_transfer(), &state, &diff).is_err());
     }
 
     #[test]
@@ -1060,5 +1162,76 @@ mod tests {
                 .is_err()
         );
         assert!(validate_user_state_modification(&signed_transfer(), &state, &diff).is_err());
+    }
+
+    fn private_transaction(steps: usize, fallback_steps: usize) -> super::LeeTransaction {
+        let step = lee_core::execution_state::BoundaryStep::EndPublicSubtree;
+        let mut message = lee::privacy_preserving_transaction::Message::default();
+        message.execution.boundary = vec![step.clone(); steps];
+        message.execution.proven_fee = Some(lee_core::ProvenFee {
+            refund_to: None,
+            tip: 0,
+            fallback: Some(lee_core::FeeFallback {
+                boundary: vec![step; fallback_steps],
+                ..lee_core::FeeFallback::default()
+            }),
+        });
+        super::LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+            message,
+            lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+                vec![],
+                lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
+            ),
+        ))
+    }
+
+    #[test]
+    fn a_submitted_boundary_over_the_cap_is_refused_and_an_included_one_still_decodes() {
+        let json = |tx: &super::LeeTransaction| serde_json::to_value(tx).unwrap();
+        for over_cap in [
+            private_transaction(super::MAX_BOUNDARY_STEPS + 1, 0),
+            private_transaction(0, super::MAX_BOUNDARY_STEPS + 1),
+        ] {
+            assert!(
+                serde_json::from_value::<super::SubmittedTransaction>(json(&over_cap)).is_err()
+            );
+            assert_eq!(
+                serde_json::from_value::<super::LeeTransaction>(json(&over_cap)).unwrap(),
+                over_cap
+            );
+            assert_eq!(
+                serde_json::to_value(super::SubmittedTransaction(over_cap.clone())).unwrap(),
+                json(&over_cap)
+            );
+        }
+    }
+
+    #[test]
+    fn a_submitted_payload_over_the_largest_block_is_refused_before_decoding() {
+        let decode_error = |base64_len: u64| {
+            let encoded = "A".repeat(usize::try_from(base64_len).unwrap());
+            serde_json::from_value::<super::SubmittedTransaction>(serde_json::Value::String(
+                encoded,
+            ))
+            .unwrap_err()
+            .to_string()
+        };
+        let at_cap = super::MAX_SUBMITTED_LEN.div_euclid(3) * 4;
+
+        assert!(!decode_error(at_cap).contains("exceeds"));
+        assert!(decode_error(at_cap + 4).contains("exceeds"));
+    }
+
+    #[test]
+    fn the_stateless_check_refuses_a_boundary_over_the_cap() {
+        for (steps, fallback_steps) in [
+            (super::MAX_BOUNDARY_STEPS + 1, 0),
+            (0, super::MAX_BOUNDARY_STEPS + 1),
+        ] {
+            assert!(matches!(
+                private_transaction(steps, fallback_steps).transaction_stateless_check(),
+                Err(super::TransactionMalformationError::BoundaryTooLong { .. })
+            ));
+        }
     }
 }

@@ -1,0 +1,10 @@
+---
+source: lez/sequencer/core/src/storage/blocks/block_id_by_transaction/v1.rs
+---
+block_id_by_transaction v1 in Index
+
+key, 57 bytes:
+  626c6f636b5f69645f62795f7472616e73616374696f6e000106060606060606
+  06060606060606060606060606060606060606060606060606
+value, 8 bytes:
+  0700000000000000

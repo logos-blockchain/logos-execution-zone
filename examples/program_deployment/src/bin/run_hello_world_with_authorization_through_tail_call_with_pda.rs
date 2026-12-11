@@ -12,8 +12,7 @@ use lee::{
 };
 use lee_core::program::PdaSeed;
 use program_deployment::{deploy_program, fee_paid_by};
-use sequencer_service_rpc::RpcClient as _;
-use wallet::WalletCore;
+use wallet::{WalletCore, WalletSequencerClient as _};
 
 // Before running this example, compile the `tail_call_with_pda.rs` and
 // `hello_world_with_authorization.rs` guest programs with:
@@ -89,7 +88,7 @@ async fn main() {
         }],
         ..Message::try_new_with_fees(caller, public_actors, nonces, callee_account_id, fee).unwrap()
     };
-    let witness_set = WitnessSet::sign(&message, &signing_keys);
+    let witness_set = WitnessSet::sign(&message, &wallet_core.zone().await.unwrap(), &signing_keys);
     let tx = PublicTransaction::new(message, witness_set);
 
     // Submit the transaction

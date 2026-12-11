@@ -5,8 +5,8 @@ use lee::test_utils::TestSigner;
 use logos_blockchain_zone_sdk::key_management_system_service::keys::Ed25519Key;
 use sequencer_bedrock_actor::protocol::GetAccreditedKeys;
 use sequencer_core::Ed25519PublicKey;
-use sequencer_service_rpc::RpcClient as _;
 use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
+use wallet::WalletSequencerClient as _;
 
 use super::{
     super::{
@@ -426,8 +426,13 @@ async fn submit_committee_transfer(
             })?
             .secret,
     );
-    let transaction = common::test_utils::create_transaction_native_token_transfer(
-        sender, nonce.0, receiver, amount, &signer,
+    let zone = sequencer
+        .client()
+        .get_zone_id()
+        .await
+        .map_err(StepError::query_failed)?;
+    let transaction = common::test_utils::create_transaction_native_token_transfer_in(
+        &zone, sender, nonce.0, receiver, amount, &signer,
     );
     let transaction_hash = sequencer
         .client()

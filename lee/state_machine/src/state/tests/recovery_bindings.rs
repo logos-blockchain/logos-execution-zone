@@ -61,12 +61,17 @@ fn an_address_is_bound_at_most_once() {
         .unwrap();
     let before = state.clone();
 
-    for tx in [&first, &again, &twice] {
+    for tx in [&first, &again] {
         assert!(matches!(
             state.transition_from_privacy_preserving_transaction(tx, 2, 0),
             Err(LeeError::InvalidInput(message)) if message.starts_with("A recovery binding for ")
         ));
     }
+    assert!(matches!(
+        state.transition_from_privacy_preserving_transaction(&twice, 2, 0),
+        Err(LeeError::InvalidInput(message))
+            if message == crate::InvalidTransaction::DuplicateRecoveryBinding.to_string()
+    ));
     assert!(matches!(
         state.apply_state_diff(validated_before_the_first),
         Err(LeeError::InvalidInput(message)) if message.starts_with("A recovery binding for ")

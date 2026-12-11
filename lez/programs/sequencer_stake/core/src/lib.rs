@@ -31,16 +31,16 @@ pub const MAX_MAX_BLOCK_SIZE: u64 = 1_835_008;
 pub const MIN_POSTING_TIMEOUT: u32 = 10;
 
 /// The channel signing public key a stake backs. Holds only a valid Ed25519
-/// public key.
+/// public key of large order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SequencerKey([u8; 32]);
 
 impl SequencerKey {
-    /// `None` if `bytes` is not a valid Ed25519 public key.
+    /// `None` if `bytes` is not a valid Ed25519 public key or is of small order.
     #[must_use]
     pub fn new(bytes: [u8; 32]) -> Option<Self> {
         ed25519_dalek::VerifyingKey::from_bytes(&bytes)
-            .is_ok()
+            .is_ok_and(|key| !key.is_weak())
             .then_some(Self(bytes))
     }
 
@@ -120,11 +120,13 @@ pub enum Message {
         approvals: Vec<SlashApproval>,
     },
 
-    /// Sets the channel params and the channel id once, at genesis; rejected once they are set.
+    /// Sets the channel params, the channel id and the genesis salt once, at genesis; rejected
+    /// once they are set.
     InitChannelParams {
         params: ChannelParams,
         /// Bedrock `ChannelId`, raw to avoid Bedrock types.
         channel_id: [u8; 32],
+        salt: [u8; 32],
     },
 
     RecordStake {
@@ -260,6 +262,9 @@ pub struct SequencerStakeConfig {
     /// The Bedrock channel this chain writes to, set by the same message;
     /// scopes a slash approval to this zone.
     pub channel_id: Option<[u8; 32]>,
+    /// The genesis salt, set by the same message. Approvals bind it next to the channel id, so a
+    /// chain created again on the channel refuses the old chain's approvals.
+    pub salt: [u8; 32],
     pub entries: BTreeMap<SequencerKey, SequencerEntry>,
     /// Each key's standing [`Message::VoteChannelParams`] vote.
     pub params_votes: BTreeMap<SequencerKey, ChannelParams>,
@@ -383,33 +388,37 @@ const fn two_thirds_rounded_up(n: usize) -> usize {
     n.saturating_sub(n.checked_div(3).expect("the divisor is not zero"))
 }
 
-/// Bytes an approver signs. The channel id keeps the approval to one zone and
+/// Bytes an approver signs. The channel id and the genesis salt keep the approval to one zone and
 /// the inscription keeps it single use.
 #[must_use]
 pub fn slash_approval_message(
     channel_id: [u8; 32],
+    salt: [u8; 32],
     sequencer_key: SequencerKey,
     inscription: [u8; 32],
 ) -> Vec<u8> {
-    let mut message = Vec::with_capacity(128);
+    let mut message = Vec::with_capacity(160);
     message.extend_from_slice(&SLASH_APPROVAL_DOMAIN);
     message.extend_from_slice(&channel_id);
+    message.extend_from_slice(&salt);
     message.extend_from_slice(&sequencer_key.to_bytes());
     message.extend_from_slice(&inscription);
     message
 }
 
-/// Bytes a committee member signs to approve `payload`: the channel id keeps the approval to one
-/// zone, and `domain` to one kind of change.
+/// Bytes a committee member signs to approve `payload`: the channel id and the genesis salt keep
+/// the approval to one zone, and `domain` to one kind of change.
 #[must_use]
 pub fn committee_approval_message(
     domain: [u8; 32],
     channel_id: [u8; 32],
+    salt: [u8; 32],
     payload: &[u8],
     valid_until: BlockId,
 ) -> Vec<u8> {
     let mut message = domain.to_vec();
     message.extend_from_slice(&channel_id);
+    message.extend_from_slice(&salt);
     message.extend_from_slice(payload);
     message.extend_from_slice(&valid_until.to_le_bytes());
     message
@@ -477,6 +486,25 @@ mod tests {
     }
 
     #[test]
+    fn a_small_order_point_is_not_a_sequencer_key() {
+        let identity = {
+            let mut bytes = [0_u8; 32];
+            bytes[0] = 1;
+            bytes
+        };
+        let order_eight: [u8; 32] = [
+            0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10,
+            0x67, 0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77,
+            0x92, 0xac, 0x03, 0x7a,
+        ];
+        for weak in [identity, order_eight] {
+            assert!(ed25519_dalek::VerifyingKey::from_bytes(&weak).is_ok_and(|key| key.is_weak()));
+            assert!(SequencerKey::new(weak).is_none());
+            assert_eq!(StakeRecord::from_bytes(&weak), None);
+        }
+    }
+
+    #[test]
     fn stake_record_roundtrip() {
         let record = StakeRecord {
             sequencer_key: test_key(7),
@@ -504,6 +532,7 @@ mod tests {
                 finality_depth: 5,
             }),
             channel_id: Some([0xC1; 32]),
+            salt: [0x5A; 32],
             entries,
             params_votes: BTreeMap::from([(
                 test_key(2),
@@ -714,6 +743,7 @@ mod tests {
                 finality_depth: 5,
             }),
             channel_id: Some([0xC1; 32]),
+            salt: [0x5A; 32],
             entries: BTreeMap::from([(staying, entry(1_000, 0)), (leaving, entry(1_000, 1_000))]),
             params_votes: BTreeMap::new(),
         };
@@ -758,10 +788,11 @@ mod tests {
 
         let mut signed = vec![2; 32];
         signed.extend_from_slice(&[8; 32]);
+        signed.extend_from_slice(&[9; 32]);
         signed.extend_from_slice(&[3, 4]);
         signed.extend_from_slice(&5_u64.to_le_bytes());
         assert_eq!(
-            committee_approval_message([2; 32], [8; 32], &[3, 4], 5),
+            committee_approval_message([2; 32], [8; 32], [9; 32], &[3, 4], 5),
             signed
         );
     }

@@ -859,3 +859,60 @@ fn a_private_set_key_from_the_signature_address_rotates_without_a_nonce_bump() {
         &next.encode()
     );
 }
+
+#[test]
+fn admission_leaves_an_unknown_root_to_settlement_and_refuses_a_spent_nullifier() {
+    let action = lee_core::PrivateAction::default();
+    let nullifier = action.nullifier;
+    let message = crate::privacy_preserving_transaction::Message {
+        execution: lee_core::ProvenExecution {
+            private_actions: vec![action],
+            ..lee_core::ProvenExecution::default()
+        },
+        ..crate::privacy_preserving_transaction::Message::default()
+    };
+    let tx = crate::PrivacyPreservingTransaction::new(
+        message,
+        crate::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+            vec![],
+            crate::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
+        ),
+    );
+    let mut state = V03State::new();
+
+    tx.check_unseen(&state).unwrap();
+    assert!(tx.check_unspent(&state).is_err());
+
+    state.private_state.1.extend(&[nullifier]);
+    assert!(tx.check_unseen(&state).is_err());
+}
+
+#[test]
+fn a_repeated_binding_address_is_invalid_not_seen() {
+    use crate::SignedTransaction as _;
+
+    let binding = crate::RecoveryBinding {
+        address: AccountId::new([7; 32]),
+        note: crate::EncryptedNote::default(),
+    };
+    let message = crate::privacy_preserving_transaction::Message {
+        execution: lee_core::ProvenExecution {
+            recovery_bindings: vec![binding.clone(), binding],
+            ..lee_core::ProvenExecution::default()
+        },
+        ..crate::privacy_preserving_transaction::Message::default()
+    };
+    let tx = crate::PrivacyPreservingTransaction::new(
+        message,
+        crate::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+            vec![],
+            crate::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
+        ),
+    );
+
+    tx.check_unseen(&V03State::new()).unwrap();
+    assert_eq!(
+        tx.check_stateless(),
+        Err(crate::InvalidTransaction::DuplicateRecoveryBinding)
+    );
+}

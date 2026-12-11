@@ -164,8 +164,14 @@ fn one_block_insertion() {
     let to = acc2();
     let signer = acc1_signer();
 
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 0, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        0,
+        to,
+        1,
+        &signer,
+    );
     let block = settled_block(2, prev_hash, vec![transfer_tx], &build_state);
     chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("block applies");
 
@@ -298,7 +304,8 @@ fn state_replay_falls_back_over_missing_breakpoints() {
             let last_block = dbio.get_block(last_id).unwrap().unwrap();
             last_block.header.hash
         });
-        let transfer_tx = common::test_utils::create_transaction_native_token_transfer(
+        let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
             from,
             (i - 1).into(),
             to,
@@ -351,8 +358,14 @@ fn simple_maps() {
     let to = acc2();
     let signer = acc1_signer();
 
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 0, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &initial_state.zone(),
+        from,
+        0,
+        to,
+        1,
+        &signer,
+    );
     let block = produce_dummy_block(1, None, vec![transfer_tx]);
     let mut build_state = initial_state.clone();
     chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("genesis applies");
@@ -366,8 +379,14 @@ fn simple_maps() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 1, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        1,
+        to,
+        1,
+        &signer,
+    );
     let block = settled_block(2, prev_hash, vec![transfer_tx], &build_state);
     chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("block applies");
 
@@ -380,8 +399,14 @@ fn simple_maps() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 2, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        2,
+        to,
+        1,
+        &signer,
+    );
 
     let control_tx_hash1 = transfer_tx.hash();
 
@@ -395,8 +420,14 @@ fn simple_maps() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 3, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        3,
+        to,
+        1,
+        &signer,
+    );
 
     let control_tx_hash2 = transfer_tx.hash();
 
@@ -437,8 +468,14 @@ fn block_batch() {
     let to = acc2();
     let signer = acc1_signer();
 
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 0, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &initial_state.zone(),
+        from,
+        0,
+        to,
+        1,
+        &signer,
+    );
     let block = produce_dummy_block(1, None, vec![transfer_tx]);
     let mut build_state = initial_state.clone();
     chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("genesis applies");
@@ -451,8 +488,14 @@ fn block_batch() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 1, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        1,
+        to,
+        1,
+        &signer,
+    );
     let block = settled_block(2, prev_hash, vec![transfer_tx], &build_state);
     chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("block applies");
 
@@ -464,8 +507,14 @@ fn block_batch() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 2, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        2,
+        to,
+        1,
+        &signer,
+    );
 
     let block = settled_block(3, prev_hash, vec![transfer_tx], &build_state);
     chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("block applies");
@@ -477,8 +526,14 @@ fn block_batch() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 3, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        3,
+        to,
+        1,
+        &signer,
+    );
 
     let block = settled_block(4, prev_hash, vec![transfer_tx], &build_state);
     chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("block applies");
@@ -535,10 +590,22 @@ fn account_map() {
 
     let mut tx_hash_res = vec![];
 
-    let transfer_tx1 =
-        common::test_utils::create_transaction_native_token_transfer(from, 0, to, 1, &signer);
-    let transfer_tx2 =
-        common::test_utils::create_transaction_native_token_transfer(from, 1, to, 1, &signer);
+    let transfer_tx1 = common::test_utils::create_transaction_native_token_transfer_in(
+        &initial_state.zone(),
+        from,
+        0,
+        to,
+        1,
+        &signer,
+    );
+    let transfer_tx2 = common::test_utils::create_transaction_native_token_transfer_in(
+        &initial_state.zone(),
+        from,
+        1,
+        to,
+        1,
+        &signer,
+    );
     tx_hash_res.push(transfer_tx1.hash().0);
     tx_hash_res.push(transfer_tx2.hash().0);
 
@@ -553,10 +620,22 @@ fn account_map() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx1 =
-        common::test_utils::create_transaction_native_token_transfer(from, 2, to, 1, &signer);
-    let transfer_tx2 =
-        common::test_utils::create_transaction_native_token_transfer(from, 3, to, 1, &signer);
+    let transfer_tx1 = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        2,
+        to,
+        1,
+        &signer,
+    );
+    let transfer_tx2 = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        3,
+        to,
+        1,
+        &signer,
+    );
     tx_hash_res.push(transfer_tx1.hash().0);
     tx_hash_res.push(transfer_tx2.hash().0);
 
@@ -570,10 +649,22 @@ fn account_map() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx1 =
-        common::test_utils::create_transaction_native_token_transfer(from, 4, to, 1, &signer);
-    let transfer_tx2 =
-        common::test_utils::create_transaction_native_token_transfer(from, 5, to, 1, &signer);
+    let transfer_tx1 = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        4,
+        to,
+        1,
+        &signer,
+    );
+    let transfer_tx2 = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        5,
+        to,
+        1,
+        &signer,
+    );
     tx_hash_res.push(transfer_tx1.hash().0);
     tx_hash_res.push(transfer_tx2.hash().0);
 
@@ -587,8 +678,14 @@ fn account_map() {
     let last_block = dbio.get_block(last_id).unwrap().unwrap();
 
     let prev_hash = last_block.header.hash;
-    let transfer_tx =
-        common::test_utils::create_transaction_native_token_transfer(from, 6, to, 1, &signer);
+    let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+        &build_state.zone(),
+        from,
+        6,
+        to,
+        1,
+        &signer,
+    );
     tx_hash_res.push(transfer_tx.hash().0);
 
     let block = settled_block(4, prev_hash, vec![transfer_tx], &build_state);

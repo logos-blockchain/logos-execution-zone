@@ -8,16 +8,17 @@ finality, and a removal stays accredited for a while after the stake goes.
     tools/committee_watch.py
     tools/committee_watch.py --watch 5
     tools/committee_watch.py --sequencer http://127.0.0.1:3041
+
+It also prints the genesis salt, which `approve_system_change --salt` takes;
+`--salt` prints only that, reading nothing but the sequencer.
 """
 
 from __future__ import annotations
 
 import argparse
-import glob
 import hashlib
 import json
 import os
-import re
 import struct
 import sys
 import time
@@ -30,6 +31,9 @@ CONFIG_SEED = b"/LEZ/v0.3/MinSequencerStake/0000"
 SINK_SEED = b"/LEZ/v0.3/SlashedStakeSink/00000"
 # lee/state_machine/core/src/program/mod.rs
 PDA_PREFIX = b"/LEE/v0.2/AccountId/PDA/" + b"\0" * 8
+# lee/state_machine/core/src/program/mod.rs
+SYSTEM_UPGRADER = b"\xfd" * 32
+SYSTEM_PROGRAM_SEED_PREFIX = b"/LEE/SystemUpgrader/v1/Name" + b"\0" * 5
 
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -66,42 +70,29 @@ def rpc(url: str, method: str, params: list):
     return payload["result"]
 
 
-def program_id(repo: str, name: str = "SEQUENCER_STAKE_ID") -> list[int]:
-    """A program's id is a build artifact; getProgramIds does not list it."""
-    hits = sorted(
-        glob.glob(
-            os.path.join(repo, "target", "*", "build", "programs-*", "out", "lez", "programs", "mod.rs")
-        ),
-        key=os.path.getmtime,
-        reverse=True,
-    )
-    if not hits:
-        raise SystemExit("no generated programs mod.rs under target/; build once first")
-    m = re.search(rf"{name}:\s*\[u32;\s*8\]\s*=\s*\[([^\]]+)\]", open(hits[0]).read())
-    if not m:
-        raise SystemExit(f"{name} not found in {hits[0]}")
-    return [int(x) for x in m.group(1).replace(" ", "").split(",") if x]
+def pda(account: bytes, seed: bytes) -> bytes:
+    return hashlib.sha256(PDA_PREFIX + account + seed).digest()
 
 
-def pda(pid: list[int], seed: bytes) -> str:
-    return b58encode(hashlib.sha256(PDA_PREFIX + struct.pack("<8I", *pid) + seed).digest())
+def system_program(name: bytes) -> bytes:
+    """A system program's address: a PDA of the system upgrader, seeded by its name."""
+    seed = hashlib.sha256(SYSTEM_PROGRAM_SEED_PREFIX + name.ljust(32, b"\0")).digest()
+    return pda(SYSTEM_UPGRADER, seed)
 
 
-def program_account_id(pid: list[int]) -> str:
-    """Encode the image ID's little-endian words as a base58 account ID."""
-    return b58encode(struct.pack("<8I", *pid))
+STAKE_PROGRAM = system_program(b"sequencer_stake")
 
 
-def stake_config(repo: str, sequencer: str) -> dict:
-    """Read the stake program's config actor state."""
-    pid = program_id(repo)
-    program = program_account_id(pid)
+def stake_config(sequencer: str) -> dict | None:
+    """Read the stake program's config actor state, `None` before genesis writes it."""
+    program = b58encode(STAKE_PROGRAM)
     account = rpc(
         sequencer,
         "getAccountView",
-        [{"account_id": pda(pid, CONFIG_SEED), "program_account_id": program}],
-    ) or {"nonce": 0, "data": {"actor_states": {}}}
-    return decode_stake_config(bytes(account["data"]["actor_states"][program]))
+        [{"account_id": b58encode(pda(STAKE_PROGRAM, CONFIG_SEED)), "program_account_id": program}],
+    )
+    state = (account or {}).get("data", {}).get("actor_states", {}).get(program)
+    return decode_stake_config(bytes(state)) if state else None
 
 
 class Reader:
@@ -134,9 +125,10 @@ def decode_stake_config(data: bytes) -> dict:
         max_block_size, finality_depth = r.u64(), r.u64()
     else:
         minimum = timeframe = timeout = max_block_size = finality_depth = None
-    # `channel_id: Option<[u8; 32]>`.
+    # `channel_id: Option<[u8; 32]>`, then the genesis `salt: [u8; 32]`.
     if r.take(1)[0]:
         r.take(32)
+    salt = r.take(32).hex()
     entries = {}
     for _ in range(r.u32()):
         key = r.take(32).hex()
@@ -153,6 +145,7 @@ def decode_stake_config(data: bytes) -> dict:
         "posting_timeout": timeout,
         "max_block_size": max_block_size,
         "finality_depth": finality_depth,
+        "salt": salt,
         "entries": entries,
     }
 
@@ -233,10 +226,9 @@ def last_inscribed(node: str, channel: str, slot_from: int, slot_to: int) -> dic
 
 
 def snapshot(args) -> str:
-    pid = program_id(args.repo)
-    sink_id = pda(pid, SINK_SEED)
+    sink_id = b58encode(pda(STAKE_PROGRAM, SINK_SEED))
 
-    stake = stake_config(args.repo, args.sequencer)
+    stake = stake_config(args.sequencer) or {"minimum": None, "salt": None, "entries": {}}
     sink = rpc(args.sequencer, "getAccountBalance", [sink_id])
     # Slot first: a slot read after the channel state would be newer than it,
     # inflating `since_tip` and rotating the turn early.
@@ -256,6 +248,7 @@ def snapshot(args) -> str:
         f"turn {stake['posting_timeframe']}s / timeout {stake['posting_timeout']}s"
     )
     out.append(f"{params}    burned in sink {sink}")
+    out.append(f"genesis salt {stake['salt'] if stake['minimum'] is not None else 'unset'}")
     # How much of the turn is left, so a reading near a boundary looks like one.
     window = live["posting_timeout"] if stale >= live["posting_timeout"] > 0 else 0
     window = window or live["posting_timeframe"]
@@ -304,11 +297,17 @@ def main() -> None:
     ap.add_argument("--node", default=os.environ.get("LEZ_NODE", "http://127.0.0.1:18080"),
                     help="a Bedrock node")
     ap.add_argument("--channel", default="01" * 32)
-    ap.add_argument("--repo", default=".", help="repo root, for the generated program id")
     ap.add_argument("--history", type=int, default=400,
                     help="slots of finalized L1 history to scan for last-built blocks")
     ap.add_argument("--watch", type=float, metavar="SECONDS", help="redraw every SECONDS")
+    ap.add_argument("--salt", action="store_true",
+                    help="print only the genesis salt, from the sequencer alone")
     args = ap.parse_args()
+
+    if args.salt:
+        stake = stake_config(args.sequencer)
+        print(stake["salt"] if stake and stake["minimum"] is not None else "unset")
+        return
 
     if args.watch is None:
         print(snapshot(args))

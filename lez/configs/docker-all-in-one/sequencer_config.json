@@ -24,7 +24,7 @@
                             "key": "00eb0524bbe08991770dc3975e23245723731115b4150c3f784a8b5bb4637ade88"
                         }
                     },
-                    "balance": 10000
+                    "balance": 10000000000000
                 }
             },
             {
@@ -34,18 +34,6 @@
                             "key": "003736e3cad692bc83c7a6e81fa672992bf2421903a9c4c9e11b569876918f1d66"
                         }
                     },
-                    "balance": 20000
-                }
-            },
-            {
-                "supply_private_account": {
-                    "address": "44KVvzvh2ephQU9aR5snboGUXKgS1FnPYh1W4KZKwmhm",
-                    "balance": 10000000000000
-                }
-            },
-            {
-                "supply_private_account": {
-                    "address": "478hD6LXFTYu5gRRkWkCyXPRsWgCwAfRredoCUfxr5b9",
                     "balance": 20000000000000
                 }
             }

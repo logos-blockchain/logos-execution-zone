@@ -7,7 +7,9 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use arc_swap::ArcSwap;
 use futures::StreamExt as _;
-use indexer_core::{IndexerCore, config::IndexerConfig, event_filter::EventFilter};
+use indexer_core::{
+    IndexerCore, block_store::MAX_PAGE_LIMIT, config::IndexerConfig, event_filter::EventFilter,
+};
 use indexer_service_protocol::{
     Account, AccountId, AccountSummary, Actor, ActorStateSummary, Block, BlockId, EventRecord,
     EventSubscriptionFilter, GetEventsFilter, HashType, IndexerStatus, Selector, Transaction,
@@ -226,6 +228,7 @@ impl indexer_service_rpc::RpcServer for IndexerService {
         before: Option<BlockId>,
         limit: u64,
     ) -> Result<Vec<Block>, ErrorObjectOwned> {
+        check_page_limit(limit)?;
         let blocks = self
             .indexer
             .store
@@ -247,6 +250,7 @@ impl indexer_service_rpc::RpcServer for IndexerService {
         offset: u64,
         limit: u64,
     ) -> Result<Vec<Transaction>, ErrorObjectOwned> {
+        check_page_limit(limit)?;
         let transactions = self
             .indexer
             .store
@@ -808,6 +812,15 @@ fn uncovered_query_error() -> ErrorObjectOwned {
     )
 }
 
+fn check_page_limit(limit: u64) -> Result<(), ErrorObjectOwned> {
+    if limit > MAX_PAGE_LIMIT {
+        return Err(invalid_params_error(format!(
+            "limit {limit} exceeds {MAX_PAGE_LIMIT}"
+        )));
+    }
+    Ok(())
+}
+
 fn invalid_params_error(message: impl Into<String>) -> ErrorObjectOwned {
     ErrorObjectOwned::owned(
         ErrorCode::InvalidParams.code(),
@@ -1108,5 +1121,14 @@ mod tests {
             let serialized = serde_json::to_string(&record).expect("serialize").len();
             assert!(record_charge(&record) >= serialized.saturating_add(1));
         }
+    }
+
+    #[test]
+    fn a_page_over_the_limit_is_invalid_params() {
+        assert!(check_page_limit(MAX_PAGE_LIMIT).is_ok());
+        assert_eq!(
+            check_page_limit(MAX_PAGE_LIMIT + 1).unwrap_err().code(),
+            ErrorCode::InvalidParams.code()
+        );
     }
 }

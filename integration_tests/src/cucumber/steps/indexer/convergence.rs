@@ -69,9 +69,10 @@ async fn assert_transferred_public_account_states_match(
     let artifact = transfer_artifact(world, &transfer_name)?;
     let accounts = [artifact.sender, artifact.receiver];
     for account in accounts {
-        let sequencer_state = SequencerRpcClient::get_account(context.sequencer_client(), account)
-            .await
-            .map_err(StepError::query_failed)?;
+        let sequencer_state =
+            SequencerRpcClient::get_account(context.sequencer_client(), account, None)
+                .await
+                .map_err(StepError::query_failed)?;
         let indexer_state =
             IndexerRpcClient::get_account(&**context.indexer_client(), account.into())
                 .await

@@ -1,11 +1,11 @@
 //! Reexports of types used by sequencer rpc specification.
 
-use std::{fmt::Display, str::FromStr};
+use std::{collections::BTreeMap, fmt::Display, str::FromStr};
 
 pub use common::{
-    HashType, PageLimit,
+    Finality, HashType, PageLimit,
     block::{Block, TransactionReceipt},
-    transaction::LeeTransaction,
+    transaction::{LeeTransaction, SubmittedTransaction},
 };
 pub use lee::{
     Account, AccountData, AccountId, Actor, EncryptedNote, ProgramId, Publication, PublicationsPage,
@@ -21,6 +21,38 @@ use serde_with::{DeserializeFromStr, SerializeDisplay, hex::Hex, serde_as};
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ChannelId(#[serde_as(as = "Hex")] pub [u8; 32]);
+
+/// The zone every signature binds to: sha256(channel id, genesis hash), so a chain recreated on a
+/// channel is a new zone.
+#[serde_as]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ZoneId(#[serde_as(as = "Hex")] pub [u8; 32]);
+
+/// An account by the size of its actor states rather than their content, so the reply does not
+/// grow with what programs wrote there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSummary {
+    pub nonce: Nonce,
+    /// [`None`] if the native token actor state is not a canonical balance.
+    pub balance: Option<u128>,
+    /// Byte length of each actor state, by its program.
+    pub actor_state_lens: BTreeMap<AccountId, u64>,
+}
+
+/// A place in an account's transactions, as `getTransactionsByAccount` handed it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTransactionsCursor {
+    pub entry: u64,
+    pub tx: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTransactionsPage {
+    pub transactions: Vec<LeeTransaction>,
+    /// What to ask the next page with; [`None`] once there is none.
+    pub next_cursor: Option<AccountTransactionsCursor>,
+}
 
 /// The fee market priced off the head state: what a public transaction sizes
 /// its `max_fee` against, and what a private transaction prices its in-proof

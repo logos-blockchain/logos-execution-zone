@@ -24,6 +24,7 @@ futures.workspace = true
 hex.workspace = true
 tracing.workspace = true
 serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
@@ -35,8 +36,10 @@ prove = ["lee/prove"]
 test-utils = []
 
 [dev-dependencies]
+bridge_core.workspace = true
 clock_core.workspace = true
 program_loader_core.workspace = true
+sequencer_bridge.workspace = true
 system_upgrader_core.workspace = true
 common = { workspace = true, features = ["test-utils"] }
 lee = { workspace = true, features = ["test-utils"] }

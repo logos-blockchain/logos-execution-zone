@@ -57,7 +57,8 @@ pub async fn wait_for_indexer_to_catch_up_with_timeout(
         .await
         .map_err(|error| IndexerCatchUpError::SequencerQuery {
             message: error.to_string(),
-        })?;
+        })?
+        .unwrap_or(0);
     wait_for_indexer_to_reach_with_timeout(indexer, block_id_to_catch_up, timeout).await
 }
 

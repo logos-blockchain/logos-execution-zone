@@ -178,7 +178,7 @@ async fn assert_lez_stack_works(deployment: &DeployContext<AppHostEnv>) -> Resul
     assert_eq!(
         sequencer
             .client()
-            .get_account_balance(wallet_account)
+            .get_account_balance(wallet_account, None)
             .await?,
         expected_balance
     );

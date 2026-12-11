@@ -67,9 +67,10 @@ pub struct Approval {
 impl Approval {
     /// Whether the signature is `signer`'s over exactly what `Slash` verifies.
     #[must_use]
-    pub fn verify(&self, channel_id: [u8; 32]) -> bool {
+    pub fn verify(&self, channel_id: [u8; 32], salt: [u8; 32]) -> bool {
         let message = sequencer_stake_core::slash_approval_message(
             channel_id,
+            salt,
             self.offence.offender,
             self.offence.inscription,
         );

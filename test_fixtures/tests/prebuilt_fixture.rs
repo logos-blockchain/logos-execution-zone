@@ -44,7 +44,7 @@ async fn assert_context_follows_config(ctx: &TestContext) -> Result<()> {
         let account_id = TestSigner::from(&private_key).account_id();
         let balance = ctx
             .sequencer_client()
-            .get_account_balance(account_id)
+            .get_account_balance(account_id, None)
             .await?;
         assert_eq!(
             balance, expected_balance,
@@ -57,7 +57,7 @@ async fn assert_context_follows_config(ctx: &TestContext) -> Result<()> {
     );
     let config_account = ctx
         .sequencer_client()
-        .get_account(config_id)
+        .get_account(config_id, None)
         .await?
         .context("the sequencer-stake config account")?;
     let channel_params = SequencerStakeConfig::from_bytes(

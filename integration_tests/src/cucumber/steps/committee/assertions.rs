@@ -28,10 +28,12 @@ async fn common_hash_state(
 ) -> Result<(u64, u64, Option<u64>), StepError> {
     let first_height = SequencerRpcClient::get_last_block_id(first)
         .await
-        .map_err(StepError::query_failed)?;
+        .map_err(StepError::query_failed)?
+        .unwrap_or(0);
     let second_height = SequencerRpcClient::get_last_block_id(second)
         .await
-        .map_err(StepError::query_failed)?;
+        .map_err(StepError::query_failed)?
+        .unwrap_or(0);
     for block_id in 1..=first_height.min(second_height) {
         let first_block = SequencerRpcClient::get_block(first, block_id)
             .await
@@ -122,7 +124,7 @@ async fn sequencer_observes_receiver_balance_increase(
         loop {
             let observed = observer
                 .client()
-                .get_account_balance(receiver)
+                .get_account_balance(receiver, None)
                 .await
                 .map_err(StepError::query_failed)?;
             if observed == expected_balance {
@@ -143,7 +145,8 @@ async fn sequencer_observes_receiver_balance_increase(
             .client()
             .get_last_block_id()
             .await
-            .map_err(StepError::query_failed)?,
+            .map_err(StepError::query_failed)?
+            .unwrap_or(0),
     );
     Ok(())
 }

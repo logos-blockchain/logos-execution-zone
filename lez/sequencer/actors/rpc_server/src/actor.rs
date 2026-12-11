@@ -19,7 +19,9 @@ use crate::{Result, error::Error};
 mod service;
 mod spans;
 
-const REQUEST_BODY_MAX_SIZE: ByteSize = ByteSize::mib(10);
+/// Room for the base64 of the largest transaction any block can carry, about 2.4 MB, and the JSON
+/// around it.
+const REQUEST_BODY_MAX_SIZE: ByteSize = ByteSize::mib(3);
 
 pub struct RpcServerActor {
     server_handle: Option<ServerHandle>,

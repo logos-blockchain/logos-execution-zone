@@ -27,11 +27,12 @@ use tokio::sync::mpsc;
 
 use super::{
     GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY, SystemApprovalSubmit,
-    peer_id_from_ed25519,
+    peer_id_from_ed25519, transaction_message_id,
 };
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig};
 
 const CHANNEL: [u8; 32] = [1; 32];
+const SALT: [u8; 32] = [2; 32];
 
 /// A spawned gossip actor plus the identity captured before spawning.
 struct TestNode {
@@ -141,6 +142,7 @@ fn approval(secret: [u8; 32], inscription: [u8; 32]) -> Approval {
     };
     let message = sequencer_stake_core::slash_approval_message(
         CHANNEL,
+        SALT,
         offence.offender,
         offence.inscription,
     );
@@ -559,7 +561,7 @@ async fn a_system_approval_published_by_one_node_reaches_the_others() {
             signer: SequencerKey::new(key.verifying_key().to_bytes()).expect("valid key"),
             valid_until: 40,
             signature: key
-                .sign(&approval_message(CHANNEL, &proposal, 40))
+                .sign(&approval_message(CHANNEL, SALT, &proposal, 40))
                 .to_bytes()
                 .to_vec(),
         },
@@ -669,6 +671,14 @@ fn an_invalid_verdict_is_rejected_and_never_submitted_again() {
 }
 
 #[test]
+fn an_already_seen_verdict_is_neither_forwarded_nor_penalized() {
+    assert!(matches!(
+        IngestVerdict::AlreadySeen("nullifier already seen".to_owned()).mesh_handling(),
+        (libp2p::gossipsub::MessageAcceptance::Ignore, false)
+    ));
+}
+
+#[test]
 fn a_refused_verdict_is_forwarded_and_may_be_retried() {
     assert!(matches!(
         IngestVerdict::Refused("payer cannot fund".to_owned()).mesh_handling(),
@@ -678,4 +688,13 @@ fn a_refused_verdict_is_forwarded_and_may_be_retried() {
         IngestVerdict::Admitted.mesh_handling(),
         (libp2p::gossipsub::MessageAcceptance::Accept, true)
     ));
+}
+
+#[test]
+fn a_transaction_and_its_payload_without_the_variant_byte_get_different_ids() {
+    let payload = borsh::to_vec(&valid_transaction()).unwrap();
+    assert_ne!(
+        transaction_message_id(&payload),
+        transaction_message_id(&payload[1..])
+    );
 }

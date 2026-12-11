@@ -1,0 +1,10 @@
+---
+source: lez/sequencer/core/src/storage/blocks/block_id_by_hash/v1.rs
+---
+block_id_by_hash v1 in Index
+
+key, 50 bytes:
+  626c6f636b5f69645f62795f6861736800010404040404040404040404040404
+  040404040404040404040404040404040404
+value, 8 bytes:
+  0500000000000000

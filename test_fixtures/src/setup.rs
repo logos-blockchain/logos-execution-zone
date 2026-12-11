@@ -190,9 +190,7 @@ impl SequencerSetup {
             // The sequencer looks for the channel-suffixed db under its home,
             // so the restore has to land on the same name.
             let dst = home.join(format!("rocksdb-{channel_id}"));
-            // Dropped right away: this only writes the database, which the
-            // sequencer opens for itself below.
-            let _storage = StorageActor::restore_from_dump(&dst, &dump)
+            StorageActor::restore_from_dump(&dst, &dump)
                 .context("Failed to restore prebuilt sequencer database from dump")?;
             // TODO: Technically not correct, we should reconstruct the genesis transactions
             // from the dump, but this crutch doesn't affect anything for now

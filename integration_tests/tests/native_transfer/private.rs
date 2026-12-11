@@ -526,7 +526,7 @@ fn prove_init_with_commitment_root(
     let ask = lee_core::AuthorizationSecretKey([7; 32]);
     let nsk = lee_core::NullifierSecretKey::from(&ask);
     let npk = NullifierPublicKey::from(&nsk);
-    let vpk = ViewingPublicKey::from_bytes(vec![4_u8; 1184]).unwrap();
+    let vpk = ViewingPublicKey::from_bytes(&[4_u8; 1184]).unwrap();
     let recipient_account_id = AccountId::for_regular_private_account(&npk, &vpk);
 
     let sender = Actor::native_balance(sender_id);
@@ -579,13 +579,13 @@ async fn init_with_dummy_commitment_root_produces_valid_root() -> Result<()> {
 
     let (_, _, expected_digest) = ctx
         .sequencer_client()
-        .get_proofs_and_root(vec![], Vec::new())
+        .get_proofs_and_root(vec![], Vec::new(), None)
         .await?;
 
     let ask = lee_core::AuthorizationSecretKey([7; 32]);
     let nsk = lee_core::NullifierSecretKey::from(&ask);
     let npk = NullifierPublicKey::from(&nsk);
-    let vpk = ViewingPublicKey::from_bytes(vec![4_u8; 1184]).unwrap();
+    let vpk = ViewingPublicKey::from_bytes(&[4_u8; 1184]).unwrap();
     let recipient_account_id = AccountId::for_regular_private_account(&npk, &vpk);
 
     let output = prove_init_with_commitment_root(&ctx, expected_digest)?;
@@ -609,7 +609,7 @@ async fn init_nullifier_digest_is_bound_to_commitment_root() -> Result<()> {
 
     let (_, _, expected_digest) = ctx
         .sequencer_client()
-        .get_proofs_and_root(vec![], Vec::new())
+        .get_proofs_and_root(vec![], Vec::new(), None)
         .await?;
 
     let output_with_root = prove_init_with_commitment_root(&ctx, expected_digest)?;

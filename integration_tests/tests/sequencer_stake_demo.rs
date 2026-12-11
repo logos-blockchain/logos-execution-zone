@@ -183,10 +183,14 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
         .context("Failed to start the joining sequencer")?;
     let joiner_client = sequencer_client(joiner.addr())?;
 
-    let joined_at = ctx.sequencer_client().get_last_block_id().await?;
+    let joined_at = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     poll_until("the joining sequencer to sync the existing chain", 120, {
         let joiner_client = &joiner_client;
-        move || async move { Ok(joiner_client.get_last_block_id().await? >= joined_at) }
+        move || async move { Ok(joiner_client.get_last_block_id().await?.unwrap_or(0) >= joined_at) }
     })
     .await?;
     tracing::info!(joined_at, "Joining sequencer synced to block");
@@ -196,7 +200,7 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
     poll_until("a block built by the joining sequencer to land", 180, {
         let leader_client = ctx.sequencer_client();
         move || async move {
-            let tip = leader_client.get_last_block_id().await?;
+            let tip = leader_client.get_last_block_id().await?.unwrap_or(0);
             for id in joined_at.saturating_add(1)..=tip {
                 let block = leader_client.get_block(id).await?;
                 if block.as_ref().and_then(producer_account) == Some(ownership_id) {

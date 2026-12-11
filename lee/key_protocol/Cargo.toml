@@ -14,7 +14,6 @@ test_utils = []
 [dependencies]
 lee.workspace = true
 lee_core.workspace = true
-common.workspace = true
 
 anyhow.workspace = true
 serde.workspace = true
