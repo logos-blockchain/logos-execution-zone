@@ -17,7 +17,8 @@ let ctx = TestContext::builder()
 
 `TestContext::new()` restores `fixtures/prebuilt_sequencer_db.dump` (genesis + private-funding
 blocks) instead of re-applying genesis and re-proving the private transfers, then syncs the wallet. Use
-`from_scratch()` to build genesis live.
+`from_scratch()` to build genesis live. The dump is stored in Git LFS: in a checkout without it (a cargo git
+dependency, for one) `new()` fails, and only `from_scratch()` works.
 
 ## Binary
 
@@ -27,5 +28,5 @@ blocks) instead of re-applying genesis and re-proving the private transfers, the
 just regenerate-test-fixture   # RISC0_DEV_MODE=1 cargo run -p test_fixtures --bin regenerate_test_fixture
 ```
 
-Rerun and commit `fixtures/prebuilt_sequencer_db.dump` after changing genesis, the default accounts,
+Rerun and commit `fixtures/prebuilt_sequencer_db.dump` (stored in Git LFS) after changing genesis, the default accounts,
 block format, or initial state.

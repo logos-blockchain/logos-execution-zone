@@ -279,6 +279,13 @@ fn load_prebuilt_dump() -> Result<DbDump> {
     let path = prebuilt_sequencer_db_dump_path();
     let bytes = std::fs::read(&path)
         .with_context(|| format!("Failed to read prebuilt db dump at {}", path.display()))?;
+    if bytes.starts_with(b"version https://git-lfs.github.com/spec/") {
+        bail!(
+            "{} is a Git LFS pointer, not the dump: install git-lfs and run `git lfs pull`, \
+             or build the context with `from_scratch()`",
+            path.display()
+        );
+    }
     Ok(DbDump { bytes })
 }
 
