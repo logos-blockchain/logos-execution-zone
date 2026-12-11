@@ -504,7 +504,7 @@ After decryption the receiver rebuilds the account ID with `AccountId::for_priva
 
 #### Key agreement and shared secret
 
-Key agreement uses the ML-KEM-768 key encapsulation mechanism.
+Key agreement uses the ML-KEM-768 key encapsulation mechanism on its own, not in a hybrid with an elliptic-curve key exchange. A hybrid adds no post-quantum security, since a quantum adversary breaks the elliptic-curve component, and recent cryptanalysis has weakened the classical security of elliptic curves, so that component adds little against a classical adversary either. It would also add expensive elliptic-curve operations in guest.
 
 - The receiver's viewing secret key is an ML-KEM-768 seed `(d, z)` of two 32-byte values, derived by the [key protocol](key-specs.md#viewing-keys). The viewing public key `vpk` is the `VIEWING_PUBLIC_KEY_LEN`-byte encapsulation key obtained from that seed.
 - **Sender (inside the circuit):** for each private output, derive a 32-byte ephemeral secret
