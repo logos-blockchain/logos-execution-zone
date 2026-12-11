@@ -181,3 +181,21 @@ fn timestamp_validity_window_works_in_privacy_preserving_transactions(
         assert!(matches!(result, Err(LeeError::OutOfValidityWindow)));
     }
 }
+
+#[test]
+fn an_out_of_window_public_transaction_is_charged_its_metered_cycles() {
+    const BUDGET: u64 = 10_000_000;
+    let state = V03State::new().with_programs([crate::test_methods::scripted()]);
+    let window: BlockValidityWindow = (Some(5), None).try_into().unwrap();
+    let tx = windowed_public_tx(Script {
+        response: Response::keep_state().block_window(window),
+        ..Script::default()
+    });
+    let (inside, _) =
+        crate::ValidatedStateDiff::from_public_transaction_metered(&tx, &state, 5, 0, BUDGET);
+    let (outside, _) =
+        crate::ValidatedStateDiff::from_public_transaction_metered(&tx, &state, 1, 0, BUDGET);
+    assert!(inside.revert.is_none());
+    assert!(outside.revert.is_some());
+    assert_eq!(outside.cycles, inside.cycles);
+}
