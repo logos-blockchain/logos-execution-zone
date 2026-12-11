@@ -36,17 +36,17 @@ pub const TEST_FINALITY_DEPTH: u64 = 11;
 
 // Balances are LGO-scale (`testnet_initial_state` precedent): a charged public
 // transaction reserves `gas_limit x base_fee` up front (~16M at wallet defaults)
-// and a privacy-preserving one pays at least [`shield_fee`] (~5M), so
+// and a privacy-preserving one pays at least [`shield_fee`] (~8M), so
 // pre-fee-scale balances cannot afford a single transfer.
 pub const INITIAL_PUBLIC_BALANCES_FOR_WALLET: [u128; 2] = [10_000_000_000_000, 20_000_000_000_000];
 pub const INITIAL_PRIVATE_BALANCES_FOR_WALLET: [u128; 2] = [10_000_000_000, 20_000_000_000];
 
 /// What the funder is charged for a shield that funds a private account at setup, which
 /// genesis must price before any transaction exists; setup checks it against the charge.
-pub const SHIELD_FEE: u128 = 5_163_400;
+pub const SHIELD_FEE: u128 = 7_904_648;
 
 /// The first of those shields: the funder's signature carries its initial key at nonce 0.
-pub const FIRST_SHIELD_FEE: u128 = 5_163_664;
+pub const FIRST_SHIELD_FEE: u128 = 7_904_912;
 
 /// The public account for funding the private accounts' balances at genesis.
 pub(crate) const PRIVATE_FUNDER_INDEX: usize = 0;
@@ -247,8 +247,8 @@ pub fn private_total(private_accounts: &[InitialPrivateAccountForWallet]) -> u12
 
 /// The fee a privacy-preserving transaction of `bytes` charged bytes pays at the floor base fees.
 ///
-/// Without guest-evaluated effects; test chains run far below the gas targets, so they never
-/// leave the floor.
+/// Without guest-evaluated effects; test chains run under the gas targets, so they never leave
+/// the floor.
 #[must_use]
 pub fn private_fee(bytes: u64) -> u128 {
     fee_core::assess::private_fee_required(

@@ -98,10 +98,10 @@ Dry run: nothing sent
   fee payer:        7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
   declared gas:     409764
   metered cycles:   0
-  wire bytes:       235661
+  wire bytes:       578317
   base fees:        exec 8 / stor 8 (height 25)
-  fee at head:      5163400 (tip 0)
-  reserve at head:  5163400 (max fee 8390525)
+  fee at head:      7904648 (tip 0)
+  reserve at head:  7904648 (max fee 12845053)
   signer authority: 7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain under 11111111111111111111111111111111
   action:           applies
 ```
@@ -116,7 +116,7 @@ This shield would get the public signer anyway (`bob-private` is still empty); t
 
 `Public/<id>` has the public signer declare and pay the fee, usually what you want when shielding: the private account you are paying into does not exist yet and holds nothing.
 
-`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee: the [fee fallback](../build/transactions.md#private-fees) that pays if the shield's public part fails has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 5174824: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
+`Private/<id>` has an owned private account pay from inside the proof. For a shield it must already hold the fee: the [fee fallback](../build/transactions.md#private-fees) that pays if the shield's public part fails has to fit in what the account held before, so the wallet refuses up front: `Fee payer <id> holds 0, short of the fee of 7916072: fund it first, or have a public signer pay the fee`. Collecting a stored message is the exception; the next section shows why.
 
 `fee at head` is the fee at the current base fees, `reserve at head` is the amount held, and `max fee` is the cap after headroom ([How fees are priced](../build/transactions.md#how-fees-are-priced)). `--fee-headroom` moves the cap, `--max-fee` sets it, and `--tip` adds to the fee.
 
@@ -182,10 +182,10 @@ Synced to block 39 in 18.735208ms
 
 $ wallet account get --scope balance --account-id Private/265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W
 Label: dave
-Balance 14829672, nonce 296197159399728484730127573470210145222
+Balance 12088424, nonce 296197159399728484730127573470210145222
 ```
 
-Dave's account held nothing and still paid its own fee: 20,000,000 less its reserve of 5,170,328 is 14,829,672. The reserve is the fee at head here, because the wallet reserves no more than the payer held before the root (nothing) and never less than the fee at head; what happens to a surplus is in [Private fees](../build/transactions.md#private-fees). The fee runs after the transaction's root, here the collected message, so its credit is already in the account. A shield's credit is there too, but its public part can fail, so the wallet keeps its reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
+Dave's account held nothing and still paid its own fee: 20,000,000 less its reserve of 7,911,576 is 12,088,424. The reserve is the fee at head here, because the wallet reserves no more than the payer held before the root (nothing) and never less than the fee at head; what happens to a surplus is in [Private fees](../build/transactions.md#private-fees). The fee runs after the transaction's root, here the collected message, so its credit is already in the account. A shield's credit is there too, but its public part can fail, so the wallet keeps its reserve within what the payer held before; a collection does nothing publicly except pay the fee, so the wallet lets the payer pay out of what it receives.
 
 `--position` takes the number `pending list` prints, the message's leaf position in the commitment tree, shared with account commitments. It is not an index into your own list, so the first message you are shown is almost never at position 0, and one that is not yours, or that you already collected, fails with `No pending message at this position`.
 
