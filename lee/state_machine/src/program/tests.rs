@@ -14,7 +14,7 @@ use crate::{
 fn receive_input(program: &Program, message: Vec<u8>) -> ReceiveInput {
     let receiver = Actor::new(
         AccountId::new([0; 32]),
-        AccountId::from_builtin_program(program.id()),
+        AccountId::for_test_program(program.id()),
     );
     ReceiveInput {
         receiver,

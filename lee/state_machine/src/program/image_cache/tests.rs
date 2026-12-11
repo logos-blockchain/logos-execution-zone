@@ -35,7 +35,7 @@ fn bare_env(budget: Cycles) -> ExecutorEnv<'static> {
 fn env_for(program: &Program, message: &[u8], budget: Cycles) -> ExecutorEnv<'static> {
     let receiver = Actor::new(
         AccountId::new([3; 32]),
-        AccountId::from_builtin_program(program.id()),
+        AccountId::for_test_program(program.id()),
     );
     let mut builder = ExecutorEnv::builder();
     builder.session_limit(Some(budget));

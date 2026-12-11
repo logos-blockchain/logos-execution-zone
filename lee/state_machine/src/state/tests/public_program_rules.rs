@@ -176,7 +176,7 @@ fn program_should_fail_if_it_references_an_undeclared_account() {
 
 #[test]
 fn a_public_transaction_rejects_a_transition_forging_any_echoed_field() {
-    let program_id = AccountId::from_builtin_program(crate::test_methods::forges_echo().id());
+    let program_id = AccountId::for_test_program(crate::test_methods::forges_echo().id());
     let forger = Actor::new(AccountId::new([1; 32]), program_id);
     for field in [
         ForgeField::Receiver,

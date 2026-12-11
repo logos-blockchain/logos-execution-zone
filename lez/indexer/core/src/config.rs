@@ -188,12 +188,9 @@ mod tests {
         ));
 
         let expected = EventFilter::Sources(HashMap::from([
+            (AccountId::for_test_program([1_u32; 8]), SelectorFilter::All),
             (
-                AccountId::from_builtin_program([1_u32; 8]),
-                SelectorFilter::All,
-            ),
-            (
-                AccountId::from_builtin_program([2_u32; 8]),
+                AccountId::for_test_program([2_u32; 8]),
                 SelectorFilter::Only(HashSet::from([[3; 8]])),
             ),
         ]));

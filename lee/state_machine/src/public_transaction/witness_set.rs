@@ -78,7 +78,7 @@ mod tests {
         let secret2 = PublicAccountSecret::new([2; 32]);
         let (addr1, addr2) = (public_account_id(&secret1), public_account_id(&secret2));
         let message = Message::try_new(
-            Actor::new(addr1, AccountId::from_builtin_program([0; 8])),
+            Actor::new(addr1, AccountId::for_test_program([0; 8])),
             vec![
                 (Actor::native_balance(addr1), Authority::Signer),
                 (Actor::native_balance(addr2), Authority::Signer),

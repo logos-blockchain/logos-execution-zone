@@ -701,7 +701,7 @@ fn claims_for(programs: &[&Program]) -> Vec<ProgramImageWitness> {
     programs
         .iter()
         .map(|program| ProgramImageWitness::Disclosed {
-            account_id: AccountId::from_builtin_program(program.id()),
+            account_id: AccountId::for_test_program(program.id()),
             image_id: program.id(),
         })
         .collect()

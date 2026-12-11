@@ -233,7 +233,7 @@ impl Default for FfiTransactionResult {
     }
 }
 
-/// Same little-endian word packing `AccountId::from_builtin_program` uses, so a header's
+/// Same little-endian word packing `AccountId::for_test_program` uses, so a header's
 /// `image_id` round-trips identically whichever type it's read back through.
 fn program_id_to_bytes(program_id: ProgramId) -> [u8; 32] {
     let bytes: Vec<u8> = program_id

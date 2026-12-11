@@ -963,7 +963,7 @@ mod inner {
                 let sender = test_programs::scripted();
                 let sender_actor = Actor::new(
                     AccountId::new([0x55; 32]),
-                    AccountId::from_builtin_program(sender.id()),
+                    AccountId::for_test_program(sender.id()),
                 );
                 let mut state = state.with_programs([sender]);
                 state.force_insert_account(sender_actor.account_id, Account::default());

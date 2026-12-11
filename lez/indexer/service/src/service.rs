@@ -861,7 +861,7 @@ mod tests {
     use super::*;
 
     fn test_program_account_id(word: u32) -> AccountId {
-        lee_core::account::AccountId::from_builtin_program([word; 8]).into()
+        lee_core::account::AccountId::for_test_program([word; 8]).into()
     }
 
     fn record(block_id: BlockId, program: u32, selector: u8) -> EventRecord {
@@ -1014,7 +1014,7 @@ mod tests {
         assert!(check_event_coverage(&EventFilter::Archival, None, None).is_ok());
 
         let declared = EventFilter::Sources(HashMap::from([(
-            lee_core::account::AccountId::from_builtin_program([7_u32; 8]),
+            lee_core::account::AccountId::for_test_program([7_u32; 8]),
             SelectorFilter::All,
         )]));
         assert!(
@@ -1030,7 +1030,7 @@ mod tests {
     #[test]
     fn range_coverage_follows_segment_history() {
         let declared = EventFilter::Sources(HashMap::from([(
-            lee_core::account::AccountId::from_builtin_program([7_u32; 8]),
+            lee_core::account::AccountId::for_test_program([7_u32; 8]),
             SelectorFilter::All,
         )]));
         let segments = [(declared, 0), (EventFilter::Archival, 100)];

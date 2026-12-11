@@ -37,12 +37,8 @@ impl AccountId {
     /// Derives a synthetic `AccountId` for seeding a test program in state. A byte
     /// reinterpretation, not a hash, since `ProgramId` is already content-derived.
     #[must_use]
-    pub fn from_builtin_program(program_id: ProgramId) -> Self {
-        let bytes: Vec<u8> = program_id
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .collect();
-        Self::new(bytes.try_into().expect("8 u32 words are exactly 32 bytes"))
+    pub fn for_test_program(program_id: ProgramId) -> Self {
+        Self::new(program_id_bytes(program_id))
     }
 
     /// A system program's address: the `system_upgrader` PDA whose seed is
@@ -221,7 +217,7 @@ impl AccountId {
 
         let mut bytes = [0_u8; 64];
         bytes[0..32].copy_from_slice(SHADOW_PROGRAM_PREFIX);
-        bytes[32..64].copy_from_slice(Self::from_builtin_program(*image_id).value());
+        bytes[32..64].copy_from_slice(&program_id_bytes(*image_id));
         Self::new(
             Impl::hash_bytes(&bytes)
                 .as_bytes()
@@ -806,6 +802,14 @@ pub fn immutable_mirror_commitment(
         ActorState::from(borsh::to_vec(program_header).expect("program header serializes")),
     );
     Commitment::new(&mirror_account_id, &mirrored_account)
+}
+
+fn program_id_bytes(program_id: ProgramId) -> [u8; 32] {
+    let bytes: Vec<u8> = program_id
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    bytes.try_into().expect("8 u32 words are exactly 32 bytes")
 }
 
 #[cfg(test)]
