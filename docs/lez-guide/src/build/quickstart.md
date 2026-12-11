@@ -24,7 +24,7 @@ The quickest node for writing programs is the sequencer alone, without L1:
 just run-sequencer-standalone
 ```
 
-It produces a block every 15 seconds. [Running a node](../integrate/running-a-node.md) covers the full stack, with an L1 node**,** and what standalone mode leaves out.
+It produces a block every 15 seconds. [Running a node](../integrate/running-a-node.md) covers the full stack, with an L1 node, and what standalone mode leaves out.
 
 ## Point the wallet at it
 
