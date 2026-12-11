@@ -1444,6 +1444,7 @@ mod tests {
     use std::future::{Ready, ready};
 
     use futures::executor::block_on;
+    use lee::test_utils::TestPrivateAccount;
 
     use super::*;
 
@@ -1552,14 +1553,12 @@ mod tests {
     }
 
     fn private_signing_state(seed: u8, balance: u128) -> State {
-        let ask = AuthorizationSecretKey([seed; 32]);
-        let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
-        let vpk = ViewingPublicKey::from_seed(&[seed; 32], &[seed; 32]);
+        let keys = TestPrivateAccount::new(seed);
         State::Private(Box::new(AccountPreparedData {
-            kind: WitnessKind::Regular(RegularKey::Authorized(ask)),
-            vpk: vpk.clone(),
+            kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask())),
+            vpk: keys.vpk(),
             pre_state: PreparedAccount {
-                account_id: lee::AccountId::from((&npk, &vpk)),
+                account_id: keys.account_id(),
                 account: Account::funded(balance),
             },
             proof: None,
@@ -1867,16 +1866,16 @@ mod tests {
 
     #[test]
     fn an_owned_account_without_authorization_keeps_only_its_nullifier_key() {
-        let ask = AuthorizationSecretKey([5; 32]);
-        let nsk = NullifierSecretKey::from(&ask);
-        let npk = NullifierPublicKey::from(&nsk);
-        let vpk = ViewingPublicKey::from_seed(&[2; 32], &[3; 32]);
-        let account_id = lee::AccountId::from((&npk, &vpk));
+        let keys = TestPrivateAccount::from_parts(
+            [5; 32],
+            [[2; 32], [3; 32]].concat().try_into().unwrap(),
+        );
+        let nsk = keys.nsk();
         let owned = State::Private(Box::new(AccountPreparedData {
-            kind: witness_kind(&PrivateAccountKind::Regular, regular_key(ask, false)),
-            vpk,
+            kind: witness_kind(&PrivateAccountKind::Regular, regular_key(keys.ask(), false)),
+            vpk: keys.vpk(),
             pre_state: PreparedAccount {
-                account_id,
+                account_id: keys.account_id(),
                 account: Account::funded(5),
             },
             proof: Some((0, Vec::new())),

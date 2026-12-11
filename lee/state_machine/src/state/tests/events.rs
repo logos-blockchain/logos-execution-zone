@@ -225,11 +225,11 @@ fn events_are_filterable_by_selector_and_decodable() {
 fn event_emitting_program_proves_and_validates_on_the_private_path() {
     let keys = test_private_account_keys_1();
     let emitter = crate::test_methods::scripted();
-    let account_id = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+    let account_id = keys.account_id();
 
     let (output, proof) = execute_and_prove(
         ProvingInput {
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(root(
                 Actor::new(account_id, scripted_id()),
                 &emitting(vec![emitted(0), emitted(1)]),

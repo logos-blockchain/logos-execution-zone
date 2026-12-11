@@ -8,9 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use borsh::BorshSerialize;
 use lee_core::{
-    AuthorizationSecretKey, BlockId, Commitment, DUMMY_COMMITMENT_HASH, DummyOutput,
-    MembershipProof, MessageWitness, Nullifier, NullifierWitness, PrivacyPreservingCircuitOutput,
-    PrivateWitness, RecipientEncryption, RegularKey, RootCall, Timestamp, WitnessKind,
+    BlockId, Commitment, DummyOutput, MembershipProof, MessageWitness, Nullifier,
+    PrivacyPreservingCircuitOutput, PrivateWitness, RecipientEncryption, RootCall, Timestamp,
     account::{Account, AccountId, Actor, ActorState, Balance, Nonce},
     execution_state::{Delivery, ExecutionError, TransactionEntry},
     native_token::{
@@ -24,7 +23,7 @@ use lee_core::{
 use program_loader_core::{LoaderActorState as _, ProgramSegment};
 use test_guest_core::{ForgeField, Script};
 
-pub use crate::test_utils::{TestPrivateKeys, init_witness, no_seal, signed_by, update_witness};
+pub use crate::test_utils::{TestPrivateAccount, no_seal, signed_by};
 use crate::{
     ProvingInput, PublicAccountEvidence, PublicExecutionContext, PublicTransaction,
     SenderPresentation, Simulation, V03State,
@@ -72,8 +71,8 @@ impl V03State {
     }
 
     #[must_use]
-    pub fn with_private_account(mut self, keys: &TestPrivateKeys, account: &Account) -> Self {
-        let account_id = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+    pub fn with_private_account(mut self, keys: &TestPrivateAccount, account: &Account) -> Self {
+        let account_id = keys.account_id();
         let commitment = Commitment::new(&account_id, account);
         self.private_state.0.extend(&[commitment]);
         self
@@ -279,20 +278,12 @@ fn test_public_account_keys_2() -> TestSigner {
     TestSigner::new(38)
 }
 
-pub fn test_private_account_keys_1() -> TestPrivateKeys {
-    TestPrivateKeys {
-        ask: AuthorizationSecretKey([13; 32]),
-        d: [31; 32],
-        z: [32; 32],
-    }
+pub fn test_private_account_keys_1() -> TestPrivateAccount {
+    TestPrivateAccount::from_parts([13; 32], viewing_seed([31; 32], [32; 32]))
 }
 
-pub fn test_private_account_keys_2() -> TestPrivateKeys {
-    TestPrivateKeys {
-        ask: AuthorizationSecretKey([38; 32]),
-        d: [83; 32],
-        z: [84; 32],
-    }
+pub fn test_private_account_keys_2() -> TestPrivateAccount {
+    TestPrivateAccount::from_parts([38; 32], viewing_seed([83; 32], [84; 32]))
 }
 
 /// Chains `elf` across as many force-inserted segments as it needs, returning every segment's
@@ -331,54 +322,41 @@ fn force_insert_segment_chain(state: &mut V03State, elf: &[u8], key_seed: u8) ->
 }
 
 /// Init-lifecycle private-PDA witness for `keys`, the shape every PDA circuit test starts from.
-pub fn init_pda_witness(keys: &TestPrivateKeys, binding: (AccountId, PdaSeed)) -> PrivateWitness {
-    PrivateWitness {
-        vpk: keys.vpk(),
-        random_seed: [0; 32],
-        kind: WitnessKind::Pda {
-            nsk: keys.nsk(),
-            binding,
-        },
-        nullifier: NullifierWitness::Init {
-            commitment_root: DUMMY_COMMITMENT_HASH,
-        },
-        address_openings: BTreeSet::new(),
-        signer_programs: BTreeSet::new(),
-    }
+pub fn init_pda_witness(
+    keys: &TestPrivateAccount,
+    binding: (AccountId, PdaSeed),
+) -> PrivateWitness {
+    keys.clone().pda(binding.0, binding.1).init_witness()
 }
 
 pub fn update_pda_witness(
-    keys: &TestPrivateKeys,
+    keys: &TestPrivateAccount,
     binding: (AccountId, PdaSeed),
     account: Account,
     membership_proof: MembershipProof,
 ) -> PrivateWitness {
-    PrivateWitness {
-        vpk: keys.vpk(),
-        random_seed: [0; 32],
-        kind: WitnessKind::Pda {
-            nsk: keys.nsk(),
-            binding,
-        },
-        nullifier: NullifierWitness::Update {
-            account,
-            membership_proof,
-        },
-        address_openings: BTreeSet::new(),
-        signer_programs: BTreeSet::new(),
-    }
+    keys.clone()
+        .pda(binding.0, binding.1)
+        .update_witness(account, membership_proof)
+}
+
+/// The 64-byte viewing seed of the fixed key sets, from the halves they were written as.
+fn viewing_seed(d: [u8; 32], z: [u8; 32]) -> [u8; 64] {
+    let mut seed = [0; 64];
+    seed[..32].copy_from_slice(&d);
+    seed[32..].copy_from_slice(&z);
+    seed
 }
 
 fn shielded_balance_transfer_for_tests(
     sender_keys: &TestSigner,
-    recipient_keys: &TestPrivateKeys,
+    recipient_keys: &TestPrivateAccount,
     balance_to_move: u128,
     state: &V03State,
 ) -> PrivacyPreservingTransaction {
     let sender_id = sender_keys.account_id();
     let sender = Actor::native_balance(sender_id);
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
 
     let proven = execute_and_prove(
         ProvingInput {
@@ -386,7 +364,7 @@ fn shielded_balance_transfer_for_tests(
                 signed_by(vec![sender], [sender_id]),
                 [sender_id],
             ),
-            private_witnesses: vec![init_witness(recipient_keys)],
+            private_witnesses: vec![recipient_keys.init_witness()],
             ..proving_input(root(sender, &transfer(recipient_id, balance_to_move)))
         },
         &Simulation {
@@ -408,28 +386,26 @@ fn shielded_balance_transfer_for_tests(
 }
 
 fn private_balance_transfer_for_tests(
-    sender_keys: &TestPrivateKeys,
+    sender_keys: &TestPrivateAccount,
     sender_private_account: &Account,
-    recipient_keys: &TestPrivateKeys,
+    recipient_keys: &TestPrivateAccount,
     balance_to_move: u128,
     state: &V03State,
 ) -> PrivacyPreservingTransaction {
-    let sender_id = AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_id = sender_keys.account_id();
     let sender_commitment = Commitment::new(&sender_id, sender_private_account);
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
 
     let proven = execute_and_prove(
         ProvingInput {
             private_witnesses: vec![
-                update_witness(
-                    sender_keys,
+                sender_keys.update_witness(
                     sender_private_account.clone(),
                     state
                         .get_proof_for_commitment(&sender_commitment)
                         .expect("sender's commitment must be in state"),
                 ),
-                init_witness(recipient_keys),
+                recipient_keys.init_witness(),
             ],
             ..proving_input(root(
                 Actor::native_balance(sender_id),
@@ -448,26 +424,27 @@ fn private_balance_transfer_for_tests(
 }
 
 fn deshielded_balance_transfer_for_tests(
-    sender_keys: &TestPrivateKeys,
+    sender_keys: &TestPrivateAccount,
     sender_private_account: &Account,
     recipient_account_id: &AccountId,
     balance_to_move: u128,
     state: &V03State,
 ) -> PrivacyPreservingTransaction {
-    let sender_id = AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_id = sender_keys.account_id();
     let sender_commitment = Commitment::new(&sender_id, sender_private_account);
     let recipient = Actor::native_balance(*recipient_account_id);
 
     let proven = execute_and_prove(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(vec![recipient], []), []),
-            private_witnesses: vec![update_witness(
-                sender_keys,
-                sender_private_account.clone(),
-                state
-                    .get_proof_for_commitment(&sender_commitment)
-                    .expect("sender's commitment must be in state"),
-            )],
+            private_witnesses: vec![
+                sender_keys.update_witness(
+                    sender_private_account.clone(),
+                    state
+                        .get_proof_for_commitment(&sender_commitment)
+                        .expect("sender's commitment must be in state"),
+                ),
+            ],
             ..proving_input(root(
                 Actor::native_balance(sender_id),
                 &transfer(recipient.account_id, balance_to_move),

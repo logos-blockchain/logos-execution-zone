@@ -121,7 +121,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
 
     // ── Build alice's key chain ──────────────────────────────────────────────────────────────────
     let (alice_id, _alice_chain_index) = ctx.wallet_mut().create_new_account_private(None);
-    let (alice_nsk, alice_npk, alice_vpk) = {
+    let (alice_keys, alice_nsk, alice_vpk) = {
         let account = ctx
             .wallet()
             .storage()
@@ -130,8 +130,8 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
             .expect("Account was just created, should be present");
         let kc = account.key_chain;
         (
+            kc.clone(),
             kc.private_key_holder.nullifier_secret_key(),
-            kc.nullifier_public_key,
             kc.viewing.public_key.clone(),
         )
     };
@@ -227,7 +227,10 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
 
     let spend_program = ProgramCatalog::from([(proxy_id, proxy)]);
 
-    let alice_pda_id = AccountId::for_private_pda(&proxy_id, &seed, &alice_npk, &alice_vpk);
+    let alice_pda_id = alice_keys.account_id(&PrivateAccountKind::Pda {
+        account_id: proxy_id,
+        seed,
+    });
     let sender = ctx.existing_public_accounts()[0];
     // Alice's wallet records the PDA it allocates, so sync follows it from its first nullifier.
     ctx.wallet_mut()

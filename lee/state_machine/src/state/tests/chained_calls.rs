@@ -199,9 +199,8 @@ fn private_sent_calls(number_of_calls: u32) {
     let initial_balance = 100;
     let from_pre = Account::funded(initial_balance);
 
-    let from_account_id =
-        AccountId::for_regular_private_account(&from_keys.npk(), &from_keys.vpk());
-    let to_account_id = AccountId::for_regular_private_account(&to_keys.npk(), &to_keys.vpk());
+    let from_account_id = from_keys.account_id();
+    let to_account_id = to_keys.account_id();
     let from_commitment = Commitment::new(&from_account_id, &from_pre);
     let from_init_nullifier =
         Nullifier::for_account_initialization(&from_account_id, &from_keys.nsk());
@@ -236,14 +235,13 @@ fn private_sent_calls(number_of_calls: u32) {
     let proven = execute_and_prove(
         ProvingInput {
             private_witnesses: vec![
-                update_witness(
-                    &from_keys,
+                from_keys.update_witness(
                     from_pre,
                     state
                         .get_proof_for_commitment(&from_commitment)
                         .expect("from's commitment must be in state"),
                 ),
-                init_witness(&to_keys),
+                to_keys.init_witness(),
             ],
             ..proving_input(root(Actor::new(from_account_id, scripted_id()), &script))
         },

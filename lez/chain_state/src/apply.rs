@@ -873,11 +873,10 @@ mod tests {
         privacy_preserving_transaction::circuit::{Dependency, ProgramCatalog, ProgramKind},
         program::Program,
         public_transaction,
-        test_utils::{TestPrivateKeys, TestSigner, no_seal, update_witness, witness_for_zone},
+        test_utils::{TestPrivateAccount, TestSigner, no_seal, witness_for_zone},
     };
     use lee_core::{
-        EphemeralSecretKey, PrivateAccountKind, PublicationMode, Recipient, RecipientEncryption,
-        SenderPresentation,
+        EphemeralSecretKey, PublicationMode, RecipientEncryption, SenderPresentation,
         account::Nonce,
         native_token,
         program::{ProgramEvent, Publication, Response, SYSTEM_UPGRADER_ACCOUNT_ID},
@@ -1775,16 +1774,18 @@ mod tests {
     }
 
     /// A funded private sender next to the initial state, for in-proof fee tests.
-    fn private_sender_state(seeds: &[u8]) -> (V03State, Vec<(TestPrivateKeys, lee::Account)>) {
+    fn private_sender_state(seeds: &[u8]) -> (V03State, Vec<(TestPrivateAccount, lee::Account)>) {
         let senders: Vec<_> = seeds
             .iter()
             .map(|&seed| {
                 (
-                    TestPrivateKeys {
-                        ask: lee_core::AuthorizationSecretKey([seed; 32]),
-                        d: [seed.wrapping_add(1); 32],
-                        z: [seed.wrapping_add(2); 32],
-                    },
+                    TestPrivateAccount::from_parts(
+                        [seed; 32],
+                        [[seed.wrapping_add(1); 32], [seed.wrapping_add(2); 32]]
+                            .concat()
+                            .try_into()
+                            .unwrap(),
+                    ),
                     lee::Account::funded(1_000_000_000),
                 )
             })
@@ -1809,7 +1810,7 @@ mod tests {
     /// paying `fee` inside the proof from the sender presented under [`ALIAS_OPENING`].
     fn private_tx(
         state: &V03State,
-        sender: &(TestPrivateKeys, lee::Account),
+        sender: &(TestPrivateAccount, lee::Account),
         recipient: AccountId,
         amount: u128,
         fee: Option<lee_core::FeeTransfer>,
@@ -1821,7 +1822,7 @@ mod tests {
     /// canonically and unbound.
     fn private_tx_presented(
         state: &V03State,
-        (keys, funded): &(TestPrivateKeys, lee::Account),
+        (keys, funded): &(TestPrivateAccount, lee::Account),
         recipient: AccountId,
         amount: u128,
         fee: Option<lee_core::FeeTransfer>,
@@ -1863,17 +1864,12 @@ mod tests {
                     lee::test_utils::signed_by(public_actors, []),
                     [],
                 ),
-                private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
+                private_witnesses: vec![keys.update_witness(funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
                 recoveries: bound
                     .then(|| RecipientEncryption {
-                        recipient: Recipient {
-                            npk: keys.npk(),
-                            vpk: keys.vpk(),
-                            kind: PrivateAccountKind::Regular,
-                            opening: Some(ALIAS_OPENING),
-                        },
+                        recipient: keys.recipient(Some(ALIAS_OPENING)),
                         esk: EphemeralSecretKey([1; 32]),
                     })
                     .into_iter()
@@ -1910,7 +1906,7 @@ mod tests {
     /// credit published clear, paying `fee` as [`private_tx`] does.
     fn clear_credit_tx(
         state: &V03State,
-        (keys, funded): &(TestPrivateKeys, lee::Account),
+        (keys, funded): &(TestPrivateAccount, lee::Account),
         to: AccountId,
         amount: u128,
         fee: lee_core::FeeTransfer,
@@ -1947,16 +1943,11 @@ mod tests {
                     lee::test_utils::signed_by(public_actors, []),
                     [],
                 ),
-                private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
+                private_witnesses: vec![keys.update_witness(funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
                 recoveries: vec![RecipientEncryption {
-                    recipient: Recipient {
-                        npk: keys.npk(),
-                        vpk: keys.vpk(),
-                        kind: PrivateAccountKind::Regular,
-                        opening: Some(ALIAS_OPENING),
-                    },
+                    recipient: keys.recipient(Some(ALIAS_OPENING)),
                     esk: EphemeralSecretKey([1; 32]),
                 }],
                 private_promotions: BTreeSet::new(),
@@ -2005,7 +1996,7 @@ mod tests {
     /// that only pays `fee`, presented under [`ALIAS_OPENING`] and bound for refunds.
     fn public_root_private_tx(
         state: &V03State,
-        sender: &(TestPrivateKeys, lee::Account),
+        sender: &(TestPrivateAccount, lee::Account),
         scripted: Actor,
         fee: lee_core::FeeTransfer,
     ) -> LeeTransaction {
@@ -2013,7 +2004,7 @@ mod tests {
     }
 
     /// A state holding one private sender and the scripted program, which it calls.
-    fn publicly_paid_setup(seed: u8) -> (V03State, (TestPrivateKeys, lee::Account), Actor) {
+    fn publicly_paid_setup(seed: u8) -> (V03State, (TestPrivateAccount, lee::Account), Actor) {
         let (state, mut senders) = private_sender_state(&[seed]);
         let scripted = Actor::new(
             initial_pub_accounts_private_keys()[0].account_id,
@@ -2035,7 +2026,7 @@ mod tests {
     /// is declared instead.
     fn publicly_paid_private_tx(
         state: &V03State,
-        sender: &(TestPrivateKeys, lee::Account),
+        sender: &(TestPrivateAccount, lee::Account),
         scripted: Actor,
         fee: lee::FeeDeclaration,
     ) -> LeeTransaction {
@@ -2052,7 +2043,7 @@ mod tests {
 
     fn public_root_private_tx_paid(
         state: &V03State,
-        (keys, funded): &(TestPrivateKeys, lee::Account),
+        (keys, funded): &(TestPrivateAccount, lee::Account),
         root: RootCall,
         fee: Option<lee_core::FeeTransfer>,
         declared: Option<lee::FeeDeclaration>,
@@ -2089,16 +2080,11 @@ mod tests {
                     lee::test_utils::signed_by(public_actors, signer),
                     signer,
                 ),
-                private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
+                private_witnesses: vec![keys.update_witness(funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
                 recoveries: vec![RecipientEncryption {
-                    recipient: Recipient {
-                        npk: keys.npk(),
-                        vpk: keys.vpk(),
-                        kind: PrivateAccountKind::Regular,
-                        opening: Some(ALIAS_OPENING),
-                    },
+                    recipient: keys.recipient(Some(ALIAS_OPENING)),
                     esk: EphemeralSecretKey([1; 32]),
                 }],
                 private_promotions: BTreeSet::new(),

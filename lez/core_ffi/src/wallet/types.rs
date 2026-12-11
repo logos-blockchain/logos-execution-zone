@@ -701,11 +701,8 @@ impl From<FfiAccountIdWithPrivacy> for AccountIdWithPrivacy {
 mod tests {
     use std::collections::BTreeSet;
 
-    use lee::AccountId;
-    use lee_core::{
-        AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, PrivateAccountKind,
-        encryption::ViewingPublicKey, program::PdaSeed,
-    };
+    use lee::{AccountId, test_utils::TestPrivateAccount};
+    use lee_core::{PrivateAccountKind, program::PdaSeed};
     use wallet::{AccountIdentity, AccountMention};
 
     use crate::{
@@ -719,23 +716,13 @@ mod tests {
         let pub_acc_id =
             lee::signature::public_account_id(&lee::signature::PublicAccountSecret::new([42; 32]));
 
-        let ask = AuthorizationSecretKey([43; 32]);
-        let nsk = NullifierSecretKey::from(&ask);
-        let vpk = ViewingPublicKey::from_seed(&[44; 32], &[54; 32]);
-        let npk = (&nsk).into();
+        let keys = keys();
+        let (ask, nsk, npk, vpk) = (keys.ask(), keys.nsk(), keys.npk(), keys.vpk());
 
-        let private_reg_acc_id =
-            AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular);
+        let private_reg_acc_id = keys.account_id();
         let pda_authority = AccountId::new([46; 32]);
         let pda_seed = PdaSeed::new([47; 32]);
-        let private_pda_acc_id = AccountId::for_private_account(
-            &npk,
-            &vpk,
-            &PrivateAccountKind::Pda {
-                account_id: pda_authority,
-                seed: pda_seed,
-            },
-        );
+        let private_pda_acc_id = keys.pda(pda_authority, pda_seed).account_id();
 
         let acc_identity_1 = AccountIdentity::Public(pub_acc_id);
         let acc_identity_2 = AccountIdentity::PublicNoSign(pub_acc_id);
@@ -847,14 +834,9 @@ mod tests {
 
     #[test]
     fn a_foreign_pda_address_is_filled_on_export_and_checked_on_import() {
-        let nsk = NullifierSecretKey::from(&AuthorizationSecretKey([43; 32]));
-        let npk: NullifierPublicKey = (&nsk).into();
-        let vpk = ViewingPublicKey::from_seed(&[44; 32], &[54; 32]);
-        let kind = PrivateAccountKind::Pda {
-            account_id: AccountId::new([46; 32]),
-            seed: PdaSeed::new([47; 32]),
-        };
-        let derived = AccountId::for_private_account(&npk, &vpk, &kind);
+        let keys = keys().pda(AccountId::new([46; 32]), PdaSeed::new([47; 32]));
+        let (npk, vpk, kind) = (keys.npk(), keys.vpk(), keys.kind().clone());
+        let derived = keys.account_id();
 
         let exported: FfiAccountIdentity = AccountIdentity::PrivateForeign {
             npk,
@@ -922,9 +904,8 @@ mod tests {
 
     #[test]
     fn inconsistent_derived_keys_are_rejected() {
-        let ask = AuthorizationSecretKey([43; 32]);
-        let nsk = NullifierSecretKey::from(&ask);
-        let vpk = ViewingPublicKey::from_seed(&[44; 32], &[54; 32]);
+        let keys = keys();
+        let (ask, nsk, vpk) = (keys.ask(), keys.nsk(), keys.vpk());
 
         let shared = AccountIdentity::PrivateShared {
             ask,
@@ -997,5 +978,9 @@ mod tests {
         let unsigned =
             AccountMention::try_from(&mention(FfiAccountIdentityKind::PublicNoSign, true)).unwrap();
         assert!(!unsigned.authorizes);
+    }
+
+    fn keys() -> TestPrivateAccount {
+        TestPrivateAccount::from_parts([43; 32], [[44; 32], [54; 32]].concat().try_into().unwrap())
     }
 }

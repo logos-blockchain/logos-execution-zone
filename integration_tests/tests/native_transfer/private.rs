@@ -19,11 +19,11 @@ use integration_tests::{
 use lee::{
     AccountId, Actor, ProvingInput, PublicExecutionContext, SenderPresentation, Simulation,
     execute_and_prove, privacy_preserving_transaction::circuit::ProgramCatalog, program::Program,
+    test_utils::TestPrivateAccount,
 };
 use lee_core::{
     DUMMY_COMMITMENT_HASH, Nullifier, NullifierPublicKey, NullifierWitness, PrivateWitness,
-    RegularKey, RootCall, WitnessKind, encryption::ViewingPublicKey,
-    execution_state::TransactionEntry, native_token,
+    RootCall, encryption::ViewingPublicKey, execution_state::TransactionEntry, native_token,
 };
 use sequencer_service_rpc::RpcClient as _;
 use tokio::test;
@@ -523,11 +523,8 @@ fn prove_init_with_commitment_root(
 ) -> Result<lee_core::PrivacyPreservingCircuitOutput> {
     let sender_id = ctx.existing_public_accounts()[0];
 
-    let ask = lee_core::AuthorizationSecretKey([7; 32]);
-    let nsk = lee_core::NullifierSecretKey::from(&ask);
-    let npk = NullifierPublicKey::from(&nsk);
-    let vpk = ViewingPublicKey::from_bytes(&[4_u8; 1184]).unwrap();
-    let recipient_account_id = AccountId::for_regular_private_account(&npk, &vpk);
+    let keys = TestPrivateAccount::new(7);
+    let recipient_account_id = keys.account_id();
 
     let sender = Actor::native_balance(sender_id);
     let (output, _) = execute_and_prove(
@@ -546,12 +543,8 @@ fn prove_init_with_commitment_root(
                 [sender_id],
             ),
             private_witnesses: vec![PrivateWitness {
-                vpk,
-                random_seed: [0; 32],
-                kind: WitnessKind::Regular(RegularKey::Authorized(ask)),
                 nullifier: NullifierWitness::Init { commitment_root },
-                address_openings: BTreeSet::new(),
-                signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
+                ..keys.init_witness()
             }],
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
@@ -582,11 +575,8 @@ async fn init_with_dummy_commitment_root_produces_valid_root() -> Result<()> {
         .get_proofs_and_root(vec![], Vec::new(), None)
         .await?;
 
-    let ask = lee_core::AuthorizationSecretKey([7; 32]);
-    let nsk = lee_core::NullifierSecretKey::from(&ask);
-    let npk = NullifierPublicKey::from(&nsk);
-    let vpk = ViewingPublicKey::from_bytes(&[4_u8; 1184]).unwrap();
-    let recipient_account_id = AccountId::for_regular_private_account(&npk, &vpk);
+    let keys = TestPrivateAccount::new(7);
+    let recipient_account_id = keys.account_id();
 
     let output = prove_init_with_commitment_root(&ctx, expected_digest)?;
 
@@ -595,7 +585,7 @@ async fn init_with_dummy_commitment_root_produces_valid_root() -> Result<()> {
     let (nullifier, digest) = (&action.nullifier, &action.root);
     assert_eq!(
         *nullifier,
-        Nullifier::for_account_initialization(&recipient_account_id, &nsk)
+        Nullifier::for_account_initialization(&recipient_account_id, &keys.nsk())
     );
     assert_eq!(*digest, expected_digest);
     assert_ne!(*digest, DUMMY_COMMITMENT_HASH);

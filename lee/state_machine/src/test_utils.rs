@@ -10,19 +10,21 @@
 use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use lee_core::test_utils::TestPrivateAccount;
 use lee_core::{
-    AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
-    NullifierSecretKey, NullifierWitness, PrivateWitness, PublicationMode, RegularKey, WitnessKind,
+    PublicationMode,
     account::Nonce,
-    encryption::ViewingPublicKey,
     program::MessageBody,
     signing_key::{KeyType, SigningKeyState},
 };
 
 #[cfg(feature = "test-utils")]
-use crate::validated_state_diff::{StateDiff, ValidatedStateDiff};
 use crate::{
-    Account, AccountId, Actor, Authority, PublicAccountEvidence,
+    Account,
+    validated_state_diff::{StateDiff, ValidatedStateDiff},
+};
+use crate::{
+    AccountId, Actor, Authority, PublicAccountEvidence,
     error::LeeError,
     privacy_preserving_transaction::{self, circuit::Proof},
     public_transaction::{self, WitnessEntry},
@@ -113,34 +115,6 @@ impl From<&PublicAccountSecret> for TestSigner {
             secret: secret.clone(),
             rotations: Vec::new(),
         }
-    }
-}
-
-pub struct TestPrivateKeys {
-    pub ask: AuthorizationSecretKey,
-    pub d: [u8; 32],
-    pub z: [u8; 32],
-}
-
-impl TestPrivateKeys {
-    #[must_use]
-    pub fn nsk(&self) -> NullifierSecretKey {
-        (&self.ask).into()
-    }
-
-    #[must_use]
-    pub fn npk(&self) -> NullifierPublicKey {
-        NullifierPublicKey::from(&self.nsk())
-    }
-
-    #[must_use]
-    pub fn vpk(&self) -> ViewingPublicKey {
-        ViewingPublicKey::from_seed(&self.d, &self.z)
-    }
-
-    #[must_use]
-    pub fn account_id(&self) -> AccountId {
-        AccountId::for_regular_private_account(&self.npk(), &self.vpk())
     }
 }
 
@@ -255,39 +229,6 @@ pub const fn validated_state_diff_from_public_diff(
         published: Vec::new(),
         recovery_bindings: Vec::new(),
     })
-}
-
-#[must_use]
-pub fn init_witness(keys: &TestPrivateKeys) -> PrivateWitness {
-    PrivateWitness {
-        vpk: keys.vpk(),
-        random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
-        nullifier: NullifierWitness::Init {
-            commitment_root: DUMMY_COMMITMENT_HASH,
-        },
-        address_openings: BTreeSet::new(),
-        signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
-    }
-}
-
-#[must_use]
-pub fn update_witness(
-    keys: &TestPrivateKeys,
-    account: Account,
-    membership_proof: MembershipProof,
-) -> PrivateWitness {
-    PrivateWitness {
-        vpk: keys.vpk(),
-        random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
-        nullifier: NullifierWitness::Update {
-            account,
-            membership_proof,
-        },
-        address_openings: BTreeSet::new(),
-        signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
-    }
 }
 
 pub fn no_seal(bodies: &[MessageBody]) -> Result<Vec<PublicationMode>, LeeError> {

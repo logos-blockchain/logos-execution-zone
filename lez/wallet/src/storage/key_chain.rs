@@ -1244,12 +1244,7 @@ pub(crate) mod tests {
         let mut kc = UserKeyChain::default();
         let chain_index = kc.create_private_accounts_key(None);
         let key_chain = kc.private_key_tree.key_map[&chain_index].value.0.clone();
-        let recipient = Recipient {
-            npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing.public_key,
-            kind: PrivateAccountKind::Regular,
-            opening: Some([4; 32]),
-        };
+        let recipient = key_chain.recipient(PrivateAccountKind::Regular, Some([4; 32]));
         let bind = |recipient| {
             RecipientEncryption {
                 recipient,
@@ -1279,12 +1274,7 @@ pub(crate) mod tests {
         let mut kc = UserKeyChain::default();
         let chain_index = kc.create_private_accounts_key(None);
         let key_chain = kc.private_key_tree.key_map[&chain_index].value.0.clone();
-        let recipient = Recipient {
-            npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing.public_key,
-            kind: PrivateAccountKind::Regular,
-            opening: Some([4; 32]),
-        };
+        let recipient = key_chain.recipient(PrivateAccountKind::Regular, Some([4; 32]));
         let seal = |recipient: Recipient| {
             let body = MessageBody {
                 from: Actor::new(AccountId::new([5; 32]), AccountId::new([6; 32])),
@@ -1321,11 +1311,7 @@ pub(crate) mod tests {
         let mut kc = UserKeyChain::default();
         let key_chain = KeyChain::new_os_random();
         let nsk = key_chain.private_key_holder.nullifier_secret_key();
-        let account_id = AccountId::for_private_account(
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing.public_key,
-            &PrivateAccountKind::Regular,
-        );
+        let account_id = key_chain.account_id(&PrivateAccountKind::Regular);
         kc.add_imported_private_account(key_chain.clone(), None, Account::default());
         let mut index = kc.build_latest_nullifier_index();
         let spent = Nullifier::for_account_initialization(&account_id, &nsk);
@@ -1359,9 +1345,8 @@ pub(crate) mod tests {
         let holder = GroupKeyHolder::new();
         let derivation_id = [0; 32];
         let keys = holder.derive_regular_shared_account_keys(&derivation_id);
-        let vpk = keys.viewing.public_key.clone();
         let nsk = keys.private_key_holder.nullifier_secret_key();
-        let account_id = AccountId::from((&keys.nullifier_public_key, &vpk));
+        let account_id = keys.account_id(&PrivateAccountKind::Regular);
         kc.insert_group_key_holder(label.clone(), holder, false);
         kc.insert_shared_private_account(
             account_id,
@@ -1387,7 +1372,13 @@ pub(crate) mod tests {
             ),
         ] {
             kc.sync_updates_via_nullifiers(
-                &transition_message(account_id, &PrivateAccountKind::Regular, &vpk, spent, next),
+                &transition_message(
+                    account_id,
+                    &PrivateAccountKind::Regular,
+                    &keys.viewing.public_key,
+                    spent,
+                    next,
+                ),
                 &mut index,
             );
             assert_eq!(
@@ -1494,15 +1485,13 @@ pub(crate) mod tests {
             .private_account_key_chain_by_index(&chain_index)
             .unwrap()
             .clone();
-        let recipient = Recipient {
-            npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing.public_key,
-            kind: PrivateAccountKind::Pda {
+        let recipient = key_chain.recipient(
+            PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
             },
-            opening: None,
-        };
+            None,
+        );
         let RecoveryBinding { address, note } = RecipientEncryption {
             recipient: recipient.clone(),
             esk: EphemeralSecretKey([6; 32]),
@@ -1585,11 +1574,7 @@ pub(crate) mod tests {
             account_id: AccountId::new([4; 32]),
             seed: PdaSeed::new([5; 32]),
         };
-        let pda_id = AccountId::for_private_account(
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing.public_key,
-            &kind,
-        );
+        let pda_id = key_chain.account_id(&kind);
         let mut index = kc.build_latest_nullifier_index();
         let restore = |kc: &mut UserKeyChain, index: &mut NullifierIndex, message: &Message| {
             let followed = kc.sync_updates_via_nullifiers(message, index);
@@ -1634,15 +1619,13 @@ pub(crate) mod tests {
             .unwrap()
             .clone();
         let nsk = key_chain.private_key_holder.nullifier_secret_key();
-        let recipient = Recipient {
-            npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing.public_key,
-            kind: PrivateAccountKind::Pda {
+        let recipient = key_chain.recipient(
+            PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
             },
-            opening: None,
-        };
+            None,
+        );
         let pda_id = recipient.account_id();
         let initialized = Account::funded(70);
         let initialization = block_of(
@@ -1694,17 +1677,17 @@ pub(crate) mod tests {
             account: Account::default(),
         };
         let keys = kc.derive_shared_account_keys(&regular).unwrap();
-        let (npk, vpk) = (keys.nullifier_public_key, keys.viewing.public_key);
-        kc.insert_shared_private_account(AccountId::from((&npk, &vpk)), regular.clone());
-        let recipient = Recipient {
-            npk,
-            vpk,
-            kind: PrivateAccountKind::Pda {
+        kc.insert_shared_private_account(
+            keys.account_id(&PrivateAccountKind::Regular),
+            regular.clone(),
+        );
+        let recipient = keys.recipient(
+            PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
             },
-            opening: None,
-        };
+            None,
+        );
 
         kc.record_received(&recipient).unwrap();
 
@@ -1730,11 +1713,7 @@ pub(crate) mod tests {
             account_id: AccountId::new([4; 32]),
             seed: PdaSeed::new([5; 32]),
         };
-        let pda_id = AccountId::for_private_account(
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing.public_key,
-            &kind,
-        );
+        let pda_id = key_chain.account_id(&kind);
         let recorded = Account::funded(70);
         kc.insert_private_account(pda_id, kind, recorded.clone())
             .unwrap();
@@ -1759,11 +1738,7 @@ pub(crate) mod tests {
         let mut kc = UserKeyChain::default();
 
         let key_chain = KeyChain::new_os_random();
-        let account_id = AccountId::for_private_account(
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing.public_key,
-            &PrivateAccountKind::Regular,
-        );
+        let account_id = key_chain.account_id(&PrivateAccountKind::Regular);
         let account = Account::default();
         kc.add_imported_private_account(key_chain, None, account.clone());
 
@@ -1876,13 +1851,7 @@ pub(crate) mod tests {
             account_id: AccountId::new([4; 32]),
             seed: lee_core::program::PdaSeed::new([seed; 32]),
         });
-        let account_ids = kinds.clone().map(|kind| {
-            AccountId::for_private_account(
-                &key_chain.nullifier_public_key,
-                &key_chain.viewing.public_key,
-                &kind,
-            )
-        });
+        let account_ids = kinds.clone().map(|kind| key_chain.account_id(&kind));
         user_data.add_imported_private_account(
             key_chain,
             None,
@@ -2039,7 +2008,7 @@ pub(crate) mod tests {
                     account: Account::default(),
                 })
                 .expect("the group is held");
-            AccountId::from((&keys.nullifier_public_key, &keys.viewing.public_key.clone()))
+            keys.account_id(&PrivateAccountKind::Regular)
         };
 
         assert_eq!(account_id([1; 32]), account_id([1; 32]));

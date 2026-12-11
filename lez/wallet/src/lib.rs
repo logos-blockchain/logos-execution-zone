@@ -3662,15 +3662,13 @@ mod tests {
             .unwrap()
             .clone();
         let nsk = key_chain.private_key_holder.nullifier_secret_key();
-        let recipient = Recipient {
-            npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing.public_key.clone(),
-            kind: PrivateAccountKind::Pda {
+        let recipient = key_chain.recipient(
+            PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
             },
-            opening: None,
-        };
+            None,
+        );
         let pda_id = recipient.account_id();
         let initialized = Account::funded(70);
         let initialization = transition_message(
@@ -3844,12 +3842,7 @@ mod tests {
             AccountIdentity::PrivateOwned(recipient_id),
         );
         let public = AccountIdentity::Public(AccountId::new([1; 32]));
-        let recipient_material = Recipient {
-            npk: recipient_keys.nullifier_public_key,
-            vpk: recipient_keys.viewing.public_key,
-            kind: PrivateAccountKind::Regular,
-            opening: None,
-        };
+        let recipient_material = recipient_keys.recipient(PrivateAccountKind::Regular, None);
         let route = |sender: &AccountIdentity, recipient: AccountIdentity, delivery| {
             credit_destination(
                 &wallet,
@@ -4646,12 +4639,7 @@ mod tests {
             .unwrap()
             .clone();
         let RecoveryBinding { address, note } = RecipientEncryption {
-            recipient: Recipient {
-                npk: key_chain.nullifier_public_key,
-                vpk: key_chain.viewing.public_key.clone(),
-                kind: PrivateAccountKind::Regular,
-                opening: None,
-            },
+            recipient: key_chain.recipient(PrivateAccountKind::Regular, None),
             esk: EphemeralSecretKey([5; 32]),
         }
         .bind_recovery();
@@ -4711,15 +4699,14 @@ mod tests {
             .private_accounts()
             .next()
             .unwrap();
-        let npk = found.key_chain.nullifier_public_key;
         let vpk = found.key_chain.viewing.public_key.clone();
         let nsk = found.key_chain.private_key_holder.nullifier_secret_key();
-        let regular = AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular);
+        let regular = found.key_chain.account_id(&PrivateAccountKind::Regular);
         let pda_kind = PrivateAccountKind::Pda {
             account_id: AccountId::new([4; 32]),
             seed: PdaSeed::new([5; 32]),
         };
-        let pda = AccountId::for_private_account(&npk, &vpk, &pda_kind);
+        let pda = found.key_chain.account_id(&pda_kind);
         let funded = Account::funded(70);
         served.lock().unwrap().blocks = vec![
             block_of(

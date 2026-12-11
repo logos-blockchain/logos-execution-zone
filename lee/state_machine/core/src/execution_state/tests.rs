@@ -3,11 +3,9 @@ use super::{
     *,
 };
 use crate::{
-    AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, NullifierWitness, RegularKey,
-    WitnessKind,
-    encryption::ViewingPublicKey,
-    native_token,
+    NullifierWitness, RegularKey, WitnessKind, native_token,
     program::{AsyncMessage, BlockValidityWindow, Response, SyncMessage},
+    test_utils::TestPrivateAccount,
 };
 
 const ENTRY: Actor = Actor::new(AccountId::new([1; 32]), AccountId::new([9; 32]));
@@ -34,7 +32,7 @@ impl Rng {
 struct Graph {
     root: Actor,
     public: Vec<Actor>,
-    keys: Vec<Keys>,
+    keys: Vec<TestPrivateAccount>,
     calls: HashMap<(Actor, u8), Vec<Actor>>,
 }
 
@@ -44,8 +42,10 @@ impl Graph {
         let public: Vec<Actor> = (0..=rng.below(3))
             .map(|index| actor(20_u8.saturating_add(u8::try_from(index).unwrap()), 9))
             .collect();
-        let keys: Vec<Keys> = (0..=rng.below(3))
-            .map(|index| Keys::new(30_u8.saturating_add(u8::try_from(index).unwrap())))
+        let keys: Vec<TestPrivateAccount> = (0..=rng.below(3))
+            .map(|index| {
+                TestPrivateAccount::new(30_u8.saturating_add(u8::try_from(index).unwrap()))
+            })
             .collect();
         let actors = participants(&public, &keys);
         let mut calls = HashMap::new();
@@ -104,68 +104,6 @@ impl Graph {
             });
         }
         script
-    }
-}
-
-struct Keys {
-    ask: AuthorizationSecretKey,
-    vpk: ViewingPublicKey,
-}
-
-impl Keys {
-    fn new(tag: u8) -> Self {
-        Self {
-            ask: AuthorizationSecretKey([tag; 32]),
-            vpk: ViewingPublicKey::from_seed(&[tag; 32], &[tag; 32]),
-        }
-    }
-
-    fn nsk(&self) -> NullifierSecretKey {
-        NullifierSecretKey::from(&self.ask)
-    }
-
-    fn npk(&self) -> NullifierPublicKey {
-        NullifierPublicKey::from(&self.nsk())
-    }
-
-    fn regular_id(&self) -> AccountId {
-        AccountId::for_regular_private_account(&self.npk(), &self.vpk)
-    }
-
-    fn pda_id(&self, program: AccountId, seed: PdaSeed) -> AccountId {
-        AccountId::for_private_pda(&program, &seed, &self.npk(), &self.vpk)
-    }
-
-    fn witness(&self, kind: WitnessKind) -> PrivateWitness {
-        PrivateWitness {
-            vpk: self.vpk.clone(),
-            random_seed: [0; 32],
-            kind,
-            nullifier: NullifierWitness::Init {
-                commitment_root: [8; 32],
-            },
-            address_openings: BTreeSet::new(),
-            signer_programs: BTreeSet::new(),
-        }
-    }
-
-    fn regular(&self, ask: bool) -> PrivateWitness {
-        let witness = self.witness(WitnessKind::Regular(if ask {
-            RegularKey::Authorized(self.ask)
-        } else {
-            RegularKey::Nullifying(self.nsk())
-        }));
-        PrivateWitness {
-            signer_programs: BTreeSet::from([id(8), native_token::NATIVE_TOKEN_PROGRAM_ID]),
-            ..witness
-        }
-    }
-
-    fn pda(&self, program: AccountId, seed: PdaSeed) -> PrivateWitness {
-        self.witness(WitnessKind::Pda {
-            nsk: self.nsk(),
-            binding: (program, seed),
-        })
     }
 }
 
@@ -289,8 +227,34 @@ fn actor(account: u8, program: u8) -> Actor {
     Actor::new(id(account), id(program))
 }
 
-fn holder(keys: &Keys) -> Actor {
-    Actor::new(keys.regular_id(), id(8))
+/// A regular witness as these tests start from: at commitment root `[8; 32]`, granting `id(8)` and
+/// the native token when authorized.
+fn regular(keys: &TestPrivateAccount, ask: bool) -> PrivateWitness {
+    let witness = if ask {
+        keys.init_witness()
+    } else {
+        keys.nullifying_init_witness()
+    };
+    PrivateWitness {
+        nullifier: NullifierWitness::Init {
+            commitment_root: [8; 32],
+        },
+        signer_programs: BTreeSet::from([id(8), native_token::NATIVE_TOKEN_PROGRAM_ID]),
+        ..witness
+    }
+}
+
+fn pda_witness(keys: &TestPrivateAccount, program: AccountId, seed: PdaSeed) -> PrivateWitness {
+    PrivateWitness {
+        nullifier: NullifierWitness::Init {
+            commitment_root: [8; 32],
+        },
+        ..keys.clone().pda(program, seed).init_witness()
+    }
+}
+
+fn holder(keys: &TestPrivateAccount) -> Actor {
+    Actor::new(keys.account_id(), id(8))
 }
 
 fn data(bytes: &[u8]) -> ActorState {
@@ -306,10 +270,10 @@ fn send_to(receiver: Actor) -> SyncMessage {
     }
 }
 
-// The private holder of `Keys::new(1)`, entered from a public transition.
+// The private holder of `TestPrivateAccount::new(1)`, entered from a public transition.
 fn enter(message: &[u8]) -> SyncMessage {
     SyncMessage {
-        to: holder(&Keys::new(1)),
+        to: holder(&TestPrivateAccount::new(1)),
         message: message.to_vec(),
         pda_seeds: BTreeSet::new(),
         grants: BTreeSet::new(),
@@ -485,7 +449,7 @@ fn seeded_to(to: Actor, seed: PdaSeed) -> SyncMessage {
     }
 }
 
-fn participants(public: &[Actor], keys: &[Keys]) -> Vec<Actor> {
+fn participants(public: &[Actor], keys: &[TestPrivateAccount]) -> Vec<Actor> {
     public
         .iter()
         .copied()
@@ -518,13 +482,16 @@ fn public_calls(boundary: &[BoundaryStep]) -> Vec<Delivery<Actor>> {
 // `ENTRY` enters the private holder, whose transition calls `CALLEE`.
 fn nested_cross_messages() -> PredictedCrossMessages {
     vec![
-        vec![delivery(ENTRY, holder(&Keys::new(1)), ENTER)],
+        vec![delivery(ENTRY, holder(&TestPrivateAccount::new(1)), ENTER)],
         Vec::new(),
     ]
 }
 
 fn nested_private() -> Script {
-    Script::default().on(holder(&Keys::new(1)), sending(vec![send_to(CALLEE)]))
+    Script::default().on(
+        holder(&TestPrivateAccount::new(1)),
+        sending(vec![send_to(CALLEE)]),
+    )
 }
 
 fn nested_public(script: Script, entry_sends: Vec<SyncMessage>) -> Script {
@@ -537,7 +504,7 @@ fn nested_public(script: Script, entry_sends: Vec<SyncMessage>) -> Script {
 fn nested_pipeline() -> Pipeline {
     pipeline(
         &[ENTRY, CALLEE, BYSTANDER],
-        &[Keys::new(1).regular(false)],
+        &[regular(&TestPrivateAccount::new(1), false)],
         ENTRY,
         || nested_public(nested_private(), vec![enter(ENTER), send_to(BYSTANDER)]),
     )
@@ -813,8 +780,8 @@ fn an_async_root_to_a_signer_actor_carries_no_grant() {
 
 #[test]
 fn a_private_root_grants_only_the_actors_its_witness_marks() {
-    let keys = Keys::new(1);
-    let (marked, unmarked) = (holder(&keys), Actor::new(keys.regular_id(), id(7)));
+    let keys = TestPrivateAccount::new(1);
+    let (marked, unmarked) = (holder(&keys), Actor::new(keys.account_id(), id(7)));
     let mut script = Script::default().on(
         marked,
         sending(vec![send_to(unmarked).with_grants([unmarked])]),
@@ -822,7 +789,7 @@ fn a_private_root_grants_only_the_actors_its_witness_marks() {
 
     let result = private_part(
         PublicExecutionContext::default(),
-        &[keys.regular(true)],
+        &[regular(&keys, true)],
         root(marked),
         Vec::new(),
         &mut script,
@@ -837,7 +804,7 @@ fn a_private_root_grants_only_the_actors_its_witness_marks() {
     let mut root_script = Script::default().on(unmarked, sending(Vec::new()));
     private_part(
         PublicExecutionContext::default(),
-        &[keys.regular(true)],
+        &[regular(&keys, true)],
         root(unmarked),
         Vec::new(),
         &mut root_script,
@@ -890,7 +857,7 @@ fn debiting(input: &ReceiveInput) -> Transition {
 // `pool`, which debits alice: the chain a public signer's grant takes.
 #[test]
 fn a_private_signer_grant_passes_along_public_holders_under_its_alias() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let alice = holder(&keys);
     let (router, pool) = (actor(2, 9), actor(3, 7));
     let context = private_signers(vec![router, pool], [blinded(alice)]);
@@ -909,7 +876,7 @@ fn a_private_signer_grant_passes_along_public_holders_under_its_alias() {
         ..
     } = pipeline_in(
         &context,
-        &[opened(keys.regular(true), &[OPENING])],
+        &[opened(regular(&keys, true), &[OPENING])],
         router,
         scripted,
     );
@@ -937,7 +904,7 @@ fn a_private_signer_grant_passes_along_public_holders_under_its_alias() {
 
 #[test]
 fn a_public_root_holds_no_private_grant_it_does_not_declare() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let alice = holder(&keys);
     let (router, pool) = (actor(2, 9), actor(3, 7));
     let mut script = Script::default().on(
@@ -947,7 +914,7 @@ fn a_public_root_holds_no_private_grant_it_does_not_declare() {
 
     let result = whole(
         public_context(vec![router, pool]),
-        &[opened(keys.regular(true), &[OPENING])],
+        &[opened(regular(&keys, true), &[OPENING])],
         root(router),
         &mut script,
     );
@@ -978,14 +945,14 @@ fn a_private_signer_declared_without_a_witness_is_refused() {
 
 #[test]
 fn a_declared_private_signer_must_be_an_actor_an_authorized_witness_marks() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let alice = holder(&keys);
     let router = actor(2, 9);
     let unmarked = Actor::new(alice.account_id, id(7));
     for (witness, signer) in [
-        (opened(keys.regular(false), &[OPENING]), blinded(alice)),
-        (opened(keys.regular(true), &[OPENING]), blinded(unmarked)),
-        (keys.regular(true), blinded(alice)),
+        (opened(regular(&keys, false), &[OPENING]), blinded(alice)),
+        (opened(regular(&keys, true), &[OPENING]), blinded(unmarked)),
+        (regular(&keys, true), blinded(alice)),
     ] {
         let context = private_signers(vec![router], [signer]);
         let witnesses = [witness];
@@ -1005,7 +972,7 @@ fn a_declared_private_signer_must_be_an_actor_an_authorized_witness_marks() {
 // grant crosses under the address alice calls from, which `pool` debits.
 #[test]
 fn a_private_root_grant_crossing_out_passes_along_public_holders() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let alice = holder(&keys);
     let (router, pool) = (actor(2, 9), actor(3, 7));
     let scripted = || {
@@ -1024,7 +991,7 @@ fn a_private_root_grant_crossing_out_passes_along_public_holders() {
         private,
         boundary,
         ..
-    } = pipeline(&[router, pool], &[keys.regular(true)], alice, scripted);
+    } = pipeline(&[router, pool], &[regular(&keys, true)], alice, scripted);
 
     let alice_authorized = vec![(alice, true), (alice, true)];
     assert_eq!(
@@ -1047,7 +1014,7 @@ fn a_private_root_grant_crossing_out_passes_along_public_holders() {
 // public one, seeing the grant under the address the sender calls from.
 #[test]
 fn a_private_and_a_public_receiver_see_a_senders_grant_under_its_address() {
-    let (alice_keys, vault_keys) = (Keys::new(1), Keys::new(2));
+    let (alice_keys, vault_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let alice = holder(&alice_keys);
     let public_vault = actor(3, 9);
     for vault in [holder(&vault_keys), public_vault] {
@@ -1067,7 +1034,7 @@ fn a_private_and_a_public_receiver_see_a_senders_grant_under_its_address() {
 
         whole(
             public_context(vec![public_vault]),
-            &[alice_keys.regular(true), vault_keys.regular(false)],
+            &[regular(&alice_keys, true), regular(&vault_keys, false)],
             root(alice),
             &mut script,
         )
@@ -1092,8 +1059,8 @@ fn a_private_and_a_public_receiver_see_a_senders_grant_under_its_address() {
 // `from`, on a private account as on a public one.
 #[test]
 fn a_call_within_an_account_shows_the_callee_the_callers_grant_under_from() {
-    let keys = Keys::new(1);
-    let private = (holder(&keys), Actor::new(keys.regular_id(), id(7)));
+    let keys = TestPrivateAccount::new(1);
+    let private = (holder(&keys), Actor::new(keys.account_id(), id(7)));
     let public = (actor(5, 8), actor(5, 7));
     for (caller, callee) in [private, public] {
         let mut script = Script::default()
@@ -1109,7 +1076,7 @@ fn a_call_within_an_account_shows_the_callee_the_callers_grant_under_from() {
                 vec![(public.0, Authority::Signer), (public.1, Authority::None)],
                 [public.0.account_id],
             ),
-            &[keys.regular(true)],
+            &[regular(&keys, true)],
             root(caller),
             &mut script,
         )
@@ -1129,7 +1096,7 @@ fn a_call_within_an_account_shows_the_callee_the_callers_grant_under_from() {
 // bob's own presentation rather than alice's address.
 #[test]
 fn a_grant_over_another_private_account_crosses_out_under_its_own_presentation() {
-    let (alice_keys, bob_keys) = (Keys::new(1), Keys::new(2));
+    let (alice_keys, bob_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let (alice, bob) = (holder(&alice_keys), holder(&bob_keys));
     let (router, pool) = (actor(3, 9), actor(4, 7));
     let bob_opening = [43; 32];
@@ -1152,7 +1119,7 @@ fn a_grant_over_another_private_account_crosses_out_under_its_own_presentation()
         private, boundary, ..
     } = pipeline(
         &[router, pool],
-        &[alice_keys.regular(true), bob_keys.regular(true)],
+        &[regular(&alice_keys, true), regular(&bob_keys, true)],
         alice,
         scripted,
     );
@@ -1172,10 +1139,16 @@ fn a_grant_over_another_private_account_crosses_out_under_its_own_presentation()
 // `relay`, whose debit of custody is authorized.
 #[test]
 fn a_private_pda_grant_crossing_out_passes_along_public_holders() {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(owner.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let (peer, relay) = (actor(3, 9), actor(4, 7));
     let scripted = || {
         Script::default()
@@ -1200,8 +1173,8 @@ fn a_private_pda_grant_crossing_out_passes_along_public_holders() {
     } = pipeline(
         &[peer, relay],
         &[
-            keys.regular(false),
-            pda_keys.pda(owner.program_account_id, seed),
+            regular(&keys, false),
+            pda_witness(&pda_keys, owner.program_account_id, seed),
         ],
         owner,
         scripted,
@@ -1252,10 +1225,16 @@ fn a_seeded_program_cannot_debit_another_actor_of_the_pda() {
 
 #[test]
 fn a_seeded_program_cannot_debit_another_actor_of_a_private_pda() {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(owner.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let sibling = Actor::new(custody.account_id, id(7));
     let mut script = Script::default()
         .on(owner, sending(vec![seeded_to(custody, seed)]))
@@ -1267,8 +1246,8 @@ fn a_seeded_program_cannot_debit_another_actor_of_a_private_pda() {
     let result = private_part(
         PublicExecutionContext::default(),
         &[
-            keys.regular(false),
-            pda_keys.pda(owner.program_account_id, seed),
+            regular(&keys, false),
+            pda_witness(&pda_keys, owner.program_account_id, seed),
         ],
         root(owner),
         Vec::new(),
@@ -1497,7 +1476,7 @@ fn a_public_actor_state_is_fetched_once_and_a_cleared_actor_state_is_reported_em
 
 #[test]
 fn a_private_root_records_its_public_call_and_the_predicted_reply() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let vault = actor(2, 9);
     let credit = SyncMessage {
@@ -1531,7 +1510,7 @@ fn a_private_root_records_its_public_call_and_the_predicted_reply() {
         ..
     } = private_part(
         public_context(vec![vault]),
-        &[keys.regular(true)],
+        &[regular(&keys, true)],
         root(owner),
         vec![vec![reply.clone()]],
         &mut script,
@@ -1569,17 +1548,20 @@ fn a_nested_mixed_graph_is_predicted_bracketed_and_replayed_through_every_part()
         boundary,
         vec![
             PublicToPrivate(nested_cross_messages()[0][0].clone()),
-            PrivateToPublic(delivery(holder(&Keys::new(1)), CALLEE, &[])),
+            PrivateToPublic(delivery(holder(&TestPrivateAccount::new(1)), CALLEE, &[])),
             EndPublicSubtree,
             EndPrivateSubtree,
         ]
     );
-    assert_eq!(order(&private), vec![(holder(&Keys::new(1)), Some(ENTRY))]);
+    assert_eq!(
+        order(&private),
+        vec![(holder(&TestPrivateAccount::new(1)), Some(ENTRY))]
+    );
     assert_eq!(
         order(&public),
         vec![
             (ENTRY, None),
-            (CALLEE, Some(holder(&Keys::new(1)))),
+            (CALLEE, Some(holder(&TestPrivateAccount::new(1)))),
             (BYSTANDER, Some(ENTRY)),
         ]
     );
@@ -1587,7 +1569,7 @@ fn a_nested_mixed_graph_is_predicted_bracketed_and_replayed_through_every_part()
 
 #[test]
 fn predicted_cross_messages_must_match_the_recorded_public_deliveries() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let vault = actor(2, 9);
     let stranger = actor(5, 9);
     let bystander = actor(6, 9);
@@ -1595,7 +1577,7 @@ fn predicted_cross_messages_must_match_the_recorded_public_deliveries() {
         let mut script = Script::default().on(holder(&keys), sending(vec![send_to(vault)]));
         private_part(
             public_context(vec![vault, bystander]),
-            &[keys.regular(false)],
+            &[regular(&keys, false)],
             root(holder(&keys)),
             predicted_cross_messages,
             &mut script,
@@ -1624,11 +1606,16 @@ fn predicted_cross_messages_must_match_the_recorded_public_deliveries() {
 
 #[test]
 fn a_private_signer_grant_returns_from_a_public_actor_beside_a_seed_grant() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let vault = actor(2, 9);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(keys.pda_id(vault.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        keys.clone()
+            .pda(vault.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let mut script = Script::default()
         .on(
             owner,
@@ -1648,7 +1635,10 @@ fn a_private_signer_grant_returns_from_a_public_actor_beside_a_seed_grant() {
 
     let boundary = private_part(
         public_context(vec![vault]),
-        &[keys.regular(true), keys.pda(vault.program_account_id, seed)],
+        &[
+            regular(&keys, true),
+            pda_witness(&keys, vault.program_account_id, seed),
+        ],
         root(owner),
         predicted,
         &mut script,
@@ -1689,7 +1679,7 @@ fn a_public_part_rejects_public_behaviour_that_departs_from_the_boundary() {
 
 #[test]
 fn a_public_part_runs_a_proven_call_from_its_presented_sender() {
-    let from = holder(&Keys::new(1));
+    let from = holder(&TestPrivateAccount::new(1));
     let boundary = vec![
         PrivateToPublic(delivery(from, ENTRY, &[])),
         EndPublicSubtree,
@@ -1698,7 +1688,7 @@ fn a_public_part_runs_a_proven_call_from_its_presented_sender() {
 
     let result = public_part(
         public_context(vec![ENTRY]),
-        root_call(holder(&Keys::new(1))),
+        root_call(holder(&TestPrivateAccount::new(1))),
         boundary,
         &mut script,
     );
@@ -1709,10 +1699,10 @@ fn a_public_part_runs_a_proven_call_from_its_presented_sender() {
 
 #[test]
 fn initialization_rejects_inconsistent_declarations() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owned = holder(&keys);
     let public_actor = actor(2, 9);
-    let private_witnesses = [keys.regular(false)];
+    let private_witnesses = [regular(&keys, false)];
     let init = |public_actors: Vec<Actor>, witnesses: &[PrivateWitness]| {
         WholeExecution::new(
             public_context(public_actors),
@@ -1732,8 +1722,8 @@ fn initialization_rejects_inconsistent_declarations() {
 
 #[test]
 fn each_part_executes_the_root_only_on_its_side() {
-    let keys = Keys::new(1);
-    let witnesses = [keys.regular(false)];
+    let keys = TestPrivateAccount::new(1);
+    let witnesses = [regular(&keys, false)];
     let script = || {
         Script::default()
             .on(ENTRY, sending(Vec::new()))
@@ -1784,13 +1774,13 @@ fn a_public_part_whose_live_subtree_reaches_the_loader_fails() {
 
 #[test]
 fn a_private_part_refuses_an_explicit_delivery_to_the_loader() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let loader = Actor::new(id(4), PROGRAM_LOADER_ACCOUNT_ID);
     let mut script = Script::default().on(holder(&keys), sending(vec![send_to(loader)]));
 
     let result = private_part(
         public_context(vec![loader]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(holder(&keys)),
         vec![Vec::new()],
         &mut script,
@@ -1808,7 +1798,7 @@ fn a_private_part_refuses_an_explicit_delivery_to_the_loader() {
 fn relayed_grant(
     predicted_authorizations: BTreeSet<Actor>,
 ) -> (Result<PublicOutcome, ExecutionError>, Script) {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let relay = holder(&keys);
     let owner = ENTRY;
     let (seed, sibling_seed) = (PdaSeed::new([5; 32]), PdaSeed::new([6; 32]));
@@ -1822,7 +1812,7 @@ fn relayed_grant(
     });
     let private_outcome = private_part(
         public_context(actors.clone()),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(owner),
         vec![
             vec![Delivery {
@@ -1890,10 +1880,16 @@ fn a_predicted_cross_message_must_claim_exactly_the_delivered_grants() {
 
 #[test]
 fn a_private_pda_grant_authorizes_the_return_through_a_public_actor() {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(owner.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let peer = actor(3, 9);
     let peer_vault = public_pda(peer.program_account_id, seed);
     let mut private_script = Script::default()
@@ -1906,8 +1902,8 @@ fn a_private_pda_grant_authorizes_the_return_through_a_public_actor() {
     let private_outcome = private_part(
         public_context(vec![peer, peer_vault]),
         &[
-            keys.regular(false),
-            pda_keys.pda(owner.program_account_id, seed),
+            regular(&keys, false),
+            pda_witness(&pda_keys, owner.program_account_id, seed),
         ],
         root(owner),
         vec![vec![Delivery {
@@ -1951,10 +1947,20 @@ fn a_private_pda_grant_authorizes_the_return_through_a_public_actor() {
 
 #[test]
 fn a_private_seed_grant_reaches_only_the_messages_it_is_attached_to() {
-    let (keys, pda_keys, relay_keys) = (Keys::new(1), Keys::new(2), Keys::new(3));
+    let (keys, pda_keys, relay_keys) = (
+        TestPrivateAccount::new(1),
+        TestPrivateAccount::new(2),
+        TestPrivateAccount::new(3),
+    );
     let owner = holder(&keys);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(owner.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let relay = holder(&relay_keys);
     let mut visited = false;
     let mut script = Script::default()
@@ -1987,9 +1993,9 @@ fn a_private_seed_grant_reaches_only_the_messages_it_is_attached_to() {
     private_part(
         PublicExecutionContext::default(),
         &[
-            keys.regular(false),
-            pda_keys.pda(owner.program_account_id, seed),
-            relay_keys.regular(false),
+            regular(&keys, false),
+            pda_witness(&pda_keys, owner.program_account_id, seed),
+            regular(&relay_keys, false),
         ],
         root(owner),
         Vec::new(),
@@ -2014,14 +2020,20 @@ fn a_private_seed_grant_reaches_only_the_messages_it_is_attached_to() {
 // `relay` returns to it, and `peer`'s later sibling call arrives without the seed.
 #[test]
 fn a_private_grant_survives_its_own_public_detour_but_not_a_sibling_call() {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let (peer, relay) = (actor(3, 9), actor(4, 7));
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(peer.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(peer.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let witnesses = [
-        keys.regular(false),
-        pda_keys.pda(peer.program_account_id, seed),
+        regular(&keys, false),
+        pda_witness(&pda_keys, peer.program_account_id, seed),
     ];
     let script = || {
         let mut detoured = false;
@@ -2072,11 +2084,17 @@ fn a_private_grant_survives_its_own_public_detour_but_not_a_sibling_call() {
 // The proof may claim any grant on a cross message; settlement refuses one its sender never held.
 #[test]
 fn settlement_refuses_a_predicted_grant_its_public_sender_never_held() {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let peer = actor(3, 9);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(peer.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(peer.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let scripted = || {
         Script::default()
             .on(owner, sending(vec![send_to(peer)]))
@@ -2088,8 +2106,8 @@ fn settlement_refuses_a_predicted_grant_its_public_sender_never_held() {
     let boundary = private_part(
         public_context(vec![peer]),
         &[
-            keys.regular(false),
-            pda_keys.pda(peer.program_account_id, seed),
+            regular(&keys, false),
+            pda_witness(&pda_keys, peer.program_account_id, seed),
         ],
         root(owner),
         vec![vec![Delivery {
@@ -2118,11 +2136,11 @@ fn settlement_refuses_a_predicted_grant_its_public_sender_never_held() {
 
 #[test]
 fn a_private_pda_family_cannot_declare_its_public_member() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let (program, seed) = (id(8), PdaSeed::new([5; 32]));
-    let custody = Actor::new(keys.pda_id(program, seed), program);
+    let custody = Actor::new(keys.clone().pda(program, seed).account_id(), program);
     let public_member = Actor::new(AccountId::for_public_pda(&program, &seed), id(9));
-    let witnesses = [keys.pda(program, seed)];
+    let witnesses = [pda_witness(&keys, program, seed)];
 
     let result = PrivatePart::new(
         public_context(vec![public_member]),
@@ -2216,16 +2234,16 @@ fn a_state_read_reply_returns_the_grant_its_reader_lent() {
 // signer grant; only a payer whose witness authorizes it can be declared.
 #[test]
 fn a_public_root_attaches_a_declared_private_signer_grant_to_a_private_debit() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let (requester, payee) = (actor(2, 9), Actor::native_balance(id(3)));
-    let payer = Actor::native_balance(keys.regular_id());
+    let payer = Actor::native_balance(keys.account_id());
     let run_private = |credential: bool| {
         let mut script = Script::default().on(payer, |input| {
             native_token::handle_message(input).unwrap_or_else(|error| panic!("{error}"))
         });
         private_part(
             private_signers(vec![requester, payee], [payer]),
-            &[keys.regular(credential)],
+            &[regular(&keys, credential)],
             root(requester),
             vec![
                 vec![Delivery {
@@ -2264,8 +2282,8 @@ fn a_public_root_attaches_a_declared_private_signer_grant_to_a_private_debit() {
 // replays nothing of them.
 #[test]
 fn claims_run_before_the_root_and_only_privately() {
-    let keys = Keys::new(1);
-    let claimant = Actor::native_balance(keys.regular_id());
+    let keys = TestPrivateAccount::new(1);
+    let claimant = Actor::native_balance(keys.account_id());
     let sender = Actor::native_balance(id(5));
     let native = |input: &ReceiveInput| {
         native_token::handle_message(input).unwrap_or_else(|error| panic!("{error}"))
@@ -2281,7 +2299,7 @@ fn claims_run_before_the_root_and_only_privately() {
         message: borsh::to_vec(&native_token::Message::Credit(0)).unwrap(),
     };
     let actors = vec![ENTRY];
-    let witnesses = [keys.regular(true)];
+    let witnesses = [regular(&keys, true)];
 
     let mut whole_script = scripted();
     let predicted = WholeExecution::new(
@@ -2332,11 +2350,11 @@ fn claims_run_before_the_root_and_only_privately() {
 // the root.
 #[test]
 fn a_fee_transfer_runs_after_the_root_in_every_mode() {
-    let keys = Keys::new(1);
-    let payer = Actor::native_balance(keys.regular_id());
+    let keys = TestPrivateAccount::new(1);
+    let payer = Actor::native_balance(keys.account_id());
     let inbox = Actor::native_balance(id(5));
     let fee = FeeTransfer {
-        payer: keys.regular_id(),
+        payer: keys.account_id(),
         recipient: inbox.account_id,
         amount: 0,
         refund_to: None,
@@ -2357,7 +2375,7 @@ fn a_fee_transfer_runs_after_the_root_in_every_mode() {
         &borsh::to_vec(&native_token::Message::Credit(0)).unwrap(),
     );
     let actors = vec![ENTRY, inbox];
-    let witnesses = [keys.regular(true)];
+    let witnesses = [regular(&keys, true)];
 
     // Whole: the root's public segment, then the fee's empty one.
     let mut whole_script = scripted();
@@ -2427,11 +2445,11 @@ fn a_fee_transfer_runs_after_the_root_in_every_mode() {
 
 #[test]
 fn a_fee_only_payer_authorizes_the_fee_entry_alone() {
-    let keys = Keys::new(1);
-    let payer = Actor::native_balance(keys.regular_id());
+    let keys = TestPrivateAccount::new(1);
+    let payer = Actor::native_balance(keys.account_id());
     let inbox = Actor::native_balance(id(5));
     let fee = FeeTransfer {
-        payer: keys.regular_id(),
+        payer: keys.account_id(),
         recipient: inbox.account_id,
         amount: 0,
         refund_to: None,
@@ -2446,7 +2464,8 @@ fn a_fee_only_payer_authorizes_the_fee_entry_alone() {
             Some(fee),
             &[PrivateWitness {
                 signer_programs: BTreeSet::from([native_token::NATIVE_TOKEN_PROGRAM_ID]),
-                ..keys.witness(WitnessKind::Regular(kind))
+                kind: WitnessKind::Regular(kind),
+                ..regular(&keys, true)
             }],
         )?
         .execute(&mut script)?;
@@ -2455,30 +2474,30 @@ fn a_fee_only_payer_authorizes_the_fee_entry_alone() {
 
     // The root reaches the payer unauthorized; only the fee entry is authorized over it.
     assert_eq!(
-        run(RegularKey::FeeOnly(keys.ask)).unwrap(),
+        run(RegularKey::FeeOnly(keys.ask())).unwrap(),
         vec![(payer, false), (payer, true)]
     );
     assert_eq!(
-        run(RegularKey::Authorized(keys.ask)).unwrap(),
+        run(RegularKey::Authorized(keys.ask())).unwrap(),
         vec![(payer, true), (payer, true)]
     );
     assert!(matches!(
         run(RegularKey::Nullifying(keys.nsk())),
         Err(ExecutionError::FeePayerWithoutAuthorization { account_id })
-            if account_id == keys.regular_id()
+            if account_id == keys.account_id()
     ));
 }
 
 #[test]
 fn an_undeclared_actor_of_a_declared_public_account_is_refused() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let stray = Actor::new(ENTRY.account_id, id(7));
 
     let mut private_script = Script::default().on(owner, sending(vec![send_to(stray)]));
     let private_result = private_part(
         public_context(vec![ENTRY]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(owner),
         Vec::new(),
         &mut private_script,
@@ -2501,12 +2520,12 @@ fn an_undeclared_actor_of_a_declared_public_account_is_refused() {
 
 #[test]
 fn an_output_from_a_private_sender_carries_its_presented_actor() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let mut script = Script::default().on(holder(&keys), sending(vec![send_to(ENTRY)]));
 
     let private_outcome = private_part(
         public_context(vec![ENTRY]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(holder(&keys)),
         vec![Vec::new()],
         &mut script,
@@ -2602,13 +2621,13 @@ fn a_parents_async_messages_precede_its_childrens_and_never_run_their_recipients
 
 #[test]
 fn a_receipt_root_to_a_private_actor_runs_privately_with_its_stored_sender() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let record = stored(actor(4, 5), holder(&keys), b"stored");
     let mut script = Script::default().on(holder(&keys), sending(Vec::new()));
 
     let outcome = private_part(
         PublicExecutionContext::default(),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         TransactionEntry::Async(record),
         Vec::new(),
         &mut script,
@@ -2622,7 +2641,7 @@ fn a_receipt_root_to_a_private_actor_runs_privately_with_its_stored_sender() {
 #[test]
 fn a_private_part_keeps_its_async_messages_out_of_the_boundary_and_a_public_part_returns_only_live_async_messages()
  {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let (private_target, public_target) = (actor(6, 7), actor(7, 7));
     let private_async_message = MessageBody {
         from: holder(&keys),
@@ -2646,7 +2665,7 @@ fn a_private_part_keeps_its_async_messages_out_of_the_boundary_and_a_public_part
         ..
     } = private_part(
         public_context(vec![ENTRY]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(holder(&keys)),
         vec![Vec::new()],
         &mut private_script,
@@ -2746,7 +2765,7 @@ fn a_public_sibling_call_sees_the_state_its_earlier_siblings_subtree_left() {
 
 #[test]
 fn a_private_sibling_call_sees_the_state_its_earlier_siblings_subtree_left() {
-    let (sender_keys, receiver_keys) = (Keys::new(1), Keys::new(2));
+    let (sender_keys, receiver_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let receiver = holder(&receiver_keys);
     let mut script = Script::default()
         .on(holder(&sender_keys), sending(siblings(receiver)))
@@ -2754,7 +2773,7 @@ fn a_private_sibling_call_sees_the_state_its_earlier_siblings_subtree_left() {
 
     let outcome = private_part(
         PublicExecutionContext::default(),
-        &[sender_keys.regular(false), receiver_keys.regular(false)],
+        &[regular(&sender_keys, false), regular(&receiver_keys, false)],
         root(holder(&sender_keys)),
         Vec::new(),
         &mut script,
@@ -2768,12 +2787,12 @@ fn a_private_sibling_call_sees_the_state_its_earlier_siblings_subtree_left() {
 #[test]
 fn a_public_sibling_called_from_a_private_transition_sees_the_state_its_earlier_siblings_subtree_left()
  {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let receiver = actor(2, 9);
     let mut private_script = Script::default().on(holder(&keys), sending(siblings(receiver)));
     let boundary = private_part(
         public_context(vec![receiver]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(holder(&keys)),
         vec![Vec::new(), Vec::new()],
         &mut private_script,
@@ -2799,12 +2818,12 @@ fn a_public_sibling_called_from_a_private_transition_sees_the_state_its_earlier_
 #[test]
 fn a_private_sibling_called_from_a_public_transition_sees_the_state_its_earlier_siblings_subtree_left()
  {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let (sender, receiver) = (actor(1, 9), holder(&keys));
     let mut private_script = Script::default().on(receiver, sibling_receiver(receiver));
     let boundary = private_part(
         public_context(vec![sender]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(sender),
         vec![vec![
             delivery(sender, receiver, b"c1"),
@@ -2832,7 +2851,7 @@ fn a_private_sibling_called_from_a_public_transition_sees_the_state_its_earlier_
 
 #[test]
 fn a_public_subtree_entered_from_c1_finishes_before_c2_in_every_part() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let (sender, receiver) = (actor(1, 9), holder(&keys));
     let (crossed, descendant) = (actor(3, 9), actor(4, 9));
     let scripted = || {
@@ -2851,7 +2870,7 @@ fn a_public_subtree_entered_from_c1_finishes_before_c2_in_every_part() {
     };
     let simulating = pipeline(
         &[sender, crossed, descendant],
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         sender,
         scripted,
     )
@@ -2901,7 +2920,7 @@ fn a_failing_descendant_of_c1_stops_the_transaction_before_c2() {
 
 #[test]
 fn a_public_call_without_callbacks_keeps_an_empty_group_before_one_with_callbacks() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let (quiet, replying) = (actor(2, 9), actor(3, 9));
     let scripted = || {
@@ -2915,8 +2934,13 @@ fn a_public_call_without_callbacks_keeps_an_empty_group_before_one_with_callback
     };
 
     assert_eq!(
-        pipeline(&[quiet, replying], &[keys.regular(false)], owner, scripted)
-            .predicted_cross_messages,
+        pipeline(
+            &[quiet, replying],
+            &[regular(&keys, false)],
+            owner,
+            scripted
+        )
+        .predicted_cross_messages,
         vec![Vec::new(), vec![delivery(replying, owner, b"back")]]
     );
 }
@@ -2933,7 +2957,7 @@ fn opened(witness: PrivateWitness, factors: &[[u8; 32]]) -> PrivateWitness {
 
 #[test]
 fn deliveries_at_two_aliases_and_the_account_itself_share_one_account() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let (first, second) = (alias(owner, [7; 32]), alias(owner, [8; 32]));
     let mut script = Script::default().on(owner, move |input| {
@@ -2949,7 +2973,7 @@ fn deliveries_at_two_aliases_and_the_account_itself_share_one_account() {
 
     let outcome = private_part(
         PublicExecutionContext::default(),
-        &[opened(keys.regular(false), &[[7; 32], [8; 32]])],
+        &[opened(regular(&keys, false), &[[7; 32], [8; 32]])],
         root(first),
         Vec::new(),
         &mut script,
@@ -2980,12 +3004,12 @@ fn deliveries_at_two_aliases_and_the_account_itself_share_one_account() {
 
 #[test]
 fn an_alias_without_its_opening_is_an_undeclared_actor() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let unopened = alias(holder(&keys), [7; 32]);
 
     let result = private_part(
         PublicExecutionContext::default(),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(unopened),
         Vec::new(),
         &mut Script::default(),
@@ -2999,12 +3023,12 @@ fn an_alias_without_its_opening_is_an_undeclared_actor() {
 
 #[test]
 fn an_opening_whose_alias_is_a_declared_actor_is_refused() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let declared = alias(holder(&keys), [7; 32]);
 
     let result = whole(
         public_context(vec![declared]),
-        &[opened(keys.regular(false), &[[7; 32]])],
+        &[opened(regular(&keys, false), &[[7; 32]])],
         root(declared),
         &mut Script::default(),
     );
@@ -3018,7 +3042,7 @@ fn an_opening_whose_alias_is_a_declared_actor_is_refused() {
 // The private owner calls `ENTRY` at an alias, and `ENTRY` answers whoever called it.
 #[test]
 fn a_reply_to_a_presented_alias_returns_to_the_account_in_every_part() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let presented = alias(owner, [5; 32]);
     let scripted = || {
@@ -3044,7 +3068,7 @@ fn a_reply_to_a_presented_alias_returns_to_the_account_in_every_part() {
         whole: simulating,
         boundary,
         ..
-    } = pipeline(&[ENTRY], &[keys.regular(false)], owner, scripted);
+    } = pipeline(&[ENTRY], &[regular(&keys, false)], owner, scripted);
 
     assert_eq!(
         order(&simulating),
@@ -3068,10 +3092,10 @@ fn a_reply_to_a_presented_alias_returns_to_the_account_in_every_part() {
 // from the address `ENTRY` used, and no answer takes a presentation.
 #[test]
 fn a_reply_presents_the_address_its_sender_reached() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let aliased = alias(owner, [7; 32]);
-    let witnesses = [opened(keys.regular(false), &[[7; 32]])];
+    let witnesses = [opened(regular(&keys, false), &[[7; 32]])];
     let scripted = || {
         Script::default()
             .presenting([])
@@ -3119,7 +3143,7 @@ fn a_reply_presents_the_address_its_sender_reached() {
 }
 #[test]
 fn an_async_reply_to_a_private_call_can_blind_its_sender() {
-    let (caller_keys, callee_keys) = (Keys::new(1), Keys::new(2));
+    let (caller_keys, callee_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let (caller, callee) = (holder(&caller_keys), holder(&callee_keys));
     let mut script = Script::default()
         .presenting([
@@ -3139,7 +3163,7 @@ fn an_async_reply_to_a_private_call_can_blind_its_sender() {
 
     let outcome = private_part(
         PublicExecutionContext::default(),
-        &[caller_keys.regular(false), callee_keys.regular(false)],
+        &[regular(&caller_keys, false), regular(&callee_keys, false)],
         root(caller),
         Vec::new(),
         &mut script,
@@ -3159,7 +3183,7 @@ fn an_async_reply_to_a_private_call_can_blind_its_sender() {
 
 #[test]
 fn a_private_message_without_a_presentation_is_refused() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let mut script = Script::default()
         .presenting([])
@@ -3167,7 +3191,7 @@ fn a_private_message_without_a_presentation_is_refused() {
 
     let result = private_part(
         public_context(vec![ENTRY]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(owner),
         vec![Vec::new()],
         &mut script,
@@ -3181,7 +3205,7 @@ fn a_private_message_without_a_presentation_is_refused() {
 
 #[test]
 fn each_message_of_a_private_transition_presents_the_sender_its_presentation_selects() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let target = actor(6, 7);
     let mut script = Script::default()
@@ -3205,7 +3229,7 @@ fn each_message_of_a_private_transition_presents_the_sender_its_presentation_sel
 
     let outcome = private_part(
         public_context(vec![ENTRY, BYSTANDER]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(owner),
         vec![Vec::new(), Vec::new()],
         &mut script,
@@ -3231,14 +3255,14 @@ fn each_message_of_a_private_transition_presents_the_sender_its_presentation_sel
 
 #[test]
 fn an_async_message_at_an_opened_alias_is_received_privately_by_the_account() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let record = stored(ENTRY, alias(owner, [7; 32]), b"stored");
     let mut script = Script::default().on(owner, sending(Vec::new()));
 
     let outcome = private_part(
         PublicExecutionContext::default(),
-        &[opened(keys.regular(false), &[[7; 32]])],
+        &[opened(regular(&keys, false), &[[7; 32]])],
         TransactionEntry::Async(record),
         Vec::new(),
         &mut script,
@@ -3417,14 +3441,20 @@ fn custody_callbacks(
     Vec<bool>,
     Result<PublicOutcome, ExecutionError>,
 ) {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(owner.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let (peer, relay) = (actor(3, 9), actor(4, 8));
     let witnesses = [
-        keys.regular(false),
-        pda_keys.pda(owner.program_account_id, seed),
+        regular(&keys, false),
+        pda_witness(&pda_keys, owner.program_account_id, seed),
     ];
     let callback = if regrant {
         seeded_to(custody, seed)
@@ -3572,14 +3602,20 @@ fn private_authorizations(
 // reaches `back`, which calls custody without the grant; peer's later call still carries it.
 #[test]
 fn a_promoted_async_message_inside_a_detour_carries_no_grant() {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(owner.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let (peer, relay, back) = (actor(3, 9), actor(4, 7), actor(5, 7));
     let witnesses = [
-        keys.regular(false),
-        pda_keys.pda(owner.program_account_id, seed),
+        regular(&keys, false),
+        pda_witness(&pda_keys, owner.program_account_id, seed),
     ];
     let script = || {
         Script::default()
@@ -3635,14 +3671,20 @@ fn a_promoted_async_message_inside_a_detour_carries_no_grant() {
 // a promoted async message.
 #[test]
 fn a_public_detour_after_a_promoted_async_message_returns_an_attached_grant() {
-    let (keys, pda_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, pda_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let owner = holder(&keys);
     let seed = PdaSeed::new([5; 32]);
-    let custody = Actor::new(pda_keys.pda_id(owner.program_account_id, seed), id(8));
+    let custody = Actor::new(
+        pda_keys
+            .clone()
+            .pda(owner.program_account_id, seed)
+            .account_id(),
+        id(8),
+    );
     let peer = actor(3, 9);
     let witnesses = [
-        keys.regular(false),
-        pda_keys.pda(owner.program_account_id, seed),
+        regular(&keys, false),
+        pda_witness(&pda_keys, owner.program_account_id, seed),
     ];
     let script = || {
         Script::default()
@@ -3676,7 +3718,7 @@ fn a_public_detour_after_a_promoted_async_message_returns_an_attached_grant() {
 
 #[test]
 fn a_promoted_private_async_message_keeps_its_own_presentation_and_crosses_after_the_calls() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let mut script = Script::default()
         .presenting([
@@ -3694,7 +3736,7 @@ fn a_promoted_private_async_message_keeps_its_own_presentation_and_crosses_after
 
     let outcome = private_part(
         public_context(vec![ENTRY, BYSTANDER]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(owner),
         vec![Vec::new(), Vec::new()],
         &mut script,
@@ -3713,7 +3755,7 @@ fn a_promoted_private_async_message_keeps_its_own_presentation_and_crosses_after
 
 #[test]
 fn a_selected_async_message_between_witnessed_private_accounts_runs_inside_the_private_part() {
-    let (keys, other) = (Keys::new(1), Keys::new(2));
+    let (keys, other) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let (owner, recipient) = (holder(&keys), holder(&other));
     let mut script = Script::default()
         .promoting(Placement::Private, 0)
@@ -3727,7 +3769,7 @@ fn a_selected_async_message_between_witnessed_private_accounts_runs_inside_the_p
 
     let outcome = private_part(
         public_context(Vec::new()),
-        &[keys.regular(false), other.regular(false)],
+        &[regular(&keys, false), regular(&other, false)],
         root(owner),
         Vec::new(),
         &mut script,
@@ -3744,7 +3786,7 @@ fn a_selected_async_message_between_witnessed_private_accounts_runs_inside_the_p
 
 #[test]
 fn a_selected_public_async_message_into_a_private_account_is_a_predicted_cross_message() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let scripted = |message: &'static [u8]| {
         Script::default()
@@ -3761,7 +3803,7 @@ fn a_selected_public_async_message_into_a_private_account_is_a_predicted_cross_m
         predicted_cross_messages,
         boundary,
         ..
-    } = pipeline(&[ENTRY], &[keys.regular(false)], ENTRY, || scripted(b"m"));
+    } = pipeline(&[ENTRY], &[regular(&keys, false)], ENTRY, || scripted(b"m"));
     assert_eq!(
         predicted_cross_messages,
         vec![vec![delivery(ENTRY, owner, b"m")]]
@@ -3782,7 +3824,7 @@ fn a_selected_public_async_message_into_a_private_account_is_a_predicted_cross_m
 // ENTRY's async message is numbered before CALLEE's and runs after it.
 #[test]
 fn every_part_numbers_the_same_candidates_and_a_parents_async_message_runs_after_its_childs() {
-    let (keys, other_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, other_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let (owner, other) = (holder(&keys), holder(&other_keys));
     let scripted = || {
         Script::default()
@@ -3815,7 +3857,7 @@ fn every_part_numbers_the_same_candidates_and_a_parents_async_message_runs_after
             })
             .on(other, sending(Vec::new()))
     };
-    let witnesses = [keys.regular(false), other_keys.regular(false)];
+    let witnesses = [regular(&keys, false), regular(&other_keys, false)];
     let offered = |script: &Script, placement: Placement| -> Vec<(u64, Actor)> {
         script
             .offered
@@ -3863,7 +3905,7 @@ fn every_part_numbers_the_same_candidates_and_a_parents_async_message_runs_after
 // asynchronously again before setting BYSTANDER, whose state the root's callback, when there is
 // one, reads back.
 fn identical_async_messages(callback: bool, selected: u64) -> Script {
-    let owner = holder(&Keys::new(1));
+    let owner = holder(&TestPrivateAccount::new(1));
     Script::default()
         .promoting(Placement::Public, selected)
         .on(ENTRY, move |input| {
@@ -3913,7 +3955,7 @@ fn identical_async_messages(callback: bool, selected: u64) -> Script {
 
 #[test]
 fn identical_async_messages_on_either_side_of_public_work_are_selected_by_index() {
-    let witnesses = [Keys::new(1).regular(false)];
+    let witnesses = [regular(&TestPrivateAccount::new(1), false)];
     for callback in [false, true] {
         for proven in [0, 1] {
             let Pipeline {
@@ -4068,7 +4110,7 @@ fn a_seeded_call_admits_its_pda_for_the_rest_of_the_transaction_without_asking()
 
 #[test]
 fn a_private_part_asks_no_public_account_for_admission() {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let mut script = Script::default()
         .refusing(ENTRY)
@@ -4076,7 +4118,7 @@ fn a_private_part_asks_no_public_account_for_admission() {
 
     let outcome = private_part(
         public_context(vec![ENTRY]),
-        &[keys.regular(false)],
+        &[regular(&keys, false)],
         root(owner),
         vec![Vec::new()],
         &mut script,
@@ -4091,13 +4133,13 @@ fn a_private_part_asks_no_public_account_for_admission() {
 
 #[test]
 fn a_receipt_root_to_a_private_pda_grants_its_receiver_nothing() {
-    let (keys, seed) = (Keys::new(1), PdaSeed::new([5; 32]));
-    let custody = Actor::new(keys.pda_id(id(5), seed), id(5));
+    let (keys, seed) = (TestPrivateAccount::new(1), PdaSeed::new([5; 32]));
+    let custody = Actor::new(keys.clone().pda(id(5), seed).account_id(), id(5));
     let mut script = Script::default().on(custody, sending(Vec::new()));
 
     private_part(
         PublicExecutionContext::default(),
-        &[keys.pda(id(5), seed)],
+        &[pda_witness(&keys, id(5), seed)],
         TransactionEntry::Async(stored(actor(4, 5), custody, b"stored")),
         Vec::new(),
         &mut script,
@@ -4120,8 +4162,8 @@ fn a_receipt_root_to_a_private_pda_grants_its_receiver_nothing() {
 // claiming turn by seeding again.
 #[test]
 fn a_private_pda_acts_on_an_async_message_by_reseeding_in_the_claiming_turn() {
-    let (keys, seed) = (Keys::new(1), PdaSeed::new([5; 32]));
-    let custody = Actor::new(keys.pda_id(id(5), seed), id(5));
+    let (keys, seed) = (TestPrivateAccount::new(1), PdaSeed::new([5; 32]));
+    let custody = Actor::new(keys.clone().pda(id(5), seed).account_id(), id(5));
     let sender = actor(4, 5);
     let mut script = Script::default().on(
         custody,
@@ -4130,7 +4172,7 @@ fn a_private_pda_acts_on_an_async_message_by_reseeding_in_the_claiming_turn() {
 
     private_part(
         PublicExecutionContext::default(),
-        &[keys.pda(id(5), seed)],
+        &[pda_witness(&keys, id(5), seed)],
         TransactionEntry::Async(stored(sender, custody, b"stored")),
         Vec::new(),
         &mut script,
@@ -4180,7 +4222,7 @@ fn a_grant_handed_to_a_counterparty_returns_only_if_the_counterparty_attaches_it
 #[test]
 fn a_selected_async_message_whose_boundary_step_misstates_its_sender_destination_or_grants_is_refused()
  {
-    let keys = Keys::new(1);
+    let keys = TestPrivateAccount::new(1);
     let owner = holder(&keys);
     let scripted = || {
         Script::default()
@@ -4193,7 +4235,7 @@ fn a_selected_async_message_whose_boundary_step_misstates_its_sender_destination
             })
             .on(owner, sending(Vec::new()))
     };
-    let boundary = pipeline(&[ENTRY], &[keys.regular(false)], ENTRY, scripted).boundary;
+    let boundary = pipeline(&[ENTRY], &[regular(&keys, false)], ENTRY, scripted).boundary;
     let Some(PublicToPrivate(selected)) = boundary.first() else {
         panic!("the selected async message is the first crossing");
     };
@@ -4208,7 +4250,7 @@ fn a_selected_async_message_whose_boundary_step_misstates_its_sender_destination
             ..selected.envelope.clone()
         }),
         envelope(MessageEnvelope {
-            to: holder(&Keys::new(2)),
+            to: holder(&TestPrivateAccount::new(2)),
             ..selected.envelope.clone()
         }),
         Delivery {
@@ -4237,7 +4279,7 @@ fn a_selected_async_message_whose_boundary_step_misstates_its_sender_destination
 // entered, numbered after ENTRY's.
 #[test]
 fn every_part_numbers_the_candidates_of_a_private_callbacks_public_subtree_alike() {
-    let (keys, other_keys) = (Keys::new(1), Keys::new(2));
+    let (keys, other_keys) = (TestPrivateAccount::new(1), TestPrivateAccount::new(2));
     let (owner, other) = (holder(&keys), holder(&other_keys));
     let scripted = || {
         Script::default()
@@ -4266,7 +4308,7 @@ fn every_part_numbers_the_candidates_of_a_private_callbacks_public_subtree_alike
                 )
             })
     };
-    let witnesses = [keys.regular(false), other_keys.regular(false)];
+    let witnesses = [regular(&keys, false), regular(&other_keys, false)];
     let offered = |script: &Script, placement: Placement| -> Vec<(u64, Actor)> {
         script
             .offered
@@ -4300,7 +4342,7 @@ fn a_generated_call_graph_runs_the_same_whole_and_split() {
     for seed in 0..200 {
         let graph = Graph::generate(seed);
         let witnesses: Vec<PrivateWitness> =
-            graph.keys.iter().map(|keys| keys.regular(false)).collect();
+            graph.keys.iter().map(|keys| regular(keys, false)).collect();
         let entry = RootCall {
             to: graph.root,
             message: vec![GENERATED_DEPTH],
@@ -4332,8 +4374,11 @@ fn a_generated_call_graph_runs_the_same_whole_and_split() {
         )
         .unwrap_or_else(|error| panic!("seed {seed}: the public part failed: {error:?}"));
 
-        let private_accounts: BTreeSet<AccountId> =
-            graph.keys.iter().map(Keys::regular_id).collect();
+        let private_accounts: BTreeSet<AccountId> = graph
+            .keys
+            .iter()
+            .map(TestPrivateAccount::account_id)
+            .collect();
         let (private_log, public_log): (Vec<_>, Vec<_>) = whole_script
             .log
             .into_iter()

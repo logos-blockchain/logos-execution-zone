@@ -20,7 +20,7 @@ impl Record {
         Commitment::for_message(&self.body)
     }
 
-    fn received_privately(&self, state: &V03State, keys: &TestPrivateKeys) -> bool {
+    fn received_privately(&self, state: &V03State, keys: &TestPrivateAccount) -> bool {
         state.is_spent(&Nullifier::for_message(
             &keys.nsk(),
             &self.commitment(),
@@ -47,7 +47,7 @@ impl Record {
 
     // The spend a private receipt of this record adds to its actions, proven against `state`'s
     // current root.
-    fn private_spend(&self, state: &V03State, keys: &TestPrivateKeys) -> (Nullifier, [u8; 32]) {
+    fn private_spend(&self, state: &V03State, keys: &TestPrivateAccount) -> (Nullifier, [u8; 32]) {
         (
             Nullifier::for_message(&keys.nsk(), &self.commitment(), self.position),
             state.commitment_set_digest(),
@@ -118,10 +118,8 @@ fn recovery(kind: PrivateAccountKind) -> RecipientEncryption {
     let keys = test_private_account_keys_1();
     RecipientEncryption {
         recipient: Recipient {
-            npk: keys.npk(),
-            vpk: keys.vpk(),
             kind,
-            opening: None,
+            ..keys.recipient(None)
         },
         esk: EphemeralSecretKey([5; 32]),
     }
@@ -150,7 +148,7 @@ fn a_proven_receipt_settles_only_where_its_record_is_pending() {
     let record = publish(&mut holding, private_receiver);
     let other = publish_script(&mut replaced, private_receiver, &replying());
     assert_eq!(record.position, other.position);
-    let proven = prove_receipt(record.privately(&holding), init_witness(&keys)).unwrap();
+    let proven = prove_receipt(record.privately(&holding), keys.init_witness()).unwrap();
     let tx = private_tx(proven, vec![], &[]);
 
     for mut mailbox in [empty, replaced] {
@@ -173,7 +171,7 @@ fn a_private_pda_receives_an_async_message_without_a_grant() {
     let keys = test_private_account_keys_1();
     let seed = PdaSeed::new([42; 32]);
     let pda = Actor::new(
-        AccountId::for_private_pda(&scripted_id(), &seed, &keys.npk(), &keys.vpk()),
+        keys.clone().pda(scripted_id(), seed).account_id(),
         scripted_id(),
     );
     let mut state = bound(PrivateAccountKind::Pda {
@@ -221,12 +219,7 @@ fn the_genesis_fingerprint_changes_when_a_binding_is_rebound() {
     let bound = |esk| {
         V03State::new()
             .with_recovery_bindings([RecipientEncryption {
-                recipient: Recipient {
-                    npk: keys.npk(),
-                    vpk: keys.vpk(),
-                    kind: PrivateAccountKind::Regular,
-                    opening: None,
-                },
+                recipient: keys.recipient(None),
                 esk: EphemeralSecretKey(esk),
             }
             .bind_recovery()])
@@ -264,7 +257,7 @@ fn a_private_receipt_root_that_calls_a_public_actor_needs_no_admission_evidence(
     let proven = execute_and_prove(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(vec![receiver()], []), []),
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(record.privately(&state))
         },
         &Simulation::default(),
@@ -291,10 +284,7 @@ fn a_private_receipt_root_that_calls_a_public_actor_needs_no_admission_evidence(
 
 fn private_actor() -> Actor {
     let keys = test_private_account_keys_1();
-    Actor::new(
-        AccountId::for_regular_private_account(&keys.npk(), &keys.vpk()),
-        scripted_id(),
-    )
+    Actor::new(keys.account_id(), scripted_id())
 }
 
 // The private root runs `root_script` beside `public_actors`, sealing each durable async message to
@@ -304,16 +294,11 @@ fn proven_publishing(
     public_actors: Vec<Actor>,
 ) -> PrivacyPreservingTransaction {
     let keys = test_private_account_keys_1();
-    let own = Recipient {
-        npk: keys.npk(),
-        vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
-        opening: None,
-    };
+    let own = keys.recipient(None);
     let proven = execute_and_prove(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(public_actors, []), []),
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(root(private_actor(), root_script))
         },
         &Simulation::default(),
@@ -750,7 +735,7 @@ fn a_selected_candidate_the_transaction_never_reaches_is_refused() {
             promotions,
             ..PublicExecutionContext::default()
         },
-        private_witnesses: vec![init_witness(&keys)],
+        private_witnesses: vec![keys.init_witness()],
         private_promotions,
         ..proving_input(root(private_actor(), &Script::default()))
     };
@@ -798,10 +783,7 @@ fn a_selected_candidate_the_transaction_never_reaches_is_refused() {
 #[test]
 fn simulation_delivers_each_candidate_its_input_or_its_callback_selects() {
     let (keys, recipient_keys) = (test_private_account_keys_1(), test_private_account_keys_2());
-    let recipient = Actor::new(
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk()),
-        scripted_id(),
-    );
+    let recipient = Actor::new(recipient_keys.account_id(), scripted_id());
     let root_script = Script::default()
         .send_async(recipient, &received())
         .send_sync(
@@ -826,7 +808,7 @@ fn simulation_delivers_each_candidate_its_input_or_its_callback_selects() {
                     promotions: selection(Placement::Public),
                     ..PublicExecutionContext::new(signed_by(vec![sender()], []), [])
                 },
-                private_witnesses: vec![init_witness(&keys), init_witness(&recipient_keys)],
+                private_witnesses: vec![keys.init_witness(), recipient_keys.init_witness()],
                 private_promotions: selection(Placement::Private),
                 ..proving_input(root(private_actor(), &root_script))
             },
@@ -894,7 +876,7 @@ fn recorded_receiver(state: &V03State) -> PrivateWitness {
     let membership_proof = state
         .get_proof_for_commitment(&Commitment::new(&private_actor().account_id, &account))
         .expect("a receipt has recorded the private receiver");
-    update_witness(&test_private_account_keys_1(), account, membership_proof)
+    test_private_account_keys_1().update_witness(account, membership_proof)
 }
 
 #[test]
@@ -929,7 +911,7 @@ fn a_private_receipt_discloses_only_its_root_and_nullifier_for_a_new_or_a_record
     };
 
     // The first receipt initializes the receiver's account, and the second updates it.
-    receive(&mut state, &first, init_witness(&keys), 2);
+    receive(&mut state, &first, keys.init_witness(), 2);
     let witness = recorded_receiver(&state);
     receive(&mut state, &second, witness, 3);
 
@@ -954,7 +936,7 @@ fn a_private_receipt_altered_in_body_path_or_position_is_refused() {
     let (position, path) = honest.membership_proof.clone();
     let mut forged_path = path.clone();
     forged_path[0][0] ^= 1;
-    let prove = |witness| prove_receipt(TransactionEntry::Async(witness), init_witness(&keys));
+    let prove = |witness| prove_receipt(TransactionEntry::Async(witness), keys.init_witness());
 
     for (alteration, witness) in [
         (
@@ -1017,7 +999,7 @@ fn a_privately_received_message_is_refused_when_received_privately_again() {
     let keys = test_private_account_keys_1();
     let mut state = bound(PrivateAccountKind::Regular);
     let record = publish(&mut state, private_actor());
-    receive_privately(&mut state, &record, init_witness(&keys), 2);
+    receive_privately(&mut state, &record, keys.init_witness(), 2);
 
     // Spent again under the grown tree's root, beside an account update whose own nullifier is
     // fresh: only the message's nullifier repeats.
@@ -1068,14 +1050,14 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
     };
     assert_ne!(path(&first), path(&second));
 
-    receive_privately(&mut state, &second, init_witness(&keys), 2);
+    receive_privately(&mut state, &second, keys.init_witness(), 2);
     assert!(second.received_privately(&state, &keys));
     assert!(!first.received_privately(&state, &keys));
 
     // Account leaves stay fresh: recording the receiver's account again is refused before any
     // nullifier is checked.
     let reinitialized = private_tx(
-        prove_receipt(first.privately(&state), init_witness(&keys)).unwrap(),
+        prove_receipt(first.privately(&state), keys.init_witness()).unwrap(),
         vec![],
         &[],
     );
@@ -1156,7 +1138,7 @@ fn a_validated_private_receipt_is_refused_at_apply_once_its_message_is_spent_or_
     let fork = publishing_twice(&replying());
     let [record, twin] = <[_; 2]>::try_from(records(&published, 0)).unwrap();
     let mut fresh = published.clone();
-    receive_privately(&mut fresh, &twin, init_witness(&keys), 2);
+    receive_privately(&mut fresh, &twin, keys.init_witness(), 2);
     // As if received elsewhere, the record's message alone is spent, under every root `fresh` has.
     let mut spent = fresh.clone();
     spent.private_state.1.extend(&[Nullifier::for_message(
@@ -1171,7 +1153,7 @@ fn a_validated_private_receipt_is_refused_at_apply_once_its_message_is_spent_or_
     let update = validate(record.privately(&fresh), recorded_receiver(&fresh), &fresh);
     let init = validate(
         record.privately(&published),
-        init_witness(&keys),
+        keys.init_witness(),
         &published,
     );
 
@@ -1208,7 +1190,7 @@ fn a_private_receipt_whose_live_async_message_cannot_settle_spends_nothing() {
     let proven = execute_and_prove(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(vec![receiver()], []), []),
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(record.privately(&state))
         },
         &Simulation::default(),
@@ -1286,14 +1268,11 @@ fn simulation_refuses_an_unadmitted_public_account_before_proving() {
 #[test]
 fn a_proof_under_explicit_predictions_delivers_the_private_async_message_its_input_selects() {
     let (keys, recipient_keys) = (test_private_account_keys_1(), test_private_account_keys_2());
-    let recipient = Actor::new(
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk()),
-        scripted_id(),
-    );
+    let recipient = Actor::new(recipient_keys.account_id(), scripted_id());
 
     let (output, _) = execute_and_prove_with_cross_messages(
         ProvingInput {
-            private_witnesses: vec![init_witness(&keys), init_witness(&recipient_keys)],
+            private_witnesses: vec![keys.init_witness(), recipient_keys.init_witness()],
             private_promotions: BTreeSet::from([0]),
             ..proving_input(root(
                 private_actor(),

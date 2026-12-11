@@ -38,6 +38,8 @@ pub mod program;
 mod recovery;
 mod sealing;
 pub mod signing_key;
+#[cfg(any(test, feature = "test_utils"))]
+pub mod test_utils;
 
 pub const GENESIS_BLOCK_ID: BlockId = 1;
 

@@ -125,7 +125,7 @@ fn native_transfer(
 fn privacy_shield(
     state: &V03State,
     signers: &[&TestSigner],
-    recipient: &TestPrivateKeys,
+    recipient: &TestPrivateAccount,
     amount: Balance,
 ) -> PrivacyPreservingTransaction {
     let sender = Actor::native_balance(signers[0].account_id());
@@ -138,7 +138,7 @@ fn privacy_shield(
                 ),
                 signers.iter().map(|signer| signer.account_id()),
             ),
-            private_witnesses: vec![init_witness(recipient)],
+            private_witnesses: vec![recipient.init_witness()],
             ..proving_input(root(sender, &transfer(recipient.account_id(), amount)))
         },
         &Simulation {
@@ -168,7 +168,7 @@ fn privacy_transfer_paying_privately(
     signer: &TestSigner,
     recipient: AccountId,
     amount: Balance,
-    payer: &TestPrivateKeys,
+    payer: &TestPrivateAccount,
     payer_account: &Account,
 ) -> PrivacyPreservingTransaction {
     let sender = Actor::native_balance(signer.account_id());
@@ -188,11 +188,7 @@ fn privacy_transfer_paying_privately(
                 ),
                 [signer.account_id()],
             ),
-            private_witnesses: vec![update_witness(
-                payer,
-                payer_account.clone(),
-                membership_proof,
-            )],
+            private_witnesses: vec![payer.update_witness(payer_account.clone(), membership_proof)],
             fee: Some(FeeTransfer {
                 payer: payer.account_id(),
                 recipient: FEE_INBOX,

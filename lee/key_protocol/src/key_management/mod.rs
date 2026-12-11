@@ -1,4 +1,4 @@
-use lee_core::NullifierPublicKey;
+use lee_core::{NullifierPublicKey, PrivateAccountKind, Recipient, account::AccountId};
 use secret_holders::{PrivateKeyHolder, SecretSpendingKey};
 use serde::{Deserialize, Serialize};
 use viewing::ViewingKeyPair;
@@ -54,6 +54,23 @@ impl KeyChain {
             private_key_holder,
             nullifier_public_key,
             viewing,
+        }
+    }
+
+    /// The id of the private account of `kind` these keys hold.
+    #[must_use]
+    pub fn account_id(&self, kind: &PrivateAccountKind) -> AccountId {
+        AccountId::for_private_account(&self.nullifier_public_key, &self.viewing.public_key, kind)
+    }
+
+    /// What a sender seals to, or binds, for the account of `kind` at `opening`.
+    #[must_use]
+    pub fn recipient(&self, kind: PrivateAccountKind, opening: Option<[u8; 32]>) -> Recipient {
+        Recipient {
+            npk: self.nullifier_public_key,
+            vpk: self.viewing.public_key.clone(),
+            kind,
+            opening,
         }
     }
 }
