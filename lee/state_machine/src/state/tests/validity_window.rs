@@ -10,10 +10,10 @@ fn windowed_public_tx(script: Script) -> PublicTransaction {
 
 fn windowed_private_tx(script: &Script) -> PrivacyPreservingTransaction {
     let keys = test_private_account_keys_1();
-    let account_id = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+    let account_id = keys.account_id();
     let proven = execute_and_prove(
         ProvingInput {
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(root(Actor::new(account_id, scripted_id()), script))
         },
         &Simulation::default(),

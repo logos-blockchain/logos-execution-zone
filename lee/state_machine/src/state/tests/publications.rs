@@ -1,6 +1,6 @@
 use lee_core::{
-    EncryptedNote, EphemeralSecretKey, FeeTransfer, MessageWitness, PrivateAccountKind,
-    PublicationMode, Recipient, RecipientEncryption, RecoveryBinding,
+    EncryptedNote, EphemeralSecretKey, FeeTransfer, MessageWitness, PublicationMode, Recipient,
+    RecipientEncryption, RecoveryBinding,
     program::{MessageBody, Publication},
 };
 
@@ -20,12 +20,7 @@ fn sender() -> Actor {
 // Bob's account at the alias `OPENING` selects, an address Bob's records never held.
 fn bob() -> Recipient {
     let keys = test_private_account_keys_1();
-    Recipient {
-        npk: keys.npk(),
-        vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
-        opening: Some(OPENING),
-    }
+    keys.recipient(Some(OPENING))
 }
 
 fn payout() -> Actor {
@@ -56,7 +51,7 @@ fn publications(state: &V03State) -> Vec<(u64, Publication)> {
 
 fn alice() -> AccountId {
     let keys = test_private_account_keys_2();
-    AccountId::for_regular_private_account(&keys.npk(), &keys.vpk())
+    keys.account_id()
 }
 
 fn funded_state() -> V03State {
@@ -75,13 +70,14 @@ fn clear_credit(state: &V03State) -> PrivacyPreservingTransaction {
                 signed_by(vec![Actor::native_balance(INBOX)], []),
                 [],
             ),
-            private_witnesses: vec![update_witness(
-                &test_private_account_keys_2(),
-                funded.clone(),
-                state
-                    .get_proof_for_commitment(&Commitment::new(&alice(), &funded))
-                    .expect("Alice's note must be in state"),
-            )],
+            private_witnesses: vec![
+                test_private_account_keys_2().update_witness(
+                    funded.clone(),
+                    state
+                        .get_proof_for_commitment(&Commitment::new(&alice(), &funded))
+                        .expect("Alice's note must be in state"),
+                ),
+            ],
             fee: Some(FeeTransfer {
                 payer: alice(),
                 recipient: INBOX,
@@ -114,13 +110,14 @@ fn fee_paying_public_root(state: &V03State, script: &Script) -> PrivacyPreservin
                 signed_by(vec![sender(), Actor::native_balance(INBOX)], []),
                 [],
             ),
-            private_witnesses: vec![update_witness(
-                &test_private_account_keys_2(),
-                funded.clone(),
-                state
-                    .get_proof_for_commitment(&Commitment::new(&alice(), &funded))
-                    .expect("Alice's note must be in state"),
-            )],
+            private_witnesses: vec![
+                test_private_account_keys_2().update_witness(
+                    funded.clone(),
+                    state
+                        .get_proof_for_commitment(&Commitment::new(&alice(), &funded))
+                        .expect("Alice's note must be in state"),
+                ),
+            ],
             fee: Some(FeeTransfer {
                 payer: alice(),
                 recipient: INBOX,
@@ -195,7 +192,7 @@ fn the_recipient_recovers_and_receives_an_async_message_at_an_alias_it_never_rec
     };
 
     let note = &page.recovery_bindings[&body.to.account_id];
-    let recovered = Recipient::recover(body.to.account_id, note, &keys.d, &keys.z).unwrap();
+    let recovered = keys.recover(body.to.account_id, note).unwrap();
     assert_eq!(recovered, bob());
     let commitment = Commitment::for_message(&body);
     let membership_proof = state.get_proof_for_position(position).unwrap();
@@ -203,7 +200,7 @@ fn the_recipient_recovers_and_receives_an_async_message_at_an_alias_it_never_rec
         ProvingInput {
             private_witnesses: vec![PrivateWitness {
                 address_openings: recovered.opening.into_iter().collect(),
-                ..init_witness(&keys)
+                ..keys.init_witness()
             }],
             ..proving_input(TransactionEntry::Async(MessageWitness {
                 body,
@@ -401,14 +398,14 @@ fn a_private_sender_pays_a_bound_alias_in_clear_and_the_alias_holder_receives_it
         Ok(FEE)
     );
 
-    let recovered = Recipient::recover(body.to.account_id, &note, &keys.d, &keys.z).unwrap();
+    let recovered = keys.recover(body.to.account_id, &note).unwrap();
     assert_eq!(recovered, bob());
     let membership_proof = state.get_proof_for_position(position).unwrap();
     let proven = execute_and_prove(
         ProvingInput {
             private_witnesses: vec![PrivateWitness {
                 address_openings: recovered.opening.into_iter().collect(),
-                ..init_witness(&keys)
+                ..keys.init_witness()
             }],
             ..proving_input(TransactionEntry::Async(MessageWitness {
                 body,

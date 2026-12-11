@@ -23,8 +23,8 @@ fn new_includes_nullifiers_for_private_accounts() {
 
     let account = Account::funded(100);
 
-    let account_id1 = AccountId::for_regular_private_account(&keys1.npk(), &keys1.vpk());
-    let account_id2 = AccountId::for_regular_private_account(&keys2.npk(), &keys2.vpk());
+    let account_id1 = keys1.account_id();
+    let account_id2 = keys2.account_id();
 
     let init_commitment1 = Commitment::new(&account_id1, &account);
     let init_commitment2 = Commitment::new(&account_id2, &account);
@@ -45,7 +45,7 @@ fn new_includes_nullifiers_for_private_accounts() {
 #[test]
 fn the_genesis_fingerprint_changes_when_a_nullifier_is_added() {
     let keys = test_private_account_keys_1();
-    let account_id = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+    let account_id = keys.account_id();
     let mut state = V03State::new();
     state
         .private_state
