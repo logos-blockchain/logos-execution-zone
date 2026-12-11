@@ -1,5 +1,4 @@
 use bip39::Mnemonic;
-use common::HashType;
 use lee_core::{
     AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, encryption::ViewingPublicKey,
 };
@@ -10,7 +9,6 @@ use sha2::{Digest as _, digest::FixedOutput as _};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Seed holder. Non-clonable to ensure that different holders use different seeds.
-/// Produces `TopSecretKeyHolder` objects.
 #[derive(Debug, Zeroize, ZeroizeOnDrop)]
 pub struct SeedHolder {
     // ToDo: Needs to be vec as serde derives is not implemented for [u8; 64]
@@ -57,7 +55,7 @@ impl Drop for PrivateKeyHolder {
 impl SeedHolder {
     #[must_use]
     pub fn new_os_random() -> Self {
-        Self::new_mnemonic("mnemonic").0
+        Self::new_mnemonic("").0
     }
 
     #[must_use]
@@ -80,21 +78,12 @@ impl SeedHolder {
         }
     }
 
-    #[must_use]
-    pub fn generate_secret_spending_key_hash(&self) -> HashType {
-        let mut hash = hmac_sha512::HMAC::mac(&self.seed, "LEE_seed");
-
-        for _ in 1..2048 {
-            hash = hmac_sha512::HMAC::mac(hash, "LEE_seed");
-        }
-
-        // Safe unwrap
-        HashType(*hash.first_chunk::<32>().unwrap())
-    }
-
-    #[must_use]
-    pub fn produce_top_secret_key_holder(&self) -> SecretSpendingKey {
-        SecretSpendingKey(self.generate_secret_spending_key_hash().into())
+    /// The BIP-39 seed: the input of the HD root.
+    pub(crate) fn seed_bytes(&self) -> [u8; 64] {
+        self.seed
+            .as_slice()
+            .try_into()
+            .expect("SeedHolder seed is 64 bytes long")
     }
 }
 
@@ -191,25 +180,6 @@ mod tests {
         let seed_holder = SeedHolder::new_os_random();
 
         assert_eq!(seed_holder.seed.len(), 64);
-    }
-
-    #[test]
-    fn ssk_generation_test() {
-        let seed_holder = SeedHolder::new_os_random();
-
-        assert_eq!(seed_holder.seed.len(), 64);
-
-        let _hash = seed_holder.generate_secret_spending_key_hash();
-    }
-
-    #[test]
-    fn ivs_generation_test() {
-        let seed_holder = SeedHolder::new_os_random();
-
-        assert_eq!(seed_holder.seed.len(), 64);
-
-        let top_secret_key_holder = seed_holder.produce_top_secret_key_holder();
-        let _vsk = top_secret_key_holder.generate_viewing_secret_seed_key(None);
     }
 
     #[test]

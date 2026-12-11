@@ -2,7 +2,7 @@ use lee_core::{
     NullifierPublicKey, SharedSecretKey,
     encryption::{EphemeralPublicKey, ViewingPublicKey},
 };
-use secret_holders::{PrivateKeyHolder, SecretSpendingKey, SeedHolder};
+use secret_holders::{PrivateKeyHolder, SecretSpendingKey};
 use serde::{Deserialize, Serialize};
 
 pub mod ephemeral_key_holder;
@@ -22,38 +22,27 @@ pub struct KeyChain {
 }
 
 impl KeyChain {
+    /// Keys of the HD root of a fresh random mnemonic, which is dropped.
+    #[cfg(any(test, feature = "test_utils"))]
     #[must_use]
     pub fn new_os_random() -> Self {
-        // Currently dropping SeedHolder at the end of initialization.
-        // Not entirely sure if we need it in the future.
-        let seed_holder = SeedHolder::new_os_random();
-
-        Self::from_seed_holder(&seed_holder)
+        Self::from_seed_holder(&secret_holders::SeedHolder::new_os_random())
     }
 
+    /// Keys of the HD root of `mnemonic`: the root of the wallet's private key tree.
+    #[cfg(any(test, feature = "test_utils"))]
     #[must_use]
-    pub fn new_mnemonic(passphrase: &str) -> (Self, bip39::Mnemonic) {
-        // Currently dropping SeedHolder at the end of initialization.
-        // Not entirely sure if we need it in the future.
-        let (seed_holder, mnemonic) = SeedHolder::new_mnemonic(passphrase);
-
-        (Self::from_seed_holder(&seed_holder), mnemonic)
+    pub fn from_mnemonic(mnemonic: &bip39::Mnemonic, passphrase: &str) -> Self {
+        Self::from_seed_holder(&secret_holders::SeedHolder::from_mnemonic(
+            mnemonic, passphrase,
+        ))
     }
 
-    fn from_seed_holder(seed_holder: &SeedHolder) -> Self {
-        let secret_spending_key = seed_holder.produce_top_secret_key_holder();
-
-        let private_key_holder = secret_spending_key.produce_private_key_holder(None);
-
-        let nullifier_public_key = private_key_holder.generate_nullifier_public_key();
-        let viewing_public_key = private_key_holder.generate_viewing_public_key();
-
-        Self {
-            secret_spending_key,
-            private_key_holder,
-            nullifier_public_key,
-            viewing_public_key,
-        }
+    #[cfg(any(test, feature = "test_utils"))]
+    fn from_seed_holder(seed_holder: &secret_holders::SeedHolder) -> Self {
+        key_tree::keys_private::ChildKeysPrivate::root(seed_holder.seed_bytes())
+            .value
+            .0
     }
 
     #[must_use]
@@ -73,6 +62,7 @@ mod tests {
     use super::*;
     use crate::key_management::{
         ephemeral_key_holder::EphemeralKeyHolder, key_tree::KeyTreePrivate,
+        secret_holders::SeedHolder,
     };
 
     #[test]
@@ -120,13 +110,11 @@ mod tests {
 
     #[test]
     fn key_generation_test() {
-        let seed_holder = SeedHolder::new_os_random();
-        let top_secret_key_holder = seed_holder.produce_top_secret_key_holder();
-
-        let utxo_secret_key_holder = top_secret_key_holder.produce_private_key_holder(None);
-
-        let nullifier_public_key = utxo_secret_key_holder.generate_nullifier_public_key();
-        let viewing_public_key = utxo_secret_key_holder.generate_viewing_public_key();
+        let key_chain = KeyChain::new_os_random();
+        let top_secret_key_holder = &key_chain.secret_spending_key;
+        let utxo_secret_key_holder = &key_chain.private_key_holder;
+        let nullifier_public_key = key_chain.nullifier_public_key;
+        let viewing_public_key = &key_chain.viewing_public_key;
 
         let account = lee::signature::public_account_id(
             &lee::signature::PublicAccountSecret::new_os_random(),
@@ -138,7 +126,6 @@ mod tests {
         println!("======Holders======");
         println!();
 
-        println!("{seed_holder:?}");
         println!("{top_secret_key_holder:?}");
         println!("{utxo_secret_key_holder:?}");
         println!();
