@@ -6,13 +6,13 @@ Source: `lez/sequencer/service/rpc/src/lib.rs` for the interface, `lez/sequencer
 
 ## The sequencer's own RPC
 
-The sequencer can answer client about both latest and finalized state and supports the following methods:
+The sequencer can answer clients about both the latest and finalized state**,** and supports the following methods:
 
 | Method | Returns |
 |---|---|
 | `sendTransaction(tx)` | submits it, as base64 of its borsh bytes, and returns its hash |
 | `getFeeState()` | the fee market's current base fees and the band the next block's can move within, for sizing `max_fee` |
-| `checkHealth()` | liveness, OK response indicates that sequencer is healthy |
+| `checkHealth()` | liveness**; an** OK response indicates that the sequencer is healthy |
 | `getBlock(block_id)` | block |
 | `getBlockByHash(block_hash)` | block |
 | `getBlockRange(start_block_id, end_block_id)` | list of blocks |
@@ -28,7 +28,7 @@ The sequencer can answer client about both latest and finalized state and suppor
 | `getPublications(from_position, limit, finality)` | a page of published messages from a position, which a scanning client reads to find its own. If `finality` is not provided, returns latest state |
 | `getMessagePath(position, finality)` | the path for one published message. If `finality` is not provided, returns latest state |
 | `getRecoveryBinding(address, finality)` | the binding that lets an owner recognise a stored message. If `finality` is not provided, returns latest state |
-| `getProofsAndRoot(commitments, message_positions, finality)` | two lists of membership paths, one per commitment and one per message leaf (null for one not in the tree), plus the root they are all under.  If `finality` is not provided, returns latest state |
+| `getProofsAndRoot(commitments, message_positions, finality)` | two lists of membership paths, one per commitment and one per message leaf (null for one not in the tree), plus the root they are all under. If `finality` is not provided, returns latest state |
 | `getAccount(account_id, finality)`| account at `finality`. If `finality` is not provided, returns latest state |
 | `getProgramIds()` | one hardcoded entry for the privacy circuit, the single id `wallet check-health` compares. Its implementation carries a TODO to read programs from state, so it is not a program inventory |
 | `getChannelId()` | the L1 channel this zone is written to |
@@ -40,7 +40,7 @@ A submission can be refused before it reaches the mempool:
 
 | Condition | Answer |
 |---|---|
-| the decoded size its base64 implies exceeds 1,835,008 (the largest block size any chain can set) | `-32602`, message `Invalid params`, with `payload of up to N bytes exceeds 1835008` in the error's `data`, since it fails while the parameters decode |
+| the decoded size its base64 implies exceeds 1,835,008 (the largest block size any chain can set) | `-32602`, message `Invalid params`, with `payload of up to N bytes exceeds 1835008` in the error's `data`, since it fails while the parameters are being decoded |
 | it is malformed or calls a sequencer-only program | `InvalidParams` (`-32602`), the cause in the message |
 | it would not fit in a block under this chain's `max_block_size` | the same |
 | its fee fails the fee screen | the same |
@@ -51,7 +51,7 @@ A submission can be refused before it reaches the mempool:
 | a private fee reserve the head base fee has outgrown | `-31901`: price it again and resubmit |
 | the sequencer is not online yet | `-31902` |
 
-It also answers reads at its head, so a client needing only current state can talk to one service: `getAccount`, `getAccountView`, `getAccountBalance`, `getAccountsNonces`, `getBlock(block_id)`, `getBlockRange(start, end)`, `getLastBlockId`, `getTransaction(hash)` (the transaction and its block id), and `getTransactionReceipt(hash)`, plus `checkHealth`. Blocks and transactions come back as base64 of their borsh bytes, not JSON, so reading them takes the Rust types.
+The sequencer also answers reads at its head, so a client needing only current state can talk to one service: `getAccount`, `getAccountView`, `getAccountBalance`, `getAccountsNonces`, `getBlock(block_id)`, `getBlockRange(start, end)`, `getLastBlockId`, `getTransaction(hash)` (the transaction and its block id), and `getTransactionReceipt(hash)`, plus `checkHealth`. Blocks and transactions come back as base64 of their borsh bytes, not JSON, so reading them takes the Rust types.
 
 ## The shape an account comes back in
 

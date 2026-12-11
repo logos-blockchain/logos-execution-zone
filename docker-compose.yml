@@ -2,7 +2,7 @@
 # explorer. `--profile monitoring` adds Prometheus, Loki and Tempo (with Alloy shipping container
 # logs and receiving traces) and Grafana.
 #
-# Bedrock, sequencer state live in volumes, so the stack resumes where it stopped,
+# Bedrock and sequencer states live in volumes, so the stack resumes where it stopped,
 # rebuilds included. `docker compose down -v` (or `just clean`) starts over from a fresh chain.
 #
 # Every host port, image, key path and cross-service URL is `${VAR:-default}`; `.env.local` lists
@@ -40,8 +40,8 @@ x-follower-environment: &follower_environment
   SEQUENCER_WAIT_FOR_CHANNEL: "true"
 
 services:
-  # Build-only: the shared base image (toolchain + r0vm) the sequencer builds take as
-  # their `risc0_base` context. It exits immediately if started.
+  # Build-only: the shared base image (toolchain + r0vm) the sequencer build take as
+  # its `risc0_base` context. It exits immediately if started.
   risc0_base:
     image: lez/risc0_base
     build:

@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep};
 use super::{BedrockApp, BedrockCluster, SequencerApp, WalletApp};
 use crate::config::SequencerPartialConfig;
 
-/// Complete process-based LEZ stack: Bedrock, sequencer, and wallet.
+/// Complete process-based LEZ stack: Bedrock, sequencer and wallet.
 #[derive(Clone)]
 pub struct LezLocalApp {
     bedrock: BedrockApp,
@@ -192,7 +192,7 @@ async fn wait_for_bedrock_ready(bedrock: &BedrockCluster) -> Result<(), DynError
 ///
 /// The deployment registry remains owned by the caller and must be dropped
 /// after this function returns so Bedrock and its managed state can be
-/// released only after the wallet, and sequencer have stopped.
+/// released only after the wallet and sequencer have stopped.
 pub async fn shutdown_lez_deployment(
     deployment: &DeployContext<AppHostEnv>,
 ) -> Result<(), DynError> {

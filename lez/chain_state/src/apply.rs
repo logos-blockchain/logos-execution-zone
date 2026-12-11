@@ -1,4 +1,4 @@
-//! The single validate-then-apply entry point shared by the sequencer.
+//! The single validate-then-apply entry point used by the sequencer.
 //! Pure and storage-free: callers apply on a scratch clone of state and
 //! commit only on `Ok`.
 

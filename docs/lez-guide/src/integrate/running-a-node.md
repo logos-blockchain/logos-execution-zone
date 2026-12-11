@@ -102,7 +102,7 @@ The genesis salt gives each genesis its own zone. The configuration may set it (
 
 `just clean` removes the LEZ side and also takes the Docker stack down with its volumes, resetting the Dockerised L1 chain too.
 
-One upgrade trap: the genesis fingerprint hashes the zone, commitments, nullifiers, publications and recovery bindings as well as the account set, so a sequencer home written by a build that hashed only the account set fingerprints differently. Wipe store when you upgrade across that.
+One upgrade trap: the genesis fingerprint hashes the zone, commitments, nullifiers, publications and recovery bindings as well as the account set, so a sequencer home written by a build that hashed only the account set will have a different fingerprint. Wipe the store when you upgrade across that change.
 
 ## Voting channel parameters
 
