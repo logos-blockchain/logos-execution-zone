@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use common::transaction::LeeTransaction;
+use common::{HashType, transaction::LeeTransaction};
 use integration_tests::{
     TestContext, get_account, get_account_view, new_account, wait_for_indexer_to_catch_up,
     wait_until,
@@ -41,14 +41,14 @@ async fn committee_approvals(
     use sequencer_stake_core::ed25519_dalek::{Signer as _, SigningKey};
 
     let committee = get_account_view(ctx, system_upgrader_core::committee_actor()).await?;
-    let channel_id = sequencer_stake_core::SequencerStakeConfig::from_bytes(
+    let (channel_id, salt) = sequencer_stake_core::SequencerStakeConfig::from_bytes(
         committee
             .data
             .actor_state(programs::sequencer_stake_account_id()),
     )
-    .and_then(|config| config.channel_id)
+    .and_then(|config| Some((config.channel_id?, config.salt)))
     .context("the committee config has no channel id")?;
-    let message = system_upgrader_core::approval_message(channel_id, proposal, valid_until);
+    let message = system_upgrader_core::approval_message(channel_id, salt, proposal, valid_until);
 
     [
         config::CHANNEL_SIGNING_KEY,
@@ -69,7 +69,7 @@ async fn committee_approvals(
 
 async fn image_id(sequencer: &SequencerClient, program: AccountId) -> Result<ProgramId> {
     let header = sequencer
-        .get_account_view(Actor::new(program, PROGRAM_LOADER_ACCOUNT_ID))
+        .get_account_view(Actor::new(program, PROGRAM_LOADER_ACCOUNT_ID), None)
         .await?
         .unwrap_or_default();
     let header =
@@ -125,7 +125,11 @@ async fn submit_approvals(
     ctx: &TestContext,
     proposal: &system_upgrader_core::Proposal,
 ) -> Result<()> {
-    let now = ctx.sequencer_client().get_last_block_id().await?;
+    let now = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     for approval in
         committee_approvals(ctx, proposal, now.saturating_add(APPROVAL_LIFETIME)).await?
     {
@@ -175,7 +179,11 @@ async fn schedule_bridge_upgrade(
     first_segment: AccountId,
     image_id: ProgramId,
 ) -> Result<BlockId> {
-    let now = ctx.sequencer_client().get_last_block_id().await?;
+    let now = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     let activation_height = now.saturating_add(UPGRADE_DELAY);
     submit_approvals(
         ctx,
@@ -223,6 +231,24 @@ async fn every_sequencer_runs(
 /// Has `program`, running the scripted guest, write into a fresh account's actor state, and
 /// checks it did.
 async fn run_scripted_write(ctx: &mut TestContext, program: AccountId) -> Result<()> {
+    let written = vec![1_u8, 2, 3];
+    let (target, _) = run_script(
+        ctx,
+        program,
+        test_guest_core::Script::write(written.clone()),
+    )
+    .await?;
+    let view = get_account_view(ctx, target).await?;
+    assert_eq!(view.data.actor_state(program).as_ref(), written.as_slice());
+    Ok(())
+}
+
+/// Runs `script` on `program` from a fresh account, returning its actor and the transaction.
+async fn run_script(
+    ctx: &mut TestContext,
+    program: AccountId,
+    script: test_guest_core::Script,
+) -> Result<(Actor, HashType)> {
     let payer = ctx.existing_public_accounts()[0];
     let target_id = new_account(ctx, false, None).await?;
     let signers = [target_id, payer];
@@ -230,13 +256,12 @@ async fn run_scripted_write(ctx: &mut TestContext, program: AccountId) -> Result
         .into_iter()
         .zip(ctx.wallet_mut().get_accounts_nonces(&signers).await?)
         .collect();
-    let written = vec![1_u8, 2, 3];
     let target = Actor::new(target_id, program);
     let message = lee::public_transaction::Message::try_new_with_fees(
         target,
         lee::test_utils::signed_by([target], nonces.keys().copied()),
         nonces,
-        test_guest_core::Script::write(written.clone()),
+        script,
         common::test_utils::test_fee_declaration(payer),
     )?;
     let signers = signers.map(|id| {
@@ -248,18 +273,18 @@ async fn run_scripted_write(ctx: &mut TestContext, program: AccountId) -> Result
                 .expect("the wallet holds both secrets"),
         )
     });
-    let witness_set = lee::test_utils::witness_for(&message, &[&signers[0], &signers[1]]);
-    let tx_hash = ctx
-        .sequencer_client()
-        .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
-            message,
-            witness_set,
-        )))
-        .await?;
+    let witness_set = lee::test_utils::witness_for_zone(
+        &message,
+        &ctx.default_zone_id().await?,
+        &[&signers[0], &signers[1]],
+    );
+    let tx_hash = wallet::WalletSequencerClient::send_transaction(
+        ctx.sequencer_client(),
+        LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set)),
+    )
+    .await?;
     ctx.wallet().poll_transaction(tx_hash).await?;
-    let view = get_account_view(ctx, target).await?;
-    assert_eq!(view.data.actor_state(program).as_ref(), written.as_slice());
-    Ok(())
+    Ok((target, tx_hash))
 }
 
 /// The new code is uploaded, the committee's approvals of `bridge`'s upgrade are submitted to one
@@ -282,7 +307,13 @@ async fn an_approved_system_upgrade_goes_live_at_its_height() -> Result<()> {
     let activation_height = schedule_bridge_upgrade(&ctx, segment_ids[0], new_code.id()).await?;
     // Read before the height, so a chain still short of it after the read was short during it.
     let image_before = image_id(ctx.sequencer_client(), bridge).await?;
-    if ctx.sequencer_client().get_last_block_id().await? < activation_height {
+    if ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0)
+        < activation_height
+    {
         assert_eq!(
             image_before,
             programs::bridge().id(),
@@ -302,12 +333,28 @@ async fn an_approved_system_upgrade_goes_live_at_its_height() -> Result<()> {
         "an upgrade replaces code, not the program's accounts"
     );
 
-    // `bridge` now runs the scripted guest: it writes what it is told into its own actor state.
-    run_scripted_write(&mut ctx, bridge).await?;
+    // `bridge` now runs the scripted guest, which the old code could not decode. Only an injected
+    // deposit may write bridge state, so the script keeps it.
+    let (_, tx_hash) = run_script(&mut ctx, bridge, test_guest_core::Script::default()).await?;
+    let receipt = ctx
+        .sequencer_client()
+        .get_transaction_receipt(tx_hash)
+        .await?
+        .expect("the script's transaction is included");
+    assert!(receipt.success, "the upgraded bridge runs the script");
 
-    let upgraded_at = ctx.sequencer_client().get_last_block_id().await?;
+    let upgraded_at = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     wait_until("blocks to keep coming after the upgrade", || async {
-        Ok(ctx.sequencer_client().get_last_block_id().await? > upgraded_at.saturating_add(2))
+        Ok(ctx
+            .sequencer_client()
+            .get_last_block_id()
+            .await?
+            .unwrap_or(0)
+            > upgraded_at.saturating_add(2))
     })
     .await?;
 
@@ -344,7 +391,11 @@ async fn a_cancelled_system_upgrade_never_goes_live() -> Result<()> {
     wait_until(
         "the chain to pass the cancelled upgrade's height",
         || async {
-            Ok(ctx.sequencer_client().get_last_block_id().await?
+            Ok(ctx
+                .sequencer_client()
+                .get_last_block_id()
+                .await?
+                .unwrap_or(0)
                 > activation_height.saturating_add(2))
         },
     )

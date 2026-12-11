@@ -1,0 +1,9 @@
+---
+source: lez/sequencer/core/src/storage/system_approvals/v1.rs
+---
+system_approvals v1 in LongLived
+
+key, 18 bytes:
+  73797374656d5f617070726f76616c730001
+value, 6 bytes:
+  020000001415

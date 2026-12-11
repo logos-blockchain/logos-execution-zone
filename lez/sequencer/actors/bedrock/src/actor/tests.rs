@@ -43,7 +43,9 @@ use tokio::sync::mpsc;
 
 use super::{
     Args, BedrockActor, BlockSummary, NodeReader,
-    channel::{self, channel_entries, genesis_config_op, genesis_config_proof},
+    channel::{
+        self, channel_entries, genesis_config_op, genesis_config_proof, pin_entry, pinned_notes,
+    },
     keep_newest_block_summaries,
 };
 use crate::{
@@ -190,6 +192,196 @@ fn a_custom_tx_yields_its_block() {
     assert_eq!(carried.header.hash, block.header.hash);
 }
 
+/// A distinct channel note id per `seed`.
+fn channel_note(seed: u8) -> logos_blockchain_zone_sdk::core::mantle::ledger::NoteId {
+    logos_blockchain_zone_sdk::core::mantle::ledger::Utxo::new(
+        [seed; 32],
+        0,
+        logos_blockchain_zone_sdk::core::mantle::Note::new(1, ZkPublicKey::zero()),
+    )
+    .id()
+}
+
+/// A tx carrying `ops`, with a stand-in proof of the right kind per op.
+fn tx_of(ops: Vec<Op>) -> SignedOps<Unverified, StandardMode> {
+    let signer = Ed25519Key::generate(&mut rand::rngs::OsRng);
+    let proofs: Vec<OpProof> = ops
+        .iter()
+        .map(|op| {
+            if matches!(op, Op::ChannelTransfer(_) | Op::ChannelWithdraw(_)) {
+                OpProof::ChannelMultiSigProof(
+                    logos_blockchain_zone_sdk::core::proofs::channel_multi_sig_proof::ChannelMultiSigProof::empty(),
+                )
+            } else if matches!(op, Op::Transfer(_)) {
+                OpProof::ZkSig(
+                    logos_blockchain_zone_sdk::key_management_system_service::keys::ZkSignature::from(
+                        [0; 128],
+                    ),
+                )
+            } else {
+                OpProof::Ed25519Sig(signer.sign_payload(&[0; 32]))
+            }
+        })
+        .collect();
+    let raw = MantleTxBuilder::new()
+        .extend_ops(ops)
+        .expect("ops fit")
+        .build(ForkDigest::new([0; 32]))
+        .expect("tx builds");
+    SignedOps::from_parts(raw, OpProofs::try_from_iter(proofs).expect("proofs fit"))
+        .expect("one proof per op")
+}
+
+fn inscribe_op(channel: ChannelId) -> Op {
+    Op::ChannelInscribe(InscriptionOp {
+        channel_id: channel,
+        inscription: Inscription::new_unchecked(vec![1]),
+        parent: MsgId::root(),
+        signer: Ed25519Key::generate(&mut rand::rngs::OsRng)
+            .public_key()
+            .into_unverified(),
+    })
+}
+
+/// A fee transfer, as funding adds to a pin.
+fn fee_op() -> Op {
+    use logos_blockchain_zone_sdk::core::mantle::ledger::{Inputs, Outputs};
+    Op::Transfer(
+        logos_blockchain_zone_sdk::core::mantle::ops::transfer::TransferOp::new(
+            Inputs::try_new(vec![channel_note(9)]).expect("notes fit"),
+            Outputs::empty(),
+        ),
+    )
+}
+
+fn transfer_op(
+    channel: ChannelId,
+    notes: &[logos_blockchain_zone_sdk::core::mantle::ledger::NoteId],
+) -> Op {
+    use logos_blockchain_zone_sdk::core::mantle::ledger::{Inputs, Outputs};
+    Op::ChannelTransfer(
+        logos_blockchain_zone_sdk::core::mantle::ops::channel::channel_transfer::ChannelTransferOp {
+            channel_id: channel,
+            inputs: Inputs::try_new(notes.to_vec()).expect("notes fit"),
+            outputs: Outputs::empty(),
+        },
+    )
+}
+
+#[test]
+fn a_pin_bundle_entry_carries_the_notes_it_spends() {
+    let notes = [channel_note(1), channel_note(2)];
+    let inscription = logos_blockchain_zone_sdk::sequencer::InscriptionInfo {
+        tx_hash: TxHash::from([3; 32]),
+        parent_msg: MsgId::root(),
+        this_msg: MsgId::from([4; 32]),
+        payload: Inscription::new_unchecked(vec![1]),
+        signer: None,
+    };
+    let consumed = logos_blockchain_zone_sdk::core::mantle::ledger::Inputs::try_new(notes.to_vec())
+        .expect("notes fit");
+
+    let entry = pin_entry(&inscription, &consumed);
+
+    assert_eq!(
+        entry.pinned_notes,
+        notes.iter().map(chain_state::note_key).collect()
+    );
+}
+
+#[test]
+fn only_a_pin_bundle_entry_carries_pinned_notes() {
+    let channel = ChannelId::from([1; 32]);
+    let block = HashableBlockData {
+        receipts: Vec::new(),
+        block_id: 7,
+        prev_block_hash: HashType([0; 32]),
+        timestamp: 700,
+        transactions: Vec::new(),
+    }
+    .into_pending_block();
+    let custom = ChannelUpdateTx::Custom(tx_of(vec![
+        inscribe_op(channel),
+        transfer_op(channel, &[channel_note(1)]),
+    ]));
+    let inscription = ChannelUpdateTx::Custom(inscribing_tx(channel, &block));
+
+    for tx in [custom, inscription] {
+        assert!(
+            channel_entries(&tx, channel)
+                .iter()
+                .all(|entry| entry.pinned_notes.is_empty())
+        );
+    }
+}
+
+#[test]
+fn our_pin_tx_reports_the_notes_its_channel_transfer_spends() {
+    let channel = ChannelId::from([1; 32]);
+    let notes = [channel_note(1), channel_note(2)];
+
+    let pin = tx_of(vec![inscribe_op(channel), transfer_op(channel, &notes)]);
+    let other_channel = tx_of(vec![
+        inscribe_op(channel),
+        transfer_op(ChannelId::from([2; 32]), &notes),
+    ]);
+    let withdraws = tx_of(vec![
+        inscribe_op(channel),
+        transfer_op(channel, &notes),
+        Op::ChannelWithdraw(
+            logos_blockchain_zone_sdk::core::mantle::ops::channel::withdraw::ChannelWithdrawOp {
+                channel_id: channel,
+                inputs: logos_blockchain_zone_sdk::core::mantle::ledger::Inputs::try_new(vec![
+                    channel_note(3),
+                ])
+                .expect("notes fit"),
+            },
+        ),
+    ]);
+
+    assert_eq!(pinned_notes(&pin, channel), notes.to_vec());
+    let funded = tx_of(vec![
+        inscribe_op(channel),
+        transfer_op(channel, &notes),
+        fee_op(),
+    ]);
+    assert_eq!(pinned_notes(&funded, channel), notes.to_vec());
+    assert!(pinned_notes(&other_channel, channel).is_empty());
+    assert!(
+        pinned_notes(&withdraws, channel).is_empty(),
+        "zone-sdk reports a bundle that withdraws as an atomic withdraw, not a pin"
+    );
+    assert!(pinned_notes(&tx_of(vec![inscribe_op(channel)]), channel).is_empty());
+    for not_a_pin in [
+        vec![
+            inscribe_op(channel),
+            inscribe_op(channel),
+            transfer_op(channel, &notes),
+        ],
+        vec![
+            inscribe_op(channel),
+            transfer_op(channel, &notes[..1]),
+            transfer_op(channel, &notes[1..]),
+        ],
+        vec![
+            inscribe_op(channel),
+            transfer_op(channel, &notes),
+            inscribe_op(ChannelId::from([2; 32])),
+        ],
+        vec![
+            inscribe_op(channel),
+            transfer_op(channel, &notes),
+            fee_op(),
+            fee_op(),
+        ],
+    ] {
+        assert!(
+            pinned_notes(&tx_of(not_a_pin), channel).is_empty(),
+            "zone-sdk does not classify this shape as a pin"
+        );
+    }
+}
+
 #[test]
 fn a_config_tx_yields_nothing() {
     let channel = ChannelId::from([1; 32]);
@@ -277,17 +469,6 @@ fn a_full_cache_keeps_the_newest_block_summaries_by_slot() {
 /// for that update, even when the reply and the publish reach the Bedrock actor together.
 #[tokio::test]
 async fn a_publish_sent_after_applying_an_update_is_not_refused_for_it() {
-    let mut storage = MockStorageActor::default();
-    storage
-        .expect_handle_get_zone_checkpoint()
-        .returning(|_msg, _ctx| Ok(None));
-    storage
-        .expect_handle_put_final_configs_bytes()
-        .returning(|_msg, _ctx| Ok(()));
-    storage
-        .expect_handle_update_zone_checkpoint()
-        .returning(|_msg, _ctx| Ok(()));
-
     let channel_id = ChannelId::from([1; 32]);
     // Nothing listens there, so a publish that is not refused fails reaching the node.
     let bedrock = TestBedrockActor::spawn(Args {
@@ -295,7 +476,7 @@ async fn a_publish_sent_after_applying_an_update_is_not_refused_for_it() {
         basic_auth: None,
         channel_id,
         backfill_batch_slots: NonZero::new(100).expect("not zero"),
-        storage_ref: MockStorageActor::spawn(storage),
+        storage_ref: MockStorageActor::spawn(MockStorageActor::new()),
     });
     let (publishes_tx, mut publishes) = mpsc::unbounded_channel();
     let follower = PublishingFollower::spawn(PublishingFollower {

@@ -7,8 +7,8 @@ use lee::{
     privacy_preserving_transaction::circuit::ProgramCatalog, program::Program, public_transaction,
 };
 use program_deployment::{admission_evidence, deploy_or_reuse, fee_paid_by};
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
-use wallet::{AccountIdentity, WalletCore};
+use sequencer_service_rpc::SequencerClient;
+use wallet::{AccountIdentity, WalletCore, WalletSequencerClient as _};
 
 // Before running this example, compile the `hello_world_with_move_function.rs` guest program with:
 //
@@ -131,7 +131,11 @@ async fn main() {
                 )
                 .unwrap()
             };
-            let witness_set = public_transaction::WitnessSet::sign(&message, &[payer_signer]);
+            let witness_set = public_transaction::WitnessSet::sign(
+                &message,
+                &wallet_core.zone().await.unwrap(),
+                &[payer_signer],
+            );
             let tx = PublicTransaction::new(message, witness_set);
 
             // Submit the transaction
@@ -183,7 +187,11 @@ async fn main() {
                 )
                 .unwrap()
             };
-            let witness_set = public_transaction::WitnessSet::sign(&message, &[payer_signer]);
+            let witness_set = public_transaction::WitnessSet::sign(
+                &message,
+                &wallet_core.zone().await.unwrap(),
+                &[payer_signer],
+            );
             let tx = PublicTransaction::new(message, witness_set);
 
             // Submit the transaction

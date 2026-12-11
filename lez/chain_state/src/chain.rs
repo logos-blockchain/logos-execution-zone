@@ -3,20 +3,24 @@
 //! unfinalized message lineage.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,
 };
 
 use borsh::{BorshDeserialize, BorshSerialize};
-use common::{block::Block, transaction::TxEvents};
+use common::{
+    HashType,
+    block::Block,
+    transaction::{TxEvents, injected_deposit_op_id},
+};
 use lee::V03State;
-use logos_blockchain_zone_sdk::core::mantle::ops::channel::MsgId;
+use logos_blockchain_zone_sdk::core::mantle::{NoteId, ops::channel::MsgId};
 use sequencer_stake_core::SequencerKey;
 use tracing::{error, warn};
 
 use crate::{
     AcceptOutcome, BlockIngestError,
-    apply::{Tip, apply_judged_block_to_state, validate_against_tip},
+    apply::{Tip, apply_judged_block_to_state, check_injected_deposits, validate_against_tip},
 };
 
 /// Attempts at a block whose failure may be transient before it counts as invalid.
@@ -34,6 +38,28 @@ pub struct ChannelEntry {
     pub finally_absent_keys: BTreeSet<SequencerKey>,
     /// The slot of the final L1 block holding the entry, `None` until it is reported final.
     pub final_slot: Option<u64>,
+    /// Its op's order within `final_slot`, `None` until it is reported final.
+    pub final_index: Option<u32>,
+    /// The channel notes its L1 tx spends to pin deposits; a pinned deposit precedes it on L1.
+    pub pinned_notes: BTreeSet<[u8; 32]>,
+}
+
+impl ChannelEntry {
+    /// Where the entry sits on final L1, once reported final.
+    #[must_use]
+    pub fn final_order(&self) -> Option<L1Order> {
+        Some(L1Order {
+            slot: self.final_slot?,
+            index: self.final_index?,
+        })
+    }
+}
+
+/// An op's place on final L1: its slot, then its order in the slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, BorshSerialize, BorshDeserialize)]
+pub struct L1Order {
+    pub slot: u64,
+    pub index: u32,
 }
 
 /// What recording one of our own publishes did.
@@ -49,11 +75,32 @@ pub enum PublishRecord {
     Stale,
 }
 
+/// A deposit this node saw on L1: the mint it backs, its channel notes, whether it is final, and
+/// where when known.
+#[derive(Clone, BorshSerialize, BorshDeserialize)]
+struct L1Deposit {
+    mint: HashType,
+    notes: Vec<[u8; 32]>,
+    is_final: bool,
+    final_at: Option<L1Order>,
+}
+
+/// A deposit seen on L1, to record with [`ChainState::record_l1_deposits`].
+pub struct L1DepositRecord {
+    pub op_id: [u8; 32],
+    pub mint: HashType,
+    /// Its channel notes, which a pin of it spends. Empty when unknown.
+    pub notes: Vec<[u8; 32]>,
+    pub is_final: bool,
+    pub final_at: Option<L1Order>,
+}
+
 /// The persisted form of the view.
 #[derive(BorshSerialize, BorshDeserialize)]
 struct StoredView {
     final_msg: [u8; 32],
     entries: Vec<StoredEntry>,
+    l1_deposits: BTreeMap<[u8; 32], L1Deposit>,
 }
 
 #[derive(BorshSerialize, BorshDeserialize)]
@@ -62,6 +109,7 @@ struct StoredEntry {
     parent: [u8; 32],
     block: Option<Block>,
     finally_absent_keys: BTreeSet<SequencerKey>,
+    pinned_notes: BTreeSet<[u8; 32]>,
 }
 
 /// The final tier (irreversible, from `finalized`) and the head, which is
@@ -86,6 +134,11 @@ pub struct ChainState {
     view: Vec<ChannelEntry>,
     /// `folds[i]` is the head after folding `view[..=i]`.
     folds: Vec<Fold>,
+    /// Deposits seen on L1 and not yet minted final. The view mints any of them, the final tier
+    /// only final ones.
+    l1_deposits: BTreeMap<[u8; 32], L1Deposit>,
+    /// Where the entry being finalized sits on L1, set only during [`Self::apply_finalized_at`].
+    finalizing_at: Option<L1Order>,
 }
 
 /// The head after folding one view entry.
@@ -113,6 +166,8 @@ impl ChainState {
             newly_final: Vec::new(),
             view: Vec::new(),
             folds: Vec::new(),
+            l1_deposits: BTreeMap::new(),
+            finalizing_at: None,
         }
     }
 
@@ -257,13 +312,77 @@ impl ChainState {
         }
     }
 
+    /// Records deposits seen on L1, refolding the view from the first entry that mints one that is
+    /// new or just became final.
+    pub fn record_l1_deposits(&mut self, deposits: impl IntoIterator<Item = L1DepositRecord>) {
+        let mut changed = HashSet::new();
+        for record in deposits {
+            let deposit = self.l1_deposits.entry(record.op_id).or_insert_with(|| {
+                changed.insert(record.op_id);
+                L1Deposit {
+                    mint: record.mint,
+                    notes: Vec::new(),
+                    is_final: false,
+                    final_at: None,
+                }
+            });
+            if deposit.notes.is_empty() && !record.notes.is_empty() {
+                deposit.notes = record.notes;
+                changed.insert(record.op_id);
+            }
+            if record.is_final && !deposit.is_final {
+                deposit.is_final = true;
+                changed.insert(record.op_id);
+            }
+            deposit.final_at = deposit.final_at.or(record.final_at);
+        }
+        let first_minting = self.view.iter().position(|entry| {
+            entry.block.as_ref().is_some_and(|block| {
+                block
+                    .body
+                    .transactions
+                    .iter()
+                    .filter_map(injected_deposit_op_id)
+                    .any(|op_id| changed.contains(&op_id))
+            })
+        });
+        if let Some(idx) = first_minting {
+            self.fold_from(idx);
+        }
+    }
+
+    /// Whether a deposit with this op id is recorded, final or not.
+    #[must_use]
+    pub fn knows_l1_deposit(&self, op_id: &[u8; 32]) -> bool {
+        self.l1_deposits.contains_key(op_id)
+    }
+
+    /// Forgets non-final deposits neither kept nor minted in the view: ones a reorg dropped.
+    pub fn retain_unfinal_l1_deposits(&mut self, keep: impl Fn(&[u8; 32]) -> bool) {
+        let minted_in_view: HashSet<[u8; 32]> = self
+            .view
+            .iter()
+            .filter_map(|entry| entry.block.as_ref())
+            .flat_map(|block| {
+                block
+                    .body
+                    .transactions
+                    .iter()
+                    .filter_map(injected_deposit_op_id)
+            })
+            .collect();
+        self.l1_deposits.retain(|op_id, deposit| {
+            deposit.is_final || keep(op_id) || minted_in_view.contains(op_id)
+        });
+    }
+
     #[must_use]
     pub fn final_tip(&self) -> Option<Tip> {
         self.final_tip.clone()
     }
 
-    /// The view and `final_msg` in their persisted form. A skipped entry is
-    /// stored without its block: it folds the same either way.
+    /// The view and `final_msg` in their persisted form. A skipped entry keeps its block: a
+    /// deposit recorded later can back it.
     #[must_use]
     pub fn encode_view(&self) -> Vec<u8> {
         let stored = StoredView {
@@ -271,14 +390,15 @@ impl ChainState {
             entries: self
                 .view
                 .iter()
-                .zip(&self.folds)
-                .map(|(entry, fold)| StoredEntry {
+                .map(|entry| StoredEntry {
                     msg: entry.msg.into(),
                     parent: entry.parent.into(),
-                    block: entry.block.clone().filter(|_| fold.applied.is_some()),
+                    block: entry.block.clone(),
                     finally_absent_keys: entry.finally_absent_keys.clone(),
+                    pinned_notes: entry.pinned_notes.clone(),
                 })
                 .collect(),
+            l1_deposits: self.l1_deposits.clone(),
         };
         borsh::to_vec(&stored).expect("view serializes")
     }
@@ -286,6 +406,7 @@ impl ChainState {
     /// Installs a persisted view on the restored final tier and folds it.
     pub fn restore_view(&mut self, bytes: &[u8]) -> Result<(), std::io::Error> {
         let stored = StoredView::try_from_slice(bytes)?;
+        self.l1_deposits = stored.l1_deposits;
         self.final_msg = MsgId::from(stored.final_msg);
         self.view = stored
             .entries
@@ -296,6 +417,8 @@ impl ChainState {
                 block: entry.block,
                 finally_absent_keys: entry.finally_absent_keys,
                 final_slot: None,
+                final_index: None,
+                pinned_notes: entry.pinned_notes,
             })
             .collect();
         self.fold_from(0);
@@ -341,13 +464,15 @@ impl ChainState {
             parent = entry.msg;
         }
         // The entries both views hold with the same verdict keep their folds: a `MsgId` commits to
-        // its payload, so the same id carries the same block.
+        // its payload, so the same id carries the same block. Its pins ride in the L1 tx instead.
         let fork = self
             .view
             .iter()
             .zip(&canonical)
             .take_while(|(held, entry)| {
-                held.msg == entry.msg && held.finally_absent_keys == entry.finally_absent_keys
+                held.msg == entry.msg
+                    && held.finally_absent_keys == entry.finally_absent_keys
+                    && held.pinned_notes == entry.pinned_notes
             })
             .count();
         self.view = canonical;
@@ -378,6 +503,22 @@ impl ChainState {
         } else {
             PublishRecord::Skipped
         }
+    }
+
+    /// [`Self::apply_finalized`] for an entry at `at` on L1: only deposits before it back its
+    /// mints. A held ancestor it finalizes is judged at `at` too.
+    pub fn apply_finalized_at(
+        &mut self,
+        msg: MsgId,
+        parent: MsgId,
+        block: Option<&Block>,
+        finally_absent_keys: &BTreeSet<SequencerKey>,
+        at: Option<L1Order>,
+    ) -> Option<AcceptOutcome> {
+        let outer = std::mem::replace(&mut self.finalizing_at, at);
+        let outcome = self.apply_finalized(msg, parent, block, finally_absent_keys);
+        self.finalizing_at = outer;
+        outcome
     }
 
     /// A finalized entry chained on `parent`. Returns the final tier's outcome
@@ -528,6 +669,8 @@ impl ChainState {
                 block,
                 self.head_state(),
                 &entry.finally_absent_keys,
+                &entry.pinned_notes,
+                &self.l1_deposits,
             )
         {
             return Fold {
@@ -564,6 +707,21 @@ impl ChainState {
             }
         }
 
+        if let Err(err) = check_injected_deposits(block, |op_id| {
+            self.l1_deposits
+                .get(op_id)
+                .filter(|deposit| {
+                    deposit.is_final
+                        && match (deposit.final_at, self.finalizing_at) {
+                            (Some(deposit_at), Some(block_at)) => deposit_at < block_at,
+                            _ => true,
+                        }
+                })
+                .map(|deposit| deposit.mint)
+        }) {
+            return AcceptOutcome::Parked(err);
+        }
+
         let applied = match self.folded(block, finally_absent_keys) {
             Some(folded) => Ok(folded),
             None => apply_with_retries(
@@ -575,6 +733,14 @@ impl ChainState {
         };
         match applied {
             Ok((state, events)) => {
+                for op_id in block
+                    .body
+                    .transactions
+                    .iter()
+                    .filter_map(injected_deposit_op_id)
+                {
+                    self.l1_deposits.remove(&op_id);
+                }
                 self.final_state = state;
                 self.final_tip = Some(Tip::from(block));
                 self.newly_final.push(block.clone());
@@ -606,24 +772,48 @@ impl ChainState {
     }
 }
 
+/// The bytes `note` is kept as in [`ChannelEntry::pinned_notes`] and deposit records.
+#[must_use]
+pub fn note_key(note: &NoteId) -> [u8; 32] {
+    note.as_bytes()
+        .as_ref()
+        .try_into()
+        .expect("`NoteId` is a 32-byte field element")
+}
+
 /// `state` after `block` when it extends `tip`, `None` when the fold skips it.
+///
+/// A deposit backs a mint once final, or when the entry pins every note of it: the pin is valid on
+/// L1 only where the deposit precedes it.
 fn fold_block(
     tip: Option<&Tip>,
     block: &Block,
     state: &V03State,
     finally_absent_keys: &BTreeSet<SequencerKey>,
+    pinned_notes: &BTreeSet<[u8; 32]>,
+    l1_deposits: &BTreeMap<[u8; 32], L1Deposit>,
 ) -> Option<(V03State, Vec<TxEvents>)> {
     validate_against_tip(tip, block).ok()?;
-    apply_with_retries(tip, block, state, finally_absent_keys)
-        .inspect_err(|err| {
-            warn!(
-                block_id = block.header.block_id,
-                block_hash = %block.header.hash,
-                error = %err,
-                "Skipping channel block"
-            );
-        })
-        .ok()
+    check_injected_deposits(block, |op_id| {
+        l1_deposits
+            .get(op_id)
+            .filter(|deposit| {
+                deposit.is_final
+                    || (!deposit.notes.is_empty()
+                        && deposit.notes.iter().all(|note| pinned_notes.contains(note)))
+            })
+            .map(|deposit| deposit.mint)
+    })
+    .and_then(|()| apply_with_retries(tip, block, state, finally_absent_keys))
+    .inspect_err(|err| {
+        warn!(
+            block_id = block.header.block_id,
+            block_hash = %block.header.hash,
+            error = %err,
+            "Skipping channel block"
+        );
+    })
+    .ok()
 }
 
 /// Applies `block` on a copy of `state`, retrying a failure that may be transient.
@@ -658,10 +848,10 @@ fn apply_with_retries(
 mod tests {
     use common::{
         HashType,
-        test_utils::{create_transaction_native_token_transfer, produce_dummy_block},
+        test_utils::{create_transaction_native_token_transfer_in, produce_dummy_block},
     };
     use lee::test_utils::TestSigner;
-    use testnet_initial_state::{initial_pub_accounts_private_keys, initial_state};
+    use testnet_initial_state::{initial_pub_accounts_private_keys, test_initial_state};
 
     use super::*;
 
@@ -676,7 +866,7 @@ mod tests {
     /// simulating the stake a real sequencer holds before producing: fee
     /// settlement credits it, and crediting an unclaimed account is rejected.
     fn claimed_initial_state() -> V03State {
-        initial_state().with_public_accounts([common::test_utils::producer_seed()])
+        test_initial_state().with_public_accounts([common::test_utils::producer_seed()])
     }
 
     fn entry(n: u8, parent: MsgId, block: Option<&Block>) -> ChannelEntry {
@@ -686,6 +876,23 @@ mod tests {
             block: block.cloned(),
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
+            final_index: None,
+            pinned_notes: BTreeSet::new(),
+        }
+    }
+
+    fn deposit(
+        op_id: [u8; 32],
+        mint: HashType,
+        is_final: bool,
+        final_at: Option<L1Order>,
+    ) -> L1DepositRecord {
+        L1DepositRecord {
+            op_id,
+            mint,
+            notes: vec![[0xd0; 32]],
+            is_final,
+            final_at,
         }
     }
 
@@ -719,7 +926,8 @@ mod tests {
         let signer = TestSigner::from(&accounts[0].secret);
         let mut on_block1 = ChainState::new(claimed_initial_state());
         on_block1.apply_extension(vec![entry(1, MsgId::root(), Some(&blocks[0]))]);
-        let tx = create_transaction_native_token_transfer(
+        let tx = create_transaction_native_token_transfer_in(
+            &on_block1.head_state().zone(),
             accounts[0].account_id,
             0,
             accounts[1].account_id,
@@ -958,6 +1166,224 @@ mod tests {
         assert_head_is_the_fold(&chain);
     }
 
+    /// A block-2 deposit in the injected shape, unbacked unless its mint is recorded.
+    fn block_minting(op_id: [u8; 32], parent: &Block) -> (Block, HashType) {
+        let receipt = lee::Actor::new(lee::AccountId::new([1; 32]), programs::bridge_account_id());
+        let mint = common::transaction::LeeTransaction::Public(lee::PublicTransaction::new(
+            lee::public_transaction::Message::try_new(
+                receipt,
+                vec![(receipt, lee::Authority::None)],
+                std::collections::BTreeMap::new(),
+                bridge_core::Message::Deposit {
+                    l1_deposit_op_id: op_id,
+                    recipient_id: lee::AccountId::new([3; 32]),
+                    amount: 5,
+                },
+            )
+            .expect("a deposit message builds"),
+            lee::public_transaction::WitnessSet::from_raw_parts(vec![]),
+        ));
+        let hash = mint.hash();
+        (
+            produce_dummy_block(2, Some(parent.header.hash), vec![mint]),
+            hash,
+        )
+    }
+
+    #[test]
+    fn an_unbacked_deposit_is_skipped_in_the_view_and_parks_final() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, _) = block_minting([7; 32], &genesis);
+        chain.apply_extension(entries_for(&[genesis, block.clone()]));
+
+        assert_eq!(head_id(&chain), Some(1));
+        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&block), NO_RELEASES);
+        assert!(matches!(
+            outcome,
+            Some(AcceptOutcome::Parked(BlockIngestError::UnbackedDeposit {
+                tx_index: 0,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn a_deposit_seen_only_before_finality_does_not_back_a_final_block() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting([7; 32], &genesis);
+        chain.record_l1_deposits([deposit([7; 32], mint, false, None)]);
+        chain.apply_extension(entries_for(&[genesis, block.clone()]));
+
+        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&block), NO_RELEASES);
+        assert!(matches!(
+            outcome,
+            Some(AcceptOutcome::Parked(
+                BlockIngestError::UnbackedDeposit { .. }
+            ))
+        ));
+    }
+
+    /// A block on `parent` minting a deposit that executes, with the mint's hash.
+    fn block_minting_for_real(op_id: [u8; 32], parent: &Block) -> (Block, HashType) {
+        let recipient = bridge_core::DepositRecipient::Identified(
+            TestSigner::from(&initial_pub_accounts_private_keys()[0].secret).evidence(),
+        );
+        let metadata = borsh::to_vec(&bridge_core::DepositMetadata { recipient }).unwrap();
+        let mint = common::transaction::LeeTransaction::Public(
+            sequencer_bridge::deposit_mint(op_id, 5, &metadata).unwrap(),
+        );
+        let hash = mint.hash();
+        (
+            produce_dummy_block(2, Some(parent.header.hash), vec![mint]),
+            hash,
+        )
+    }
+
+    /// The head tip once `block`, pinned on `pinned_notes`, extends genesis.
+    fn head_with_mint(
+        chain: &mut ChainState,
+        genesis: &Block,
+        block: &Block,
+        pinned_notes: BTreeSet<[u8; 32]>,
+    ) -> Option<u64> {
+        let mut entries = entries_for(&[genesis.clone(), block.clone()]);
+        entries[1].pinned_notes = pinned_notes;
+        chain.apply_extension(entries);
+        chain.head_tip().map(|tip| tip.block_id)
+    }
+
+    #[test]
+    fn a_final_deposit_backs_an_unpinned_mint_in_the_head() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting_for_real([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.record_l1_deposits([deposit([7; 32], mint, true, None)]);
+
+        assert_eq!(
+            head_with_mint(&mut chain, &genesis, &block, BTreeSet::new()),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_deposit_backs_a_pinned_mint_only_once_its_notes_are_known() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting_for_real([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.record_l1_deposits([L1DepositRecord {
+            notes: Vec::new(),
+            ..deposit([7; 32], mint, false, None)
+        }]);
+
+        assert_eq!(
+            head_with_mint(&mut chain, &genesis, &block, BTreeSet::from([[0xd0; 32]])),
+            Some(1),
+            "a deposit with no notes is pinned by any entry"
+        );
+
+        chain.record_l1_deposits([deposit([7; 32], mint, false, None)]);
+        assert_eq!(chain.head_tip().map(|tip| tip.block_id), Some(2));
+    }
+
+    #[test]
+    fn a_pin_of_some_of_a_deposits_notes_backs_no_mint() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting_for_real([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.record_l1_deposits([L1DepositRecord {
+            notes: vec![[0xd0; 32], [0xd1; 32]],
+            ..deposit([7; 32], mint, false, None)
+        }]);
+
+        assert_eq!(
+            head_with_mint(&mut chain, &genesis, &block, BTreeSet::from([[0xd0; 32]])),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn recorded_deposits_survive_a_view_restore() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.record_l1_deposits([deposit([7; 32], mint, true, None)]);
+        let mut restored = ChainState::new(claimed_initial_state());
+        restored.restore_view(&chain.encode_view()).unwrap();
+        restored.apply_extension(entries_for(&[genesis]));
+
+        // Backed, so it reaches execution, where the stub deposit fails on its accounts.
+        let outcome = restored.apply_finalized(msg(2), msg(1), Some(&block), NO_RELEASES);
+        assert!(matches!(
+            outcome,
+            Some(AcceptOutcome::Parked(
+                BlockIngestError::StateTransition { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn an_entry_keeps_its_pinned_notes_through_a_view_restore() {
+        let blocks = chain_of(1);
+        let mut pinned = entry(1, MsgId::root(), Some(&blocks[0]));
+        pinned.pinned_notes = BTreeSet::from([[0xd0; 32]]);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.apply_extension(vec![pinned]);
+
+        let mut restored = ChainState::new(claimed_initial_state());
+        restored.restore_view(&chain.encode_view()).unwrap();
+
+        assert_eq!(
+            restored.view()[0].pinned_notes,
+            BTreeSet::from([[0xd0; 32]])
+        );
+    }
+
+    #[test]
+    fn a_restored_deposit_keeps_its_order_and_backs_no_block_before_it() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        let deposit_at = L1Order { slot: 10, index: 2 };
+        chain.record_l1_deposits([deposit([7; 32], mint, true, Some(deposit_at))]);
+        // A crash before the checkpoint: the update is read again on the restored view.
+        let mut restored = ChainState::new(claimed_initial_state());
+        restored.restore_view(&chain.encode_view()).unwrap();
+        restored.apply_extension(entries_for(&[genesis]));
+
+        let before = L1Order { slot: 10, index: 1 };
+        let outcome =
+            restored.apply_finalized_at(msg(2), msg(1), Some(&block), NO_RELEASES, Some(before));
+        assert!(matches!(
+            outcome,
+            Some(AcceptOutcome::Parked(
+                BlockIngestError::UnbackedDeposit { .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn only_unkept_unfinal_deposits_no_view_block_mints_are_forgotten() {
+        let genesis = produce_dummy_block(1, None, vec![]);
+        let (block, mint) = block_minting([7; 32], &genesis);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.record_l1_deposits([
+            deposit([1; 32], mint, true, None),
+            deposit([2; 32], mint, false, None),
+            deposit([3; 32], mint, false, None),
+            deposit([7; 32], mint, false, None),
+        ]);
+        chain.apply_extension(entries_for(&[genesis, block]));
+
+        chain.retain_unfinal_l1_deposits(|op_id| *op_id == [2; 32]);
+
+        assert!(chain.knows_l1_deposit(&[1; 32]), "final");
+        assert!(chain.knows_l1_deposit(&[2; 32]), "kept");
+        assert!(!chain.knows_l1_deposit(&[3; 32]), "dropped from L1");
+        assert!(chain.knows_l1_deposit(&[7; 32]), "minted in the view");
+    }
+
     #[test]
     fn finalizing_the_view_prefix_keeps_the_head() {
         let mut chain = ChainState::new(claimed_initial_state());
@@ -1086,8 +1512,8 @@ mod tests {
         assert_eq!(restored.final_msg(), msg(1));
         assert_eq!(restored.pin(), msg(3));
         assert!(
-            restored.view()[0].block.is_none(),
-            "a skipped block is not stored"
+            restored.view()[0].block.is_some(),
+            "a skipped block is kept for a later refold"
         );
         assert_eq!(head_id(&restored), Some(2));
         assert_eq!(
@@ -1674,7 +2100,14 @@ mod tests {
         let genesis = produce_dummy_block(1, None, vec![]);
         chain.apply_extension(vec![entry(1, MsgId::root(), Some(&genesis))]);
 
-        let tx = create_transaction_native_token_transfer(from, 0, to, 10, &signer);
+        let tx = create_transaction_native_token_transfer_in(
+            &chain.head_state().zone(),
+            from,
+            0,
+            to,
+            10,
+            &signer,
+        );
         let block2 = settled(chain.head_state(), 2, genesis.header.hash, vec![tx]);
         chain.apply_extension(vec![entry(2, msg(1), Some(&block2))]);
 

@@ -1,0 +1,9 @@
+---
+source: lez/sequencer/core/src/storage/channel_view/v1.rs
+---
+channel_view v1 in LongLived
+
+key, 14 bytes:
+  6368616e6e656c5f766965770001
+value, 6 bytes:
+  020000001213

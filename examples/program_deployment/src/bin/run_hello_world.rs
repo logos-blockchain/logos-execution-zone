@@ -6,8 +6,7 @@ use lee::{
     public_transaction::{Message, WitnessSet},
 };
 use program_deployment::{admission_evidence, deploy_program, fee_paid_by};
-use sequencer_service_rpc::RpcClient as _;
-use wallet::WalletCore;
+use wallet::{WalletCore, WalletSequencerClient as _};
 
 // Before running this example, compile the `hello_world.rs` guest program with:
 //
@@ -78,7 +77,7 @@ async fn main() {
         ..Message::try_new_with_fees(hello, vec![(hello, Authority::None)], nonces, greeting, fee)
             .unwrap()
     };
-    let witness_set = WitnessSet::sign(&message, &signing_keys);
+    let witness_set = WitnessSet::sign(&message, &wallet_core.zone().await.unwrap(), &signing_keys);
     let tx = PublicTransaction::new(message, witness_set);
 
     // Submit the transaction

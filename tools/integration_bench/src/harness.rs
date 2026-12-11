@@ -102,7 +102,11 @@ impl ScenarioOutput {
 /// so we can later subtract it from the post-submit block height to detect
 /// when the chain has advanced past the tx's block.
 async fn begin_step(ctx: &TestContext) -> Result<u64> {
-    Ok(ctx.sequencer_client().get_last_block_id().await?)
+    Ok(ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0))
 }
 
 /// Finish a timed wallet step. Records submit (the time between `started`
@@ -146,7 +150,11 @@ async fn finalize_step(
         // during this step. We intentionally capture all blocks, including
         // empty clock-only ticks: the empty-block baseline lets the fee model
         // back out the per-tx contribution.
-        let tip = ctx.sequencer_client().get_last_block_id().await?;
+        let tip = ctx
+            .sequencer_client()
+            .get_last_block_id()
+            .await?
+            .unwrap_or(0);
         for block_id in (pre_block_id.saturating_add(1))..=tip {
             if let Some(block) = ctx.sequencer_client().get_block(block_id).await? {
                 let block_bytes = borsh::to_vec(&block).map_or(0, |v| v.len());
@@ -188,7 +196,12 @@ pub async fn wait_for_chain_advance(
     let target = from_block_id.saturating_add(min_blocks);
     let poll = async {
         loop {
-            match ctx.sequencer_client().get_last_block_id().await {
+            match ctx
+                .sequencer_client()
+                .get_last_block_id()
+                .await
+                .map(|height_opt| height_opt.unwrap_or(0))
+            {
                 Ok(current) if current >= target => return,
                 Ok(_) => {}
                 Err(err) => eprintln!("get_last_block_id error (continuing poll): {err:#}"),
@@ -205,7 +218,11 @@ pub async fn wait_for_chain_advance(
 }
 
 async fn sync_wallet_to_tip(ctx: &mut TestContext) -> Result<()> {
-    let last_block = ctx.sequencer_client().get_last_block_id().await?;
+    let last_block = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     ctx.wallet_mut().sync_to_block(last_block).await?;
     Ok(())
 }

@@ -1,0 +1,9 @@
+---
+source: lez/sequencer/core/src/storage/bridge/pending_withdrawal/v1.rs
+---
+pending_withdrawal v1 in ShortLived
+
+key, 52 bytes:
+  70656e64696e675f7769746864726177616c00011c1c1c1c1c1c1c1c1c1c1c1c
+  1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c
+value, 0 bytes:

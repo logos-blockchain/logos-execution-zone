@@ -40,7 +40,6 @@ use logos_blockchain_zone_sdk::{
     },
     node_types::ApiBlock,
 };
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder,
     config::{
@@ -49,6 +48,7 @@ use test_fixtures::{
     },
 };
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 const TIME_TO_FINALIZE_DEPOSIT_EVENT_ON_BEDROCK: Duration = Duration::from_mins(2);
 

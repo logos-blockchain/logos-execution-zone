@@ -14,6 +14,7 @@ clock_core.workspace = true
 fee_core.workspace = true
 bridge_core.workspace = true
 programs.workspace = true
+sequencer_stake_core.workspace = true
 system_accounts.workspace = true
 system_upgrader_core.workspace = true
 
@@ -29,6 +30,7 @@ borsh.workspace = true
 logos-blockchain-zone-sdk.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 lee = { workspace = true, features = ["test-utils"] }
 
 [features]

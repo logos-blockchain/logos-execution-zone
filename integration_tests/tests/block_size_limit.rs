@@ -9,18 +9,15 @@ use std::{collections::BTreeMap, time::Duration};
 use anyhow::Result;
 use common::transaction::LeeTransaction;
 use integration_tests::{TIME_TO_WAIT_FOR_BLOCK_SECONDS, config::SequencerPartialConfig};
-use lee::{
-    AccountId, Actor,
-    test_utils::{TestSigner, witness_for},
-};
+use lee::{AccountId, Actor, test_utils::TestSigner};
 use lee_core::account::Nonce;
 use sequencer_core::config::ChannelParams;
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
 };
 use testnet_initial_state::initial_pub_accounts_private_keys;
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 #[test]
 async fn reject_oversized_transaction() -> Result<()> {
@@ -39,9 +36,9 @@ async fn reject_oversized_transaction() -> Result<()> {
         .build()
         .await?;
 
-    // Larger than any block Bedrock can carry. The size check runs before the fee check, so a
-    // signed but unfunded `WriteSegment` is enough to exercise it.
-    let oversized_binary = vec![0_u8; 1900 * 1024];
+    // Over the default 1 MiB block but under the ingress cap, so the executor refuses it. The size
+    // check runs before the fee check, so a signed but unfunded `WriteSegment` is enough.
+    let oversized_binary = vec![0_u8; 1500 * 1024];
     let segment_signer = TestSigner::new(220);
     let segment_id = segment_signer.account_id();
     let segment = Actor::new(segment_id, lee_core::program::PROGRAM_LOADER_ACCOUNT_ID);
@@ -54,7 +51,11 @@ async fn reject_oversized_transaction() -> Result<()> {
             next_segment: None,
         },
     )?;
-    let witness_set = lee::test_utils::witness_for(&message, &[&segment_signer]);
+    let witness_set = lee::test_utils::witness_for_zone(
+        &message,
+        &ctx.default_zone_id().await?,
+        &[&segment_signer],
+    );
     let tx = LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set));
 
     // Try to submit the transaction and expect an error
@@ -116,7 +117,11 @@ async fn accept_transaction_within_limit() -> Result<()> {
         },
         common::test_utils::test_fee_declaration(payer.account_id),
     )?;
-    let witness_set = witness_for(&message, &[&segment_signer, &payer_signer]);
+    let witness_set = lee::test_utils::witness_for_zone(
+        &message,
+        &ctx.default_zone_id().await?,
+        &[&segment_signer, &payer_signer],
+    );
     let tx = LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set));
 
     // This should succeed
@@ -173,6 +178,7 @@ async fn transaction_deferred_to_next_block_when_current_full() -> Result<()> {
     let payer_nonce = integration_tests::get_account(&ctx, payer.account_id)
         .await?
         .nonce;
+    let zone = ctx.default_zone_id().await?;
 
     let build_tx = |segment_signer: &TestSigner,
                     segment_id: AccountId,
@@ -190,7 +196,8 @@ async fn transaction_deferred_to_next_block_when_current_full() -> Result<()> {
             common::test_utils::test_fee_declaration(payer.account_id),
         )
         .expect("WriteSegment message should always be serializable");
-        let witness_set = witness_for(&message, &[segment_signer, &payer_signer]);
+        let witness_set =
+            lee::test_utils::witness_for_zone(&message, &zone, &[segment_signer, &payer_signer]);
         LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set))
     };
 

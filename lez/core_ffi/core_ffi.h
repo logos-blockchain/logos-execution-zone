@@ -158,6 +158,15 @@ typedef enum FfiOperationError {
    */
   FfiOperationError_WouldRevert = 26,
   /**
+   * The operation is valid, but can not be done at this wallet state. Example: creation of
+   * second unique key.
+   */
+  FfiOperationError_Unapplicable = 27,
+  /**
+   * Invalid Hex string.
+   */
+  FfiOperationError_InvalidHex = 28,
+  /**
    * Internal error (catch-all).
    */
   FfiOperationError_InternalError = 99,
@@ -751,7 +760,8 @@ typedef struct Runtime {
 /**
  * FFI-owned sequencer.
  *
- * - `handle`: a [`SequencerHandle`] owning every actor the sequencer runs.
+ * - `handle`: the [`SequencerHandle`] owning every actor the sequencer runs, with the ops server
+ *   serving its health and metrics, if any.
  * - `runtime`: the [`Runtime`] used to run async queries against the node (either owned or
  *   borrowed), already FFI-safe.
  */
@@ -891,6 +901,18 @@ typedef struct PointerResult_FfiVec_FfiTransaction_____FfiOperationError {
   struct FfiVec_FfiTransaction *value;
   enum FfiOperationError error;
 } PointerResult_FfiVec_FfiTransaction_____FfiOperationError;
+
+/**
+ * A place in an account's transactions, passed and returned **inline**.
+ *
+ * `entry` and `tx` are only meaningful when `is_some` is `true`. Without it the cursor is the
+ * start of the transactions when passed, and their end when returned.
+ */
+typedef struct FfiAccountTransactionsCursor {
+  uint64_t entry;
+  uint64_t tx;
+  bool is_some;
+} FfiAccountTransactionsCursor;
 
 /**
  * Simple wrapper around a pointer to a value or an error.
@@ -1530,14 +1552,64 @@ void primitives_ffi_free_ffi_transaction_opt(struct FfiOption_FfiTransaction *va
 void primitives_ffi_free_ffi_transaction_vec(struct FfiVec_FfiTransaction *val);
 
 /**
- * Creates and starts an sequencer based on the provided
- * configuration file path.
+ * Prepares `home` for [`sequencer_ffi_start_sequencer`] the way `sequencer_service setup` does:
+ * creates it with its config, channel signing key and Bedrock funding public key.
+ *
+ * The config is the one at `config` with `home` filled in, keeping its genesis only with
+ * `create_channel`. An existing channel signing key is kept, as it may already be staked. A home
+ * that is already set up is refused.
+ *
+ * # Arguments
+ *
+ * - `home`: The home to create.
+ * - `args_json`: `setup`'s options as a JSON object:
+ *   - `config`: Path of the config to copy into the home.
+ *   - `funding_public_key`: In hex, a funded key in the Bedrock node's wallet; it pays the node's
+ *     inscriptions.
+ *   - `create_channel` (optional, `false`): Keeps the config's genesis, so starting creates the
+ *     channel if it does not exist.
+ * - `out_channel_public_key`: Receives the channel signing public key, which is the key to stake;
+ *   null to skip it.
+ *
+ * # Returns
+ *
+ * `Success`; `NullPointer` or `InvalidUtf8` for a bad string; `InvalidArgument` for `args_json`
+ * that is not an object of those fields; `ConfigError` when the home cannot be set up: an
+ * unreadable or invalid config, an invalid funding key, or a home already set up.
+ *
+ * # Safety
+ * The caller must ensure that:
+ * - `home` and `args_json` are valid pointers to null-terminated UTF-8 strings.
+ * - `out_channel_public_key` is null or a valid pointer to an `FfiBytes32`.
+ */
+enum FfiOperationError sequencer_ffi_setup(const char *home,
+                                           const char *args_json,
+                                           struct FfiBytes32 *out_channel_public_key);
+
+/**
+ * Creates and starts a sequencer out of `home` the way `sequencer_service start` does, with
+ * `overrides_json` over its defaults.
+ *
+ * That includes serving the RPC on `rpc_listen_address`, and `/ping`, `/health` and `/metrics` on
+ * the metrics address.
+ *
+ * Blocks until the sequencer has started, which with `wait_for_channel` lasts until the channel
+ * exists.
  *
  * # Arguments
  *
  * - `runtime`: A runtime for the sequencer to run on, or null to have the sequencer create and own
  *   one.
- * - `config_path`: A pointer to a string representing the path to the configuration file.
+ * - `home`: The sequencer's home: it holds the database, and by default the config
+ *   (`<home>/sequencer_config.json`) and keys.
+ * - `overrides_json`: `start`'s other options as a JSON object of their names, each left out
+ *   taking its default: `config` (null for `<home>/sequencer_config.json`, the config `setup`
+ *   wrote), `create_channel`, `wait_for_channel`, `channel_signing_key_file`,
+ *   `funding_public_key`, `bedrock_node_url`, `channel_id`, `rpc_listen_address` (`127.0.0.1:3040`
+ *   unless given), `metrics_listen_address`, `gossip_listen_addr` and `gossip_bootstrap_peers` (an
+ *   array). See `sequencer_service start --help`. Unlike `start`, no option falls back to a
+ *   `SEQUENCER_*` env var. Null or empty for no overrides; anything else is refused with
+ *   `InvalidArgument`.
  *
  * # Returns
  *
@@ -1547,10 +1619,23 @@ void primitives_ffi_free_ffi_transaction_vec(struct FfiVec_FfiTransaction *val);
  * # Safety
  * The caller must ensure that:
  * - `runtime` is either null or a valid pointer to a [`Runtime`] that outlives the sequencer.
- * - `config_path` is a valid pointer to a null-terminated C string.
+ * - `home` is a valid pointer to a null-terminated UTF-8 string.
+ * - `overrides_json` is null or a valid pointer to a null-terminated UTF-8 string.
  */
 InitializedSequencerServiceFFIResult sequencer_ffi_start_sequencer(const struct Runtime *runtime,
-                                                                   const char *config_path);
+                                                                   const char *home,
+                                                                   const char *overrides_json);
+
+/**
+ * Whether every task of the sequencer is still running, as its `/health` reports.
+ *
+ * Gossip is not part of it: without gossip the node keeps running on L1 alone. A sequencer that
+ * is no longer healthy stays so; stop it and start a new one.
+ *
+ * # Safety
+ * `sequencer` must be a valid pointer to a `SequencerServiceFFI` created by this library.
+ */
+bool sequencer_ffi_is_healthy(const struct SequencerServiceFFI *sequencer);
 
 /**
  * Stops and frees the resources associated with the given sequencer service.
@@ -1757,8 +1842,14 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
  *
  * - `sequencer`: A pointer to the [`SequencerServiceFFI`] instance to be queried.
  * - `account_id`: `FfiAccountId` - id of queried account
- * - `offset`: `u64` - first tx id of query
- * - `limit`: `u64` - number of tx ids to query after `offset`
+ * - `cursor`: `FfiAccountTransactionsCursor` - where the page starts: the `next_cursor` of the
+ *   page before, queried with the same `newest_first`, or one with `is_some == false` for the
+ *   first page
+ * - `limit`: `u64` - number of transactions to query, at most 100; more returns `InvalidArgument`
+ * - `newest_first`: `bool` - whether the pages go from the account's latest transaction back
+ *   rather than from its first on
+ * - `next_cursor`: where to write the cursor of the next page, with `is_some == false` if there is
+ *   none or the query failed; may be null
  *
  * # Returns
  *
@@ -1768,11 +1859,14 @@ struct PointerResult_FfiVec_FfiBlock_____FfiOperationError sequencer_ffi_query_b
  *
  * The caller must ensure that:
  * - `sequencer` is a valid pointer to a [`SequencerServiceFFI`] instance.
+ * - `next_cursor` is null or valid to write a [`FfiAccountTransactionsCursor`] to.
  */
 struct PointerResult_FfiVec_FfiTransaction_____FfiOperationError sequencer_ffi_query_transactions_by_account(const struct SequencerServiceFFI *sequencer,
                                                                                                              FfiAccountId account_id,
-                                                                                                             uint64_t offset,
-                                                                                                             uint64_t limit);
+                                                                                                             struct FfiAccountTransactionsCursor cursor,
+                                                                                                             uint64_t limit,
+                                                                                                             bool newest_first,
+                                                                                                             struct FfiAccountTransactionsCursor *next_cursor);
 
 /**
  * Query the block id by transaction hash from sequencer.
@@ -2245,6 +2339,114 @@ enum FfiOperationError wallet_ffi_poll_transaction_status(struct WalletHandle *h
  * The result must be either null or a valid result from a transaction function.
  */
 void wallet_ffi_free_transaction_result(struct FfiTransactionResult *result);
+
+/**
+ * Create new group at given label.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle,
+ * - `label_c`: null terminated C string.
+ *
+ * # Returns
+ * - `Success` on successful creation, error otherwise.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `label` must be a valid C string.
+ */
+enum FfiOperationError wallet_ffi_create_new_group(struct WalletHandle *handle,
+                                                   const char *label_c);
+
+/**
+ * Create unique wallet sealing key for shared accounts. Mandatory operation for shared accounts
+ * usage.
+ *
+ * Returns sealing public key, encoded with hex.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `out_sealing_public_key`: valid pointer into C-compatible string.
+ *
+ * # Returns
+ * - `Success` on successful creation, error otherwise.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`.
+ * - `out_sealing_public_key` must be a valid pointer into C-compatible string.
+ */
+enum FfiOperationError wallet_ffi_create_sealing_key(struct WalletHandle *handle,
+                                                     char **out_sealing_public_key);
+
+/**
+ * Create a new private shared account.
+ *
+ * Returns the account id address and account keys.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle
+ * - `group_label`: Label of an underlying group
+ * - `derivation_id`: derivation id of an account
+ * - `out_account_id`: output pointer for account id data
+ * - `out_keys`: Output pointer for the key data (npk + vpk)
+ *
+ * # Returns
+ * - `Success` on successful creation
+ * - Error code on failure
+ *
+ * # Memory
+ * The keys structure must be freed with `wallet_ffi_free_private_account_keys()`.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `out_account_id` must be a valid pointer to a `FfiAccountId` struct
+ * - `out_keys` must be a valid pointer to a `FfiPrivateAccountKeys` struct
+ */
+enum FfiOperationError wallet_ffi_create_private_shared_account(struct WalletHandle *handle,
+                                                                const char *group_label,
+                                                                struct FfiBytes32 derivation_id,
+                                                                FfiAccountId *out_account_id,
+                                                                struct FfiPrivateAccountKeys *out_keys);
+
+/**
+ * Invite user into shared account by its sealing public key.
+ *
+ * Returns hex-encoded sealed message.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `key`: recipient's sealing public key as C-compatible hex string.
+ * - `label_c`: label of a shared account as C-compatible string.
+ * - `out_sealed_message`: output pointer into C-compatible hex encoded sealed message.
+ *
+ * # Returns
+ * - `Success` on successful creation of a `sealed_message`, error otherwise.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`.
+ * - `out_sealed_message` must be non-null.
+ */
+enum FfiOperationError wallet_ffi_invite_shared_account(struct WalletHandle *handle,
+                                                        const char *key,
+                                                        const char *label_c,
+                                                        char **out_sealed_message);
+
+/**
+ * Join into shared account using sealing message.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `sealed_message`: senders' sealing message as C-compatible hex string.
+ * - `label_c`: label of a shared account as C-compatible string.
+ *
+ * # Returns
+ * - `Success` on successful joining, error otherwise.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`.
+ */
+enum FfiOperationError wallet_ffi_join_shared_account(struct WalletHandle *handle,
+                                                      const char *sealed_message,
+                                                      const char *label_c);
 
 /**
  * Get the initial key of a public account: what others name it by to pay it.

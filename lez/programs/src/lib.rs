@@ -137,6 +137,7 @@ mod inner {
             const ACTIVATION_HEIGHT: BlockId = 5;
             const VALID_UNTIL: BlockId = 100;
             const CHANNEL_ID: [u8; 32] = [5; 32];
+            const SALT: [u8; 32] = [6; 32];
 
             /// The committee: three accredited keys, so two approvals meet the threshold.
             fn committee_key(seed: u8) -> sequencer_stake_core::ed25519_dalek::SigningKey {
@@ -168,6 +169,7 @@ mod inner {
                         finality_depth: 1,
                     }),
                     channel_id: Some(CHANNEL_ID),
+                    salt: SALT,
                     entries,
                     params_votes: BTreeMap::new(),
                 };
@@ -180,6 +182,16 @@ mod inner {
 
             /// Approvals of `proposal` by the committee keys `seeds`, each through `valid_until`.
             fn approvals_for(proposal: &Proposal, seeds: &[u8], valid_until: u64) -> Vec<Approval> {
+                approvals_under(SALT, proposal, seeds, valid_until)
+            }
+
+            /// [`approvals_for`], signed for the genesis with `salt`.
+            fn approvals_under(
+                salt: [u8; 32],
+                proposal: &Proposal,
+                seeds: &[u8],
+                valid_until: u64,
+            ) -> Vec<Approval> {
                 use sequencer_stake_core::ed25519_dalek::Signer as _;
 
                 seeds
@@ -193,7 +205,7 @@ mod inner {
                             .unwrap(),
                             valid_until,
                             signature: key
-                                .sign(&approval_message(CHANNEL_ID, proposal, valid_until))
+                                .sign(&approval_message(CHANNEL_ID, salt, proposal, valid_until))
                                 .to_bytes()
                                 .to_vec(),
                         }
@@ -1240,6 +1252,21 @@ mod inner {
                 };
                 refused_schedule(
                     approvals_for(&cancel, &[1, 2], VALID_UNTIL),
+                    1,
+                    "should verify against its signer",
+                );
+            }
+
+            #[test]
+            fn an_approval_for_another_genesis_on_the_channel_is_refused() {
+                let (_, ids) = staged();
+                refused_schedule(
+                    approvals_under(
+                        [7; 32],
+                        &schedule_proposal(CLOCK_NAME, ids[0]),
+                        &[1, 2],
+                        VALID_UNTIL,
+                    ),
                     1,
                     "should verify against its signer",
                 );

@@ -23,4 +23,12 @@ sequencer_stake_core.workspace = true
 borsh.workspace = true
 serde.workspace = true
 hex.workspace = true
+sha2.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+common = { workspace = true, features = ["test-utils"] }
+lee = { workspace = true, features = ["test-utils"] }
+
+[features]
+test-utils = []

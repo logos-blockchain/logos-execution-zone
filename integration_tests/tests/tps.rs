@@ -24,7 +24,7 @@ use lee::{
     program::Program,
     public_transaction as putx,
     signature::PublicAccountSecret,
-    test_utils::{TestSigner, privacy_witness_for, witness_for},
+    test_utils::{TestSigner, privacy_witness_for},
 };
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
@@ -32,12 +32,11 @@ use lee_core::{
     account::Nonce, encryption::ViewingPublicKey, execution_state::TransactionEntry,
 };
 use sequencer_core::config::{ChannelParams, DepositRecipient, GenesisAction};
-use sequencer_service_rpc::RpcClient as _;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
 };
 use tokio::test;
-use wallet::DEFAULT_MAX_FEE;
+use wallet::{DEFAULT_MAX_FEE, WalletSequencerClient as _};
 
 /// Genesis supply per TPS account: enough to cover one transfer's fee reserve
 /// (`gas_limit x base_fee` ≈ 0.8M at genesis fees) with ample headroom.
@@ -83,7 +82,7 @@ impl TpsTestManager {
     }
 
     /// Build a batch of public transactions to submit to the node.
-    pub fn build_public_txs(&self) -> Vec<PublicTransaction> {
+    pub fn build_public_txs(&self, zone: &[u8; 32]) -> Vec<PublicTransaction> {
         // Create valid public transactions
         let public_txs: Vec<PublicTransaction> = self
             .public_keypairs
@@ -106,7 +105,7 @@ impl TpsTestManager {
                     lee::FeeDeclaration::new(pair[0].1, TPS_TRANSFER_GAS_LIMIT, 0, DEFAULT_MAX_FEE),
                 )
                 .unwrap();
-                let witness_set = witness_for(&message, &[&pair[0].0]);
+                let witness_set = lee::test_utils::witness_for_zone(&message, zone, &[&pair[0].0]);
                 PublicTransaction::new(message, witness_set)
             })
             .collect();
@@ -162,7 +161,7 @@ pub async fn tps_test() -> Result<()> {
     let target_time = tps_test.target_time();
     tracing::info!(?target_time, num_transactions, target_tps, "TPS test begin");
 
-    let txs = tps_test.build_public_txs();
+    let txs = tps_test.build_public_txs(&ctx.default_zone_id().await?);
     let now = Instant::now();
 
     let mut tx_hashes = vec![];
