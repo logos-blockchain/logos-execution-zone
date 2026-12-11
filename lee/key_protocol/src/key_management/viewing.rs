@@ -68,11 +68,37 @@ pub enum ViewingScheme {
 }
 
 /// A private account's viewing key: decrypts the notes and messages sent to the account.
+///
+/// Serialized as its scheme and secret key; the public key is rebuilt on load.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(from = "StoredViewingKeyPair", into = "StoredViewingKeyPair")]
 pub struct ViewingKeyPair {
     pub scheme: ViewingScheme,
     pub secret_key: ViewingSecretKey,
     pub public_key: ViewingPublicKey,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredViewingKeyPair {
+    scheme: ViewingScheme,
+    secret_key: ViewingSecretKey,
+}
+
+impl From<StoredViewingKeyPair> for ViewingKeyPair {
+    fn from(stored: StoredViewingKeyPair) -> Self {
+        match stored.scheme {
+            ViewingScheme::MlKem768 => Self::from_secret(stored.secret_key),
+        }
+    }
+}
+
+impl From<ViewingKeyPair> for StoredViewingKeyPair {
+    fn from(pair: ViewingKeyPair) -> Self {
+        Self {
+            scheme: pair.scheme,
+            secret_key: pair.secret_key,
+        }
+    }
 }
 
 impl ViewingKeyPair {
@@ -148,5 +174,23 @@ impl EphemeralKeyHolder {
     #[must_use]
     pub const fn calculate_shared_secret_sender(&self) -> SharedSecretKey {
         self.shared_secret
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serialization_rebuilds_the_public_key_from_the_secret() {
+        let pair = ViewingKeyPair::from_secret(ViewingSecretKey::new([1; 32], [2; 32]));
+        let mut tampered = pair.clone();
+        tampered.public_key =
+            ViewingKeyPair::from_secret(ViewingSecretKey::new([3; 32], [4; 32])).public_key;
+
+        let restored: ViewingKeyPair =
+            bincode::deserialize(&bincode::serialize(&tampered).unwrap()).unwrap();
+
+        assert_eq!(restored, pair);
     }
 }
