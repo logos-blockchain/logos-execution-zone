@@ -23,7 +23,7 @@ use sequencer_slasher_actor::protocol::{Approval, Offence};
 use sequencer_stake_core::SequencerKey;
 use system_upgrader_core::SignedApproval;
 use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use super::{
     GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY, SystemApprovalSubmit,
@@ -184,6 +184,28 @@ fn unscreened_mempool_submit(
     })
 }
 
+/// An [`IngestSubmit`] that reports each call on `entered`, then waits for `release` before
+/// pushing into `mempool`.
+fn held_mempool_submit(
+    mempool: MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
+    entered: mpsc::UnboundedSender<()>,
+    release: Arc<Notify>,
+) -> IngestSubmit {
+    Arc::new(move |tx| {
+        let mempool = mempool.clone();
+        let entered = entered.clone();
+        let release = Arc::clone(&release);
+        Box::pin(async move {
+            _ = entered.send(());
+            release.notified().await;
+            match mempool.try_push((TransactionOrigin::Gossip, tx)) {
+                Ok(()) => IngestVerdict::Admitted,
+                Err(_) => IngestVerdict::Refused("mempool is full".to_owned()),
+            }
+        })
+    })
+}
+
 fn spawn(actor: GossipActor) -> ActorRef<GossipActor> {
     GossipActor::spawn_with_mailbox(actor, kameo::mailbox::bounded(MAILBOX_CAPACITY))
 }
@@ -228,6 +250,15 @@ fn invalidly_signed_transaction() -> LeeTransaction {
 }
 
 async fn start_node(secret: [u8; 32], bootstrap: Vec<libp2p::Multiaddr>) -> (TestNode, NodeSinks) {
+    start_node_with_submit(secret, bootstrap, unscreened_mempool_submit).await
+}
+
+/// Starts a node whose gossiped transactions go through `submit`, built over the node's mempool.
+async fn start_node_with_submit(
+    secret: [u8; 32],
+    bootstrap: Vec<libp2p::Multiaddr>,
+    submit: impl FnOnce(MemPoolHandle<(TransactionOrigin, LeeTransaction)>) -> IngestSubmit,
+) -> (TestNode, NodeSinks) {
     let config = GossipConfig {
         listen_addr: "/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap(),
         bootstrap_peers: bootstrap,
@@ -244,7 +275,7 @@ async fn start_node(secret: [u8; 32], bootstrap: Vec<libp2p::Multiaddr>) -> (Tes
         CHANNEL,
         Ed25519Key::from_bytes(&secret),
         sink_ref.recipient(),
-        unscreened_mempool_submit(mempool_handle),
+        submit(mempool_handle),
         config_sink_ref.recipient(),
         channel_system_approval_submit(system_approval_tx),
     )
@@ -658,6 +689,70 @@ async fn a_re_announced_channel_config_message_reaches_the_other_node_again() {
     assert!(
         sinks_b.configs.try_recv().is_err(),
         "two publishes should deliver exactly twice"
+    );
+    drop((node_a, node_b));
+}
+
+/// A held admission stands in for a node busy producing a block.
+#[tokio::test]
+async fn a_transaction_awaiting_admission_does_not_hold_up_other_gossip() {
+    let secrets = [[70; 32], [71; 32]];
+    let (node_a, _sinks_a) = start_node(secrets[0], vec![]).await;
+    let (entered_tx, mut entered) = mpsc::unbounded_channel();
+    let release = Arc::new(Notify::new());
+    let (node_b, mut sinks_b) = start_node_with_submit(
+        secrets[1],
+        vec![node_a.listen_addrs[0].clone()],
+        |mempool| held_mempool_submit(mempool, entered_tx, Arc::clone(&release)),
+    )
+    .await;
+    assert!(
+        wait_for(Duration::from_secs(30), async || {
+            node_a.connected_peers().await.contains(&pubkey(secrets[1]))
+        })
+        .await,
+        "A never connected to B"
+    );
+
+    let tx = valid_transaction();
+    let expected_hash = tx.hash();
+    node_a.publish(tx);
+    assert!(
+        wait_for(Duration::from_secs(30), async || entered.try_recv().is_ok()).await,
+        "B never submitted the gossiped transaction"
+    );
+
+    let key = Ed25519Key::from_bytes(&secrets[0]);
+    let sent = Wire::Signature(Signature {
+        tx_hash: [7; 32],
+        signature: IndexedSignature::new(0, key.sign_payload(&[7; 32])),
+    });
+    node_a.publish_config(sent.clone());
+    assert!(
+        wait_for(Duration::from_secs(30), async || {
+            sinks_b
+                .configs
+                .try_recv()
+                .is_ok_and(|got| got.encode() == sent.encode())
+        })
+        .await,
+        "B never received the channel-config message while an admission was pending"
+    );
+    assert!(
+        sinks_b.mempool.pop().is_none(),
+        "the transaction was admitted before its submission was released"
+    );
+
+    release.notify_one();
+    assert!(
+        wait_for(Duration::from_secs(30), async || {
+            sinks_b
+                .mempool
+                .pop()
+                .is_some_and(|(_, received)| received.hash() == expected_hash)
+        })
+        .await,
+        "B never admitted the transaction once released"
     );
     drop((node_a, node_b));
 }
