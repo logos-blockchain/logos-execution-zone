@@ -843,7 +843,11 @@ fn prove(
     let env = env_builder.build().unwrap();
     let (journal, proof) = if proving {
         let prove_info = default_prover()
-            .prove_with_opts(env, PRIVACY_PRESERVING_CIRCUIT_ELF, &ProverOpts::succinct())
+            .prove_with_opts(
+                env,
+                PRIVACY_PRESERVING_CIRCUIT_ELF,
+                &ProverOpts::succinct().with_wrap(true),
+            )
             .map_err(|e| LeeError::CircuitProvingError(e.to_string()))?;
         let proof = Proof(borsh::to_vec(&pruned(prove_info.receipt.inner))?);
         (
