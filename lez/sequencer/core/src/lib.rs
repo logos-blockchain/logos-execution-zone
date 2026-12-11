@@ -1454,6 +1454,17 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 continue;
             }
 
+            // A whole stake cannot be released before its key's removal is final on L1.
+            // Skipped here, before it is executed.
+            if let Some(key) = unfinalized_release_key(&tx, &working_state, &releasable_keys) {
+                debug!(
+                    %tx_hash,
+                    sequencer_key = %hex::encode(key.to_bytes()),
+                    "Dropping a release of a whole stake before its removal is final on L1"
+                );
+                continue;
+            }
+
             let temp_valid_transactions = [
                 valid_transactions.as_slice(),
                 std::slice::from_ref(&tx),
@@ -1565,22 +1576,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     self.mempool.push_front((origin, tx));
                 }
                 break;
-            }
-
-            // Refused after it runs otherwise, at no cost to its sender.
-            if let Some(key) = full_stake_releases::finalize_unstake_key(&tx)
-                && !releasable_keys.contains(&key)
-                && full_stake_releases::fully_pending_keys(&full_stake_releases::stake_entries(
-                    &working_state,
-                ))
-                .contains(&key)
-            {
-                debug!(
-                    %tx_hash,
-                    sequencer_key = %hex::encode(key.to_bytes()),
-                    "Dropping a release of a whole stake before its removal is final"
-                );
-                continue;
             }
 
             let before_tx_apply = Instant::now();
@@ -2551,6 +2546,20 @@ fn is_stake_injection(tx: &LeeTransaction) -> bool {
         && tx
             .public_call()
             .is_some_and(|(to, _)| to.program_account_id == programs::sequencer_stake_account_id())
+}
+
+/// The key whose whole stake a public `FinalizeUnstake` would release before `releasable` allows.
+#[must_use]
+fn unfinalized_release_key(
+    tx: &LeeTransaction,
+    state: &lee::V03State,
+    releasable: &BTreeSet<sequencer_stake_core::SequencerKey>,
+) -> Option<sequencer_stake_core::SequencerKey> {
+    full_stake_releases::finalize_unstake_key(tx).filter(|key| {
+        !releasable.contains(key)
+            && full_stake_releases::fully_pending_keys(&full_stake_releases::stake_entries(state))
+                .contains(key)
+    })
 }
 
 /// The deposits a block inscription mints, or `None` when it is not a block.
