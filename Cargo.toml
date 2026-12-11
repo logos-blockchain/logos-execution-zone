@@ -137,6 +137,7 @@ risc0-zkvm = { version = "3.2.0", default-features = false, features = ['std'] }
 risc0-build = "3.0.8"
 risc0-binfmt = "3.0.6"
 risc0-zkos-v1compat = "=2.2.3"
+risc0-circuit-recursion = { version = "4.2.0", default-features = false }
 kameo = "0.22.2"
 kameo_actors = "0.8.1"
 anyhow = "1.0.98"
@@ -286,6 +287,7 @@ risc0-build = { git = "https://github.com/logos-blockchain/risc0", rev = "b66f2a
 risc0-binfmt = { git = "https://github.com/logos-blockchain/risc0", rev = "b66f2ac0218b2fd51c80c483552062dbe27c5c9b" }
 risc0-zkos-v1compat = { git = "https://github.com/logos-blockchain/risc0", rev = "b66f2ac0218b2fd51c80c483552062dbe27c5c9b" }
 risc0-zkvm-platform = { git = "https://github.com/logos-blockchain/risc0", rev = "b66f2ac0218b2fd51c80c483552062dbe27c5c9b" }
+risc0-circuit-recursion = { git = "https://github.com/logos-blockchain/risc0", rev = "b66f2ac0218b2fd51c80c483552062dbe27c5c9b" }
 
 # Keep backtraces but drop full DWARF type info to avoid LLD OOM/SIGBUS when
 # linking large integration-test binaries on resource-constrained CI runners.

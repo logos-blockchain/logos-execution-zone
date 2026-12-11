@@ -17,6 +17,7 @@ use lee_core::{
     },
     to_frame,
 };
+use risc0_circuit_recursion::control_id::WRAP_CONTROL_ID;
 use risc0_zkvm::{
     AssumptionReceipt, ExecutorEnv, ExecutorEnvBuilder, InnerReceipt, MaybePruned, ProverOpts,
     Receipt, SessionStats, default_executor, default_prover, sha::Digestible as _,
@@ -71,10 +72,13 @@ impl Proof {
         let Ok(inner) = borsh::from_slice::<InnerReceipt>(&self.0) else {
             return false;
         };
-        // One encoding per proof: a succinct receipt, or a fake one that only a dev-mode verifier
-        // accepts, with its claim pruned to the digest verification compares.
+        // One encoding per proof: a succinct receipt ending in the wrap, or a fake one that only a
+        // dev-mode verifier accepts, with its claim pruned to the digest verification compares.
         let canonical = match &inner {
-            InnerReceipt::Succinct(receipt) => matches!(receipt.claim, MaybePruned::Pruned(_)),
+            InnerReceipt::Succinct(receipt) => {
+                receipt.control_id == WRAP_CONTROL_ID
+                    && matches!(receipt.claim, MaybePruned::Pruned(_))
+            }
             InnerReceipt::Fake(receipt) => matches!(receipt.claim, MaybePruned::Pruned(_)),
             InnerReceipt::Composite(_) | InnerReceipt::Groth16(_) | _ => false,
         };

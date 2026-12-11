@@ -5372,6 +5372,7 @@ dependencies = [
  "program_loader_core",
  "rand 0.8.6",
  "risc0-binfmt",
+ "risc0-circuit-recursion",
  "risc0-zkos-v1compat",
  "risc0-zkvm",
  "rpds",
