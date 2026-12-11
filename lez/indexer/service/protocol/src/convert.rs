@@ -1406,7 +1406,7 @@ mod tests {
     #[test]
     fn from_tx_events_copies_block_and_tx_context_onto_every_record() {
         let event = |selector: u8| lee_core::program::TransactionEvent {
-            account_id: lee_core::account::AccountId::from_builtin_program([7_u32; 8]),
+            account_id: lee_core::account::AccountId::for_test_program([7_u32; 8]),
             event: lee_core::program::ProgramEvent {
                 selector: [selector; 8],
                 data: vec![selector; 2],
@@ -1423,7 +1423,7 @@ mod tests {
         assert_eq!(records.len(), 3);
         assert!(records.iter().all(|r| r.block_id == 77 && r.tx_index == 4));
         let expected_program_account_id: AccountId =
-            lee_core::account::AccountId::from_builtin_program([7; 8]).into();
+            lee_core::account::AccountId::for_test_program([7; 8]).into();
         assert!(records.iter().all(|r| r.tx_hash == HashType([9_u8; 32])
             && r.program_account_id == expected_program_account_id));
         assert_eq!(records[1].selector, Selector([2; 8]));

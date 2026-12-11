@@ -118,11 +118,11 @@ Collecting is a private transaction whose [root](messages.md#order-of-execution)
 A group can own private accounts together (`lee/key_protocol/src/key_management/group_key_holder.rs`). The group shares one 32-byte secret, the Group Master Secret, from which every member derives the same keys for:
 
 - a shared regular account, which every member can spend;
-- a private PDA of a given program and seed, which every member can operate and only the program can authorize. The keys are derived from the program's image id, so they stay the same wherever that program is deployed.
+- a private PDA of a given actor and seed, which every member can operate and only the actor can authorize. The keys are derived from the actor's account id, so two deployments of the same program give the group different keys.
 
 The secret is passed to a new member sealed to their sealing key, a separate key pair of the viewing key's kind that `wallet group new-sealing-key` makes once per wallet. The member shares its public half, the inviter runs `wallet group invite --key`, and the member runs `wallet group join --sealed` (`SealingSecretKey`, `group_key_holder.rs`).
 
-`wallet account new private-gms` makes either form: a shared regular account with `--derivation-id` (a value every co-owner must supply to derive the same account; random if omitted), or a group PDA with `--pda --seed --program-id`. A group PDA's keys come from the program's image id and the seed, but its account id from the program's account id, the seed and those keys. The CLI takes only the image id and assumes the program sits at the image id's own bytes (`AccountId::from_builtin_program`, `lez/wallet/src/lib.rs`), where only programs seeded into test states sit, so for a deployed program the account id it derives does not match the chain ([What works with the reference wallet today](../catalog/index.md#what-works-with-the-reference-wallet-today)). The second form is the basis of hidden shared vaults: see [Multisig](../catalog/multisig.md).
+`wallet account new private-gms` makes either form: a shared regular account with `--derivation-id` (a value every co-owner must supply to derive the same account; random if omitted), or a group PDA with `--pda --seed --actor`. A group PDA's keys come from the actor's account id and the seed, and its account id from the actor's account id, the seed and those keys. The second form is the basis of hidden shared vaults: see [Multisig](../catalog/multisig.md).
 
 Two limits: every member sees everything in a shared account, and a member cannot be removed without moving to a new group secret.
 

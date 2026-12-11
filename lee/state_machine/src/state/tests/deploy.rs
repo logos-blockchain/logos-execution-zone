@@ -68,7 +68,7 @@ fn manually_segmented_program_reconstructs_and_executes_identically() {
     // A header can be looked up by `get_builtin_program` at any chosen `ProgramId` — its own
     // `image_id` field (asserted below) is what actually carries the program's real identity.
     let header_program_id: ProgramId = [0xffff_ffff; 8];
-    let header_account_id = AccountId::from_builtin_program(header_program_id);
+    let header_account_id = AccountId::for_test_program(header_program_id);
     state.force_insert_account(
         header_account_id,
         Account::default().with_actor_state(
@@ -175,7 +175,7 @@ fn program_with_more_than_max_segments_is_rejected() {
     }
 
     let header_program_id: ProgramId = [0; 8];
-    let header_account_id = AccountId::from_builtin_program(header_program_id);
+    let header_account_id = AccountId::for_test_program(header_program_id);
     state.force_insert_account(
         header_account_id,
         Account::default().with_actor_state(

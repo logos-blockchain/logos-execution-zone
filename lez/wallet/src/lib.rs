@@ -992,7 +992,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         &mut self,
         group_name: Label,
         pda_seed: lee_core::program::PdaSeed,
-        program_id: lee_core::program::ProgramId,
+        actor: AccountId,
     ) -> Result<SharedAccountInfo> {
         let holder = self
             .storage
@@ -1000,15 +1000,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .group_key_holder(&group_name)
             .context(format!("Group '{group_name}' not found"))?;
 
-        let keys = holder.derive_keys_for_pda(&program_id, &pda_seed);
+        let keys = holder.derive_keys_for_pda(&actor, &pda_seed);
         let npk = keys.generate_nullifier_public_key();
         let vpk = keys.generate_viewing_public_key();
-        let account_id = AccountId::for_private_pda(
-            &AccountId::from_builtin_program(program_id),
-            &pda_seed,
-            &npk,
-            &vpk,
-        );
+        let account_id = AccountId::for_private_pda(&actor, &pda_seed, &npk, &vpk);
 
         let joined = !self
             .storage
@@ -1018,10 +1013,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             group_label: group_name,
             derivation: SharedAccountDerivation::Pda {
                 seed: pda_seed,
-                program_id,
+                account_id: actor,
             },
             kind: lee_core::PrivateAccountKind::Pda {
-                account_id: AccountId::from_builtin_program(program_id),
+                account_id: actor,
                 seed: pda_seed,
             },
             account: Account::default(),

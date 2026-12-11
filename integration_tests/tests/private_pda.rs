@@ -16,7 +16,7 @@ use lee::{
     test_utils::TestSigner,
 };
 use lee_core::{
-    NullifierPublicKey, NullifierSecretKey, PrivateAccountKind,
+    NullifierPublicKey, PrivateAccountKind,
     encryption::ViewingPublicKey,
     native_token::Message as NativeMessage,
     program::{PdaSeed, SyncMessage},
@@ -25,25 +25,23 @@ use sequencer_service_rpc::SequencerClient;
 use test_guest_core::Script;
 use testnet_initial_state::initial_pub_accounts_private_keys;
 use tokio::test;
-use wallet::{AccountIdentity, AsyncDelivery, WalletCore, WalletSequencerClient as _};
+use wallet::{
+    AccountIdentity, AsyncDelivery, WalletCore, WalletSequencerClient as _,
+    cli::{
+        Command, SubcommandReturnValue,
+        account::{AccountSubcommand, NewSubcommand},
+        group::GroupSubcommand,
+    },
+};
 
 /// Funds a private PDA with a native transfer from a public sender, initializing it under its
 /// owner's `nsk`; the fee comes from a funded private account of the wallet.
 async fn fund_private_pda(
     wallet: &WalletCore<SequencerClient>,
     sender: AccountId,
-    nsk: NullifierSecretKey,
-    vpk: ViewingPublicKey,
-    seed: PdaSeed,
-    authority_program_id: AccountId,
+    pda: AccountIdentity,
     amount: u128,
 ) -> Result<()> {
-    let pda = AccountIdentity::PrivatePdaShared {
-        authority: authority_program_id,
-        seed,
-        nsk,
-        vpk,
-    };
     let transfer = Program::serialize_message(NativeMessage::Transfer {
         to: pda.account_id(),
         amount,
@@ -66,14 +64,14 @@ async fn fund_private_pda(
     Ok(())
 }
 
-/// Spends from an owned private PDA to a fresh private-foreign recipient, sealing its credit.
+/// Spends from a private PDA to a fresh private-foreign recipient, sealing its credit.
 ///
-/// Alice must own the PDA in the wallet (i.e. it must have been synced after a receive). The
+/// The wallet must hold the PDA's state (i.e. it must have been synced after a receive). The
 /// PDA's own actor under the proxy program is the root; it transfers out of the PDA's native
 /// balance under the seed that binds the PDA to the proxy.
 async fn spend_private_pda(
     wallet: &WalletCore<SequencerClient>,
-    pda_account_id: AccountId,
+    pda: AccountIdentity,
     recipient_npk: NullifierPublicKey,
     recipient_vpk: ViewingPublicKey,
     seed: PdaSeed,
@@ -90,8 +88,8 @@ async fn spend_private_pda(
         .seal_destination(recipient.balance())
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let accounts = vec![
-        AccountIdentity::PrivateOwned(pda_account_id).select_program_actor_state(proxy_id),
-        AccountIdentity::PrivateOwned(pda_account_id).balance(),
+        pda.clone().select_program_actor_state(proxy_id),
+        pda.balance(),
     ];
     let spend = Script::default().send(
         SyncMessage::new(accounts[1].actor(), &NativeMessage::Transfer { to, amount })
@@ -112,45 +110,31 @@ async fn spend_private_pda(
     Ok(())
 }
 
-/// A private transfer funds Alice's private PDA, which she then spends from.
-///
-/// This exercises the full private PDA lifecycle: receive → sync → spend → sync → assert.
-#[test]
-async fn a_private_pda_receives_and_spends() -> Result<()> {
-    let mut ctx = TestContext::new().await?;
+/// The native balance the wallet last synced for the shared account `id`.
+fn shared_balance(ctx: &TestContext, id: AccountId) -> Result<u128> {
+    Ok(ctx
+        .wallet()
+        .storage()
+        .key_chain()
+        .shared_private_account(id)
+        .context("shared account missing after sync")?
+        .account
+        .data
+        .native_balance()
+        .unwrap())
+}
 
-    // ── Build alice's key chain ──────────────────────────────────────────────────────────────────
-    let (alice_id, _alice_chain_index) = ctx.wallet_mut().create_new_account_private(None);
-    let (alice_nsk, alice_npk, alice_vpk) = {
-        let account = ctx
-            .wallet()
-            .storage()
-            .key_chain()
-            .private_account(alice_id)
-            .expect("Account was just created, should be present");
-        let kc = account.key_chain;
-        (
-            kc.private_key_holder.nullifier_secret_key(),
-            kc.nullifier_public_key,
-            kc.viewing_public_key.clone(),
-        )
-    };
-
+/// Deploys the scripted proxy at `proxy_signer`'s account and returns the catalog that runs it.
+async fn deploy_proxy(ctx: &TestContext, proxy_signer: &TestSigner) -> Result<ProgramCatalog> {
     let proxy = test_programs::scripted();
-    // The scripted proxy is deployed fresh below, so its header target must be a real key the
-    // wallet signs for — `program_loader` requires `is_authorized` for `CreateHeader`.
-    let proxy_signer = TestSigner::new(209);
     let proxy_id = proxy_signer.account_id();
-    let seed = PdaSeed::new([42; 32]);
-    let amount: u128 = 100;
-
     // The circuit anchors the PDAs' authority binding to `proxy_id`'s real on-chain image, so
     // the proxy must actually be deployed there through `program_loader`, not just known
     // locally — one `WriteSegment` per `MAX_SEGMENT_DATA_LEN` chunk of the ELF (linked
     // tail-to-head), then a `CreateHeader` naming `proxy_id` itself as the header.
     let payer = &initial_pub_accounts_private_keys()[0];
     let payer_signer = TestSigner::from(&payer.secret);
-    let payer_nonce = get_account(&ctx, payer.account_id).await?.nonce;
+    let payer_nonce = get_account(ctx, payer.account_id).await?.nonce;
 
     // Segments only ever hold `user_elf`.
     let user_elf = proxy.user_elf().expect("valid ProgramBinary");
@@ -214,7 +198,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     let header_witness_set = lee::test_utils::witness_for_zone(
         &header_message,
         &ctx.default_zone_id().await?,
-        &[&proxy_signer, &payer_signer],
+        &[proxy_signer, &payer_signer],
     );
     ctx.sequencer_client()
         .send_transaction(LeeTransaction::Public(lee::PublicTransaction::new(
@@ -225,7 +209,40 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
 
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
 
-    let spend_program = ProgramCatalog::from([(proxy_id, proxy)]);
+    Ok(ProgramCatalog::from([(proxy_id, proxy)]))
+}
+
+/// A private transfer funds Alice's private PDA, which she then spends from.
+///
+/// This exercises the full private PDA lifecycle: receive → sync → spend → sync → assert.
+#[test]
+async fn a_private_pda_receives_and_spends() -> Result<()> {
+    let mut ctx = TestContext::new().await?;
+
+    // ── Build alice's key chain ──────────────────────────────────────────────────────────────────
+    let (alice_id, _alice_chain_index) = ctx.wallet_mut().create_new_account_private(None);
+    let (alice_nsk, alice_npk, alice_vpk) = {
+        let account = ctx
+            .wallet()
+            .storage()
+            .key_chain()
+            .private_account(alice_id)
+            .expect("Account was just created, should be present");
+        let kc = account.key_chain;
+        (
+            kc.private_key_holder.nullifier_secret_key(),
+            kc.nullifier_public_key,
+            kc.viewing_public_key.clone(),
+        )
+    };
+
+    // The scripted proxy is deployed fresh, so its header target must be a real key the
+    // wallet signs for — `program_loader` requires `is_authorized` for `CreateHeader`.
+    let proxy_signer = TestSigner::new(209);
+    let proxy_id = proxy_signer.account_id();
+    let seed = PdaSeed::new([42; 32]);
+    let amount: u128 = 100;
+    let spend_program = deploy_proxy(&ctx, &proxy_signer).await?;
 
     let alice_pda_id = AccountId::for_private_pda(&proxy_id, &seed, &alice_npk, &alice_vpk);
     let sender = ctx.existing_public_accounts()[0];
@@ -248,10 +265,12 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     fund_private_pda(
         ctx.wallet_mut(),
         sender,
-        alice_nsk,
-        alice_vpk.clone(),
-        seed,
-        proxy_id,
+        AccountIdentity::PrivatePdaShared {
+            authority: proxy_id,
+            seed,
+            nsk: alice_nsk,
+            vpk: alice_vpk.clone(),
+        },
         amount,
     )
     .await?;
@@ -289,7 +308,7 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     tracing::info!("Alice spending from alice_pda");
     spend_private_pda(
         ctx.wallet_mut(),
-        alice_pda_id,
+        AccountIdentity::PrivateOwned(alice_pda_id),
         recipient_npk,
         recipient_vpk,
         seed,
@@ -324,5 +343,76 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
     );
 
     tracing::info!("Private PDA receive-and-spend test passed");
+    Ok(())
+}
+
+/// A group PDA the wallet creates for a deployed actor receives and spends.
+///
+/// The PDA is created through `account new private-gms --pda --actor`, so its keys and its
+/// authority binding both name the actor's on-chain account.
+#[test]
+async fn a_group_pda_of_a_deployed_actor_receives_and_spends() -> Result<()> {
+    let mut ctx = TestContext::new().await?;
+
+    let proxy_signer = TestSigner::new(209);
+    let proxy_id = proxy_signer.account_id();
+    let spend_program = deploy_proxy(&ctx, &proxy_signer).await?;
+    let seed = PdaSeed::new([42; 32]);
+    let amount: u128 = 100;
+
+    wallet::cli::execute_subcommand(
+        ctx.wallet_mut(),
+        Command::Group(GroupSubcommand::New {
+            name: "pda-group".into(),
+        }),
+    )
+    .await?;
+    let SubcommandReturnValue::RegisterAccount { account_id: pda_id } =
+        wallet::cli::execute_subcommand(
+            ctx.wallet_mut(),
+            Command::Account(AccountSubcommand::New(NewSubcommand::PrivateGms {
+                group: "pda-group".into(),
+                label: None,
+                pda: true,
+                seed: Some(hex::encode(seed.as_ref())),
+                actor: Some(proxy_id),
+                derivation_id: None,
+            })),
+        )
+        .await?
+    else {
+        anyhow::bail!("Expected RegisterAccount return value");
+    };
+    let pda = ctx
+        .wallet()
+        .resolve_private_account(pda_id)
+        .context("group PDA not registered")?;
+
+    // ── Receive ──────────────────────────────────────────────────────────────────────────────────
+
+    let sender = ctx.existing_public_accounts()[0];
+    fund_private_pda(ctx.wallet_mut(), sender, pda.clone(), amount).await?;
+    tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
+    sync_private(&mut ctx).await?;
+
+    assert_eq!(shared_balance(&ctx, pda_id)?, amount);
+
+    // ── Spend ─────────────────────────────────────────────────────────────────────────────────────
+
+    let amount_spend: u128 = 13;
+    spend_private_pda(
+        ctx.wallet_mut(),
+        pda,
+        NullifierPublicKey([0xAA; 32]),
+        ViewingPublicKey::from_seed(&[0_u8; 32], &[1_u8; 32]),
+        seed,
+        amount_spend,
+        (proxy_id, &spend_program),
+    )
+    .await?;
+    tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
+    sync_private(&mut ctx).await?;
+
+    assert_eq!(shared_balance(&ctx, pda_id)?, amount - amount_spend);
     Ok(())
 }

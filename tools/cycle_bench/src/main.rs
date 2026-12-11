@@ -459,7 +459,7 @@ fn sample(
 }
 
 fn scripted_account_id() -> AccountId {
-    AccountId::from_builtin_program(test_programs::scripted().id())
+    AccountId::for_test_program(test_programs::scripted().id())
 }
 
 fn fee_state_actor() -> Actor {

@@ -82,10 +82,10 @@ pub struct SharedAccountEntry {
 pub enum SharedAccountDerivation {
     /// A regular account, selected by a wallet-local id its co-owners agree on.
     Regular { derivation_id: [u8; 32] },
-    /// A private PDA, keyed by its program and seed via `derive_keys_for_pda`.
+    /// A private PDA, keyed by its owning actor and seed via `derive_keys_for_pda`.
     Pda {
         seed: lee_core::program::PdaSeed,
-        program_id: lee_core::program::ProgramId,
+        account_id: AccountId,
     },
 }
 
@@ -433,8 +433,8 @@ impl UserKeyChain {
             SharedAccountDerivation::Regular { derivation_id } => {
                 holder.derive_regular_shared_account_keys(derivation_id)
             }
-            SharedAccountDerivation::Pda { seed, program_id } => {
-                holder.derive_keys_for_pda(program_id, seed)
+            SharedAccountDerivation::Pda { seed, account_id } => {
+                holder.derive_keys_for_pda(account_id, seed)
             }
         })
     }
@@ -2040,10 +2040,10 @@ pub(crate) mod tests {
             (
                 SharedAccountDerivation::Pda {
                     seed: PdaSeed::new([7_u8; 32]),
-                    program_id: [9; 8],
+                    account_id: AccountId::new([9; 32]),
                 },
                 PrivateAccountKind::Pda {
-                    account_id: AccountId::from_builtin_program([9; 8]),
+                    account_id: AccountId::new([9; 32]),
                     seed: PdaSeed::new([7_u8; 32]),
                 },
             ),
@@ -2081,8 +2081,8 @@ pub(crate) mod tests {
 
         // PDA shared account: derive via seed
         let seed = PdaSeed::new([2_u8; 32]);
-        let pda_keys_a = holder.derive_keys_for_pda(&[9; 8], &seed);
-        let pda_keys_b = holder.derive_keys_for_pda(&[9; 8], &seed);
+        let pda_keys_a = holder.derive_keys_for_pda(&AccountId::new([9; 32]), &seed);
+        let pda_keys_b = holder.derive_keys_for_pda(&AccountId::new([9; 32]), &seed);
         assert_eq!(
             pda_keys_a.generate_nullifier_public_key(),
             pda_keys_b.generate_nullifier_public_key(),
