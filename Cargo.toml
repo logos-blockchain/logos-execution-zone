@@ -6,7 +6,6 @@ resolver = "3"
 members = [
   "integration_tests",
 
-  "lez/storage",
   "lee/key_protocol",
   "lee/state_machine",
   "lee/state_machine/core",
@@ -82,7 +81,6 @@ common = { path = "lez/common" }
 chain_state = { path = "lez/chain_state" }
 mempool = { path = "lez/mempool" }
 logging = { path = "lez/logging" }
-storage = { path = "lez/storage" }
 key_protocol = { path = "lee/key_protocol" }
 sequencer_core = { path = "lez/sequencer/core" }
 sequencer_core_metrics = { path = "lez/sequencer/core/metrics" }

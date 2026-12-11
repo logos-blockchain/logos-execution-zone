@@ -100,9 +100,8 @@
 /lez/sequencer/actors/channel_signing/        @schouhy
 /lez/sequencer/actors/slasher/                @schouhy
 
-## Chain state and storage
+## Chain state
 /lez/chain_state/                             @erhant @schouhy
-/lez/storage/                                 @Pravdyvy @erhant
 /lez/common/                                  @erhant @agureev @arjentix
 /lez/system_accounts/                         @arjentix @schouhy @erhant
 /lez/testnet_initial_state/                   @agureev @Pravdyvy
