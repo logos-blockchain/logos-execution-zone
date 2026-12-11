@@ -7,10 +7,10 @@ use logos_blockchain_zone_sdk::{
 };
 use tokio::time::{Instant, sleep};
 
-use super::{BedrockApp, BedrockCluster, IndexerApp, SequencerApp, WalletApp};
+use super::{BedrockApp, BedrockCluster, SequencerApp, WalletApp};
 use crate::config::SequencerPartialConfig;
 
-/// Complete process-based LEZ stack: Bedrock, indexer, sequencer, and wallet.
+/// Complete process-based LEZ stack: Bedrock, sequencer and wallet.
 #[derive(Clone)]
 pub struct LezLocalApp {
     bedrock: BedrockApp,
@@ -32,7 +32,6 @@ impl Default for LezLocalApp {
 #[derive(Clone)]
 pub struct LezStackHandle {
     bedrock: BedrockCluster,
-    indexer: super::LezIndexerClient,
     sequencer: super::LezSequencerClient,
     wallet: super::LezRuntime,
 }
@@ -47,13 +46,11 @@ pub struct LezStackHandle {
 impl LezStackHandle {
     pub(crate) const fn new(
         bedrock: BedrockCluster,
-        indexer: super::LezIndexerClient,
         sequencer: super::LezSequencerClient,
         wallet: super::LezRuntime,
     ) -> Self {
         Self {
             bedrock,
-            indexer,
             sequencer,
             wallet,
         }
@@ -61,10 +58,6 @@ impl LezStackHandle {
 
     pub(crate) const fn bedrock(&self) -> &BedrockCluster {
         &self.bedrock
-    }
-
-    pub(crate) const fn indexer(&self) -> &super::LezIndexerClient {
-        &self.indexer
     }
 
     pub(crate) const fn sequencer(&self) -> &super::LezSequencerClient {
@@ -125,7 +118,7 @@ impl LezLocalApp {
     }
 
     /// Skip privacy-preserving account funding for a smoke fixture that only
-    /// exercises the configured public account and indexer lifecycle.
+    /// exercises the configured public account lifecycle.
     #[must_use]
     pub const fn without_private_account_initialization(mut self) -> Self {
         self.initialize_private_accounts = false;
@@ -150,13 +143,6 @@ impl AppDeployment<AppHostEnv> for LezLocalApp {
         let bedrock = ctx.deploy_and_expose(bedrock_app).await?;
         wait_for_bedrock_ready(&bedrock).await?;
 
-        let indexer = IndexerApp::new(bedrock.primary_api_addr());
-        let indexer = scenario_base_dir.as_ref().map_or_else(
-            || indexer.clone(),
-            |dir| indexer.clone().with_state_dir(dir.join("lez/indexer")),
-        );
-        let indexer = ctx.deploy_and_expose(indexer).await?;
-
         let sequencer = SequencerApp::new(self.sequencer, bedrock.primary_api_addr());
         let sequencer = scenario_base_dir.as_ref().map_or_else(
             || sequencer.clone(),
@@ -176,7 +162,7 @@ impl AppDeployment<AppHostEnv> for LezLocalApp {
         );
         let wallet = ctx.deploy_and_expose(wallet).await?;
 
-        Ok(LezStackHandle::new(bedrock, indexer, sequencer, wallet))
+        Ok(LezStackHandle::new(bedrock, sequencer, wallet))
     }
 }
 
@@ -206,7 +192,7 @@ async fn wait_for_bedrock_ready(bedrock: &BedrockCluster) -> Result<(), DynError
 ///
 /// The deployment registry remains owned by the caller and must be dropped
 /// after this function returns so Bedrock and its managed state can be
-/// released only after the wallet, indexer, and sequencer have stopped.
+/// released only after the wallet and sequencer have stopped.
 pub async fn shutdown_lez_deployment(
     deployment: &DeployContext<AppHostEnv>,
 ) -> Result<(), DynError> {
@@ -216,12 +202,6 @@ pub async fn shutdown_lez_deployment(
         && let Err(error) = wallet.shutdown().await
     {
         failures.push(format!("wallet: {error}"));
-    }
-
-    if let Some(indexer) = deployment.get::<super::LezIndexerClient>()
-        && let Err(error) = indexer.shutdown().await
-    {
-        failures.push(format!("indexer: {error}"));
     }
 
     if let Some(sequencer) = deployment.get::<super::LezSequencerClient>()

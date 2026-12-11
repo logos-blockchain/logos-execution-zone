@@ -210,8 +210,8 @@ impl SequencerConfig {
         Ok(spec)
     }
 
-    /// Where this sequencer's database lives, suffixed with the channel id like
-    /// the indexer's, so several sequencers can share a home directory. Only the
+    /// Where this sequencer's database lives, suffixed with the channel id
+    /// , so several sequencers can share a home directory. Only the
     /// database is per-channel; `channel_signing_key` stays unsuffixed, so
     /// sequencers sharing a home share one channel signing key.
     #[must_use]
@@ -302,9 +302,11 @@ pub const fn default_stale_refund_slots() -> u64 {
     300
 }
 
+/// Slots of finalized history each read covers by default. Bedrock slots follow the wall clock,
+/// so history is mostly empty slots that wide batches cross in few requests.
 #[must_use]
 pub const fn default_backfill_batch_slots() -> NonZero<u64> {
-    chain_state::zone_indexer::DEFAULT_BACKFILL_BATCH_SLOTS
+    NonZero::new(10_000).expect("nonzero")
 }
 
 /// Production defaults for the values genesis sets.

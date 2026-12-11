@@ -13,7 +13,7 @@ cd logos-execution-zone
 
 Install Rust, the RISC Zero toolchain and the system packages listed in the quickstart's [What you need](../build/quickstart.md#what-you-need); Docker is needed to build programs and to run the L1 node of the full stack, not for the standalone sequencer.
 
-The transcripts in this part come from a local devnet. The standalone sequencer in [Start a node](../build/quickstart.md#start-a-node) is enough to follow them; [Running a node](../integrate/running-a-node.md) has the full stack with the L1 node and indexer.
+The transcripts in this part come from a local devnet. The standalone sequencer in [Start a node](../build/quickstart.md#start-a-node) is enough to follow them; [Running a node](../integrate/running-a-node.md) has the full stack with the L1 node.
 
 Your first tokens come from:
 

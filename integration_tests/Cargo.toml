@@ -20,13 +20,9 @@ common = { workspace = true, features = ["test-utils"] }
 key_protocol = { workspace = true, features = ["test_utils"] }
 serde_json.workspace = true
 bridge_core.workspace = true
-indexer_service_rpc = { workspace = true, features = ["client"] }
-indexer_service.workspace = true
 sequencer_service_rpc = { workspace = true, features = ["client"] }
 sequencer_service = { workspace = true, features = ["rpc"] }
-indexer_ffi.workspace = true
 core_ffi.workspace = true
-indexer_service_protocol.workspace = true
 system_accounts.workspace = true
 sequencer_stake_core.workspace = true
 programs.workspace = true

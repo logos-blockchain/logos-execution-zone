@@ -1,13 +1,13 @@
 Feature: LEZ multi-sequencer committee convergence
 
   @multi_sequencer_ci
-# Mirrors the committee convergence, cross-sequencer transfer, and indexer checks in
+# Mirrors the committee convergence, cross-sequencer transfer in
 # integration_tests/tests/multi_sequencer.rs::multi_sequencer_committee_converges.
 # Cucumber preserves the legacy lifecycle: configured committee members are staked in
 # shared genesis, A creates the channel, B joins later, and the scenario waits for B's
 # posting turn. Cucumber additionally uses parameterized aliases and explicit runtime
 # teardown.
-  Scenario: A multi-sequencer committee converges across sequencers and the indexer
+  Scenario: A multi-sequencer committee converges across sequencers
     Given a LEZ multi-sequencer environment with 1 validator and 0 Blend nodes
     And the following LEZ sequencers are registered
       | alias  | signing_key |
@@ -28,7 +28,4 @@ Feature: LEZ multi-sequencer committee convergence
     When I submit 10 from deterministic public account 0 to account 1 through sequencer "SEQ_B" as "COMMITTEE_TRANSFER"
     Then transfer "COMMITTEE_TRANSFER" is included in a block on sequencer "SEQ_B" within 120 seconds
     Then sequencer "SEQ_A" observes the receiver balance increase for transfer "COMMITTEE_TRANSFER" by 10 within 120 seconds
-    And the indexer finalizes transfer "COMMITTEE_TRANSFER" on the committee chain within 120 seconds
-    Then finalized indexer blocks match sequencer "SEQ_A"
-    And the indexer is not stalled
     Then I stop the runtime

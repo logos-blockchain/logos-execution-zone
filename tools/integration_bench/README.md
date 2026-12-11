@@ -1,6 +1,6 @@
 # integration_bench
 
-End-to-end LEZ scenarios driven through the wallet against a docker-compose Bedrock node + in-process sequencer + indexer (via `test_fixtures::TestContext`). Times each step (submit, inclusion, wallet sync) and records borsh sizes for every block produced, split into per-tx-variant counts.
+End-to-end LEZ scenarios driven through the wallet against a docker-compose Bedrock node + in-process sequencer (via `test_fixtures::TestContext`). Times each step (submit, inclusion, wallet sync) and records borsh sizes for every block produced, split into per-tx-variant counts.
 
 ## Run
 
@@ -16,7 +16,7 @@ cargo run --release -p integration_bench -- --scenario private
 
 Scenarios: `fanout`, `private`, `parallel`, `all`.
 
-All scenarios share a single TestContext for the run (one Bedrock + sequencer + indexer + wallet across the whole run, chain state accumulating), which matches how the node runs in production.
+All scenarios share a single TestContext for the run (one Bedrock + sequencer + wallet across the whole run, chain state accumulating), which matches how the node runs in production.
 
 ## What you'll see
 

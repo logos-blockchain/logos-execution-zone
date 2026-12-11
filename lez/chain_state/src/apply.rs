@@ -1,5 +1,5 @@
-//! The single validate-then-apply entry point shared by the sequencer and the
-//! indexer. Pure and storage-free: callers apply on a scratch clone of state and
+//! The single validate-then-apply entry point used by the sequencer.
+//! Pure and storage-free: callers apply on a scratch clone of state and
 //! commit only on `Ok`.
 
 use std::collections::{BTreeSet, HashSet};
@@ -79,9 +79,6 @@ pub enum AcceptOutcome {
     /// Chained but failed to apply, possibly transiently
     /// ([`BlockIngestError::is_retryable`]); nothing recorded, tip and state
     /// untouched. The caller retries and parks once it gives up.
-    ///
-    /// TODO: Only the indexer's `accept_block` emits this today; the sequencer's
-    /// `ChainState` parks on all failures without retrying (see `on_follow`).
     RetryableFailure(BlockIngestError),
 }
 

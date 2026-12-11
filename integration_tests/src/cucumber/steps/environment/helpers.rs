@@ -11,7 +11,7 @@ use crate::{
         error::{StepError, StepResult},
         world::CucumberWorld,
     },
-    testing_framework::{BedrockApp, IndexerApp, LezLocalApp, LezSequencerRegistryApp},
+    testing_framework::{BedrockApp, LezLocalApp, LezSequencerRegistryApp},
 };
 
 /// Bedrock priority fee percent every Cucumber LEZ deployment publishes with.
@@ -106,21 +106,6 @@ pub(crate) async fn deploy_lez_sequencer_registry(
             ),
         )
     })?;
-    let indexer = IndexerApp::new(bedrock.primary_api_addr())
-        .with_state_dir(scenario_base_dir.join("lez/indexer"));
-    world
-        .deployment_mut()
-        .deploy_and_expose(indexer)
-        .await
-        .map_err(|error| {
-            StepError::deployment_failed_boxed(
-                error,
-                format!(
-                    "Cucumber step '{}' failed during indexer deployment",
-                    step.value
-                ),
-            )
-        })?;
     let sequencer_config = SequencerPartialConfig {
         block_create_timeout: Duration::from_secs(5),
         ..base_sequencer_config()

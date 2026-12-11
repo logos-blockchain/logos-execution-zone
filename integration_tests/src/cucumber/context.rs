@@ -8,10 +8,8 @@ use sequencer_service_rpc::SequencerClient;
 use crate::{
     config::SequencerPartialConfig,
     cucumber::error::StepError,
-    indexer_client::IndexerClient,
     testing_framework::{
-        BedrockCluster, LezIndexerClient, LezRuntime, LezSequencerClient,
-        LezSequencerRegistryClient, LezStackHandle,
+        BedrockCluster, LezRuntime, LezSequencerClient, LezSequencerRegistryClient, LezStackHandle,
     },
 };
 
@@ -31,7 +29,6 @@ pub struct LezScenarioContext {
 /// Cucumber's view of the TF-owned multi-sequencer registry deployment.
 pub struct LezSequencerRegistryScenarioContext {
     bedrock: BedrockCluster,
-    indexer: LezIndexerClient,
     registry: LezSequencerRegistryClient,
 }
 
@@ -42,12 +39,6 @@ impl LezSequencerRegistryScenarioContext {
             bedrock: deployment.require::<BedrockCluster>().map_err(|error| {
                 StepError::MissingComponent {
                     component: "BedrockCluster",
-                    message: error.to_string(),
-                }
-            })?,
-            indexer: deployment.require::<LezIndexerClient>().map_err(|error| {
-                StepError::MissingComponent {
-                    component: "LezIndexerClient",
                     message: error.to_string(),
                 }
             })?,
@@ -64,18 +55,6 @@ impl LezSequencerRegistryScenarioContext {
     #[must_use]
     pub const fn bedrock(&self) -> &BedrockCluster {
         &self.bedrock
-    }
-
-    /// Returns the deployed LEZ indexer handle.
-    #[must_use]
-    pub const fn indexer(&self) -> &LezIndexerClient {
-        &self.indexer
-    }
-
-    /// Returns the JSON-RPC client for the deployed LEZ indexer.
-    #[must_use]
-    pub fn indexer_client(&self) -> &IndexerClient {
-        self.indexer().client()
     }
 
     /// Returns the TF-owned sequencer registry handle.
@@ -110,18 +89,6 @@ impl LezScenarioContext {
     #[must_use]
     pub const fn bedrock(&self) -> &BedrockCluster {
         self.stack.bedrock()
-    }
-
-    /// Returns the deployed LEZ indexer handle.
-    #[must_use]
-    pub const fn indexer(&self) -> &LezIndexerClient {
-        self.stack.indexer()
-    }
-
-    /// Returns the JSON-RPC client for the deployed LEZ indexer.
-    #[must_use]
-    pub fn indexer_client(&self) -> &IndexerClient {
-        self.indexer().client()
     }
 
     /// Returns the deployed LEZ sequencer handle.

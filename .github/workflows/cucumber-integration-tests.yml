@@ -99,9 +99,6 @@ jobs:
           - tag: "@auth_transfer_ci"
             name: auth-transfer
             artifact_subdir: "Authenticated transfers"
-          - tag: "@indexer_state_ci"
-            name: indexer-state
-            artifact_subdir: "LEZ indexer state consistency"
           - tag: "@multi_sequencer_ci"
             name: multi-sequencer
             artifact_subdir: "LEZ multi-sequencer committee convergence"

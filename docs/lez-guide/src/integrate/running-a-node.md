@@ -1,6 +1,6 @@
 # Running a node
 
-A local stack is three processes: a Logos blockchain node (Bedrock, the L1 node), the LEZ indexer and the LEZ sequencer. The sequencer needs a channel on the L1 node, which it creates once during setup.
+A local stack is two processes: a Logos blockchain node (Bedrock, the L1 node) and the LEZ sequencer. The sequencer needs a channel on the L1 node, which it creates once during setup.
 
 The canonical commands are in the repository `README.md` under "Run the sequencer and node".
 
@@ -10,7 +10,7 @@ The canonical commands are in the repository `README.md` under "Run the sequence
 just run-bedrock        # the L1 node, from Docker
 ```
 
-Then `just run-indexer` and `just run-sequencer` in their own terminals; both build with `--release`, and `run-sequencer` sets up its home from `local.json` on the first run. The `Justfile` also carries `run-wallet`, `wallet-import-test-accounts` (which gives you a funded account), `resolve-bedrock-node`, `run-monitoring`, `run-explorer`, `build-artifacts`, `test`, `clean`, and the decentralized-sequencing tools `committee-watch`, `channel-health` and `inscribe-garbage`. `just --list` is authoritative.
+Then `just run-sequencer` in its own terminal; builds with `--release`, and `run-sequencer` sets up its home from `local.json` on the first run. The `Justfile` also carries `run-wallet`, `wallet-import-test-accounts` (which gives you a funded account), `resolve-bedrock-node`, `run-monitoring`, `run-explorer`, `build-artifacts`, `test`, `clean`, and the decentralized-sequencing tools `committee-watch`, `channel-health` and `inscribe-garbage`. `just --list` is authoritative.
 
 ## Standalone
 
@@ -18,7 +18,7 @@ Then `just run-indexer` and `just run-sequencer` in their own terminals; both bu
 just run-sequencer-standalone
 ```
 
-The sequencer alone, built with the `standalone` feature, which swaps its L1 client for a mock: the simplest node for writing and testing programs, with no Docker, L1 node or indexer. The first run sets up a home at `lez/sequencer/service/sequencer_home`, and later runs reuse it; the recipe's first argument names another.
+The sequencer alone, built with the `standalone` feature, which swaps its L1 client for a mock: the simplest node for writing and testing programs, with no Docker or L1 node. The first run sets up a home at `lez/sequencer/service/sequencer_home`, and later runs reuse it; the recipe's first argument names another.
 
 Without `just`, run `setup` as in [Manually](#manually) with `--release` and your own home (it writes files and contacts no L1), then start a build with the feature:
 
@@ -29,23 +29,17 @@ cargo run --release --features standalone -p sequencer_service -- start <home> \
 
 A second node on one machine must move both ports: the RPC defaults to `127.0.0.1:3040` and the ops server to `0.0.0.0:9000`. Point a wallet at it with the new RPC address.
 
-It produces blocks every 15 seconds and serves every wallet and RPC call, but publishes nothing. No block reaches an L1, so none is ever final ([Finality](finality.md)), the indexer has nothing to read, and nothing that starts on the L1, such as a bridge deposit, arrives.
+It produces blocks every 15 seconds and serves every wallet and RPC call, but publishes nothing. No block reaches an L1, so none is ever final ([Finality](finality.md)) and nothing that starts on the L1, such as a bridge deposit, arrives.
 
 ## Manually
 
-Use the full stack when you need the indexer's queries or blocks written to an L1. Start each process in its own terminal, in this order. The L1 node first:
+Use the full stack when you need the queries or blocks written to an L1. Start each process in its own terminal, in this order. The L1 node first:
 
 ```bash
 just run-bedrock
 ```
 
 The node binary is resolved from LEZ's locked Cargo dependency, not built here. The resolver accepts a release only when its tag, asset checksum and commit match the Cargo-resolved revision; otherwise it builds that exact checkout. See `bedrock/README.md`.
-
-Then the indexer:
-
-```bash
-RUST_LOG=info cargo run -p indexer_service lez/indexer/service/configs/debug/indexer_config.json
-```
 
 Then the sequencer, set up once and started thereafter:
 
@@ -71,7 +65,7 @@ The directory matters: the leptos configuration lives in that crate's manifest, 
 
 ## Or all of it in one container stack
 
-A single `docker-compose.yml` at the repository root runs everything: a development Bedrock node, a four-sequencer committee, the indexer and the explorer, with `--profile monitoring` adding Prometheus, Grafana, Loki, Tempo and Alloy. Resolve the Bedrock node first with `just resolve-bedrock-node`, since its image is built from the resolved binary, then run `docker compose up`. Every host port, image, key path and cross-service URL in the compose file is a variable with a default; `.env.local` lists them all, and copying it to `.env` lets you change any.
+A single `docker-compose.yml` at the repository root runs everything: a development Bedrock node, a four-sequencer committee and the explorer, with `--profile monitoring` adding Prometheus, Grafana, Loki, Tempo and Alloy. Resolve the Bedrock node first with `just resolve-bedrock-node`, since its image is built from the resolved binary, then run `docker compose up`. Every host port, image, key path and cross-service URL in the compose file is a variable with a default; `.env.local` lists them all, and copying it to `.env` lets you change any.
 
 State lives in named volumes, so the stack resumes across restarts. `docker compose down -v` gives a fresh chain, and discards the L1 chain too.
 
@@ -80,8 +74,6 @@ State lives in named volumes, so the stack resumes across restarts. `docker comp
 The sequencer serves `/ping`, `/health` and `/metrics` from one ops server, on a port separate from the RPC so it can be firewalled on its own, by default `0.0.0.0:9000`.
 
 That server binds before the sequencer starts, deliberately: `/ping` and `/metrics` answer during startup, while `/health` returns 503 with status `"starting"` until the sequencer is up, then 200 with `"ok"`, 503 with `"failing"` if any of its tasks dies, and 503 with `"stopping"` once it is shutting down. Gossip is excluded from health on purpose: a node that has lost gossip still runs on L1 alone.
-
-The indexer has no HTTP health route. Its equivalent is the `checkHealth` JSON-RPC method, and a caller must check that the response carries a `result`, because a JSON-RPC error still arrives as HTTP 200.
 
 ## Stopping it
 
@@ -105,13 +97,12 @@ Three directories hold state, and leaving any of them behind gives a confusing h
 
 - the L1 node's state: a `state` directory in the `logos-blockchain` checkout for a native node, or for Docker the `bedrock_state` volume, which compose prefixes with the project name (by default the directory it runs from), so `just run-bedrock`, run from `bedrock/`, and the root compose file keep separate ones
 - `lez/sequencer/service/sequencer_home`, including `genesis_salt` inside it (below)
-- `rocksdb-<channel id>`, under the directory you started the indexer from, because `--data-dir` defaults to the working directory. The RPC port is the `--port` flag, 8779 by default; neither is a config file key, and the config rejects unknown fields, so a stray key makes the indexer refuse to start
 
 The genesis salt gives each genesis its own zone. The configuration may set it (no shipped network config does); otherwise one is drawn on first use and kept in the home. Recreating the chain from a kept home reuses it, so when the rest of the genesis is fixed, as with a founding set's signed stake entries in the config, the zone id repeats and the previous chain's signatures replay ([The zone a signature is for](wallet-sdk.md#the-zone-a-signature-is-for)). A solo sequencer that stakes itself at genesis signs that stake with fresh randomness each time, so its genesis hash and zone change even with the salt kept. `setup --create-channel` refuses a kept salt whose store is gone, unless the config sets one; `start` does not check, and `just run-sequencer` skips `setup` when the home already has a `sequencer_config.json`. Delete the file when you mean to start a new chain.
 
 `just clean` removes the LEZ side and also takes the Docker stack down with its volumes, resetting the Dockerised L1 chain too.
 
-One upgrade trap: the genesis fingerprint hashes the zone, commitments, nullifiers, publications and recovery bindings as well as the account set, so a sequencer home or indexer store written by a build that hashed only the account set fingerprints differently. The indexer does not stop: it logs that the stored fingerprint does not match and keeps running on its own genesis, the confusing half-restart above. Wipe both stores when you upgrade across that.
+One upgrade trap: the genesis fingerprint hashes the zone, commitments, nullifiers, publications and recovery bindings as well as the account set, so a sequencer home written by a build that hashed only the account set will have a different fingerprint. Wipe the store when you upgrade across that change.
 
 ## Voting channel parameters
 
