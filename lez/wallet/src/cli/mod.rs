@@ -483,14 +483,16 @@ pub fn read_mnemonic_from_stdin() -> Result<Mnemonic> {
 
 #[cfg(test)]
 mod tests {
-    use lee_core::encryption::MlKem768EncapsulationKey;
-
     use super::*;
 
     #[test]
     fn read_keys_file_roundtrip() {
         let npk = [0xab_u8; 32];
-        let vpk = MlKem768EncapsulationKey::from_seed(&[42; 32], &[43; 32]).to_bytes();
+        let vpk = ViewingPublicKey::from_seed(
+            lee_core::ViewingScheme::MlKem768,
+            &lee_core::ViewingSeed::from_halves([42; 32], [43; 32]),
+        )
+        .to_bytes();
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.keys");
@@ -563,7 +565,10 @@ mod tests {
     fn a_destination_is_one_account_one_set_of_keys_or_one_public_key() {
         let (storage, _) = Storage::new();
         let npk = NullifierPublicKey([1; 32]);
-        let vpk = ViewingPublicKey::from_seed(&[2; 32], &[3; 32]);
+        let vpk = ViewingPublicKey::from_seed(
+            lee_core::ViewingScheme::MlKem768,
+            &lee_core::ViewingSeed::from_halves([2; 32], [3; 32]),
+        );
         let (npk_hex, vpk_hex) = (hex::encode(npk.0), hex::encode(vpk.to_bytes()));
         let dir = tempfile::tempdir().unwrap();
         let keys_path = dir.path().join("recipient.keys");

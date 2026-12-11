@@ -6030,14 +6030,13 @@ fn a_private_withdrawal_to_a_private_destination_is_received_only_by_proof() {
 #[test]
 fn a_private_genesis_allocation_is_a_pending_credit_its_owner_receives_once() {
     let owner = &testnet_initial_state::initial_priv_accounts_private_keys()[0];
-    let vsk = &owner.key_chain.viewing.secret_key;
     let keys = TestPrivateAccount::from_parts(
         owner
             .key_chain
             .private_key_holder
             .authorization_secret_key
             .0,
-        [vsk.d, vsk.z].concat().try_into().unwrap(),
+        owner.key_chain.viewing.seed.0,
     );
     let address = owner.account_id();
     let nsk = keys.nsk();
@@ -6074,9 +6073,9 @@ fn a_private_genesis_allocation_is_a_pending_credit_its_owner_receives_once() {
     let recovery = state
         .recovery_binding(address)
         .expect("the allocation's address is bound");
-    let vsk = &owner.key_chain.viewing.secret_key;
+    let viewing = &owner.key_chain.viewing;
     assert_eq!(
-        lee::Recipient::recover(address, recovery, &vsk.d, &vsk.z),
+        lee::Recipient::recover(address, recovery, viewing.scheme, &viewing.seed),
         Some(owner.recipient())
     );
     // Nothing is pre-funded: the account's first marker is unspent.

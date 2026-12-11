@@ -1,8 +1,8 @@
 use lee_core::{
     Commitment, CommitmentSetDigest, DummyInput, DummyOutput, EncryptedNote, EncryptionScheme,
-    EphemeralSecretKey, FeeFallback, FeeTransfer, ML_KEM_768_CIPHERTEXT_LEN, Nullifier,
-    PrivacyPreservingCircuitOutput, PrivateAction, PrivateWitness, ProgramImageClaim,
-    ProvenExecution, ProvenFee, PublicationMode, RecipientEncryption, RootCall, SharedSecretKey,
+    EphemeralSecretKey, FeeFallback, FeeTransfer, Nullifier, PrivacyPreservingCircuitOutput,
+    PrivateAction, PrivateWitness, ProgramImageClaim, ProvenExecution, ProvenFee, PublicationMode,
+    RecipientEncryption, RootCall, SharedSecretKey, ViewingScheme,
     account::{Account, AccountData, Actor, Nonce},
     execution_state::{Boundary, BoundaryStep, PrivatePartOutcome, PublicExecutionContext},
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
@@ -162,10 +162,9 @@ fn emit_dummy_output(
             "Dummy note shorter than the requested ciphertext padding"
         );
     }
-    assert_eq!(
-        filler.note.epk.0.len(),
-        ML_KEM_768_CIPHERTEXT_LEN,
-        "Dummy note encapsulation is not ML-KEM-768 ciphertext length"
+    assert!(
+        ViewingScheme::from_ciphertext_len(filler.note.epk.0.len()).is_some(),
+        "Dummy note encapsulation is not of a viewing scheme's ciphertext length"
     );
     // Note: the commitments, and the nullifiers of padding, are generated from seeds.
     // The prover is responsible for their randomness.
@@ -340,7 +339,10 @@ mod tests {
         }
 
         fn vpk(&self) -> ViewingPublicKey {
-            ViewingPublicKey::from_seed(&self.d, &self.z)
+            ViewingPublicKey::from_seed(
+                lee_core::ViewingScheme::MlKem768,
+                &lee_core::ViewingSeed::from_halves(self.d, self.z),
+            )
         }
 
         fn account_id(&self) -> AccountId {
@@ -370,9 +372,12 @@ mod tests {
             action: &PrivateAction,
             commitments: &[Commitment],
         ) -> (PrivateAccountKind, Account) {
-            let shared =
-                SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &self.d, &self.z)
-                    .expect("the note's ephemeral key decapsulates");
+            let shared = SharedSecretKey::decapsulate(
+                lee_core::ViewingScheme::MlKem768,
+                &action.encrypted_post_state.epk,
+                &lee_core::ViewingSeed::from_halves(self.d, self.z),
+            )
+            .expect("the note's ephemeral key decapsulates");
             commitments
                 .iter()
                 .find_map(|commitment| {
@@ -389,9 +394,12 @@ mod tests {
         }
 
         fn decrypt_fallback(&self, action: &PrivateAction) -> (PrivateAccountKind, Account) {
-            let shared =
-                SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &self.d, &self.z)
-                    .expect("the note's ephemeral key decapsulates");
+            let shared = SharedSecretKey::decapsulate(
+                lee_core::ViewingScheme::MlKem768,
+                &action.encrypted_post_state.epk,
+                &lee_core::ViewingSeed::from_halves(self.d, self.z),
+            )
+            .expect("the note's ephemeral key decapsulates");
             EncryptionScheme::decrypt_fee_fallback(
                 &action.encrypted_post_state.ciphertext,
                 &shared,
@@ -773,7 +781,7 @@ mod tests {
             commitment,
             encrypted_post_state: EncryptedNote {
                 ciphertext,
-                epk: EphemeralPublicKey(vec![tag; ML_KEM_768_CIPHERTEXT_LEN]),
+                epk: EphemeralPublicKey(vec![tag; ViewingScheme::MlKem768.ciphertext_len()]),
             },
         }
     }

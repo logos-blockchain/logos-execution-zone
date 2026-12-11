@@ -1,94 +1,32 @@
+pub use lee_core::ViewingScheme;
 use lee_core::{
-    SharedSecretKey,
+    SharedSecretKey, ViewingSeed,
     encryption::{EphemeralPublicKey, ViewingPublicKey},
 };
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::secret_holders::SecretSpendingKey;
 
-/// Viewing secret key: the FIPS 203 KEM seed split into its two 32-byte halves `d` and `z`,
-/// from which the ML-KEM-768 decapsulation key is derived deterministically.
-#[derive(
-    Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Zeroize, ZeroizeOnDrop,
-)]
-pub struct ViewingSecretKey {
-    pub d: [u8; 32],
-    pub z: [u8; 32],
-}
-
-impl ViewingSecretKey {
-    #[must_use]
-    pub const fn new(d: [u8; 32], z: [u8; 32]) -> Self {
-        Self { d, z }
-    }
-
-    #[must_use]
-    #[expect(clippy::big_endian_bytes, reason = "BIP-032 uses big endian")]
-    pub fn derive(ssk: &SecretSpendingKey, index: Option<u32>) -> Self {
-        const DOMAIN: &[u8; 27] = b"/LEE-Keys/v1/Viewing/Secret";
-
-        let index = index.unwrap_or(0);
-
-        let mut bytes = [0_u8; 27 + 32 + 4];
-        bytes[..27].copy_from_slice(DOMAIN);
-        bytes[27..59].copy_from_slice(&ssk.0);
-        bytes[59..].copy_from_slice(&index.to_be_bytes());
-
-        let full_seed = hmac_sha512::HMAC::mac(bytes, b"/LEE-Keys/v1/Viewing/Seed");
-
-        Self::from_seed(full_seed)
-    }
-
-    #[must_use]
-    pub const fn from_seed(seed: [u8; 64]) -> Self {
-        Self::new(
-            *seed.first_chunk::<32>().expect("seed is 64 bytes"),
-            *seed.last_chunk::<32>().expect("seed is 64 bytes"),
-        )
-    }
-}
-
-impl From<&ViewingSecretKey> for ViewingPublicKey {
-    fn from(sk: &ViewingSecretKey) -> Self {
-        use ml_kem::{Kem, KeyExport as _, MlKem768, Seed};
-        let mut seed_bytes = [0_u8; 64];
-        seed_bytes[..32].copy_from_slice(&sk.d);
-        seed_bytes[32..].copy_from_slice(&sk.z);
-        let dk = <MlKem768 as Kem>::DecapsulationKey::from_seed(Seed::from(seed_bytes));
-        Self::from_bytes(&dk.encapsulation_key().to_bytes())
-            .expect("key_protocol::viewing::From<&ViewingSecretKey>: ML-KEM-768 encapsulation key is always ViewingPublicKey::LEN bytes")
-    }
-}
-
-/// Encryption scheme of a viewing key.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ViewingScheme {
-    MlKem768,
-}
-
 /// A private account's viewing key: decrypts the notes and messages sent to the account.
 ///
-/// Serialized as its scheme and secret key; the public key is rebuilt on load.
+/// Serialized as its scheme and seed; the public key is rebuilt on load.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(from = "StoredViewingKeyPair", into = "StoredViewingKeyPair")]
 pub struct ViewingKeyPair {
     pub scheme: ViewingScheme,
-    pub secret_key: ViewingSecretKey,
+    pub seed: ViewingSeed,
     pub public_key: ViewingPublicKey,
 }
 
 #[derive(Serialize, Deserialize)]
 struct StoredViewingKeyPair {
     scheme: ViewingScheme,
-    secret_key: ViewingSecretKey,
+    seed: ViewingSeed,
 }
 
 impl From<StoredViewingKeyPair> for ViewingKeyPair {
     fn from(stored: StoredViewingKeyPair) -> Self {
-        match stored.scheme {
-            ViewingScheme::MlKem768 => Self::from_secret(stored.secret_key),
-        }
+        Self::from_seed(stored.scheme, stored.seed)
     }
 }
 
@@ -96,23 +34,26 @@ impl From<ViewingKeyPair> for StoredViewingKeyPair {
     fn from(pair: ViewingKeyPair) -> Self {
         Self {
             scheme: pair.scheme,
-            secret_key: pair.secret_key,
+            seed: pair.seed,
         }
     }
 }
 
 impl ViewingKeyPair {
+    /// The scheme of the keys key nodes derive.
+    pub const DERIVED_SCHEME: ViewingScheme = ViewingScheme::MlKem768;
+
     #[must_use]
     pub fn derive(ssk: &SecretSpendingKey, index: Option<u32>) -> Self {
-        Self::from_secret(ViewingSecretKey::derive(ssk, index))
+        Self::from_seed(Self::DERIVED_SCHEME, derive_seed(ssk, index))
     }
 
     #[must_use]
-    pub fn from_secret(secret_key: ViewingSecretKey) -> Self {
+    pub fn from_seed(scheme: ViewingScheme, seed: ViewingSeed) -> Self {
         Self {
-            scheme: ViewingScheme::MlKem768,
-            public_key: ViewingPublicKey::from(&secret_key),
-            secret_key,
+            scheme,
+            public_key: ViewingPublicKey::from_seed(scheme, &seed),
+            seed,
         }
     }
 
@@ -121,13 +62,7 @@ impl ViewingKeyPair {
         &self,
         ephemeral_public_key: &EphemeralPublicKey,
     ) -> Option<SharedSecretKey> {
-        match self.scheme {
-            ViewingScheme::MlKem768 => SharedSecretKey::decapsulate(
-                ephemeral_public_key,
-                &self.secret_key.d,
-                &self.secret_key.z,
-            ),
-        }
+        SharedSecretKey::decapsulate(self.scheme, ephemeral_public_key, &self.seed)
     }
 }
 
@@ -177,20 +112,47 @@ impl EphemeralKeyHolder {
     }
 }
 
+/// The viewing seed of the key node `ssk` at `index`: HMAC-SHA512 of the node's secret.
+#[must_use]
+#[expect(clippy::big_endian_bytes, reason = "BIP-032 uses big endian")]
+pub fn derive_seed(ssk: &SecretSpendingKey, index: Option<u32>) -> ViewingSeed {
+    const DOMAIN: &[u8; 27] = b"/LEE-Keys/v1/Viewing/Secret";
+
+    let index = index.unwrap_or(0);
+
+    let mut bytes = [0_u8; 27 + 32 + 4];
+    bytes[..27].copy_from_slice(DOMAIN);
+    bytes[27..59].copy_from_slice(&ssk.0);
+    bytes[59..].copy_from_slice(&index.to_be_bytes());
+
+    ViewingSeed(hmac_sha512::HMAC::mac(bytes, b"/LEE-Keys/v1/Viewing/Seed"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn serialization_rebuilds_the_public_key_from_the_secret() {
-        let pair = ViewingKeyPair::from_secret(ViewingSecretKey::new([1; 32], [2; 32]));
-        let mut tampered = pair.clone();
-        tampered.public_key =
-            ViewingKeyPair::from_secret(ViewingSecretKey::new([3; 32], [4; 32])).public_key;
+    fn serialization_rebuilds_the_public_key_from_the_seed() {
+        for scheme in ViewingScheme::ALL {
+            let pair = ViewingKeyPair::from_seed(scheme, ViewingSeed([1; 64]));
+            let mut tampered = pair.clone();
+            tampered.public_key =
+                ViewingKeyPair::from_seed(scheme, ViewingSeed([3; 64])).public_key;
 
-        let restored: ViewingKeyPair =
-            bincode::deserialize(&bincode::serialize(&tampered).unwrap()).unwrap();
+            let restored: ViewingKeyPair =
+                bincode::deserialize(&bincode::serialize(&tampered).unwrap()).unwrap();
 
-        assert_eq!(restored, pair);
+            assert_eq!(restored, pair);
+        }
+    }
+
+    #[test]
+    fn a_pair_decapsulates_what_is_encapsulated_to_its_public_key() {
+        for scheme in ViewingScheme::ALL {
+            let pair = ViewingKeyPair::from_seed(scheme, ViewingSeed([5; 64]));
+            let (sent, epk) = SharedSecretKey::encapsulate(&pair.public_key);
+            assert_eq!(pair.decapsulate(&epk).map(|ss| ss.0), Some(sent.0));
+        }
     }
 }

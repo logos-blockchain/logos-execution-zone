@@ -263,12 +263,12 @@ impl AccountId {
         use risc0_zkvm::sha::{Impl, Sha256 as _};
         const PRIVATE_PDA_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/PrivatePDA/\x00";
 
-        let mut bytes = [0_u8; 32 + 32 + 32 + 32 + ViewingPublicKey::LEN];
-        bytes[0..32].copy_from_slice(PRIVATE_PDA_PREFIX);
-        bytes[32..64].copy_from_slice(account_id.as_ref());
-        bytes[64..96].copy_from_slice(&seed.0);
-        bytes[96..128].copy_from_slice(&npk.to_byte_array());
-        bytes[128..].copy_from_slice(&vpk.to_bytes());
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(PRIVATE_PDA_PREFIX);
+        bytes.extend_from_slice(account_id.as_ref());
+        bytes.extend_from_slice(&seed.0);
+        bytes.extend_from_slice(&npk.to_byte_array());
+        bytes.extend_from_slice(&vpk.to_bytes());
         Self::new(
             Impl::hash_bytes(&bytes)
                 .as_bytes()

@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use key_protocol::key_management::{
-    group_key_holder::GroupKeyHolder,
+    group_key_holder::{GroupKeyHolder, SealingSecretKey},
     key_tree::{
         chain_index::ChainIndex, keys_private::ChildKeysPrivate, keys_public::ChildKeysPublic,
     },
-    viewing::ViewingSecretKey,
 };
 use serde::{Deserialize, Serialize};
 use testnet_initial_state::{PrivateAccountPrivateInitialData, PublicAccountPrivateInitialData};
@@ -29,7 +28,7 @@ pub struct PersistentStorage {
 pub struct KeyChainPersistentData {
     pub accounts: Vec<PersistentAccountData>,
     #[serde(default)]
-    pub sealing_secret_key: Option<ViewingSecretKey>,
+    pub sealing_secret_key: Option<SealingSecretKey>,
     #[serde(default)]
     pub group_key_holders: BTreeMap<Label, GroupKeyHolder>,
     #[serde(default)]

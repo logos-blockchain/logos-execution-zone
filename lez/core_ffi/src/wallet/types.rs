@@ -11,7 +11,7 @@ use common::HashType;
 use lee::{AccountId, ActorState};
 use lee_core::{
     AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, PrivateAccountKind,
-    encryption::MlKem768EncapsulationKey, program::PdaSeed, signing_key::SigningKeyState,
+    encryption::ViewingPublicKey, program::PdaSeed, signing_key::SigningKeyState,
 };
 use wallet::{AccountIdentity, AccountMention, account::AccountIdWithPrivacy};
 
@@ -578,7 +578,7 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                             value.viewing_public_key_len,
                         )
                     };
-                    Ok(MlKem768EncapsulationKey::from_bytes(slice)
+                    Ok(ViewingPublicKey::from_bytes(slice)
                         .map_err(|_| FfiOperationError::InvalidKeyValue)?)
                 } else {
                     Err(FfiOperationError::InvalidKeyValue)
@@ -611,7 +611,7 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                             value.viewing_public_key_len,
                         )
                     };
-                    Ok(MlKem768EncapsulationKey::from_bytes(slice)
+                    Ok(ViewingPublicKey::from_bytes(slice)
                         .map_err(|_| FfiOperationError::InvalidKeyValue)?)
                 } else {
                     Err(FfiOperationError::InvalidKeyValue)
@@ -635,7 +635,7 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                             value.viewing_public_key_len,
                         )
                     };
-                    Ok(MlKem768EncapsulationKey::from_bytes(slice)
+                    Ok(ViewingPublicKey::from_bytes(slice)
                         .map_err(|_| FfiOperationError::InvalidKeyValue)?)
                 } else {
                     Err(FfiOperationError::InvalidKeyValue)

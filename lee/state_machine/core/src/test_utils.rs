@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 use crate::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, EncryptedNote, EphemeralPublicKey,
     MembershipProof, NullifierPublicKey, NullifierSecretKey, NullifierWitness, PrivateAccountKind,
-    PrivateWitness, Recipient, RegularKey, SealedMessage, SharedSecretKey, WitnessKind,
+    PrivateWitness, Recipient, RegularKey, SealedMessage, SharedSecretKey, ViewingScheme,
+    ViewingSeed, WitnessKind,
     account::{Account, AccountId},
     encryption::ViewingPublicKey,
     native_token::NATIVE_TOKEN_PROGRAM_ID,
@@ -18,7 +19,8 @@ use crate::{
 #[derive(Clone)]
 pub struct TestPrivateAccount {
     ask: AuthorizationSecretKey,
-    viewing_seed: [u8; 64],
+    viewing_seed: ViewingSeed,
+    scheme: ViewingScheme,
     kind: PrivateAccountKind,
 }
 
@@ -33,14 +35,21 @@ impl TestPrivateAccount {
     pub const fn from_parts(ask: [u8; 32], viewing_seed: [u8; 64]) -> Self {
         Self {
             ask: AuthorizationSecretKey(ask),
-            viewing_seed,
+            viewing_seed: ViewingSeed(viewing_seed),
+            scheme: ViewingScheme::MlKem768,
             kind: PrivateAccountKind::Regular,
         }
     }
 
+    /// The same keys with their viewing key under `scheme`.
+    #[must_use]
+    pub fn with_scheme(self, scheme: ViewingScheme) -> Self {
+        Self { scheme, ..self }
+    }
+
     /// The private PDA of `authority` and `seed` held by these keys.
     #[must_use]
-    pub const fn pda(self, authority: AccountId, seed: PdaSeed) -> Self {
+    pub fn pda(self, authority: AccountId, seed: PdaSeed) -> Self {
         Self {
             kind: PrivateAccountKind::Pda {
                 account_id: authority,
@@ -67,28 +76,24 @@ impl TestPrivateAccount {
 
     #[must_use]
     pub fn vpk(&self) -> ViewingPublicKey {
-        let (d, z) = self.viewing_halves();
-        ViewingPublicKey::from_seed(d, z)
+        ViewingPublicKey::from_seed(self.scheme, &self.viewing_seed)
     }
 
     #[must_use]
     pub fn decapsulate(&self, epk: &EphemeralPublicKey) -> Option<SharedSecretKey> {
-        let (d, z) = self.viewing_halves();
-        SharedSecretKey::decapsulate(epk, d, z)
+        SharedSecretKey::decapsulate(self.scheme, epk, &self.viewing_seed)
     }
 
     /// Opens a sealed message to this account, as `SealedMessage::open`.
     #[must_use]
     pub fn open(&self, sealed: &SealedMessage) -> Option<(MessageBody, Recipient, [u8; 32])> {
-        let (d, z) = self.viewing_halves();
-        sealed.open(self.npk(), d, z)
+        sealed.open(self.npk(), self.scheme, &self.viewing_seed)
     }
 
     /// Recovers the recipient a recovery note binds at `address`, as `Recipient::recover`.
     #[must_use]
     pub fn recover(&self, address: AccountId, note: &EncryptedNote) -> Option<Recipient> {
-        let (d, z) = self.viewing_halves();
-        Recipient::recover(address, note, d, z)
+        Recipient::recover(address, note, self.scheme, &self.viewing_seed)
     }
 
     #[must_use]
@@ -151,13 +156,6 @@ impl TestPrivateAccount {
             kind: self.kind.clone(),
             opening,
         }
-    }
-
-    const fn viewing_halves(&self) -> (&[u8; 32], &[u8; 32]) {
-        (
-            self.viewing_seed.first_chunk().expect("seed is 64 bytes"),
-            self.viewing_seed.last_chunk().expect("seed is 64 bytes"),
-        )
     }
 
     const fn init() -> NullifierWitness {

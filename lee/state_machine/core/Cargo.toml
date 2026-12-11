@@ -24,6 +24,7 @@ derive_more = { workspace = true, features = [
 ] }
 ml-kem = { workspace = true }
 chacha20 = { version = "0.10" }
+zeroize = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 serde_json.workspace = true

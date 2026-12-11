@@ -9,6 +9,8 @@ use crate::{
     },
     program::PrivateAccountKind,
 };
+#[cfg(feature = "host")]
+use crate::{ViewingScheme, ViewingSeed};
 
 const PLAINTEXT_LEN: usize = 32 + PrivateAccountKind::HEADER_LEN + 1 + 32;
 const KEY_DOMAIN: &[u8; 29] = b"LEE/v0.3/KDF-SHA256/Recovery/";
@@ -58,16 +60,16 @@ impl Recipient {
     pub fn recover(
         address: AccountId,
         note: &EncryptedNote,
-        d: &[u8; 32],
-        z: &[u8; 32],
+        scheme: ViewingScheme,
+        seed: &ViewingSeed,
     ) -> Option<Self> {
-        let shared_secret = SharedSecretKey::decapsulate(&note.epk, d, z)?;
+        let shared_secret = SharedSecretKey::decapsulate(scheme, &note.epk, seed)?;
         let mut plaintext = note.ciphertext.0.clone();
         apply_keystream(&mut plaintext, KEY_DOMAIN, &shared_secret, address.value());
         let (npk, kind, opening) = BorshDeserialize::deserialize(&mut plaintext.as_slice()).ok()?;
         let recipient = Self {
             npk,
-            vpk: ViewingPublicKey::from_seed(d, z),
+            vpk: ViewingPublicKey::from_seed(scheme, seed),
             kind,
             opening,
         };
@@ -120,14 +122,16 @@ mod tests {
     use super::*;
     use crate::{encryption::note_key, program::PdaSeed};
 
-    const D: [u8; 32] = [1; 32];
-    const Z: [u8; 32] = [2; 32];
     const NPK: NullifierPublicKey = NullifierPublicKey([3; 32]);
+
+    fn seed() -> ViewingSeed {
+        ViewingSeed([[1; 32], [2; 32]].concat().try_into().unwrap())
+    }
 
     fn recipient(kind: PrivateAccountKind, opening: Option<[u8; 32]>) -> Recipient {
         Recipient {
             npk: NPK,
-            vpk: ViewingPublicKey::from_seed(&D, &Z),
+            vpk: ViewingPublicKey::from_seed(ViewingScheme::MlKem768, &seed()),
             kind,
             opening,
         }
@@ -154,8 +158,11 @@ mod tests {
     #[test]
     fn a_binding_names_its_recipients_account_or_the_alias_its_opening_selects() {
         for kind in kinds() {
-            let account_id =
-                AccountId::for_private_account(&NPK, &ViewingPublicKey::from_seed(&D, &Z), &kind);
+            let account_id = AccountId::for_private_account(
+                &NPK,
+                &ViewingPublicKey::from_seed(ViewingScheme::MlKem768, &seed()),
+                &kind,
+            );
 
             assert_eq!(bind(recipient(kind.clone(), None)).address, account_id);
             assert_eq!(
@@ -172,13 +179,26 @@ mod tests {
                 let expected = recipient(kind.clone(), opening);
                 let RecoveryBinding { address, note } = bind(expected.clone());
 
-                assert_eq!(Recipient::recover(address, &note, &D, &Z), Some(expected));
                 assert_eq!(
-                    Recipient::recover(address, &note, &[10; 32], &[11; 32]),
+                    Recipient::recover(address, &note, ViewingScheme::MlKem768, &seed()),
+                    Some(expected)
+                );
+                assert_eq!(
+                    Recipient::recover(
+                        address,
+                        &note,
+                        ViewingScheme::MlKem768,
+                        &ViewingSeed::from_halves([10; 32], [11; 32])
+                    ),
                     None
                 );
                 assert_eq!(
-                    Recipient::recover(AccountId::new([12; 32]), &note, &D, &Z),
+                    Recipient::recover(
+                        AccountId::new([12; 32]),
+                        &note,
+                        ViewingScheme::MlKem768,
+                        &seed()
+                    ),
                     None
                 );
             }

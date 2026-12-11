@@ -187,7 +187,10 @@ fn for_private_pda_matches_pinned_value() {
     let program_id = AccountId::from_builtin_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
-    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let vpk = ViewingPublicKey::from_seed(
+        crate::ViewingScheme::MlKem768,
+        &crate::ViewingSeed::from_halves([1_u8; 32], [2_u8; 32]),
+    );
     let expected = AccountId::new([
         223, 164, 202, 230, 71, 5, 245, 251, 123, 188, 61, 38, 169, 97, 86, 120, 212, 228, 23, 167,
         86, 215, 250, 1, 163, 54, 188, 71, 1, 216, 182, 174,
@@ -203,7 +206,10 @@ fn for_private_pda_differs_for_different_npk() {
     let seed = PdaSeed::new([2; 32]);
     let npk_a = NullifierPublicKey([3; 32]);
     let npk_b = NullifierPublicKey([4; 32]);
-    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let vpk = ViewingPublicKey::from_seed(
+        crate::ViewingScheme::MlKem768,
+        &crate::ViewingSeed::from_halves([1_u8; 32], [2_u8; 32]),
+    );
     assert_ne!(
         AccountId::for_private_pda(&program_id, &seed, &npk_a, &vpk),
         AccountId::for_private_pda(&program_id, &seed, &npk_b, &vpk),
@@ -217,7 +223,10 @@ fn for_private_pda_differs_for_different_seed() {
     let seed_a = PdaSeed::new([2; 32]);
     let seed_b = PdaSeed::new([5; 32]);
     let npk = NullifierPublicKey([3; 32]);
-    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let vpk = ViewingPublicKey::from_seed(
+        crate::ViewingScheme::MlKem768,
+        &crate::ViewingSeed::from_halves([1_u8; 32], [2_u8; 32]),
+    );
     assert_ne!(
         AccountId::for_private_pda(&program_id, &seed_a, &npk, &vpk),
         AccountId::for_private_pda(&program_id, &seed_b, &npk, &vpk),
@@ -231,7 +240,10 @@ fn for_private_pda_differs_for_different_program_id() {
     let program_id_b = AccountId::from_builtin_program([9; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
-    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let vpk = ViewingPublicKey::from_seed(
+        crate::ViewingScheme::MlKem768,
+        &crate::ViewingSeed::from_halves([1_u8; 32], [2_u8; 32]),
+    );
     assert_ne!(
         AccountId::for_private_pda(&program_id_a, &seed, &npk, &vpk),
         AccountId::for_private_pda(&program_id_b, &seed, &npk, &vpk),
@@ -245,7 +257,10 @@ fn for_private_pda_differs_from_public_pda() {
     let program_id = AccountId::from_builtin_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
-    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let vpk = ViewingPublicKey::from_seed(
+        crate::ViewingScheme::MlKem768,
+        &crate::ViewingSeed::from_halves([1_u8; 32], [2_u8; 32]),
+    );
     let private_id = AccountId::for_private_pda(&program_id, &seed, &npk, &vpk);
     let public_id = AccountId::for_public_pda(&program_id, &seed);
     assert_ne!(private_id, public_id);
@@ -335,7 +350,10 @@ fn for_private_account_dispatches_correctly() {
     let program_id = AccountId::from_builtin_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
-    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let vpk = ViewingPublicKey::from_seed(
+        crate::ViewingScheme::MlKem768,
+        &crate::ViewingSeed::from_halves([1_u8; 32], [2_u8; 32]),
+    );
 
     assert_eq!(
         AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular),

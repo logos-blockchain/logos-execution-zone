@@ -228,7 +228,6 @@ pub fn initial_state() -> V03State {
 mod tests {
     use std::str::FromStr as _;
 
-    use key_protocol::key_management::viewing::ViewingSecretKey;
     use program_loader_core::LoaderActorState as _;
 
     use super::*;
@@ -301,12 +300,12 @@ mod tests {
         // `VSK_*` stays pinned separately because it is the last value on the vsk -> vpk leg that
         // a test can compare directly.
         assert_eq!(
-            init_private_accs_keys[0].key_chain.viewing.secret_key,
-            ViewingSecretKey::new(VSK_D_PRIV_ACC_A, VSK_Z_PRIV_ACC_A)
+            init_private_accs_keys[0].key_chain.viewing.seed,
+            lee_core::ViewingSeed::from_halves(VSK_D_PRIV_ACC_A, VSK_Z_PRIV_ACC_A)
         );
         assert_eq!(
-            init_private_accs_keys[1].key_chain.viewing.secret_key,
-            ViewingSecretKey::new(VSK_D_PRIV_ACC_B, VSK_Z_PRIV_ACC_B)
+            init_private_accs_keys[1].key_chain.viewing.seed,
+            lee_core::ViewingSeed::from_halves(VSK_D_PRIV_ACC_B, VSK_Z_PRIV_ACC_B)
         );
 
         assert_eq!(
@@ -327,10 +326,15 @@ mod tests {
         assert_eq!(bindings.len(), accounts.len());
 
         for (data, binding) in accounts.iter().zip(&bindings) {
-            let vsk = &data.key_chain.viewing.secret_key;
+            let viewing = &data.key_chain.viewing;
             assert_eq!(binding.address, data.account_id());
             assert_eq!(
-                Recipient::recover(binding.address, &binding.note, &vsk.d, &vsk.z),
+                Recipient::recover(
+                    binding.address,
+                    &binding.note,
+                    viewing.scheme,
+                    &viewing.seed
+                ),
                 Some(data.recipient())
             );
             assert_eq!(state.recovery_binding(binding.address), Some(&binding.note));

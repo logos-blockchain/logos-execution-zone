@@ -17,7 +17,7 @@ use lee_core::{
     SharedSecretKey, WitnessKind,
     account::{Account, Actor, ActorState, Nonce},
     compute_digest_for_path,
-    encryption::{Ciphertext, EncryptedNote, MlKem768EncapsulationKey, ViewingPublicKey},
+    encryption::{Ciphertext, EncryptedNote, ViewingPublicKey},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::PdaSeed,
     signing_key::{KeyType, SigningKeyState},
@@ -1430,7 +1430,10 @@ pub fn dummy_output() -> DummyOutput {
 /// ciphertext epk toward a throwaway key.
 fn random_dummy_note() -> EncryptedNote {
     let ciphertext_len = usize::try_from(CIPHERTEXT_PAD_SIZE).expect("pad size fits in usize");
-    let throwaway_ek = MlKem768EncapsulationKey::from_seed(&random_bytes(), &random_bytes());
+    let throwaway_ek = ViewingPublicKey::from_seed(
+        lee_core::ViewingScheme::MlKem768,
+        &lee_core::ViewingSeed::from_halves(random_bytes(), random_bytes()),
+    );
     let (_, epk) = SharedSecretKey::encapsulate(&throwaway_ek);
     EncryptedNote {
         ciphertext: Ciphertext::from_inner(random_vec(ciphertext_len)),
@@ -1452,7 +1455,10 @@ mod tests {
     fn private_shared_is_private() {
         let acc = AccountIdentity::PrivateShared {
             ask: AuthorizationSecretKey([0; 32]),
-            vpk: ViewingPublicKey::from_seed(&[2_u8; 32], &[3_u8; 32]),
+            vpk: ViewingPublicKey::from_seed(
+                lee_core::ViewingScheme::MlKem768,
+                &lee_core::ViewingSeed::from_halves([2_u8; 32], [3_u8; 32]),
+            ),
         };
         assert!(acc.is_private());
         assert!(!acc.is_public());
@@ -1460,7 +1466,10 @@ mod tests {
 
     fn private_state() -> State {
         let npk = NullifierPublicKey([0; 32]);
-        let vpk = ViewingPublicKey::from_seed(&[0; 32], &[0; 32]);
+        let vpk = ViewingPublicKey::from_seed(
+            lee_core::ViewingScheme::MlKem768,
+            &lee_core::ViewingSeed::from_halves([0; 32], [0; 32]),
+        );
         let account_id = lee::AccountId::from((&npk, &vpk));
         let pre_state = PreparedAccount {
             account_id,
@@ -1479,7 +1488,10 @@ mod tests {
 
     fn public_state() -> State {
         let npk = NullifierPublicKey([0; 32]);
-        let vpk = ViewingPublicKey::from_seed(&[0; 32], &[0; 32]);
+        let vpk = ViewingPublicKey::from_seed(
+            lee_core::ViewingScheme::MlKem768,
+            &lee_core::ViewingSeed::from_halves([0; 32], [0; 32]),
+        );
         let account_id = lee::AccountId::from((&npk, &vpk));
         let account = PreparedAccount {
             account_id,
@@ -1823,7 +1835,10 @@ mod tests {
     fn a_keyed_pda_is_derived_from_its_binding_and_stays_unauthorized() {
         let nsk = [1; 32];
         let npk = NullifierPublicKey::from(&nsk);
-        let vpk = ViewingPublicKey::from_seed(&[2; 32], &[3; 32]);
+        let vpk = ViewingPublicKey::from_seed(
+            lee_core::ViewingScheme::MlKem768,
+            &lee_core::ViewingSeed::from_halves([2; 32], [3; 32]),
+        );
         let authority = AccountId::new([4; 32]);
         let seed = PdaSeed::new([5; 32]);
         let kind = PrivateAccountKind::Pda {
@@ -2182,7 +2197,10 @@ mod tests {
         let (private, public) = (AccountId::new([1; 32]), AccountId::new([2; 32]));
         let mut present = manager(vec![State::Private(Box::new(AccountPreparedData {
             kind: WitnessKind::Regular(RegularKey::Nullifying([4; 32])),
-            vpk: ViewingPublicKey::from_seed(&[0; 32], &[0; 32]),
+            vpk: ViewingPublicKey::from_seed(
+                lee_core::ViewingScheme::MlKem768,
+                &lee_core::ViewingSeed::from_halves([0; 32], [0; 32]),
+            ),
             pre_state: PreparedAccount {
                 account_id: private,
                 account: Account::default(),
@@ -2223,7 +2241,10 @@ mod tests {
             mention_openings: HashMap::from([(mentioned, [9; 32])]),
             ..manager(vec![State::Private(Box::new(AccountPreparedData {
                 kind: WitnessKind::Regular(RegularKey::Nullifying([4; 32])),
-                vpk: ViewingPublicKey::from_seed(&[0; 32], &[0; 32]),
+                vpk: ViewingPublicKey::from_seed(
+                    lee_core::ViewingScheme::MlKem768,
+                    &lee_core::ViewingSeed::from_halves([0; 32], [0; 32]),
+                ),
                 pre_state: PreparedAccount {
                     account_id: private,
                     account: Account::default(),

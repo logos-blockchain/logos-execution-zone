@@ -395,7 +395,10 @@ impl Default for DummyOutput {
         Self {
             commitment_seed: [0; 32],
             note: EncryptedNote {
-                epk: crate::EphemeralPublicKey(vec![0; crate::ML_KEM_768_CIPHERTEXT_LEN]),
+                epk: crate::EphemeralPublicKey(vec![
+                    0;
+                    crate::ViewingScheme::MlKem768.ciphertext_len()
+                ]),
                 ..EncryptedNote::default()
             },
         }
@@ -611,7 +614,10 @@ mod tests {
     // opening blinds.
     fn receiver() -> PrivateWitness {
         PrivateWitness {
-            vpk: ViewingPublicKey::from_seed(&[1; 32], &[2; 32]),
+            vpk: ViewingPublicKey::from_seed(
+                crate::ViewingScheme::MlKem768,
+                &crate::ViewingSeed::from_halves([1; 32], [2; 32]),
+            ),
             random_seed: [3; 32],
             kind: WitnessKind::Regular(RegularKey::Nullifying(NSK)),
             nullifier: NullifierWitness::Init {
@@ -850,7 +856,10 @@ mod tests {
     fn private_witness_account_id_matches_its_derivation() {
         let nsk = [3; 32];
         let npk = NullifierPublicKey::from(&nsk);
-        let vpk = ViewingPublicKey::from_seed(&[1; 32], &[2; 32]);
+        let vpk = ViewingPublicKey::from_seed(
+            crate::ViewingScheme::MlKem768,
+            &crate::ViewingSeed::from_halves([1; 32], [2; 32]),
+        );
         let witness = |kind| PrivateWitness {
             vpk: vpk.clone(),
             random_seed: [4; 32],
@@ -905,7 +914,8 @@ mod tests {
         let vpk = receiver().vpk;
 
         let expected_authorized: Vec<u8> = [
-            vpk.to_bytes().as_slice(), // vpk: 1184 bytes
+            &[0],                      // vpk: scheme ML-KEM-768
+            vpk.to_bytes().as_slice(), // and its 1184 bytes
             &[3; 32],                  // random_seed
             &[0, 0],                   // kind: Regular(Authorized)
             &[2; 32],
@@ -921,7 +931,8 @@ mod tests {
         ]
         .concat();
         let expected_pda: Vec<u8> = [
-            vpk.to_bytes().as_slice(), // vpk: 1184 bytes
+            &[0],                      // vpk: scheme ML-KEM-768
+            vpk.to_bytes().as_slice(), // and its 1184 bytes
             &[3; 32],                  // random_seed
             &[1],                      // kind: Pda
             &NSK,

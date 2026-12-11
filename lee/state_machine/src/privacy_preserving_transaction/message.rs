@@ -95,7 +95,10 @@ pub mod tests {
 
         let npk1 = NullifierPublicKey::from(&nsk1);
         let npk2 = NullifierPublicKey::from(&nsk2);
-        let vpk = ViewingPublicKey::from_seed(&[7; 32], &[8; 32]);
+        let vpk = ViewingPublicKey::from_seed(
+            lee_core::ViewingScheme::MlKem768,
+            &lee_core::ViewingSeed::from_halves([7; 32], [8; 32]),
+        );
 
         let nonces =
             BTreeMap::from([1, 2, 3].map(|tag| (AccountId::new([tag; 32]), Nonce(tag.into()))));

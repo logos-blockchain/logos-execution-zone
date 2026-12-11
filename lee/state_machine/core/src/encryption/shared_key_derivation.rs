@@ -6,120 +6,284 @@ use ml_kem::Encapsulate as _;
 use ml_kem::{Decapsulate as _, KeyExport as _, Seed};
 use serde::{
     Serialize,
-    de::{self, Deserialize, Deserializer, SeqAccess, Visitor},
+    de::{self, Deserialize, Deserializer, Visitor},
 };
 
-use crate::{EphemeralPublicKey, SharedSecretKey};
+use crate::{
+    EphemeralPublicKey, EphemeralSecretKey, SharedSecretKey,
+    keys::{ViewingScheme, ViewingSeed},
+};
 
-/// ML-KEM-768 encapsulation key bytes (1184 bytes, opaque to this crate).
+macro_rules! ml_kem_scheme {
+    ($scheme:ident, $ek:ty, $dk:ty, $pk_len:expr, $ct_len:expr) => {
+        impl ViewingKem for $scheme {
+            type DecapsulationKey = $dk;
+            type EncapsulationKey = $ek;
+
+            const CIPHERTEXT_LEN: usize = $ct_len;
+            const PUBLIC_KEY_LEN: usize = $pk_len;
+            const SCHEME: ViewingScheme = ViewingScheme::$scheme;
+
+            fn keygen(seed: &ViewingSeed) -> (Self::DecapsulationKey, Self::EncapsulationKey) {
+                let dk = <$dk>::from_seed(Seed::from(seed.0));
+                let ek = dk.encapsulation_key().clone();
+                (dk, ek)
+            }
+
+            fn encapsulate_deterministic(
+                ek: &Self::EncapsulationKey,
+                esk: &EphemeralSecretKey,
+            ) -> (SharedSecretKey, EphemeralPublicKey) {
+                let m: ml_kem::B32 = ml_kem::array::Array::try_from(esk.0.as_slice())
+                    .expect("EphemeralSecretKey is 32 bytes");
+                let (ct, ss) = ek.encapsulate_deterministic(&m);
+                (shared_secret(&ss), EphemeralPublicKey(ct.to_vec()))
+            }
+
+            fn decapsulate(
+                dk: &Self::DecapsulationKey,
+                ct: &EphemeralPublicKey,
+            ) -> Option<SharedSecretKey> {
+                (ct.0.len() == Self::CIPHERTEXT_LEN)
+                    .then(|| dk.decapsulate_slice(&ct.0).ok())
+                    .flatten()
+                    .map(|ss| shared_secret(&ss))
+            }
+        }
+    };
+}
+
+/// A key encapsulation mechanism a viewing key can use.
+pub trait ViewingKem {
+    const SCHEME: ViewingScheme;
+    const PUBLIC_KEY_LEN: usize;
+    /// The ciphertext length: what a note under this scheme carries as its `epk`, and what a
+    /// filler note mimicking one is padded to.
+    const CIPHERTEXT_LEN: usize;
+    type EncapsulationKey;
+    type DecapsulationKey;
+
+    fn keygen(seed: &ViewingSeed) -> (Self::DecapsulationKey, Self::EncapsulationKey);
+
+    fn encapsulate_deterministic(
+        ek: &Self::EncapsulationKey,
+        esk: &EphemeralSecretKey,
+    ) -> (SharedSecretKey, EphemeralPublicKey);
+
+    fn decapsulate(dk: &Self::DecapsulationKey, ct: &EphemeralPublicKey)
+    -> Option<SharedSecretKey>;
+}
+
+pub struct MlKem768;
+pub struct MlKem1024;
+
+ml_kem_scheme!(
+    MlKem768,
+    ml_kem::EncapsulationKey768,
+    ml_kem::DecapsulationKey768,
+    1184,
+    1088
+);
+ml_kem_scheme!(
+    MlKem1024,
+    ml_kem::EncapsulationKey1024,
+    ml_kem::DecapsulationKey1024,
+    1568,
+    1568
+);
+
+impl ViewingScheme {
+    #[must_use]
+    pub const fn public_key_len(self) -> usize {
+        match self {
+            Self::MlKem768 => MlKem768::PUBLIC_KEY_LEN,
+            Self::MlKem1024 => MlKem1024::PUBLIC_KEY_LEN,
+        }
+    }
+
+    #[must_use]
+    pub const fn ciphertext_len(self) -> usize {
+        match self {
+            Self::MlKem768 => MlKem768::CIPHERTEXT_LEN,
+            Self::MlKem1024 => MlKem1024::CIPHERTEXT_LEN,
+        }
+    }
+
+    /// The scheme whose ciphertexts have length `len`: each scheme's is distinct.
+    #[must_use]
+    pub fn from_ciphertext_len(len: usize) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|scheme| scheme.ciphertext_len() == len)
+    }
+
+    /// The scheme whose public keys have length `len`: each scheme's is distinct.
+    #[must_use]
+    pub fn from_public_key_len(len: usize) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|scheme| scheme.public_key_len() == len)
+    }
+}
+
+/// A viewing public key with its scheme. Encoded as the scheme byte followed by the raw key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MlKem768EncapsulationKey(ml_kem::EncapsulationKey768);
+pub enum ViewingPublicKey {
+    MlKem768(ml_kem::EncapsulationKey768),
+    MlKem1024(ml_kem::EncapsulationKey1024),
+}
 
-impl PartialOrd for MlKem768EncapsulationKey {
+impl ViewingPublicKey {
+    #[must_use]
+    pub const fn scheme(&self) -> ViewingScheme {
+        match self {
+            Self::MlKem768(_) => ViewingScheme::MlKem768,
+            Self::MlKem1024(_) => ViewingScheme::MlKem1024,
+        }
+    }
+
+    /// The raw key, without its scheme.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::MlKem768(ek) => ek.to_bytes().to_vec(),
+            Self::MlKem1024(ek) => ek.to_bytes().to_vec(),
+        }
+    }
+
+    /// The public key of `seed` under `scheme`.
+    #[must_use]
+    pub fn from_seed(scheme: ViewingScheme, seed: &ViewingSeed) -> Self {
+        match scheme {
+            ViewingScheme::MlKem768 => Self::MlKem768(MlKem768::keygen(seed).1),
+            ViewingScheme::MlKem1024 => Self::MlKem1024(MlKem1024::keygen(seed).1),
+        }
+    }
+
+    /// A raw key of `scheme`, validated.
+    fn parse(scheme: ViewingScheme, bytes: &[u8]) -> Option<Self> {
+        match scheme {
+            ViewingScheme::MlKem768 => bytes
+                .try_into()
+                .ok()
+                .and_then(|key| ml_kem::EncapsulationKey768::new(&key).ok())
+                .map(Self::MlKem768),
+            ViewingScheme::MlKem1024 => bytes
+                .try_into()
+                .ok()
+                .and_then(|key| ml_kem::EncapsulationKey1024::new(&key).ok())
+                .map(Self::MlKem1024),
+        }
+    }
+
+    /// A raw key of `scheme`, validated.
+    #[cfg(feature = "host")]
+    pub fn from_scheme_bytes(
+        scheme: ViewingScheme,
+        bytes: &[u8],
+    ) -> Result<Self, crate::error::LeeCoreError> {
+        Self::parse(scheme, bytes).ok_or_else(|| {
+            crate::error::LeeCoreError::DeserializationError(format!(
+                "not a valid {scheme:?} encapsulation key of {} bytes",
+                scheme.public_key_len()
+            ))
+        })
+    }
+
+    /// A raw key, its scheme taken from its length.
+    #[cfg(feature = "host")]
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, crate::error::LeeCoreError> {
+        let scheme = ViewingScheme::from_public_key_len(bytes.len()).ok_or_else(|| {
+            crate::error::LeeCoreError::DeserializationError(format!(
+                "no viewing scheme has {}-byte public keys",
+                bytes.len()
+            ))
+        })?;
+        Self::from_scheme_bytes(scheme, bytes)
+    }
+
+    /// The scheme byte followed by the raw key.
+    #[must_use]
+    pub fn to_tagged_bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![self.scheme().to_byte()];
+        bytes.extend(self.to_bytes());
+        bytes
+    }
+
+    fn from_tagged_bytes(bytes: &[u8]) -> Option<Self> {
+        let (&tag, key) = bytes.split_first()?;
+        Self::parse(ViewingScheme::from_byte(tag)?, key)
+    }
+}
+
+impl PartialOrd for ViewingPublicKey {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for MlKem768EncapsulationKey {
+impl Ord for ViewingPublicKey {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        let self_raw = self.to_bytes();
-        let other_raw = other.to_bytes();
-
-        self_raw.cmp(&other_raw)
+        self.to_tagged_bytes().cmp(&other.to_tagged_bytes())
     }
 }
 
-impl BorshSerialize for MlKem768EncapsulationKey {
+impl BorshSerialize for ViewingPublicKey {
     fn serialize<W: std::io::prelude::Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        let raw_bytes = self.to_bytes();
-        writer.write_all(&raw_bytes)
+        writer.write_all(&self.to_tagged_bytes())
     }
 }
 
-impl Serialize for MlKem768EncapsulationKey {
+impl BorshDeserialize for ViewingPublicKey {
+    fn deserialize_reader<R: std::io::prelude::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let scheme = ViewingScheme::deserialize_reader(reader)?;
+        let mut key = vec![0_u8; scheme.public_key_len()];
+        reader.read_exact(&mut key)?;
+        Self::parse(scheme, &key).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "not a valid viewing public key",
+            )
+        })
+    }
+}
+
+impl Serialize for ViewingPublicKey {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
-        let raw_bytes = self.to_bytes();
-        serializer.serialize_bytes(&raw_bytes)
+        serializer.serialize_bytes(&self.to_tagged_bytes())
     }
 }
 
-impl BorshDeserialize for MlKem768EncapsulationKey {
-    fn deserialize_reader<R: std::io::prelude::Read>(reader: &mut R) -> std::io::Result<Self> {
-        let mut buff = [0_u8; Self::LEN];
-        reader.read_exact(&mut buff)?;
-
-        let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> =
-            buff.as_slice().try_into().map_err(|_e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("MlKem768EncapsulationKey must be {} bytes", Self::LEN),
-                )
-            })?;
-
-        let ek = ml_kem::EncapsulationKey768::new(&ek_bytes).map_err(|_e| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "MlKem768EncapsulationKey failed validation",
-            )
-        })?;
-
-        Ok(Self(ek))
-    }
-}
-
-impl<'de> Deserialize<'de> for MlKem768EncapsulationKey {
+impl<'de> Deserialize<'de> for ViewingPublicKey {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         struct KeyVisitor;
 
-        impl KeyVisitor {
-            fn build<E: de::Error>(bytes: &[u8]) -> Result<MlKem768EncapsulationKey, E> {
-                let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> = bytes
-                    .try_into()
-                    .map_err(|_e| E::invalid_length(bytes.len(), &"1184 bytes"))?;
-
-                let ek = ml_kem::EncapsulationKey768::new(&ek_bytes)
-                    .map_err(|_e| E::custom("MlKem768EncapsulationKey failed validation"))?;
-
-                Ok(MlKem768EncapsulationKey(ek))
-            }
-        }
-
         impl<'de> Visitor<'de> for KeyVisitor {
-            type Value = MlKem768EncapsulationKey;
+            type Value = ViewingPublicKey;
 
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(
-                    formatter,
-                    "{} bytes of an ML-KEM-768 encapsulation key",
-                    MlKem768EncapsulationKey::LEN
-                )
+                formatter.write_str("a viewing scheme byte followed by its encapsulation key")
             }
 
             fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
-                Self::build(v)
+                ViewingPublicKey::from_tagged_bytes(v)
+                    .ok_or_else(|| E::custom("not a valid viewing public key"))
             }
 
             // Formats like JSON represent bytes as a sequence of integers.
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                const LEN: usize = MlKem768EncapsulationKey::LEN;
-                let mut buf = Vec::with_capacity(LEN);
-
-                while let Some(b) = seq.next_element::<u8>()? {
-                    if buf.len() == LEN {
-                        // More elements than expected.
-                        return Err(de::Error::invalid_length(LEN + 1, &self));
-                    }
-                    buf.push(b);
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut bytes = Vec::new();
+                while let Some(byte) = seq.next_element::<u8>()? {
+                    bytes.push(byte);
                 }
-
-                Self::build(&buf)
+                ViewingPublicKey::from_tagged_bytes(&bytes)
+                    .ok_or_else(|| de::Error::custom("not a valid viewing public key"))
             }
         }
 
@@ -127,208 +291,150 @@ impl<'de> Deserialize<'de> for MlKem768EncapsulationKey {
     }
 }
 
-pub type ViewingPublicKey = MlKem768EncapsulationKey;
-
-impl MlKem768EncapsulationKey {
-    /// Expected byte length of an ML-KEM-768 encapsulation key.
-    pub const LEN: usize = 1184;
-
-    /// Construct from raw bytes, returning an error if the length is not [`Self::LEN`] or bytes
-    /// represent invalid key.
-    #[cfg(feature = "host")]
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, crate::error::LeeCoreError> {
-        let ek_bytes: ml_kem::kem::Key<ml_kem::EncapsulationKey768> =
-            bytes.try_into().map_err(|_e| {
-                crate::error::LeeCoreError::DeserializationError(format!(
-                    "MlKem768EncapsulationKey must be {} bytes, got {}",
-                    Self::LEN,
-                    bytes.len()
-                ))
-            })?;
-        let ek_obj = ml_kem::EncapsulationKey768::new(&ek_bytes).map_err(|_e| {
-            crate::error::LeeCoreError::DeserializationError(
-                "MlKem768EncapsulationKey failed validation".to_owned(),
-            )
-        })?;
-        Ok(Self(ek_obj))
-    }
-
-    #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        self.0.to_bytes().to_vec()
-    }
-
-    /// Derive the ML-KEM-768 encapsulation key from the FIPS 203 seed halves `d` and `z`.
-    #[must_use]
-    pub fn from_seed(d: &[u8; 32], z: &[u8; 32]) -> Self {
-        let mut seed = Seed::default();
-        seed[..32].copy_from_slice(d);
-        seed[32..].copy_from_slice(z);
-        let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-        Self(dk.encapsulation_key().clone())
-    }
-}
-
-impl From<ml_kem::EncapsulationKey768> for MlKem768EncapsulationKey {
-    fn from(value: ml_kem::EncapsulationKey768) -> Self {
-        Self(value)
-    }
-}
-
-impl From<MlKem768EncapsulationKey> for ml_kem::EncapsulationKey768 {
-    fn from(value: MlKem768EncapsulationKey) -> Self {
-        value.0
-    }
-}
-
-impl AsRef<ml_kem::EncapsulationKey768> for MlKem768EncapsulationKey {
-    fn as_ref(&self) -> &ml_kem::EncapsulationKey768 {
-        &self.0
-    }
-}
-
 impl SharedSecretKey {
-    /// Sender: encapsulate a fresh shared secret toward `ek`.
+    /// Sender: encapsulate a fresh shared secret toward `ek`, under its scheme.
     ///
-    /// Returns `(shared_secret, ciphertext)`.  The ciphertext must be included in the transaction
-    /// as the `EphemeralPublicKey`; the receiver recovers the same shared secret via
-    /// [`Self::decapsulate`].
+    /// Returns `(shared_secret, ciphertext)`. The ciphertext travels as the `EphemeralPublicKey`;
+    /// the receiver recovers the same shared secret via [`Self::decapsulate`].
     #[cfg(feature = "host")]
     #[must_use]
-    pub fn encapsulate(ek: &MlKem768EncapsulationKey) -> (Self, EphemeralPublicKey) {
-        let (ct, ss) = ek.as_ref().encapsulate();
-        let ss_bytes: [u8; 32] = ss
-            .as_slice()
-            .try_into()
-            .expect("ML-KEM shared key is 32 bytes");
-        (Self(ss_bytes), EphemeralPublicKey(ct.to_vec()))
+    pub fn encapsulate(ek: &ViewingPublicKey) -> (Self, EphemeralPublicKey) {
+        match ek {
+            ViewingPublicKey::MlKem768(ek) => {
+                let (ct, ss) = ek.encapsulate();
+                (shared_secret(&ss), EphemeralPublicKey(ct.to_vec()))
+            }
+            ViewingPublicKey::MlKem1024(ek) => {
+                let (ct, ss) = ek.encapsulate();
+                (shared_secret(&ss), EphemeralPublicKey(ct.to_vec()))
+            }
+        }
     }
 
-    /// Deterministically encapsulate a shared secret toward `ek` using a
-    /// pre-derived `esk` as the ML-KEM encapsulation randomness.
+    /// Deterministically encapsulate a shared secret toward `ek`, under its scheme, using a
+    /// pre-derived `esk` as the encapsulation randomness.
     ///
-    /// The `esk` must be derived via `derive_esk(account_id, random_seed, nonce)`
+    /// The `esk` must be derived via `EphemeralSecretKey::new(account_id, random_seed, nonce)`,
     /// which binds it to the account and incorporates OS entropy.
     #[must_use]
     pub fn encapsulate_deterministic(
-        ek: &MlKem768EncapsulationKey,
-        esk: &crate::encryption::EphemeralSecretKey,
+        ek: &ViewingPublicKey,
+        esk: &EphemeralSecretKey,
     ) -> (Self, EphemeralPublicKey) {
-        let m: ml_kem::B32 = ml_kem::array::Array::try_from(esk.0.as_slice())
-            .expect("EphemeralSecretKey is 32 bytes");
-
-        let (ct, ss) = ek.as_ref().encapsulate_deterministic(&m);
-        let ss_bytes: [u8; 32] = ss
-            .as_slice()
-            .try_into()
-            .expect("ML-KEM shared key is 32 bytes");
-        (Self(ss_bytes), EphemeralPublicKey(ct.to_vec()))
+        match ek {
+            ViewingPublicKey::MlKem768(ek) => MlKem768::encapsulate_deterministic(ek, esk),
+            ViewingPublicKey::MlKem1024(ek) => MlKem1024::encapsulate_deterministic(ek, esk),
+        }
     }
 
-    /// Receiver: decapsulate the shared secret from a KEM ciphertext.
+    /// Receiver: decapsulate the shared secret from a ciphertext under the viewing key `seed`
+    /// expands to in `scheme`.
     ///
-    /// Returns `None` if the `EphemeralPublicKey` is not exactly [`ML_KEM_768_CIPHERTEXT_LEN`]
-    /// bytes — callers on the wallet scan path should skip the output rather than panic on
-    /// malformed chain data.
-    ///
-    /// `d` and `z` are the two 32-byte halves of the FIPS 203 `ViewingSecretKey` seed.
+    /// Returns `None` if the ciphertext is not of `scheme`'s length: callers on the wallet scan
+    /// path skip such an output rather than panic on malformed chain data.
     #[must_use]
     pub fn decapsulate(
+        scheme: ViewingScheme,
         ciphertext: &EphemeralPublicKey,
-        d: &[u8; 32],
-        z: &[u8; 32],
+        seed: &ViewingSeed,
     ) -> Option<Self> {
-        let mut seed = Seed::default();
-        seed[..32].copy_from_slice(d);
-        seed[32..].copy_from_slice(z);
-        let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-        let ss = dk.decapsulate_slice(&ciphertext.0).ok()?;
-        let ss_bytes: [u8; 32] = ss
-            .as_slice()
-            .try_into()
-            .expect("ML-KEM shared key is 32 bytes");
-        Some(Self(ss_bytes))
+        match scheme {
+            ViewingScheme::MlKem768 => MlKem768::decapsulate(&MlKem768::keygen(seed).0, ciphertext),
+            ViewingScheme::MlKem1024 => {
+                MlKem1024::decapsulate(&MlKem1024::keygen(seed).0, ciphertext)
+            }
+        }
     }
+}
+
+fn shared_secret(ss: &[u8]) -> SharedSecretKey {
+    SharedSecretKey(ss.try_into().expect("ML-KEM shared key is 32 bytes"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ML_KEM_768_CIPHERTEXT_LEN;
+
+    const SEED: ViewingSeed = ViewingSeed([1; 64]);
 
     #[test]
-    fn encapsulate_decapsulate_round_trip() {
-        let d = [1_u8; 32];
-        let z = [2_u8; 32];
+    fn each_scheme_round_trips_and_has_its_lengths() {
+        for scheme in ViewingScheme::ALL {
+            let ek = ViewingPublicKey::from_seed(scheme, &SEED);
+            assert_eq!(ek.scheme(), scheme);
+            assert_eq!(ek.to_bytes().len(), scheme.public_key_len());
 
-        let mut seed = Seed::default();
-        seed[..32].copy_from_slice(&d);
-        seed[32..].copy_from_slice(&z);
+            let (sender, epk) = SharedSecretKey::encapsulate(&ek);
+            assert_eq!(epk.0.len(), scheme.ciphertext_len());
+            let receiver = SharedSecretKey::decapsulate(scheme, &epk, &SEED).unwrap();
+            assert_eq!(sender.0, receiver.0);
+        }
+    }
 
-        let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-        let ek = MlKem768EncapsulationKey(dk.encapsulation_key().clone());
+    #[test]
+    fn deterministic_encapsulation_depends_only_on_the_key_and_esk() {
+        let esk = EphemeralSecretKey([3; 32]);
+        for scheme in ViewingScheme::ALL {
+            let ek = ViewingPublicKey::from_seed(scheme, &SEED);
+            let (first, first_ct) = SharedSecretKey::encapsulate_deterministic(&ek, &esk);
+            let (second, second_ct) = SharedSecretKey::encapsulate_deterministic(&ek, &esk);
+            assert_eq!((first.0, first_ct), (second.0, second_ct.clone()));
+            assert_eq!(
+                SharedSecretKey::decapsulate(scheme, &second_ct, &SEED)
+                    .unwrap()
+                    .0,
+                first.0
+            );
+        }
+    }
 
-        let (sender_ss, epk) = SharedSecretKey::encapsulate(&ek);
-        let receiver_ss = SharedSecretKey::decapsulate(&epk, &d, &z).unwrap();
+    #[test]
+    fn the_same_seed_gives_unrelated_keys_under_each_scheme() {
+        assert_ne!(
+            ViewingPublicKey::from_seed(ViewingScheme::MlKem768, &SEED).to_bytes()[..32],
+            ViewingPublicKey::from_seed(ViewingScheme::MlKem1024, &SEED).to_bytes()[..32]
+        );
+    }
 
-        assert_eq!(sender_ss.0, receiver_ss.0, "shared secrets must match");
+    #[test]
+    fn a_ciphertext_of_another_length_never_decapsulates() {
+        for scheme in ViewingScheme::ALL {
+            for len in [0, 100, scheme.ciphertext_len() + 1] {
+                let epk = EphemeralPublicKey(vec![42; len]);
+                assert!(SharedSecretKey::decapsulate(scheme, &epk, &SEED).is_none());
+            }
+        }
+        let ek = ViewingPublicKey::from_seed(ViewingScheme::MlKem1024, &SEED);
+        let (_, epk) = SharedSecretKey::encapsulate(&ek);
+        assert!(SharedSecretKey::decapsulate(ViewingScheme::MlKem768, &epk, &SEED).is_none());
+    }
+
+    #[test]
+    fn a_key_encodes_as_its_scheme_and_raw_bytes_in_borsh_and_serde() {
+        for scheme in ViewingScheme::ALL {
+            let ek = ViewingPublicKey::from_seed(scheme, &SEED);
+            let encoded = borsh::to_vec(&ek).unwrap();
+            assert_eq!(encoded[0], scheme.to_byte());
+            assert_eq!(encoded[1..], ek.to_bytes());
+            assert_eq!(borsh::from_slice::<ViewingPublicKey>(&encoded).unwrap(), ek);
+
+            let json = serde_json::to_string(&ek).unwrap();
+            assert_eq!(serde_json::from_str::<ViewingPublicKey>(&json).unwrap(), ek);
+            assert_eq!(ViewingPublicKey::from_bytes(&ek.to_bytes()).unwrap(), ek);
+        }
+        assert!(borsh::from_slice::<ViewingPublicKey>(&[2]).is_err());
+    }
+
+    #[test]
+    fn ml_kem_768_matches_the_seed_halves_it_replaced() {
+        let mut seed = [0; 64];
+        seed[..32].copy_from_slice(&[1; 32]);
+        seed[32..].copy_from_slice(&[2; 32]);
+        let dk = ml_kem::DecapsulationKey768::from_seed(Seed::from(seed));
+
         assert_eq!(
-            epk.0.len(),
-            ML_KEM_768_CIPHERTEXT_LEN,
-            "ML-KEM-768 ciphertext length"
+            ViewingPublicKey::from_seed(ViewingScheme::MlKem768, &ViewingSeed(seed)),
+            ViewingPublicKey::MlKem768(dk.encapsulation_key().clone())
         );
-    }
-
-    #[test]
-    fn decapsulate_returns_none_for_malformed_epk() {
-        let d = [1_u8; 32];
-        let z = [2_u8; 32];
-
-        // Too short — 100 bytes instead of ML_KEM_768_CIPHERTEXT_LEN.
-        let short_epk = EphemeralPublicKey(vec![42_u8; 100]);
-        assert!(
-            SharedSecretKey::decapsulate(&short_epk, &d, &z).is_none(),
-            "short EphemeralPublicKey must return None"
-        );
-
-        // Too long — ML_KEM_768_CIPHERTEXT_LEN + 1.
-        let long_epk = EphemeralPublicKey(vec![42_u8; ML_KEM_768_CIPHERTEXT_LEN + 1]);
-        assert!(
-            SharedSecretKey::decapsulate(&long_epk, &d, &z).is_none(),
-            "long EphemeralPublicKey must return None"
-        );
-
-        // Empty.
-        let empty_epk = EphemeralPublicKey(vec![]);
-        assert!(
-            SharedSecretKey::decapsulate(&empty_epk, &d, &z).is_none(),
-            "empty EphemeralPublicKey must return None"
-        );
-    }
-
-    #[test]
-    fn different_vpks_produce_different_shared_secrets() {
-        let (d1, z1) = ([1_u8; 32], [2_u8; 32]);
-        let (d2, z2) = ([3_u8; 32], [4_u8; 32]);
-
-        let ek1 = {
-            let mut seed = Seed::default();
-            seed[..32].copy_from_slice(&d1);
-            seed[32..].copy_from_slice(&z1);
-            let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-            MlKem768EncapsulationKey(dk.encapsulation_key().clone())
-        };
-        let ek2 = {
-            let mut seed = Seed::default();
-            seed[..32].copy_from_slice(&d2);
-            seed[32..].copy_from_slice(&z2);
-            let dk = ml_kem::DecapsulationKey768::from_seed(seed);
-            MlKem768EncapsulationKey(dk.encapsulation_key().clone())
-        };
-
-        let (ss1, _) = SharedSecretKey::encapsulate(&ek1);
-        let (ss2, _) = SharedSecretKey::encapsulate(&ek2);
-
-        assert_ne!(ss1.0, ss2.0);
     }
 }

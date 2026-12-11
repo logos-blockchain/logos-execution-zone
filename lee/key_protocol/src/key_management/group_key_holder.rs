@@ -1,14 +1,17 @@
 use aes_gcm::{Aes256Gcm, KeyInit as _, aead::Aead as _};
 use lee_core::{
-    SharedSecretKey,
-    encryption::{EphemeralPublicKey, ML_KEM_768_CIPHERTEXT_LEN, ViewingPublicKey},
+    SharedSecretKey, ViewingScheme, ViewingSeed,
+    encryption::{EphemeralPublicKey, ViewingPublicKey},
     program::{PdaSeed, ProgramId},
 };
 use rand::{RngCore as _, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, digest::FixedOutput as _};
 
-use super::{KeyChain, secret_holders::SecretSpendingKey, viewing::ViewingSecretKey};
+use super::{KeyChain, secret_holders::SecretSpendingKey};
+
+/// The scheme of GMS sealing keys.
+const SEALING_SCHEME: ViewingScheme = ViewingScheme::MlKem768;
 
 /// Public key used to seal a `GroupKeyHolder` for distribution to a recipient.
 ///
@@ -32,29 +35,23 @@ impl SealingPublicKey {
 
     /// Uses os RNG to produce a pair (`secret`, `public_key`).
     #[must_use]
-    pub fn generate_key() -> (ViewingSecretKey, Self) {
-        let mut d = [0_u8; 32];
-        let mut r = [0_u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut d);
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut r);
-        let secret = ViewingSecretKey::new(d, r);
-        let ek_bytes = lee_core::encryption::ViewingPublicKey::from_seed(&d, &r).to_bytes();
-        (secret, Self::from_bytes(ek_bytes))
+    pub fn generate_key() -> (SealingSecretKey, Self) {
+        let mut seed = ViewingSeed([0; 64]);
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut seed.0);
+        let public_key = Self::from(&seed);
+        (seed, public_key)
     }
 }
 
-impl From<&ViewingSecretKey> for SealingPublicKey {
-    fn from(value: &ViewingSecretKey) -> Self {
-        let ek_bytes =
-            lee_core::encryption::ViewingPublicKey::from_seed(&value.d, &value.z).to_bytes();
-
-        Self::from_bytes(ek_bytes)
+impl From<&SealingSecretKey> for SealingPublicKey {
+    fn from(value: &SealingSecretKey) -> Self {
+        Self::from_bytes(ViewingPublicKey::from_seed(SEALING_SCHEME, value).to_bytes())
     }
 }
 
-/// Secret key used to unseal a `GroupKeyHolder` received from another member.
-/// Holds the two 32-byte FIPS 203 seed halves `d` and `z`.
-pub type SealingSecretKey = ViewingSecretKey;
+/// Secret key used to unseal a `GroupKeyHolder` received from another member: a viewing seed
+/// under [`SEALING_SCHEME`].
+pub type SealingSecretKey = ViewingSeed;
 
 /// Manages shared viewing keys for a group of controllers owning private PDAs.
 ///
@@ -203,15 +200,16 @@ impl GroupKeyHolder {
 
     /// Encrypts this holder's GMS under the recipient's [`SealingPublicKey`].
     ///
-    /// Uses ML-KEM-768 encapsulation to derive a shared secret, then AES-256-GCM to encrypt
+    /// Uses KEM encapsulation to derive a shared secret, then AES-256-GCM to encrypt
     /// the payload. The returned bytes are
-    /// `kem_ciphertext (ML_KEM_768_CIPHERTEXT_LEN) || nonce (12) || ciphertext+tag (48)`.
+    /// `kem_ciphertext || nonce (12) || ciphertext+tag (48)`, the KEM ciphertext under
+    /// [`SEALING_SCHEME`].
     ///
     /// Each call generates a fresh KEM encapsulation, so two seals of the same holder produce
     /// different ciphertexts.
     pub fn seal_for(&self, recipient_key: &SealingPublicKey) -> Result<Vec<u8>, SealError> {
-        let sealing_key =
-            ViewingPublicKey::from_bytes(&recipient_key.0).map_err(|_e| SealError::InvalidKey)?;
+        let sealing_key = ViewingPublicKey::from_scheme_bytes(SEALING_SCHEME, &recipient_key.0)
+            .map_err(|_e| SealError::InvalidKey)?;
         let (shared, kem_ct) = SharedSecretKey::encapsulate(&sealing_key);
         let aes_key = Self::seal_kdf(&shared);
         let cipher = Aes256Gcm::new(&aes_key.into());
@@ -224,7 +222,8 @@ impl GroupKeyHolder {
             .encrypt(&nonce, self.gms.as_ref())
             .map_err(|_e| SealError::EncryptionFailed)?;
 
-        let capacity = ML_KEM_768_CIPHERTEXT_LEN
+        let capacity = SEALING_SCHEME
+            .ciphertext_len()
             .checked_add(12)
             .and_then(|n| n.checked_add(ciphertext.len()))
             .ok_or(SealError::SealCapacityOverflow)?;
@@ -240,21 +239,21 @@ impl GroupKeyHolder {
     /// Returns `Err` if the ciphertext is too short or the AES-GCM authentication tag
     /// doesn't verify (wrong key or tampered data).
     pub fn unseal(sealed: &[u8], own_key: &SealingSecretKey) -> Result<Self, SealError> {
-        // kem_ciphertext (ML_KEM_768_CIPHERTEXT_LEN) + nonce (12) = header, then AES-GCM tag (16)
-        // minimum.
-        const HEADER_LEN: usize = ML_KEM_768_CIPHERTEXT_LEN + 12;
+        // kem_ciphertext + nonce (12) = header, then AES-GCM tag (16) minimum.
+        const CT_LEN: usize = SEALING_SCHEME.ciphertext_len();
+        const HEADER_LEN: usize = CT_LEN + 12;
         const MIN_LEN: usize = HEADER_LEN + 16;
 
         if sealed.len() < MIN_LEN {
             return Err(SealError::TooShort);
         }
 
-        let kem_ct = EphemeralPublicKey(sealed[..ML_KEM_768_CIPHERTEXT_LEN].to_vec());
-        let nonce = aes_gcm::Nonce::from_slice(&sealed[ML_KEM_768_CIPHERTEXT_LEN..HEADER_LEN]);
+        let kem_ct = EphemeralPublicKey(sealed[..CT_LEN].to_vec());
+        let nonce = aes_gcm::Nonce::from_slice(&sealed[CT_LEN..HEADER_LEN]);
         let ciphertext = &sealed[HEADER_LEN..];
 
-        let shared = SharedSecretKey::decapsulate(&kem_ct, &own_key.d, &own_key.z)
-            .expect("key_protocol::group_key_holder::GroupKeyHolder::unseal: ML_KEM_768_CIPHERTEXT_LEN guarantees exactly 1088 bytes");
+        let shared = SharedSecretKey::decapsulate(SEALING_SCHEME, &kem_ct, own_key)
+            .expect("the header holds exactly one sealing-scheme ciphertext");
         let aes_key = Self::seal_kdf(&shared);
         let cipher = Aes256Gcm::new(&aes_key.into());
 
@@ -481,7 +480,7 @@ mod tests {
         let recipient_ssk = SecretSpendingKey([7_u8; 32]);
         let recipient_keys = ViewingKeyPair::derive(&recipient_ssk, None);
         let recipient_vpk = recipient_keys.public_key.clone();
-        let recipient_vsk = &recipient_keys.secret_key;
+        let recipient_vsk = &recipient_keys.seed;
 
         let sealed = holder
             .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
@@ -510,7 +509,7 @@ mod tests {
         let recipient_vpk = ViewingKeyPair::derive(&recipient_ssk, None).public_key;
 
         let wrong_keys = ViewingKeyPair::derive(&SecretSpendingKey([99_u8; 32]), None);
-        let wrong_vsk = &wrong_keys.secret_key;
+        let wrong_vsk = &wrong_keys.seed;
 
         let sealed = holder
             .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
@@ -527,7 +526,7 @@ mod tests {
         let recipient_ssk = SecretSpendingKey([7_u8; 32]);
         let recipient_keys = ViewingKeyPair::derive(&recipient_ssk, None);
         let recipient_vpk = recipient_keys.public_key.clone();
-        let recipient_vsk = &recipient_keys.secret_key;
+        let recipient_vsk = &recipient_keys.seed;
 
         let mut sealed = holder
             .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
@@ -557,10 +556,7 @@ mod tests {
     /// Sealed payload is too short.
     #[test]
     fn unseal_too_short_fails() {
-        let vsk = SealingSecretKey {
-            d: [7_u8; 32],
-            z: [0_u8; 32],
-        };
+        let vsk = SealingSecretKey::from_halves([7_u8; 32], [0_u8; 32]);
         let result = GroupKeyHolder::unseal(&[0_u8; 10], &vsk);
         assert!(matches!(result, Err(super::SealError::TooShort)));
     }
@@ -609,7 +605,7 @@ mod tests {
         let bob_ssk = SecretSpendingKey([77_u8; 32]);
         let bob_keys = ViewingKeyPair::derive(&bob_ssk, None);
         let bob_vpk = bob_keys.public_key.clone();
-        let bob_vsk = &bob_keys.secret_key;
+        let bob_vsk = &bob_keys.seed;
 
         let sealed = alice_holder
             .seal_for(&SealingPublicKey::from_bytes(bob_vpk.to_bytes()))

@@ -5,13 +5,10 @@ use chacha20::{
 };
 use risc0_zkvm::sha::{Impl, Sha256 as _};
 use serde::{Deserialize, Serialize};
-pub use shared_key_derivation::{MlKem768EncapsulationKey, ViewingPublicKey};
+pub use shared_key_derivation::{MlKem768, MlKem1024, ViewingKem, ViewingPublicKey};
 
 use crate::{Commitment, account::Account, program::PrivateAccountKind};
 pub mod shared_key_derivation;
-
-/// Length in bytes of an ML-KEM-768 ciphertext (the `EphemeralPublicKey` payload).
-pub const ML_KEM_768_CIPHERTEXT_LEN: usize = 1088;
 
 /// Upper bound on a requested note pad.
 ///
@@ -52,8 +49,7 @@ impl EphemeralSecretKey {
 #[derive(Serialize, Deserialize, Clone, Copy)]
 pub struct SharedSecretKey(pub [u8; 32]);
 
-/// The ML-KEM-768 ciphertext produced during encapsulation; transmitted on-wire in place of the
-/// former ECDH ephemeral public key. Always `ML_KEM_768_CIPHERTEXT_LEN` (1088) bytes.
+/// The KEM ciphertext produced during encapsulation, of its scheme's `ciphertext_len`.
 #[derive(
     Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize,
 )]
@@ -346,9 +342,17 @@ mod tests {
 
         let d = [3_u8; 32];
         let z = [4_u8; 32];
-        let vpk = shared_key_derivation::ViewingPublicKey::from_seed(&d, &z);
+        let vpk = ViewingPublicKey::from_seed(
+            crate::ViewingScheme::MlKem768,
+            &crate::ViewingSeed::from_halves(d, z),
+        );
         let (sender_ss, epk) = SharedSecretKey::encapsulate(&vpk);
-        let receiver_ss = SharedSecretKey::decapsulate(&epk, &d, &z).unwrap();
+        let receiver_ss = SharedSecretKey::decapsulate(
+            crate::ViewingScheme::MlKem768,
+            &epk,
+            &crate::ViewingSeed::from_halves(d, z),
+        )
+        .unwrap();
 
         let account = account_with_data(37).with_actor_state(
             crate::native_token::NATIVE_TOKEN_PROGRAM_ID,
@@ -398,10 +402,18 @@ mod tests {
     fn kem_to_chacha20_round_trip() {
         let d = [1_u8; 32];
         let z = [2_u8; 32];
-        let vpk = shared_key_derivation::ViewingPublicKey::from_seed(&d, &z);
+        let vpk = ViewingPublicKey::from_seed(
+            crate::ViewingScheme::MlKem768,
+            &crate::ViewingSeed::from_halves(d, z),
+        );
 
         let (sender_ss, epk) = SharedSecretKey::encapsulate(&vpk);
-        let receiver_ss = SharedSecretKey::decapsulate(&epk, &d, &z).unwrap();
+        let receiver_ss = SharedSecretKey::decapsulate(
+            crate::ViewingScheme::MlKem768,
+            &epk,
+            &crate::ViewingSeed::from_halves(d, z),
+        )
+        .unwrap();
 
         let account = Account::funded(999).with_actor_state(
             AccountId::new([12; 32]),

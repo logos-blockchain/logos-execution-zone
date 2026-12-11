@@ -9,10 +9,10 @@ use common::{block::Block, transaction::LeeTransaction};
 use futures::{Stream, TryStreamExt as _};
 use key_protocol::key_management::{
     KeyChain,
-    group_key_holder::GroupKeyHolder,
+    group_key_holder::{GroupKeyHolder, SealingSecretKey},
     key_tree::{KeyTreePrivate, KeyTreePublic, chain_index::ChainIndex, traits::KeyTreeNode as _},
     secret_holders::{SecretSpendingKey, SeedHolder},
-    viewing::ViewingSecretKey,
+    viewing::{ViewingKeyPair, ViewingScheme, derive_seed},
 };
 use lee::{
     Account, AccountId, EncryptedNote, Recipient,
@@ -21,7 +21,7 @@ use lee::{
 };
 use lee_core::{
     BlockId, Commitment, Nullifier, NullifierPublicKey, NullifierSecretKey, PrivateAccountKind,
-    PrivateAction, SealedMessage, SharedSecretKey, program::MessageBody,
+    PrivateAction, SealedMessage, SharedSecretKey, ViewingSeed, program::MessageBody,
     signing_key::SigningKeyState,
 };
 use serde::{Deserialize, Serialize};
@@ -147,7 +147,7 @@ pub struct UserKeyChain {
     /// Dedicated sealing secret key for GMS distribution. Generated once via
     /// `wallet group new-sealing-key`. The corresponding public key is shared with
     /// group members so they can seal GMS for this wallet.
-    sealing_secret_key: Option<ViewingSecretKey>,
+    sealing_secret_key: Option<SealingSecretKey>,
 }
 
 impl UserKeyChain {
@@ -366,8 +366,8 @@ impl UserKeyChain {
         address: AccountId,
         note: &EncryptedNote,
     ) -> Option<(Recipient, NullifierSecretKey)> {
-        self.key_pairs().find_map(|(npk, vsk, nsk)| {
-            Recipient::recover(address, note, &vsk.d, &vsk.z)
+        self.key_pairs().find_map(|(npk, scheme, seed, nsk)| {
+            Recipient::recover(address, note, scheme, &seed)
                 .filter(|recipient| recipient.npk == npk)
                 .map(|recipient| (recipient, nsk))
         })
@@ -380,9 +380,9 @@ impl UserKeyChain {
         &self,
         sealed: &SealedMessage,
     ) -> Option<(MessageBody, Recipient, [u8; 32], NullifierSecretKey)> {
-        self.key_pairs().find_map(|(npk, vsk, nsk)| {
+        self.key_pairs().find_map(|(npk, scheme, seed, nsk)| {
             sealed
-                .open(npk, &vsk.d, &vsk.z)
+                .open(npk, scheme, &seed)
                 .map(|(body, recipient, rho)| (body, recipient, rho, nsk))
         })
     }
@@ -401,12 +401,20 @@ impl UserKeyChain {
 
     fn key_pairs(
         &self,
-    ) -> impl Iterator<Item = (NullifierPublicKey, ViewingSecretKey, NullifierSecretKey)> + '_ {
+    ) -> impl Iterator<
+        Item = (
+            NullifierPublicKey,
+            ViewingScheme,
+            ViewingSeed,
+            NullifierSecretKey,
+        ),
+    > + '_ {
         self.owned_key_chains()
             .map(|key_chain| {
                 (
                     key_chain.nullifier_public_key,
-                    key_chain.viewing.secret_key.clone(),
+                    key_chain.viewing.scheme,
+                    key_chain.viewing.seed.clone(),
                     key_chain.private_key_holder.nullifier_secret_key(),
                 )
             })
@@ -415,7 +423,8 @@ impl UserKeyChain {
                 let private_key_holder = ssk.produce_private_key_holder(None);
                 Some((
                     private_key_holder.generate_nullifier_public_key(),
-                    ViewingSecretKey::derive(&ssk, None),
+                    ViewingKeyPair::DERIVED_SCHEME,
+                    derive_seed(&ssk, None),
                     private_key_holder.nullifier_secret_key(),
                 ))
             }))
@@ -434,17 +443,19 @@ impl UserKeyChain {
     fn viewing_and_nullifier_secret_keys(
         &self,
         account_id: AccountId,
-    ) -> Option<(ViewingSecretKey, NullifierSecretKey)> {
+    ) -> Option<(ViewingScheme, ViewingSeed, NullifierSecretKey)> {
         if let Some(found) = self.private_account(account_id) {
             return Some((
-                found.key_chain.viewing.secret_key.clone(),
+                found.key_chain.viewing.scheme,
+                found.key_chain.viewing.seed.clone(),
                 found.key_chain.private_key_holder.nullifier_secret_key(),
             ));
         }
         let entry = self.shared_private_account(account_id)?;
         let ssk = self.shared_account_secret_spending_key(entry)?;
         Some((
-            ViewingSecretKey::derive(&ssk, None),
+            ViewingKeyPair::DERIVED_SCHEME,
+            derive_seed(&ssk, None),
             ssk.produce_private_key_holder(None).nullifier_secret_key(),
         ))
     }
@@ -746,9 +757,8 @@ impl UserKeyChain {
             &Commitment,
         ) -> Option<(PrivateAccountKind, Account)>,
     ) -> Option<Nullifier> {
-        let (vsk, nsk) = self.viewing_and_nullifier_secret_keys(account_id)?;
-        let secret =
-            SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &vsk.d, &vsk.z)?;
+        let (scheme, seed, nsk) = self.viewing_and_nullifier_secret_keys(account_id)?;
+        let secret = SharedSecretKey::decapsulate(scheme, &action.encrypted_post_state.epk, &seed)?;
 
         // Commitments are shuffled apart from their notes: try each, keeping the state it commits.
         let (kind, new_account) = committed.iter().find_map(|commitment| {
@@ -1000,12 +1010,12 @@ impl UserKeyChain {
 
     /// Returns the sealing secret key for GMS distribution, if it exists.
     #[must_use]
-    pub const fn sealing_secret_key(&self) -> Option<&ViewingSecretKey> {
+    pub const fn sealing_secret_key(&self) -> Option<&SealingSecretKey> {
         self.sealing_secret_key.as_ref()
     }
 
     /// Sets the sealing secret key for GMS distribution.
-    pub fn set_sealing_secret_key(&mut self, key: ViewingSecretKey) {
+    pub fn set_sealing_secret_key(&mut self, key: SealingSecretKey) {
         self.sealing_secret_key = Some(key);
     }
 

@@ -62,7 +62,10 @@ async fn private_transfer_to_foreign_account() -> Result<()> {
     let from: AccountId = ctx.existing_private_accounts()[0];
     let to_npk = NullifierPublicKey([42; 32]);
     let to_npk_string = hex::encode(to_npk.0);
-    let to_vpk = ViewingPublicKey::from_seed(&[0_u8; 32], &[1_u8; 32]);
+    let to_vpk = ViewingPublicKey::from_seed(
+        lee_core::ViewingScheme::MlKem768,
+        &lee_core::ViewingSeed::from_halves([0_u8; 32], [1_u8; 32]),
+    );
 
     let command = Command::AuthTransfer(AuthTransferSubcommand::Send {
         from: private_mention(from),
@@ -382,7 +385,10 @@ async fn shielded_transfer_to_foreign_account() -> Result<()> {
 
     let to_npk = NullifierPublicKey([42; 32]);
     let to_npk_string = hex::encode(to_npk.0);
-    let to_vpk = ViewingPublicKey::from_seed(&[0_u8; 32], &[1_u8; 32]);
+    let to_vpk = ViewingPublicKey::from_seed(
+        lee_core::ViewingScheme::MlKem768,
+        &lee_core::ViewingSeed::from_halves([0_u8; 32], [1_u8; 32]),
+    );
     let from: AccountId = ctx.existing_public_accounts()[0];
     let from_before = account_balance(&ctx, from).await?;
 

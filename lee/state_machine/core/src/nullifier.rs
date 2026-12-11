@@ -31,10 +31,10 @@ impl AccountId {
     /// viewing public keys.
     #[must_use]
     pub fn for_regular_private_account(npk: &NullifierPublicKey, vpk: &ViewingPublicKey) -> Self {
-        let mut bytes = [0_u8; 32 + 32 + ViewingPublicKey::LEN];
-        bytes[0..32].copy_from_slice(PRIVATE_ACCOUNT_ID_PREFIX);
-        bytes[32..64].copy_from_slice(&npk.0);
-        bytes[64..].copy_from_slice(&vpk.to_bytes());
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(PRIVATE_ACCOUNT_ID_PREFIX);
+        bytes.extend_from_slice(&npk.0);
+        bytes.extend_from_slice(&vpk.to_bytes());
 
         Self::new(
             Impl::hash_bytes(&bytes)
@@ -220,7 +220,10 @@ mod tests {
             196, 134, 22, 224, 211, 237, 120, 136, 225, 188, 220, 249, 28,
         ];
         let npk = NullifierPublicKey::from(&nsk);
-        let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+        let vpk = ViewingPublicKey::from_seed(
+            crate::ViewingScheme::MlKem768,
+            &crate::ViewingSeed::from_halves([1_u8; 32], [2_u8; 32]),
+        );
         let expected_account_id = AccountId::new([
             203, 97, 5, 246, 132, 104, 64, 225, 231, 194, 207, 247, 55, 126, 113, 106, 123, 83,
             121, 172, 167, 51, 189, 170, 232, 91, 247, 94, 202, 15, 185, 98,

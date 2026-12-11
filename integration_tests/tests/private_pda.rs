@@ -286,7 +286,10 @@ async fn a_private_pda_receives_and_spends() -> Result<()> {
 
     // A fresh recipient — a hardcoded npk not in any wallet.
     let recipient_npk = NullifierPublicKey([0xAA; 32]);
-    let recipient_vpk = ViewingPublicKey::from_seed(&[0_u8; 32], &[1_u8; 32]);
+    let recipient_vpk = ViewingPublicKey::from_seed(
+        lee_core::ViewingScheme::MlKem768,
+        &lee_core::ViewingSeed::from_halves([0_u8; 32], [1_u8; 32]),
+    );
     let amount_spend: u128 = 13;
 
     tracing::info!("Alice spending from alice_pda");

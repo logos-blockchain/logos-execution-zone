@@ -1,5 +1,5 @@
 use lee::AccountId;
-use lee_core::encryption::MlKem768EncapsulationKey;
+use lee_core::encryption::ViewingPublicKey;
 
 use crate::{
     error::FfiOperationError,
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn wallet_ffi_account_id_for_private_pda(
 
     let std_npk = npk.into();
 
-    let vpk = MlKem768EncapsulationKey::from_bytes(viewing_public_key);
+    let vpk = ViewingPublicKey::from_bytes(viewing_public_key);
 
     if vpk.is_err() {
         return FfiOperationError::InvalidArgument;

@@ -5,7 +5,7 @@ use lee::{AccountId, FeeDeclaration, ProgramId, PublicKey, SharedSecretKey, Sign
 use lee_core::{
     NullifierPublicKey,
     account::Nonce,
-    encryption::MlKem768EncapsulationKey,
+    encryption::ViewingPublicKey,
     program::PdaSeed,
     signing_key::{KeyType, SigningKeyState},
 };
@@ -228,17 +228,13 @@ impl Default for FfiPrivateAccountKeys {
     }
 }
 
-impl TryFrom<FfiVecU8> for MlKem768EncapsulationKey {
+/// Raw key bytes, the scheme taken from their length.
+impl TryFrom<FfiVecU8> for ViewingPublicKey {
     type Error = PrimitiveOperationStatus;
 
     fn try_from(value: FfiVecU8) -> Result<Self, Self::Error> {
-        if value.len == 1184 {
-            let std_vec: Vec<u8> = value.into();
-            Ok(Self::from_bytes(&std_vec)
-                .expect("primitives_ffi: length already validated to 1184 bytes"))
-        } else {
-            Err(PrimitiveOperationStatus::CastError)
-        }
+        let std_vec: Vec<u8> = value.into();
+        Self::from_bytes(&std_vec).map_err(|_err| PrimitiveOperationStatus::CastError)
     }
 }
 

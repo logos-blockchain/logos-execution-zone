@@ -8,7 +8,10 @@ use crate::{
     program::{MessageBody, Publication},
 };
 #[cfg(feature = "host")]
-use crate::{NullifierPublicKey, PrivateAccountKind, encryption::ViewingPublicKey};
+use crate::{
+    NullifierPublicKey, PrivateAccountKind, ViewingScheme, ViewingSeed,
+    encryption::ViewingPublicKey,
+};
 
 const KEY_DOMAIN: &[u8; 28] = b"LEE/v0.3/KDF-SHA256/Message/";
 
@@ -72,10 +75,10 @@ impl SealedMessage {
     pub fn open(
         &self,
         npk: NullifierPublicKey,
-        d: &[u8; 32],
-        z: &[u8; 32],
+        scheme: ViewingScheme,
+        seed: &ViewingSeed,
     ) -> Option<(MessageBody, Recipient, [u8; 32])> {
-        let shared_secret = SharedSecretKey::decapsulate(&self.note.epk, d, z)?;
+        let shared_secret = SharedSecretKey::decapsulate(scheme, &self.note.epk, seed)?;
         let mut plaintext = self.note.ciphertext.0.clone();
         apply_keystream(
             &mut plaintext,
@@ -97,7 +100,7 @@ impl SealedMessage {
         let rho = hiding_randomness(&shared_secret);
         let recipient = Recipient {
             npk,
-            vpk: ViewingPublicKey::from_seed(d, z),
+            vpk: ViewingPublicKey::from_seed(scheme, seed),
             kind,
             opening,
         };
@@ -158,10 +161,12 @@ mod tests {
         program::PdaSeed,
     };
 
-    const D: [u8; 32] = [0; 32];
-    const Z: [u8; 32] = [1; 32];
     const NPK: NullifierPublicKey = NullifierPublicKey([2; 32]);
     const ESK: EphemeralSecretKey = EphemeralSecretKey([3; 32]);
+
+    fn seed() -> ViewingSeed {
+        ViewingSeed([[0; 32], [1; 32]].concat().try_into().unwrap())
+    }
 
     // A regular and a PDA recipient, each at its canonical address and at an alias.
     fn recipients() -> [Recipient; 4] {
@@ -178,7 +183,7 @@ mod tests {
         ]
         .map(|(kind, opening)| Recipient {
             npk: NPK,
-            vpk: ViewingPublicKey::from_seed(&D, &Z),
+            vpk: ViewingPublicKey::from_seed(ViewingScheme::MlKem768, &seed()),
             kind,
             opening,
         })
@@ -244,7 +249,7 @@ mod tests {
     fn a_sealed_message_opens_only_to_its_recipient_and_only_as_committed() {
         for recipient in recipients() {
             let sealed = sealed(&recipient);
-            let (body, opened, _) = sealed.open(NPK, &D, &Z).unwrap();
+            let (body, opened, _) = sealed.open(NPK, ViewingScheme::MlKem768, &seed()).unwrap();
             assert_eq!(
                 (body.to.account_id, opened),
                 (recipient.address(), recipient)
@@ -257,15 +262,35 @@ mod tests {
                 ..sealed.clone()
             };
 
-            // ML-KEM derives the key pair from `d` alone; `z` only seeds implicit rejection.
+            // ML-KEM derives the key pair from the seed's first half alone; the second only seeds
+            // implicit rejection.
+            let mut other_seed = seed();
+            other_seed.0[..32].copy_from_slice(&[12; 32]);
             for (case, refused) in [
-                ("another viewing key", sealed.open(NPK, &[12; 32], &Z)),
+                (
+                    "another viewing key",
+                    sealed.open(NPK, ViewingScheme::MlKem768, &other_seed),
+                ),
+                (
+                    "the same seed under another scheme",
+                    sealed.open(NPK, ViewingScheme::MlKem1024, &seed()),
+                ),
                 (
                     "another nullifier key",
-                    sealed.open(NullifierPublicKey([12; 32]), &D, &Z),
+                    sealed.open(
+                        NullifierPublicKey([12; 32]),
+                        ViewingScheme::MlKem768,
+                        &seed(),
+                    ),
                 ),
-                ("an altered body", altered.open(NPK, &D, &Z)),
-                ("another commitment", misplaced.open(NPK, &D, &Z)),
+                (
+                    "an altered body",
+                    altered.open(NPK, ViewingScheme::MlKem768, &seed()),
+                ),
+                (
+                    "another commitment",
+                    misplaced.open(NPK, ViewingScheme::MlKem768, &seed()),
+                ),
             ] {
                 assert!(refused.is_none(), "{case}");
             }
@@ -325,7 +350,9 @@ mod tests {
         };
         assert_eq!(clear, anywhere);
         assert_eq!(
-            sealed.open(NPK, &D, &Z).map(|(body, ..)| body),
+            sealed
+                .open(NPK, ViewingScheme::MlKem768, &seed())
+                .map(|(body, ..)| body),
             Some(to_recipient.clone())
         );
 

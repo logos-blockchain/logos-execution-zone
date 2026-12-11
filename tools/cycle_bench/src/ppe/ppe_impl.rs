@@ -22,7 +22,7 @@ use lee_core::{
     PublicationMode, Recipient, RecipientEncryption, RegularKey, RootCall, SharedSecretKey,
     WitnessKind,
     account::{Account, AccountId, Actor},
-    encryption::{Ciphertext, MlKem768EncapsulationKey, ViewingPublicKey},
+    encryption::{Ciphertext, ViewingPublicKey},
     execution_state::TransactionEntry,
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
     program::{MessageBody, SyncMessage},
@@ -82,7 +82,10 @@ fn timed(
 fn private_account(tag: u8, account: Option<Account>) -> (AccountId, PrivateWitness) {
     let ask = AuthorizationSecretKey([tag; 32]);
     let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
-    let vpk = ViewingPublicKey::from_seed(&[tag; 32], &[tag.wrapping_add(1); 32]);
+    let vpk = ViewingPublicKey::from_seed(
+        lee_core::ViewingScheme::MlKem768,
+        &lee_core::ViewingSeed::from_halves([tag; 32], [tag.wrapping_add(1); 32]),
+    );
     let account_id = AccountId::for_regular_private_account(&npk, &vpk);
     let nullifier = account.map_or(
         NullifierWitness::Init {
@@ -150,7 +153,10 @@ fn random_bytes() -> [u8; 32] {
 fn dummy_inputs(count: usize) -> Vec<DummyInput> {
     let ciphertext_len = usize::try_from(CIPHERTEXT_PAD).expect("pad size fits in usize");
     std::iter::repeat_with(|| {
-        let throwaway_ek = MlKem768EncapsulationKey::from_seed(&random_bytes(), &random_bytes());
+        let throwaway_ek = ViewingPublicKey::from_seed(
+            lee_core::ViewingScheme::MlKem768,
+            &lee_core::ViewingSeed::from_halves(random_bytes(), random_bytes()),
+        );
         let (_, epk) = SharedSecretKey::encapsulate(&throwaway_ek);
         let mut ciphertext = vec![0_u8; ciphertext_len];
         OsRng.fill_bytes(&mut ciphertext);

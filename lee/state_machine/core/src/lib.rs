@@ -15,10 +15,10 @@ pub use commitment::{
     InvalidMembershipProof, MembershipProof, compute_digest_for_path,
 };
 pub use encryption::{
-    EncryptedNote, EncryptionScheme, EphemeralPublicKey, EphemeralSecretKey,
-    ML_KEM_768_CIPHERTEXT_LEN, SharedSecretKey,
+    EncryptedNote, EncryptionScheme, EphemeralPublicKey, EphemeralSecretKey, SharedSecretKey,
 };
 pub use frame::{from_frame, to_borsh_frame, to_frame};
+pub use keys::{ViewingScheme, ViewingSeed};
 pub use nullifier::{AuthorizationSecretKey, Nullifier, NullifierPublicKey, NullifierSecretKey};
 pub use program::PrivateAccountKind;
 pub use recovery::{Recipient, RecipientEncryption, RecoveryBinding};
@@ -32,6 +32,7 @@ pub mod encryption;
 pub mod error;
 pub mod execution_state;
 mod frame;
+pub mod keys;
 pub mod native_token;
 mod nullifier;
 pub mod program;

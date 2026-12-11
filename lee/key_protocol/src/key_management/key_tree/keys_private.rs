@@ -93,10 +93,7 @@ mod tests {
     use lee_core::NullifierSecretKey;
 
     use super::*;
-    use crate::key_management::{
-        self,
-        viewing::{ViewingKeyPair, ViewingSecretKey},
-    };
+    use crate::key_management::{self, viewing::ViewingKeyPair};
 
     const SEED: [u8; 64] = [
         252, 56, 204, 83, 232, 123, 209, 188, 187, 167, 39, 213, 71, 39, 58, 65, 125, 134, 255, 49,
@@ -134,7 +131,7 @@ mod tests {
             18, 132, 96, 10, 57, 210, 159, 169, 66, 238, 104, 132, 226, 13,
         ]);
 
-        let expected_vsk = ViewingSecretKey::new(
+        let expected_vsk = lee_core::ViewingSeed::from_halves(
             [
                 239, 105, 105, 155, 13, 89, 203, 100, 162, 108, 87, 128, 65, 88, 101, 217, 214,
                 126, 200, 51, 35, 146, 251, 207, 76, 44, 218, 2, 51, 113, 171, 167,
@@ -145,7 +142,7 @@ mod tests {
             ],
         );
 
-        // Length matches MlKem768EncapsulationKey::LEN. Oracle-sourced from the ML-KEM-768
+        // Length matches an ML-KEM-768 encapsulation key. Oracle-sourced from the ML-KEM-768
         // implementation, unlike every other vector here; its trailing 32 bytes are
         // rho = SHA3-512(d || 3)[..32] per FIPS-203, checked against the independent `d`.
         let expected_vpk: [u8; 1184] = [
@@ -223,7 +220,7 @@ mod tests {
             keys.value.0.private_key_holder.nullifier_secret_key()
         );
         assert_eq!(expected_npk, keys.value.0.nullifier_public_key);
-        assert_eq!(expected_vsk, keys.value.0.viewing.secret_key);
+        assert_eq!(expected_vsk, keys.value.0.viewing.seed);
         assert_eq!(
             expected_vpk.to_vec(),
             keys.value.0.viewing.public_key.to_bytes()
@@ -259,7 +256,7 @@ mod tests {
             136, 7, 20, 255, 227, 249, 49, 171, 171, 158, 115, 232, 181,
         ]);
 
-        let expected_vsk = ViewingSecretKey::new(
+        let expected_vsk = lee_core::ViewingSeed::from_halves(
             [
                 192, 105, 63, 255, 103, 50, 192, 205, 142, 73, 220, 53, 99, 199, 95, 145, 232, 142,
                 192, 63, 238, 2, 76, 230, 207, 59, 15, 45, 16, 144, 110, 235,
@@ -270,7 +267,7 @@ mod tests {
             ],
         );
 
-        // Length matches MlKem768EncapsulationKey::LEN. Oracle-sourced from the ML-KEM-768
+        // Length matches an ML-KEM-768 encapsulation key. Oracle-sourced from the ML-KEM-768
         // implementation, unlike every other vector here; its trailing 32 bytes are
         // rho = SHA3-512(d || 3)[..32] per FIPS-203, checked against the independent `d`.
         let expected_vpk: [u8; 1184] = [
@@ -354,7 +351,7 @@ mod tests {
             child_node.value.0.private_key_holder.nullifier_secret_key()
         );
         assert_eq!(expected_npk, child_node.value.0.nullifier_public_key);
-        assert_eq!(expected_vsk, child_node.value.0.viewing.secret_key);
+        assert_eq!(expected_vsk, child_node.value.0.viewing.seed);
         assert_eq!(
             expected_vpk.to_vec(),
             child_node.value.0.viewing.public_key.to_bytes()
@@ -368,8 +365,10 @@ mod tests {
         let mut tampered = root_node.clone();
         tampered.value.0.secret_spending_key =
             key_management::secret_holders::SecretSpendingKey([7; 32]);
-        tampered.value.0.viewing =
-            ViewingKeyPair::from_secret(ViewingSecretKey::new([7; 32], [8; 32]));
+        tampered.value.0.viewing = ViewingKeyPair::from_seed(
+            ViewingKeyPair::DERIVED_SCHEME,
+            lee_core::ViewingSeed::from_halves([7; 32], [8; 32]),
+        );
 
         assert_eq!(root_node.nth_child(3), tampered.nth_child(3));
 

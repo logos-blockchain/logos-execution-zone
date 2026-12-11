@@ -900,7 +900,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
     /// Set the wallet's dedicated sealing secret key.
     pub fn set_sealing_secret_key(
         &mut self,
-        key: key_protocol::key_management::viewing::ViewingSecretKey,
+        key: key_protocol::key_management::group_key_holder::SealingSecretKey,
     ) {
         self.storage.key_chain_mut().set_sealing_secret_key(key);
     }
@@ -3912,7 +3912,10 @@ mod tests {
     fn recipient_of(seed: u8) -> Recipient {
         Recipient {
             npk: NullifierPublicKey([seed; 32]),
-            vpk: ViewingPublicKey::from_seed(&[seed; 32], &[seed; 32]),
+            vpk: ViewingPublicKey::from_seed(
+                lee_core::ViewingScheme::MlKem768,
+                &lee_core::ViewingSeed::from_halves([seed; 32], [seed; 32]),
+            ),
             kind: PrivateAccountKind::Regular,
             opening: None,
         }
