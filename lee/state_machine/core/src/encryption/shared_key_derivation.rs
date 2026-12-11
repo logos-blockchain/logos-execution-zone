@@ -425,6 +425,54 @@ mod tests {
         assert!(borsh::from_slice::<ViewingPublicKey>(&[2]).is_err());
     }
 
+    /// Reference values from upstream `RustCrypto` `ml-kem` 0.3.2, which the forked crate in use
+    /// must reproduce: SHA-256 of the public key of the seed `0, 1, .., 63`, SHA-256 of its
+    /// deterministic encapsulation under `esk = [0x42; 32]`, and that encapsulation's secret.
+    #[test]
+    fn each_scheme_matches_upstream_ml_kem() {
+        use risc0_zkvm::sha::{Impl, Sha256 as _};
+
+        let hex = |bytes: &[u8]| -> String {
+            use std::fmt::Write as _;
+            bytes.iter().fold(String::new(), |mut out, b| {
+                write!(out, "{b:02x}").expect("writing to a string cannot fail");
+                out
+            })
+        };
+        let sha256 = |bytes: &[u8]| hex(Impl::hash_bytes(bytes).as_bytes());
+        let mut seed = [0_u8; 64];
+        for (byte, value) in seed.iter_mut().zip(0_u8..) {
+            *byte = value;
+        }
+        let seed = ViewingSeed(seed);
+        let esk = EphemeralSecretKey([0x42; 32]);
+
+        for (scheme, ek_digest, ct_digest, shared) in [
+            (
+                ViewingScheme::MlKem768,
+                "0b7934c83125c788995e2ba6bd761e33046b3e40571be53e023309a29f398cc9",
+                "9c7b2f8d05c70575ec03ed8f93b7bb298e1506b97e54e5e885748965b1466f1c",
+                "b83e7f23b33f909715c7a50b0d4b1f6684d53e1f4b9056f803b29f058ccb5566",
+            ),
+            (
+                ViewingScheme::MlKem1024,
+                "c7b8fa0aa471d5ae18922d6ccad5b31e1d84f92ae723abfd13747018740a8530",
+                "a92b6445ec6e627beec79dac695e8cc172bdb8560d3508cf31e638456849b449",
+                "dde5bda1124813a06cdcc735df4926b412e014ec3271a3a2fb0340e667183279",
+            ),
+        ] {
+            let ek = ViewingPublicKey::from_seed(scheme, &seed);
+            let (secret, ct) = SharedSecretKey::encapsulate_deterministic(&ek, &esk);
+            assert_eq!(sha256(&ek.to_bytes()), ek_digest, "{scheme:?} public key");
+            assert_eq!(sha256(&ct.0), ct_digest, "{scheme:?} ciphertext");
+            assert_eq!(hex(&secret.0), shared, "{scheme:?} shared secret");
+            assert_eq!(
+                SharedSecretKey::decapsulate(scheme, &ct, &seed).map(|ss| hex(&ss.0)),
+                Some(shared.to_owned())
+            );
+        }
+    }
+
     #[test]
     fn ml_kem_768_matches_the_seed_halves_it_replaced() {
         let mut seed = [0; 64];

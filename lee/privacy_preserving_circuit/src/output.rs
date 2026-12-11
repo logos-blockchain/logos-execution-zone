@@ -306,12 +306,13 @@ mod tests {
     use std::collections::{BTreeSet, HashMap};
 
     use lee_core::{
-        AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, EphemeralPublicKey, NullifierPublicKey,
-        NullifierSecretKey, NullifierWitness, PrivateAccountKind, RegularKey, WitnessKind,
+        DUMMY_COMMITMENT_HASH, EphemeralPublicKey, NullifierPublicKey, NullifierSecretKey,
+        NullifierWitness, PrivateAccountKind, RegularKey, ViewingSeed, WitnessKind,
         account::{AccountId, ActorState, Nonce},
         encryption::ViewingPublicKey,
         execution_state::Boundary,
         program::ValidityWindows,
+        test_utils::TestPrivateAccount,
     };
 
     use super::*;
@@ -319,44 +320,37 @@ mod tests {
     const ACTOR_STATE_A: AccountId = AccountId::new([10; 32]);
     const ACTOR_STATE_B: AccountId = AccountId::new([11; 32]);
 
-    struct Owner {
-        ask: AuthorizationSecretKey,
-        d: [u8; 32],
-        z: [u8; 32],
-    }
+    struct Owner(TestPrivateAccount);
 
     impl Owner {
         fn new(tag: u8) -> Self {
-            Self {
-                ask: AuthorizationSecretKey([tag; 32]),
-                d: [tag; 32],
-                z: [tag.wrapping_add(1); 32],
-            }
+            Self(TestPrivateAccount::from_parts(
+                [tag; 32],
+                ViewingSeed::from_halves([tag; 32], [tag.wrapping_add(1); 32]).0,
+            ))
+        }
+
+        fn with_scheme(self, scheme: ViewingScheme) -> Self {
+            Self(self.0.with_scheme(scheme))
         }
 
         fn nsk(&self) -> NullifierSecretKey {
-            NullifierSecretKey::from(&self.ask)
+            self.0.nsk()
         }
 
         fn vpk(&self) -> ViewingPublicKey {
-            ViewingPublicKey::from_seed(
-                lee_core::ViewingScheme::MlKem768,
-                &lee_core::ViewingSeed::from_halves(self.d, self.z),
-            )
+            self.0.vpk()
         }
 
         fn account_id(&self) -> AccountId {
-            AccountId::for_regular_private_account(
-                &NullifierPublicKey::from(&self.nsk()),
-                &self.vpk(),
-            )
+            self.0.account_id()
         }
 
         fn update_witness(&self, account: Account) -> PrivateWitness {
             PrivateWitness {
                 vpk: self.vpk(),
                 random_seed: [0; 32],
-                kind: WitnessKind::Regular(RegularKey::Authorized(self.ask)),
+                kind: WitnessKind::Regular(RegularKey::Authorized(self.0.ask())),
                 nullifier: NullifierWitness::Update {
                     account,
                     membership_proof: (0, Vec::new()),
@@ -372,12 +366,10 @@ mod tests {
             action: &PrivateAction,
             commitments: &[Commitment],
         ) -> (PrivateAccountKind, Account) {
-            let shared = SharedSecretKey::decapsulate(
-                lee_core::ViewingScheme::MlKem768,
-                &action.encrypted_post_state.epk,
-                &lee_core::ViewingSeed::from_halves(self.d, self.z),
-            )
-            .expect("the note's ephemeral key decapsulates");
+            let shared = self
+                .0
+                .decapsulate(&action.encrypted_post_state.epk)
+                .expect("the note's ephemeral key decapsulates");
             commitments
                 .iter()
                 .find_map(|commitment| {
@@ -394,12 +386,10 @@ mod tests {
         }
 
         fn decrypt_fallback(&self, action: &PrivateAction) -> (PrivateAccountKind, Account) {
-            let shared = SharedSecretKey::decapsulate(
-                lee_core::ViewingScheme::MlKem768,
-                &action.encrypted_post_state.epk,
-                &lee_core::ViewingSeed::from_halves(self.d, self.z),
-            )
-            .expect("the note's ephemeral key decapsulates");
+            let shared = self
+                .0
+                .decapsulate(&action.encrypted_post_state.epk)
+                .expect("the note's ephemeral key decapsulates");
             EncryptionScheme::decrypt_fee_fallback(
                 &action.encrypted_post_state.ciphertext,
                 &shared,
@@ -745,7 +735,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Dummy note encapsulation is not ML-KEM-768 ciphertext length")]
+    #[should_panic(
+        expected = "Dummy note encapsulation is not of a viewing scheme's ciphertext length"
+    )]
     fn a_dummy_note_whose_encapsulation_is_not_ml_kem_sized_is_refused() {
         let mut filler = DummyOutput {
             commitment_seed: [7; 32],
@@ -763,6 +755,104 @@ mod tests {
             }),
             Vec::new(),
         );
+    }
+
+    #[test]
+    fn dummy_notes_of_either_schemes_length_pad_a_transaction() {
+        let owner = Owner::new(3).with_scheme(ViewingScheme::MlKem1024);
+        let account = Account::funded(100);
+        let padding = ViewingScheme::ALL
+            .into_iter()
+            .zip(0_u8..)
+            .map(|(scheme, tag)| {
+                let mut note = note(tag).encrypted_post_state;
+                note.epk = EphemeralPublicKey(vec![tag; scheme.ciphertext_len()]);
+                DummyInput {
+                    nullifier_seed: [tag; 32],
+                    commitment_root: [4; 32],
+                    output: DummyOutput {
+                        commitment_seed: [tag; 32],
+                        note,
+                    },
+                }
+            })
+            .collect();
+
+        let output = emit(
+            vec![(owner.account_id(), account.data.clone())],
+            &[owner.update_witness(account.clone())],
+            None,
+            padding,
+        );
+
+        let mut lengths: Vec<usize> = output
+            .execution
+            .private_actions
+            .iter()
+            .map(|action| action.encrypted_post_state.epk.0.len())
+            .collect();
+        lengths.sort_unstable();
+        assert_eq!(
+            lengths,
+            [1088, 1568, 1568],
+            "an ML-KEM-768 filler, an ML-KEM-1024 filler and the ML-KEM-1024 owner's note"
+        );
+        let commitments = output.execution.commitments();
+        let opened: Vec<Account> = output
+            .execution
+            .private_actions
+            .iter()
+            .filter_map(|action| {
+                let shared = owner.0.decapsulate(&action.encrypted_post_state.epk)?;
+                commitments.iter().find_map(|commitment| {
+                    EncryptionScheme::decrypt(
+                        &action.encrypted_post_state.ciphertext,
+                        &shared,
+                        commitment,
+                    )
+                    .filter(|(_, opened)| {
+                        Commitment::new(&owner.account_id(), opened) == *commitment
+                    })
+                    .map(|(_, opened)| opened)
+                })
+            })
+            .collect();
+        assert_eq!(
+            opened,
+            [Account {
+                nonce: account.nonce.private_account_nonce_increment(&owner.nsk()),
+                data: account.data,
+            }],
+            "exactly the owner's own note opens under its ML-KEM-1024 key"
+        );
+    }
+
+    #[test]
+    fn an_owner_note_is_encrypted_under_its_keys_scheme() {
+        for scheme in ViewingScheme::ALL {
+            let owner = Owner::new(3).with_scheme(scheme);
+            let account = Account::funded(100);
+
+            let output = emit(
+                vec![(owner.account_id(), account.data.clone())],
+                &[owner.update_witness(account.clone())],
+                None,
+                Vec::new(),
+            );
+
+            let [action] = <[_; 1]>::try_from(output.execution.private_actions.clone()).unwrap();
+            assert_eq!(
+                action.encrypted_post_state.epk.0.len(),
+                scheme.ciphertext_len()
+            );
+            assert_eq!(
+                owner
+                    .decrypt(&action, &output.execution.commitments())
+                    .1
+                    .data,
+                account.data
+            );
+        }
     }
 
     fn note(tag: u8) -> PrivateAction {

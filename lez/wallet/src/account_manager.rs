@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::Result;
+use key_protocol::key_management::viewing::ViewingKeyPair;
 use lee::{
     AccountId, Authority, Presenter, Presenting, PublicAccountEvidence, Recipient,
     RecipientEncryption,
@@ -14,7 +15,7 @@ use lee_core::{
     AuthorizationSecretKey, Commitment, CommitmentPosition, CommitmentSetDigest, DummyInput,
     DummyOutput, EphemeralSecretKey, MembershipProof, NullifierPublicKey, NullifierSecretKey,
     NullifierWitness, PrivateAccountKind, PrivateWitness, RegularKey, SenderPresentation,
-    SharedSecretKey, WitnessKind,
+    SharedSecretKey, ViewingScheme, WitnessKind,
     account::{Account, Actor, ActorState, Nonce},
     compute_digest_for_path,
     encryption::{Ciphertext, EncryptedNote, ViewingPublicKey},
@@ -738,13 +739,26 @@ impl AccountManager {
     /// Given a count, generate that many dummy inputs with randomized seeds and notes.
     /// Uses the given commitment root from the account.
     pub fn dummy_inputs(&self, count: usize) -> Vec<DummyInput> {
-        std::iter::repeat_with(|| DummyInput {
-            nullifier_seed: random_bytes(),
-            commitment_root: self.dummy_commitment_root,
-            output: dummy_output(),
-        })
-        .take(count)
-        .collect()
+        (0..count)
+            .map(|index| DummyInput {
+                nullifier_seed: random_bytes(),
+                commitment_root: self.dummy_commitment_root,
+                output: self.filler_output(index),
+            })
+            .collect()
+    }
+
+    /// The `index`th filler output: its note's ciphertext takes the scheme of the transaction's
+    /// account notes in turn, so fillers have the lengths the real notes have.
+    #[must_use]
+    pub fn filler_output(&self, index: usize) -> DummyOutput {
+        let schemes: Vec<ViewingScheme> =
+            self.private_states().map(|pre| pre.vpk.scheme()).collect();
+        let scheme = schemes
+            .get(index.checked_rem(schemes.len()).unwrap_or(0))
+            .copied()
+            .unwrap_or(ViewingKeyPair::DERIVED_SCHEME);
+        dummy_output(scheme)
     }
 
     /// Generate the dummy inputs that pad this transaction's private-action count up to
@@ -1418,20 +1432,20 @@ fn random_vec(len: usize) -> Vec<u8> {
 }
 
 /// Generates the output of an action that creates no account state: a fresh commitment seed and
-/// a dummy note.
-pub fn dummy_output() -> DummyOutput {
+/// a dummy note under `scheme`.
+pub fn dummy_output(scheme: ViewingScheme) -> DummyOutput {
     DummyOutput {
         commitment_seed: random_bytes(),
-        note: random_dummy_note(),
+        note: random_dummy_note(scheme),
     }
 }
 
-/// Generates a dummy note: random bytes sized to [`CIPHERTEXT_PAD_SIZE`] and a real ML-KEM
-/// ciphertext epk toward a throwaway key.
-fn random_dummy_note() -> EncryptedNote {
+/// Generates a dummy note: random bytes sized to [`CIPHERTEXT_PAD_SIZE`] and a real ciphertext
+/// epk under `scheme` toward a throwaway key.
+fn random_dummy_note(scheme: ViewingScheme) -> EncryptedNote {
     let ciphertext_len = usize::try_from(CIPHERTEXT_PAD_SIZE).expect("pad size fits in usize");
     let throwaway_ek = ViewingPublicKey::from_seed(
-        lee_core::ViewingScheme::MlKem768,
+        scheme,
         &lee_core::ViewingSeed::from_halves(random_bytes(), random_bytes()),
     );
     let (_, epk) = SharedSecretKey::encapsulate(&throwaway_ek);
@@ -2165,6 +2179,47 @@ mod tests {
         assert_eq!(
             lengths,
             vec![expected; AccountManager::PADDED_PRIVATE_ACTIONS]
+        );
+    }
+
+    #[test]
+    fn filler_notes_take_the_schemes_of_the_transactions_account_notes() {
+        let epk_lengths = |states: Vec<State>| -> Vec<usize> {
+            manager(states)
+                .dummy_inputs_default()
+                .iter()
+                .map(|dummy| dummy.output.note.epk.0.len())
+                .collect()
+        };
+        let under = |seed: u8, scheme: ViewingScheme| {
+            let State::Private(mut pre) = private_signing_state(seed, 10) else {
+                panic!("private_signing_state builds a private account")
+            };
+            pre.vpk = TestPrivateAccount::new(seed).with_scheme(scheme).vpk();
+            State::Private(pre)
+        };
+        let (short, long) = (
+            ViewingScheme::MlKem768.ciphertext_len(),
+            ViewingScheme::MlKem1024.ciphertext_len(),
+        );
+
+        assert!(epk_lengths(vec![]).iter().all(|&len| len == short));
+        assert!(
+            epk_lengths(vec![under(1, ViewingScheme::MlKem768)])
+                .iter()
+                .all(|&len| len == short)
+        );
+        assert!(
+            epk_lengths(vec![under(1, ViewingScheme::MlKem1024)])
+                .iter()
+                .all(|&len| len == long)
+        );
+        assert_eq!(
+            epk_lengths(vec![
+                under(1, ViewingScheme::MlKem1024),
+                under(2, ViewingScheme::MlKem768),
+            ]),
+            [long, short, long, short, long]
         );
     }
 

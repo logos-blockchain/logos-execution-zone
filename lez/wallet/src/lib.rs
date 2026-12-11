@@ -1842,16 +1842,17 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     .message_path()
                     .expect("a received message's path is fetched with its accounts")
                     .clone(),
-                filler: account_manager::dummy_output(),
+                filler: acc_manager.filler_output(0),
             }),
             claims: claims
                 .iter()
                 .zip(acc_manager.claim_paths())
-                .map(|(claim, path)| MessageWitness {
+                .zip(1..)
+                .map(|((claim, path), index)| MessageWitness {
                     body: claim.body.clone(),
                     rho: claim.rho,
                     membership_proof: path.clone(),
-                    filler: account_manager::dummy_output(),
+                    filler: acc_manager.filler_output(index),
                 })
                 .collect(),
             public_context: PublicExecutionContext {

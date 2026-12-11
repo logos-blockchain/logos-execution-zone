@@ -1,5 +1,5 @@
 use lee_core::{
-    RootCall,
+    EncryptionScheme, RootCall, ViewingScheme,
     execution_state::{Authority, BoundaryStep},
     signing_key::signature_program_id,
 };
@@ -240,6 +240,69 @@ fn transition_from_privacy_preserving_transaction_private() {
     assert!(state.private_state.0.contains(&expected_new_commitment_1));
     assert!(state.private_state.0.contains(&expected_new_commitment_2));
     assert!(state.private_state.1.contains(&expected_new_nullifier));
+}
+
+/// A private transfer between accounts on different viewing schemes settles, and each side
+/// opens its own note under its own scheme: the ML-KEM-768 sender's change, the ML-KEM-1024
+/// recipient's credit.
+#[test]
+fn a_private_transfer_mixes_viewing_schemes() {
+    let sender_keys = test_private_account_keys_1();
+    let sender_account = Account::funded(100);
+    let recipient_keys = test_private_account_keys_2().with_scheme(ViewingScheme::MlKem1024);
+    let mut state = V03State::new().with_private_account(&sender_keys, &sender_account);
+
+    let tx = private_balance_transfer_for_tests(
+        &sender_keys,
+        &sender_account,
+        &recipient_keys,
+        37,
+        &state,
+    );
+    state
+        .transition_from_privacy_preserving_transaction(&tx, 1, 0)
+        .unwrap();
+
+    let actions = &tx.message.execution.private_actions;
+    let commitments = tx.message.execution.commitments();
+    let opens = |keys: &TestPrivateAccount, expected: &Account| {
+        actions.iter().any(|action| {
+            keys.decapsulate(&action.encrypted_post_state.epk)
+                .and_then(|shared| {
+                    commitments.iter().find_map(|commitment| {
+                        EncryptionScheme::decrypt(
+                            &action.encrypted_post_state.ciphertext,
+                            &shared,
+                            commitment,
+                        )
+                    })
+                })
+                .is_some_and(|(_, account)| account == *expected)
+        })
+    };
+    let sender_after = Account {
+        nonce: sender_account
+            .nonce
+            .private_account_nonce_increment(&sender_keys.nsk()),
+        ..Account::funded(63)
+    };
+    let recipient_after = Account {
+        nonce: Nonce::default().private_account_nonce_increment(&recipient_keys.nsk()),
+        ..Account::funded(37)
+    };
+
+    let mut lengths: Vec<usize> = actions
+        .iter()
+        .map(|action| action.encrypted_post_state.epk.0.len())
+        .collect();
+    lengths.sort_unstable();
+    assert_eq!(lengths, [1088, 1568]);
+    assert!(opens(&sender_keys, &sender_after));
+    assert!(opens(&recipient_keys, &recipient_after));
+    assert!(state.private_state.0.contains(&Commitment::new(
+        &recipient_keys.account_id(),
+        &recipient_after
+    )));
 }
 
 /// After a valid fully-private tx is proven, tampering with a note's epk should
