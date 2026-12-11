@@ -1,4 +1,4 @@
-TODO: Update after extending sequencer RPC.
+<!-- TODO: Update after extending sequencer RPC -->
 
 # Events
 

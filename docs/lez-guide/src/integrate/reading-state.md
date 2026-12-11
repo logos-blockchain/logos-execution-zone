@@ -68,6 +68,12 @@ An account is a nonce and a map from program account id to that program's actor 
 
 Prefer `getAccountSummary` or `getAccountView` for list views: a full read of an account with large actor states can exceed the response limit.
 
+## The two things the sequencer cannot do
+
+It cannot read private accounts. The chain holds only a commitment and an encrypted note, and the server does not have the keys, so no RPC method returns a private account's state. The only path is a client holding them: the wallet library ([Building on the wallet library](wallet-sdk.md)) and its `sync-private` scan.
+
+It cannot tell you about a refused transaction, because there is nothing to query. A private transaction whose public part fails at settlement is refused when the failure is not chargeable or nothing pays for it; with a fee fallback in its proof, or a fee a public signer declares, it is included as a paid revert ([Reading the chain](../use/reading-the-chain.md#when-something-is-missing)). A client polling for one it submitted must treat "not found" as a possible terminal state, not "not yet": nothing records the refusal, and a transaction still waiting in the mempool looks the same, so the client decides how long to wait before treating it as refused. The wallet's poller gives up after a fixed number of timed polls, not blocks.
+
 ## The explorer
 
 `lez/explorer_service` is a Leptos front end over the same RPC surface, run as [Running a node](running-a-node.md#manually) shows, and a worked example of the read path (it calls `get_last_finalized_block_id`, among others). It is not a stable integration surface and may change or go away.
