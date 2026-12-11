@@ -1972,7 +1972,10 @@ name = "core_ffi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base58",
  "bip39",
+ "borsh",
+ "bridge_core",
  "cbindgen",
  "common",
  "hex",
@@ -13730,6 +13733,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-stream",
+ "base58",
  "bincode",
  "bip39",
  "borsh",

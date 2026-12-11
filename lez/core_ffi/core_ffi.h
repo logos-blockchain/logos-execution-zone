@@ -2208,6 +2208,33 @@ enum FfiOperationError wallet_ffi_bridge_withdraw(struct WalletHandle *handle,
                                                   struct FfiTransferResult *out_result);
 
 /**
+ * Build the metadata for an L1 channel deposit that credits a public account of this wallet.
+ *
+ * Returns the metadata as base58, the form an L1 channel deposit carries.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle
+ * - `account_id`: The public account to credit (32 bytes)
+ * - `out_metadata`: Output pointer for the base58 string
+ *
+ * # Returns
+ * - `Success` on success
+ * - `KeyNotFound` if the wallet holds no initial key for the account
+ * - Error code on other failures
+ *
+ * # Memory
+ * The string must be freed with `primitives_ffi_free_cstring()`.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `account_id` must be a valid pointer to a `FfiBytes32` struct
+ * - `out_metadata` must be a valid pointer to a C string pointer
+ */
+enum FfiOperationError wallet_ffi_bridge_deposit_metadata(struct WalletHandle *handle,
+                                                          const struct FfiBytes32 *account_id,
+                                                          char **out_metadata);
+
+/**
  * Simulate sends and report their cost instead of sending them. A send then succeeds with a
  * null `tx_hash` and its result's `is_dry_run` set.
  *

@@ -6,7 +6,7 @@ use crate::{
     WalletCore, WalletSequencerClient,
     account::AccountIdWithPrivacy,
     cli::{CliAccountMention, SubcommandReturnValue, WalletSubcommand},
-    program_facades::bridge::Bridge,
+    program_facades::bridge::{Bridge, encode_deposit_metadata},
 };
 
 /// Represents generic CLI subcommand for a wallet working with bridge program.
@@ -23,6 +23,12 @@ pub enum BridgeSubcommand {
         /// Bedrock account public key encoded as a 32-byte hex string.
         #[arg(long)]
         bedrock_account_pk: String,
+    },
+    /// Print the metadata for an L1 channel deposit that credits a public account of this wallet.
+    DepositMetadata {
+        /// Recipient account mention - account id with privacy prefix or a label.
+        #[arg(long)]
+        account_id: CliAccountMention,
     },
 }
 
@@ -52,6 +58,27 @@ impl WalletSubcommand for BridgeSubcommand {
                     .finish_transaction(tx_hash)
                     .await
                     .context("Transaction finalization error")
+            }
+            Self::DepositMetadata { account_id } => {
+                let AccountIdWithPrivacy::Public(account_id) =
+                    account_id.resolve(wallet_core.storage())?
+                else {
+                    anyhow::bail!("Bridge deposits credit only public accounts");
+                };
+                let metadata = Bridge(wallet_core)
+                    .deposit_metadata(account_id)
+                    .context("This wallet holds no initial key for the account")?;
+                let credited = metadata
+                    .recipient
+                    .account_id()
+                    .context("The deposit metadata names no account")?;
+
+                println!(
+                    "Deposit metadata (base58): {}",
+                    encode_deposit_metadata(&metadata)
+                );
+                println!("Credits account Public/{credited}");
+                Ok(SubcommandReturnValue::Empty)
             }
         }
     }
