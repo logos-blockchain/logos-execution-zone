@@ -103,8 +103,8 @@ pub async fn stake(
     );
     let balance = wallet.get_account_balance(funding).await?;
     ensure!(
-        balance >= amount,
-        "{funding} holds {balance}, short of the {amount} to stake"
+        balance > amount,
+        "{funding} holds {balance}, short of the {amount} to stake and its fee"
     );
     let (ownership, _) = wallet.create_new_account_public(None);
     wallet.store_persistent_data()?;

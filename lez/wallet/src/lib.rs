@@ -2564,7 +2564,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
     /// Sends a public transaction over `accounts`, paid by `payer` if given.
     ///
-    /// `payer: None` picks the first funded signing account in `accounts`, and fails if none is
+    /// `payer: None` picks the best funded signing account in `accounts`, and fails if none is
     /// funded (see [`AccountManager::fee_payer_account_id`]).
     ///
     /// An explicit payer may be one of `accounts`' signing entries, or any other public account

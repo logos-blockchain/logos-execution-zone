@@ -321,6 +321,22 @@ mod tests {
                 amount: 1,
                 destination: account,
             },
+            Stake::VerifyApprovals {
+                domain: [0; 32],
+                payload: vec![],
+                approvals: vec![],
+            },
+            Stake::VoteChannelParams {
+                sequencer_key,
+                params: sequencer_stake_core::ChannelParams {
+                    minimum_sequencer_stake: 1,
+                    posting_timeframe: 1,
+                    posting_timeout: 1,
+                    max_block_size: 1,
+                    finality_depth: 1,
+                },
+            },
+            Stake::WithdrawChannelParamsVote { sequencer_key },
         ];
 
         for injected in [&slash, &finalize] {
