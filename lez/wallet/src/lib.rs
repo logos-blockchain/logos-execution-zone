@@ -3625,6 +3625,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deposit_metadata_credits_a_public_account_of_the_wallet_and_no_other() {
+        use base58::FromBase58 as _;
+        use borsh::BorshDeserialize as _;
+        use bridge_core::{DepositMetadata, DepositRecipient};
+
+        use crate::program_facades::bridge::{Bridge, encode_deposit_metadata};
+
+        let (mut wallet, _home, _sequencer) = served_wallet(RpcModule::new(())).await;
+        let (account_id, _) = wallet.create_new_account_public(None);
+        let initial_key = wallet.get_account_initial_key(account_id).unwrap();
+
+        let metadata = Bridge(&wallet).deposit_metadata(account_id).unwrap();
+        let decoded = DepositMetadata::try_from_slice(
+            &encode_deposit_metadata(&metadata).from_base58().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            decoded.recipient,
+            DepositRecipient::Identified(lee::PublicAccountEvidence::Key(initial_key))
+        );
+        assert_eq!(decoded.recipient.account_id(), Some(account_id));
+        assert!(
+            Bridge(&wallet)
+                .deposit_metadata(AccountId::new([7; 32]))
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn a_destination_is_recorded_as_of_the_tip_and_saved_before_its_receipt() {
         let history: Arc<Mutex<Vec<Block>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&history));
