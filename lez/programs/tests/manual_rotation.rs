@@ -162,7 +162,7 @@ fn prove(
     Proven {
         tx: PrivacyPreservingTransaction::new(
             message.clone(),
-            WitnessSet::sign(&message, proof, &signing),
+            WitnessSet::sign(&message, proof, &[0; 32], &signing),
         ),
         root_nullifier,
     }
@@ -179,7 +179,7 @@ fn signed_by(signer: Signer, nonce: Nonce) -> PublicTransaction {
         Script::default(),
     )
     .unwrap();
-    let witness = public_transaction::WitnessSet::sign(&message, &[signer]);
+    let witness = public_transaction::WitnessSet::sign(&message, &[0; 32], &[signer]);
     PublicTransaction::new(message, witness)
 }
 
