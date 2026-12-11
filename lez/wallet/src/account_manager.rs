@@ -916,8 +916,8 @@ impl AccountManager {
         })
     }
 
-    /// The account that pays this transaction's fee: the first public signing
-    /// account that holds a balance. Its ordinary signature covers the message,
+    /// The account that pays this transaction's fee: the best funded public signing
+    /// account, the first of them on a tie. Its ordinary signature covers the message,
     /// so it is fee-authorized without a separate fee witness. Non-signing
     /// public accounts (`secret: None`) are skipped. `None` if no signing account
     /// is funded.
@@ -935,7 +935,7 @@ impl AccountManager {
 
     /// [`Self::fee_payer_account_id`] over an injected balance read, so the selection policy is
     /// exercisable without a wallet. A candidate whose native actor state is already materialised
-    /// is never fetched, and the walk stops at the first funded signer.
+    /// is never fetched.
     async fn fee_payer_account_id_with<F, Fut>(
         &mut self,
         mut fetch_view: F,
@@ -944,6 +944,7 @@ impl AccountManager {
         F: FnMut(Actor) -> Fut,
         Fut: Future<Output = Result<Account, ExecutionFailureKind>>,
     {
+        let mut best = (None, 0);
         for index in 0..self.states.len() {
             let (State::Public {
                 account,
@@ -963,17 +964,13 @@ impl AccountManager {
                 let view = fetch_view(Actor::native_balance(account.account_id)).await?;
                 merge_public_view(account, &view)?;
             }
-            if account
-                .account
-                .data
-                .native_balance()
-                .is_ok_and(|balance| balance > 0)
-            {
-                return Ok(Some(account.account_id));
+            let balance = account.account.data.native_balance().unwrap_or(0);
+            if balance > best.1 {
+                best = (Some(account.account_id), balance);
             }
         }
 
-        Ok(None)
+        Ok(best.0)
     }
 
     /// Whether `account_id` is a public account whose key [`Self::signing_keys`] produces.
@@ -1656,7 +1653,7 @@ mod tests {
     }
 
     #[test]
-    fn fee_payer_is_the_first_funded_public_signing_account() {
+    fn fee_payer_is_the_first_of_equally_funded_public_signing_accounts() {
         let first_signing = public_signing_state(1, 1_000);
         let expected = first_signing.account().account_id;
         let mut manager = manager(vec![
@@ -1668,10 +1665,18 @@ mod tests {
     }
 
     #[test]
+    fn fee_payer_is_the_best_funded_public_signing_account() {
+        let best = public_signing_state(2, 1_000);
+        let best_id = best.account().account_id;
+        let mut manager = manager(vec![public_signing_state(1, 10), best]);
+        assert_eq!(payer(&mut manager, never_fetches), Some(best_id));
+    }
+
+    #[test]
     fn fee_payer_skips_a_non_signing_public_account() {
         // A tracked but unsignable public account (secret: None, e.g.
         // definition PDA passed as a non-signing input) must not be
-        // designated payer -- the first funded signing account is chosen instead.
+        // designated payer -- the funded signing account is chosen instead.
         let signing = public_signing_state(3, 1_000);
         let signing_id = signing.account().account_id;
         let mut manager = manager(vec![public_state(), signing]);

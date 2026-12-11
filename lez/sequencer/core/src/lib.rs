@@ -1567,6 +1567,22 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 break;
             }
 
+            // Refused after it runs otherwise, at no cost to its sender.
+            if let Some(key) = full_stake_releases::finalize_unstake_key(&tx)
+                && !releasable_keys.contains(&key)
+                && full_stake_releases::fully_pending_keys(&full_stake_releases::stake_entries(
+                    &working_state,
+                ))
+                .contains(&key)
+            {
+                debug!(
+                    %tx_hash,
+                    sequencer_key = %hex::encode(key.to_bytes()),
+                    "Dropping a release of a whole stake before its removal is final"
+                );
+                continue;
+            }
+
             let before_tx_apply = Instant::now();
             // Taken before a transaction that may release a stake.
             let snapshot = (!full_stake_releases::releases_no_stake(&tx)).then(|| {
