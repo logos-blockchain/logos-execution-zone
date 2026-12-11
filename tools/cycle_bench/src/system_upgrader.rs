@@ -269,6 +269,7 @@ fn committee_config(committee_size: usize) -> (Actor, ActorState) {
         salt: SALT,
         entries,
         params_votes: BTreeMap::new(),
+        slashed: std::collections::BTreeSet::new(),
     };
     (committee_actor(), config.to_bytes().into())
 }

@@ -103,8 +103,8 @@ pub async fn stake(
     );
     let balance = wallet.get_account_balance(funding).await?;
     ensure!(
-        balance >= amount,
-        "{funding} holds {balance}, short of the {amount} to stake"
+        balance > amount,
+        "{funding} holds {balance}, short of the {amount} to stake and its fee"
     );
     let (ownership, _) = wallet.create_new_account_public(None);
     wallet.store_persistent_data()?;
@@ -128,6 +128,7 @@ pub async fn unstake(
     key: SequencerKey,
     destination: CliAccountMention,
     amount: Option<Balance>,
+    fee_payer: Option<CliAccountMention>,
 ) -> Result<()> {
     let wallet = open_wallet(wallet_home)?;
     let destination = public_account(&wallet, &destination)?;
@@ -160,8 +161,10 @@ pub async fn unstake(
         entry.account_id
     );
 
+    let payer = fee_payer_for(&wallet, entry.account_id, fee_payer).await?;
+
     let tx_hash = SequencerStake(&wallet)
-        .send_unstake_request(entry.account_id, amount, destination)
+        .send_unstake_request(entry.account_id, amount, destination, payer)
         .await
         .map_err(|err| anyhow!("Failed to submit the UnstakeRequest transaction: {err:?}"))?;
     println!("Releasing {amount} to {destination}: {tx_hash}");
@@ -173,6 +176,7 @@ pub async fn vote_params(
     wallet_home: Option<PathBuf>,
     key: SequencerKey,
     changes: ParamsArgs,
+    fee_payer: Option<CliAccountMention>,
 ) -> Result<()> {
     let wallet = open_wallet(wallet_home)?;
     let config = stake_config(&wallet).await?;
@@ -190,8 +194,10 @@ pub async fn vote_params(
         "These params are already in force; `withdraw-params-vote` withdraws a vote"
     );
 
+    let payer = fee_payer_for(&wallet, ownership, fee_payer).await?;
+
     let tx_hash = SequencerStake(&wallet)
-        .send_params_vote(ownership, params, None)
+        .send_params_vote(ownership, params, payer)
         .await
         .map_err(|err| anyhow!("Failed to submit the VoteChannelParams transaction: {err:?}"))?;
     println!("Voting for {params:?}: {tx_hash}");
@@ -217,7 +223,11 @@ pub async fn vote_params(
 }
 
 /// Withdraws `key`'s vote on channel params, as its stake owner.
-pub async fn withdraw_params_vote(wallet_home: Option<PathBuf>, key: SequencerKey) -> Result<()> {
+pub async fn withdraw_params_vote(
+    wallet_home: Option<PathBuf>,
+    key: SequencerKey,
+    fee_payer: Option<CliAccountMention>,
+) -> Result<()> {
     let wallet = open_wallet(wallet_home)?;
     let config = stake_config(&wallet).await?;
     let ownership = stake_owner(&wallet, &config, &key)?;
@@ -226,8 +236,10 @@ pub async fn withdraw_params_vote(wallet_home: Option<PathBuf>, key: SequencerKe
         "This channel signing key has no vote to withdraw"
     );
 
+    let payer = fee_payer_for(&wallet, ownership, fee_payer).await?;
+
     let tx_hash = SequencerStake(&wallet)
-        .send_params_vote_withdrawal(ownership, None)
+        .send_params_vote_withdrawal(ownership, payer)
         .await
         .map_err(|err| {
             anyhow!("Failed to submit the WithdrawChannelParamsVote transaction: {err:?}")
@@ -240,6 +252,24 @@ pub async fn withdraw_params_vote(wallet_home: Option<PathBuf>, key: SequencerKe
         "The withdrawal did not take effect; the transaction was likely rejected"
     );
     Ok(())
+}
+
+/// The account paying the fee of a transaction `ownership` signs: `fee_payer` if given, else
+/// `ownership`, which must then hold a balance.
+async fn fee_payer_for(
+    wallet: &WalletCore<SequencerClient>,
+    ownership: AccountId,
+    fee_payer: Option<CliAccountMention>,
+) -> Result<Option<AccountId>> {
+    if let Some(fee_payer) = fee_payer {
+        return public_account(wallet, &fee_payer).map(Some);
+    }
+    ensure!(
+        wallet.get_account_balance(ownership).await? > 0,
+        "The stake's ownership account {ownership} holds no balance to pay the fee; fund it or \
+         pass `--fee-payer`"
+    );
+    Ok(None)
 }
 
 /// The ownership account of `key`'s stake, which the wallet must hold the key for.

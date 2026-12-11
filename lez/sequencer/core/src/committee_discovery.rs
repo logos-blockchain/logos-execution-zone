@@ -244,6 +244,7 @@ mod tests {
                     })
                     .collect(),
                 params_votes: std::collections::BTreeMap::new(),
+                slashed: std::collections::BTreeSet::new(),
             }
             .to_bytes()
             .into(),

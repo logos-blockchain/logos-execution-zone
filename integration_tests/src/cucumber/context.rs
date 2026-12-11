@@ -259,15 +259,17 @@ impl LezScenarioContext {
     }
 
     /// Signs and submits a public transaction delivering `message` to the actor of
-    /// `accounts[root]` through the scenario wallet.
+    /// `accounts[root]` through the scenario wallet. `payer` covers the fee, the first funded
+    /// signer of `accounts` if `None`.
     pub async fn send_program_transaction(
         &self,
         accounts: Vec<wallet::AccountMention>,
         root: usize,
         message: lee_core::program::MessageData,
+        payer: Option<AccountId>,
     ) -> Result<HashType, StepError> {
         self.wallet()
-            .send_program_transaction(accounts, root, message)
+            .send_program_transaction(accounts, root, message, payer)
             .await
             .map_err(StepError::query_failed_boxed)
     }

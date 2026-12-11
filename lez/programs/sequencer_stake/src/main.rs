@@ -218,6 +218,8 @@ fn slash(
     let entry = config
         .remove_key(&sequencer_key)
         .expect("slashed key must have a config entry");
+    // Without an entry no `Slash` applies, so these approvals cannot be used again.
+    config.slashed.insert(sequencer_key);
 
     let program = input.receiver.program_account_id;
     Response::set_state(config.to_bytes()).send(custody_transfer(
@@ -264,6 +266,10 @@ fn record_stake(
     assert!(
         amount >= channel_params(&config).minimum_sequencer_stake,
         "a stake or top-up must add at least the minimum"
+    );
+    assert!(
+        !config.slashed.contains(&sequencer_key),
+        "a slashed sequencer key cannot stake again"
     );
     match config.entries.entry(sequencer_key) {
         Entry::Occupied(mut occupied) => {
@@ -670,6 +676,7 @@ mod tests {
             salt: SALT,
             entries: entries.iter().copied().collect::<BTreeMap<_, _>>(),
             params_votes: votes.iter().copied().collect::<BTreeMap<_, _>>(),
+            slashed: std::collections::BTreeSet::new(),
         }
         .to_bytes()
     }
@@ -1143,6 +1150,7 @@ mod tests {
 
         let config = decoded_config(&transition);
         assert!(!config.entries.contains_key(&key(1)));
+        assert!(config.slashed.contains(&key(1)));
         assert!(config.params_votes.is_empty());
         assert_eq!(
             (
@@ -1158,6 +1166,22 @@ mod tests {
                 )],
                 Vec::new()
             )
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a slashed sequencer key cannot stake again")]
+    fn a_slashed_key_cannot_stake_again() {
+        // Its entry would let the same approvals slash it a second time.
+        let slashed = at_config(
+            None,
+            &committee_of_three(),
+            slash(vec![approval(2, key(1)), approval(3, key(1))]),
+        );
+        let _transition = at_config(
+            Some(PROGRAM),
+            &written(&slashed),
+            record_stake(OWNER, MINIMUM, false),
         );
     }
 

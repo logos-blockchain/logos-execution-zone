@@ -226,7 +226,9 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
                     .with_sequencer_partial_config(fast_blocks())
                     .with_genesis(vec![GenesisAction::SupplyAccount {
                         recipient: DepositRecipient::Identified(funding_signer.evidence()),
-                        balance: FUNDING_BALANCE.try_into().expect("Must fit"),
+                        balance: (FUNDING_BALANCE + crate::STAKE_FEE_ALLOWANCE)
+                            .try_into()
+                            .expect("Must fit"),
                     }]),
             )
             .build_blocking()
@@ -243,7 +245,8 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
     tracing::info!("Waiting for the genesis supply to land on the funding account");
     ctx.block_on(|ctx| {
         poll_until("genesis supply to land", 60, || async {
-            Ok(account_balance(ctx, funding_id).await? == FUNDING_BALANCE)
+            Ok(account_balance(ctx, funding_id).await?
+                == FUNDING_BALANCE + crate::STAKE_FEE_ALLOWANCE)
         })
     })?;
     tracing::info!(%funding_id, balance = FUNDING_BALANCE, "Funded joining account");
