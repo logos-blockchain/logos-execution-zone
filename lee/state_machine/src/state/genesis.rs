@@ -1,7 +1,6 @@
 //! Seeding a state with programs, which only genesis and tests do.
 
 use lee_core::{
-    RecoveryBinding,
     account::{Account, AccountId, ActorState},
     program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader, ProgramId, immutable_mirror_commitment},
 };
@@ -27,14 +26,6 @@ impl GenesisBuilder {
         public_accounts: impl IntoIterator<Item = (AccountId, Account)>,
     ) -> Self {
         Self(self.0.with_public_accounts(public_accounts))
-    }
-
-    #[must_use]
-    pub fn with_recovery_bindings(
-        self,
-        bindings: impl IntoIterator<Item = RecoveryBinding>,
-    ) -> Self {
-        Self(self.0.with_recovery_bindings(bindings))
     }
 
     /// Seeds each program at its given address, `immutable` or not.

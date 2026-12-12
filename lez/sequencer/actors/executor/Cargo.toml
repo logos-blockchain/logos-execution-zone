@@ -78,6 +78,7 @@ mockall = { workspace = true, optional = true }
 [dev-dependencies]
 common = { workspace = true, features = ["test-utils"] }
 sequencer_bridge.workspace = true
+sequencer_genesis = { workspace = true, features = ["test-utils"] }
 lee = { workspace = true, features = ["test-utils"] }
 sequencer_storage_actor = { workspace = true, features = ["mock"] }
 sequencer_bedrock_actor = { workspace = true, features = ["mock"] }

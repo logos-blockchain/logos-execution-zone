@@ -60,8 +60,7 @@ pub const CHANNEL_SIGNING_KEY: [u8; 32] = [77; 32];
 pub const GENESIS_SALT: [u8; 32] = [0x5a; 32];
 
 // Fixed entropy seeds for the default accounts: deterministic so one prebuilt database is reusable,
-// and distinct from the `testnet_initial_state` accounts to avoid depending on / double-funding
-// them.
+// and distinct from the `testnet_initial_state` test accounts, which every test genesis funds.
 const DEFAULT_PUBLIC_ACCOUNT_SEEDS: [[u8; 32]; 2] = [[0x11; 32], [0x22; 32]];
 const DEFAULT_PRIVATE_ACCOUNT_SEEDS: [[u8; 32]; 2] = [[0x33; 32], [0x44; 32]];
 
@@ -173,7 +172,11 @@ pub fn sequencer_config(
         genesis: Some(GenesisConfig {
             channel_params,
             salt: Some(GENESIS_SALT),
-            actions: genesis_transactions,
+            // Last, so the given actions keep their genesis indices.
+            actions: genesis_transactions
+                .into_iter()
+                .chain(sequencer_genesis::test_account_supplies())
+                .collect(),
         }),
         bedrock_config: BedrockConfig {
             channel_id,
@@ -499,9 +502,7 @@ mod tests {
                 {
                     Some(*balance)
                 }
-                GenesisAction::SupplyAccount { .. }
-                | GenesisAction::SupplyPrivateAccount { .. }
-                | GenesisAction::StakeSequencer { .. } => None,
+                GenesisAction::SupplyAccount { .. } | GenesisAction::StakeSequencer { .. } => None,
             })
         };
 
