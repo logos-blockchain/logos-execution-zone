@@ -52,7 +52,7 @@ impl IndexerStore {
         // reconstructed by replaying the genesis block, so this state matches the
         // sequencer's by construction (fingerprint below is the diagnostic). Tests
         // seed the producer's reward account, which no genesis block of theirs
-        // stakes.
+        // stakes, and the test accounts.
         info!(
             fingerprint = %hex::encode(initial_state.genesis_fingerprint()),
             "Genesis fingerprint computed"
@@ -488,15 +488,18 @@ fn open_default(home: &Path) -> IndexerStore {
 
 #[cfg(test)]
 fn open_with(home: &Path, filter: EventFilter) -> IndexerStore {
-    // Seed the producer's reward account as claimed, mirroring the stake a real
-    // sequencer holds, so charged blocks can credit it on the accept path.
-    IndexerStore::open_db(
-        home,
-        [0; 32],
-        vec![common::test_utils::producer_seed()],
-        filter,
-    )
-    .expect("open store")
+    IndexerStore::open_db(home, [0; 32], test_seed(), filter).expect("open store")
+}
+
+/// The producer's reward account claimed, mirroring the stake a real sequencer holds, so charged
+/// blocks can credit it on the accept path, and the test accounts funded.
+#[cfg(test)]
+fn test_seed() -> Vec<(AccountId, Account)> {
+    testnet_initial_state::initial_public_user_accounts()
+        .into_iter()
+        .map(|data| (data.account_id, Account::funded(data.balance)))
+        .chain([common::test_utils::producer_seed()])
+        .collect()
 }
 
 #[cfg(test)]
@@ -581,13 +584,11 @@ fn settled_test_block(
     block
 }
 
-/// A mirror build-state seeded like the store's genesis (the producer's reward
-/// account claimed), so `settled_test_block` can credit fees to it — crediting
-/// an unclaimed account is rejected.
+/// A mirror build-state seeded like the store's genesis, so `settled_test_block` can credit fees
+/// to the producer: crediting an unclaimed account is rejected.
 #[cfg(test)]
 fn claimed_build_state() -> lee::V03State {
-    testnet_initial_state::initial_state()
-        .with_public_accounts([common::test_utils::producer_seed()])
+    testnet_initial_state::initial_state().with_public_accounts(test_seed())
 }
 
 #[cfg(test)]
@@ -787,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_store_keeps_the_initial_states_pinned_recovery_bindings() {
+    fn a_fresh_store_starts_from_the_initial_state() {
         let home = tempdir().unwrap();
         let storage =
             IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::default())
@@ -798,12 +799,6 @@ mod tests {
             genesis.genesis_fingerprint(),
             testnet_initial_state::initial_state().genesis_fingerprint()
         );
-        for binding in testnet_initial_state::initial_recovery_bindings() {
-            assert_eq!(
-                genesis.recovery_binding(binding.address),
-                Some(&binding.note)
-            );
-        }
     }
 
     #[test]

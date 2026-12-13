@@ -105,7 +105,7 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
         genesis: Some(sequencer_core::config::GenesisConfig {
             channel_params: sequencer_core::config::default_channel_params(),
             salt: Some([7; 32]),
-            actions: Vec::new(),
+            actions: sequencer_genesis::test_account_supplies(),
         }),
         metrics_listen_address: None,
         gossip: None,
@@ -128,7 +128,7 @@ fn test_transaction() -> LeeTransaction {
     let signer2 = TestSigner::from(&PublicAccountSecret::new_os_random());
     let acc2 = signer2.account_id();
 
-    // Fees are self-pay: the payer must be a funded initial-state account that
+    // Fees are self-pay: the payer must be a funded test account that
     // signs the transaction in the ordinary witness set, so it leads the
     // account list and signs alongside the other party.
     let accounts = testnet_initial_state::initial_pub_accounts_private_keys();
@@ -176,7 +176,7 @@ fn with_a_bad_signature(tx: LeeTransaction) -> LeeTransaction {
     PublicTransaction::new(message, WitnessSet::from_raw_parts(entries)).into()
 }
 
-/// A self-paid transfer from the first initial-state account at `nonce`.
+/// A self-paid transfer from the first test account at `nonce`.
 fn transfer_from_payer_at(nonce: u128, max_fee: u128) -> LeeTransaction {
     let accounts = testnet_initial_state::initial_pub_accounts_private_keys();
     let payer = accounts[0].account_id;
@@ -317,9 +317,9 @@ fn prepare_mock_storage_with_stake(
 ) -> MockStorageActor {
     let genesis_block = empty_genesis();
     let genesis_block_meta = BlockMeta::from(&genesis_block);
-    // The real genesis state, so programs are loaded and a transaction can
-    // actually settle; only the stake config is layered on, to name this node.
-    let mut state = testnet_initial_state::initial_state().with_public_accounts([(
+    // The genesis state with the test accounts funded, so programs are loaded and a transaction
+    // can actually settle; only the stake config is layered on, to name this node.
+    let mut state = testnet_initial_state::test_initial_state().with_public_accounts([(
         system_accounts::sequencer_stake_config_account_id(),
         Account::default().with_actor_state(
             programs::sequencer_stake_account_id(),

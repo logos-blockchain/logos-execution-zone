@@ -122,8 +122,7 @@ pub fn setup(
                 .iter()
                 .filter_map(|action| match action {
                     GenesisAction::StakeSequencer { sequencer_key, .. } => Some(*sequencer_key),
-                    GenesisAction::SupplyAccount { .. }
-                    | GenesisAction::SupplyPrivateAccount { .. } => None,
+                    GenesisAction::SupplyAccount { .. } => None,
                 })
                 .collect();
             founding.is_empty() || own_key.is_some_and(|key| founding.contains(&key))

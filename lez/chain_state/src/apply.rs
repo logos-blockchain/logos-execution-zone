@@ -883,7 +883,7 @@ mod tests {
         program::{ProgramEvent, Publication, Response, SYSTEM_UPGRADER_ACCOUNT_ID},
     };
     use test_guest_core::Script;
-    use testnet_initial_state::{initial_pub_accounts_private_keys, initial_state};
+    use testnet_initial_state::{initial_pub_accounts_private_keys, test_initial_state};
 
     use super::*;
 
@@ -911,14 +911,14 @@ mod tests {
 
     #[test]
     fn genesis_applies_on_empty_tip() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
     }
 
     #[test]
     fn non_genesis_first_block_is_unexpected_id() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let block = produce_dummy_block(2, None, vec![]);
         let err = apply_block(None, &block, &mut state).expect_err("should reject");
         assert!(matches!(
@@ -932,7 +932,7 @@ mod tests {
 
     #[test]
     fn skip_ahead_block_is_unexpected_id() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -951,7 +951,7 @@ mod tests {
 
     #[test]
     fn broken_chain_link_detected() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn hash_mismatch_detected() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let mut genesis = produce_dummy_block(1, None, vec![]);
         // Tampering with the header invalidates the stored hash.
         genesis.header.timestamp = 999;
@@ -974,7 +974,7 @@ mod tests {
 
     #[test]
     fn empty_block_rejected() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         // A block with no transactions at all (not even the mandatory clock tx).
         let block = HashableBlockData {
             receipts: Vec::new(),
@@ -990,7 +990,7 @@ mod tests {
 
     #[test]
     fn fee_state_advances_with_the_chain() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let mut tip = tip_of(&genesis);
@@ -1032,7 +1032,7 @@ mod tests {
 
     #[test]
     fn missing_fee_tx_is_invalid_fee() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         // Correct clock tail but no fee tx before it.
         let block = HashableBlockData {
             receipts: Vec::new(),
@@ -1051,7 +1051,7 @@ mod tests {
 
     #[test]
     fn nonzero_fee_summary_is_invalid_fee() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let bad_summary = fee_core::BlockFeeSummary {
             gas_used_exec: 1,
             ..fee_core::BlockFeeSummary::default()
@@ -1111,7 +1111,7 @@ mod tests {
 
     #[test]
     fn a_system_upgrader_tx_before_other_transactions_is_misplaced() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let block = block_with(vec![
             system_upgrader_tx(),
             produce_dummy_empty_transaction(),
@@ -1126,7 +1126,7 @@ mod tests {
 
     #[test]
     fn a_second_system_upgrader_tx_is_misplaced() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let block = block_with(vec![system_upgrader_tx(), system_upgrader_tx()]);
 
         let err = apply_block(None, &block, &mut state).expect_err("should reject");
@@ -1142,7 +1142,7 @@ mod tests {
             Registry, ScheduledUpgrade, SystemProgramName, registry_account_id,
         };
 
-        let mut registry = common::system_upgrades::registry(&initial_state()).unwrap();
+        let mut registry = common::system_upgrades::registry(&test_initial_state()).unwrap();
         registry.programs.insert(
             SystemProgramName::new(b"clock"),
             Some(ScheduledUpgrade {
@@ -1152,7 +1152,7 @@ mod tests {
                 activation_height: 1,
             }),
         );
-        let mut state = initial_state().with_public_accounts([(
+        let mut state = test_initial_state().with_public_accounts([(
             registry_account_id(),
             lee::Account::default().with_actor_state(
                 SYSTEM_UPGRADER_ACCOUNT_ID,
@@ -1181,7 +1181,7 @@ mod tests {
             .map(|i| AccountId::new([0x40_u8.wrapping_add(u8::try_from(i).unwrap()); 32]))
             .collect();
         let segments = program_loader_core::build_segments(&user_elf, &ids).unwrap();
-        let mut registry = common::system_upgrades::registry(&initial_state()).unwrap();
+        let mut registry = common::system_upgrades::registry(&test_initial_state()).unwrap();
         registry.programs.insert(
             clock_core::CLOCK_NAME,
             Some(ScheduledUpgrade {
@@ -1191,7 +1191,7 @@ mod tests {
                 activation_height: 1,
             }),
         );
-        let mut state = initial_state()
+        let mut state = test_initial_state()
             .with_public_accounts([(
                 registry_account_id(),
                 lee::Account::default().with_actor_state(
@@ -1235,7 +1235,7 @@ mod tests {
 
     #[test]
     fn a_block_over_an_undecodable_registry_parks_without_blaming_its_producer() {
-        let mut state = initial_state().with_public_accounts([(
+        let mut state = test_initial_state().with_public_accounts([(
             system_upgrader_core::registry_account_id(),
             lee::Account::default().with_actor_state(SYSTEM_UPGRADER_ACCOUNT_ID, vec![0xFF].into()),
         )]);
@@ -1279,7 +1279,7 @@ mod tests {
 
     #[test]
     fn missing_clock_tail_is_invalid_clock() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         // Last tx is not the expected clock invocation for the timestamp.
         let block = HashableBlockData {
             receipts: Vec::new(),
@@ -1298,7 +1298,8 @@ mod tests {
         // The producer's reward account is claimed from genesis, simulating the
         // stake a real sequencer holds before producing, so the charged blocks
         // below can credit it (crediting an unclaimed account is rejected).
-        let mut state = initial_state().with_public_accounts([common::test_utils::producer_seed()]);
+        let mut state =
+            test_initial_state().with_public_accounts([common::test_utils::producer_seed()]);
         let accounts = initial_pub_accounts_private_keys();
         let from = accounts[0].account_id;
         let to = accounts[1].account_id;
@@ -1374,7 +1375,7 @@ mod tests {
         // invoke the fee program's Refund to sweep the inbox to an attacker
         // account, and honest followers would apply the block. The apply-path
         // guard reverts it.
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -1462,7 +1463,8 @@ mod tests {
 
     #[test]
     fn a_user_transaction_writing_the_clock_reverts_and_pays() {
-        let mut state = initial_state().with_public_accounts([common::test_utils::producer_seed()]);
+        let mut state =
+            test_initial_state().with_public_accounts([common::test_utils::producer_seed()]);
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -1513,7 +1515,7 @@ mod tests {
         // transfer were classified exempt, any signer could opt out of fees by
         // dropping the declaration. A correctly-signed transfer that omits the
         // fee must be rejected outright, and must move nothing.
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -1574,7 +1576,7 @@ mod tests {
 
     #[test]
     fn a_charged_action_that_reverts_is_charged_not_block_rejected() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
 
@@ -1670,7 +1672,7 @@ mod tests {
 
     #[test]
     fn a_non_genesis_block_rewarding_a_system_account_is_rejected() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let tip = tip_of(&genesis);
@@ -1691,7 +1693,7 @@ mod tests {
 
     #[test]
     fn a_block_crediting_an_absent_producer_it_cannot_reach_is_rejected() {
-        let mut state = initial_state();
+        let mut state = test_initial_state();
         let accounts = initial_pub_accounts_private_keys();
         let signer = TestSigner::from(&accounts[0].secret);
         let genesis = produce_dummy_block(1, None, vec![]);
@@ -1732,7 +1734,7 @@ mod tests {
         // The producer's reward account is claimed from genesis, simulating the
         // stake a real sequencer holds before producing, so the charged blocks
         // below can credit it (crediting an unclaimed account is rejected).
-        let mut state = initial_state()
+        let mut state = test_initial_state()
             .with_public_accounts([common::test_utils::producer_seed()])
             .with_programs(vec![event_emitter()]);
 
@@ -1791,7 +1793,7 @@ mod tests {
             .collect();
         let state =
             // Block payouts credit the producer, which settlement admits only once it exists.
-            initial_state()
+            test_initial_state()
                 .with_public_accounts([common::test_utils::producer_seed()])
                 .with_private_accounts(senders.iter().map(|(keys, account)| {
                 (
@@ -2866,7 +2868,8 @@ mod tests {
 
     #[test]
     fn a_block_with_a_tampered_receipt_is_rejected() {
-        let mut state = initial_state().with_public_accounts([common::test_utils::producer_seed()]);
+        let mut state =
+            test_initial_state().with_public_accounts([common::test_utils::producer_seed()]);
         let genesis = produce_dummy_block(1, None, vec![]);
         apply_block(None, &genesis, &mut state).expect("genesis applies");
         let tip = tip_of(&genesis);

@@ -203,9 +203,7 @@ mod tests {
                 ownership_id,
                 stake_entry,
             } => Some((sequencer_key, *ownership_id, stake_entry)),
-            GenesisAction::SupplyAccount { .. } | GenesisAction::SupplyPrivateAccount { .. } => {
-                None
-            }
+            GenesisAction::SupplyAccount { .. } => None,
         });
         for (index, (sequencer_key, ownership_id, stake_entry)) in stakes.enumerate() {
             let message = genesis_stake_message(index, *sequencer_key, ownership_id, minimum_stake);
