@@ -718,6 +718,31 @@ fn reopen_preserves_seeded_breakpoint() {
     assert!(dbio.get_breakpoint_opt(0).unwrap().is_some());
 }
 
+#[test]
+fn the_store_bounds_its_write_ahead_log() {
+    let initial_state = initial_state();
+    let temp_dir = tempdir().unwrap();
+    drop(RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap());
+
+    // RocksDB writes the options a database was opened with to an `OPTIONS-<n>` file.
+    let options = std::fs::read_dir(temp_dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("OPTIONS-"))
+        })
+        .max()
+        .expect("an OPTIONS file");
+    let options = std::fs::read_to_string(options).unwrap();
+    assert!(
+        options
+            .lines()
+            .any(|line| line.trim() == format!("max_total_wal_size={MAX_TOTAL_WAL_SIZE}")),
+        "max_total_wal_size is not {MAX_TOTAL_WAL_SIZE}"
+    );
+}
+
 fn tx_events_fixture(tx_index: u32, tx_hash: [u8; 32]) -> TxEvents {
     TxEvents {
         tx_index,

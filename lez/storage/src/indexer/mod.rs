@@ -53,6 +53,9 @@ pub const CF_ACC_TO_TX: &str = "cf_acc_to_tx";
 /// Name of per-block events column family.
 pub const CF_EVENTS: &str = "cf_events";
 
+/// Bound on the store's write-ahead logs, in bytes.
+pub const MAX_TOTAL_WAL_SIZE: u64 = 256 * 1024 * 1024;
+
 pub struct RocksDBIO {
     pub db: DBWithThreadMode<MultiThreaded>,
 }
@@ -81,6 +84,11 @@ impl RocksDBIO {
         let mut db_opts = Options::default();
         db_opts.create_missing_column_families(true);
         db_opts.create_if_missing(true);
+        // Only `cf_breakpoint` takes a whole state at once; the other column families take a
+        // little each block, rarely fill a memtable, and so keep every write-ahead log since
+        // their last flush on disk until RocksDB's dynamic limit (several GB). Capping the total
+        // makes RocksDB flush the families holding the oldest log once it is reached.
+        db_opts.set_max_total_wal_size(MAX_TOTAL_WAL_SIZE);
         let db = DBWithThreadMode::<MultiThreaded>::open_cf_descriptors(
             &db_opts,
             path,
