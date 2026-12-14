@@ -3134,6 +3134,58 @@ enum FfiOperationError wallet_ffi_program_loader_update(struct WalletHandle *han
 void wallet_ffi_free_ffi_program(struct FfiProgram *ffi_program);
 
 /**
+ * Sign a public transaction message with a public account this wallet holds.
+ *
+ * For a caller that builds its own public transaction and keeps the account's secret in this
+ * wallet. `message` is the borsh encoding of a `lee::public_transaction::Message` whose only
+ * signer is `account_id`. The wallet decodes it, signs with the account's key at the nonce the
+ * message names, rotates to the next key, and binds the signature to the zone it signs its own
+ * transactions for (its configured `zone_id`, else the sequencer's). It writes the account's
+ * witness entry; it does not build, submit or record a transaction.
+ *
+ * The caller assembles the transaction from the same message bytes and the entry:
+ * `PublicTransaction::new(message, WitnessSet::from_raw_parts(vec![entry]))`.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle
+ * - `account_id`: The public account that signs
+ * - `message`: Pointer to the message's borsh bytes
+ * - `message_len`: Their length
+ * - `out_entry`: Output pointer for the witness entry
+ *
+ * # Returns
+ * - `Success` on successful signing
+ * - `KeyNotFound` if the account's key is not in this wallet
+ * - `SerializationError` if the bytes are not exactly a public transaction message
+ * - `InvalidArgument` if the account is not the message's only signer
+ * - `NetworkError` if the wallet cannot learn its zone or the account's key type
+ * - Error code on other failures
+ *
+ * # Memory
+ * The entry's `auth_data` must be freed with `wallet_ffi_free_witness_entry`.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `account_id` must be a valid pointer to a `FfiBytes32` struct
+ * - `message` must point to `message_len` readable bytes
+ * - `out_entry` must be a valid pointer to a `FfiWitnessEntry` struct
+ */
+enum FfiOperationError wallet_ffi_sign_public_transaction_message(struct WalletHandle *handle,
+                                                                  const struct FfiBytes32 *account_id,
+                                                                  const uint8_t *message,
+                                                                  uintptr_t message_len,
+                                                                  struct FfiWitnessEntry *out_entry);
+
+/**
+ * Free the authentication data of a witness entry written by
+ * `wallet_ffi_sign_public_transaction_message`.
+ *
+ * # Safety
+ * The entry must be either null or a valid entry written by that function, freed once.
+ */
+void wallet_ffi_free_witness_entry(struct FfiWitnessEntry *entry);
+
+/**
  * Synchronize private accounts to a specific block.
  *
  * This scans the blockchain from the last synced block to the specified block,
