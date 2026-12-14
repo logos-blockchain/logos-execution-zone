@@ -1803,6 +1803,20 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         }
     }
 
+    /// Reads the state after the finalized block `block_id` under the lock without cloning it:
+    /// the final state at the final tip, or one the final history keeps below it.
+    ///
+    /// # Errors
+    ///
+    /// When `block_id` is not final, or is below the oldest state the history keeps.
+    pub async fn with_final_state_at<R>(
+        &self,
+        block_id: lee_core::BlockId,
+        f: impl FnOnce(&lee::V03State) -> R,
+    ) -> Result<R, chain_state::FinalStateUnavailable> {
+        self.chain.lock().await.final_state_at(block_id).map(f)
+    }
+
     /// Admission against the head state and the mempool's pending slots: a privacy-preserving
     /// transaction's replay check, then the fee screen and the signers' authentication (against
     /// pending keys ahead of the head), then the slots, and a new one's proof, which its

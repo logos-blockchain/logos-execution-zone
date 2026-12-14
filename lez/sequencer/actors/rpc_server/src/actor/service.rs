@@ -282,6 +282,34 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .map_err(map_executor_error)
     }
 
+    async fn get_account_at_block(
+        &self,
+        account_id: AccountId,
+        block_id: BlockId,
+    ) -> Result<Option<Account>, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountAtBlock {
+                account_id,
+                block_id,
+            })
+            .await
+            .map_err(map_executor_error)
+    }
+
+    async fn get_account_view_at_block(
+        &self,
+        actor_state_selector: Actor,
+        block_id: BlockId,
+    ) -> Result<Option<Account>, ErrorObjectOwned> {
+        self.executor_ref
+            .ask(sequencer_executor_actor::protocol::GetAccountViewAtBlock {
+                actor_state_selector,
+                block_id,
+            })
+            .await
+            .map_err(map_executor_error)
+    }
+
     async fn get_account_summary(
         &self,
         account_id: AccountId,
@@ -547,6 +575,17 @@ fn map_executor_error<M>(
                 "Mempool is full".to_owned(),
                 None::<()>,
             ),
+            sequencer_executor_actor::error::Error::FinalStateUnavailable(unavailable) => {
+                let code = match unavailable {
+                    sequencer_executor_actor::error::FinalStateUnavailable::NotFinal { .. } => {
+                        sequencer_service_rpc::BLOCK_NOT_FINAL_ERROR_CODE
+                    }
+                    sequencer_executor_actor::error::FinalStateUnavailable::NotRetained {
+                        ..
+                    } => sequencer_service_rpc::BLOCK_STATE_NOT_KEPT_ERROR_CODE,
+                };
+                ErrorObjectOwned::owned(code, unavailable.to_string(), None::<()>)
+            }
             sequencer_executor_actor::error::Error::NotOnline => ErrorObjectOwned::owned(
                 sequencer_service_rpc::SEQUENCER_IS_NOT_ONLINE_ERROR_CODE,
                 "Sequencer is not online yet, try again later".to_owned(),
@@ -699,6 +738,50 @@ mod tests {
             .await
             .expect("the hash read must succeed");
         assert!(block.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_account_at_a_block_is_read_at_that_block() {
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_account_at_block()
+            .withf(|msg, _| msg.block_id == 7)
+            .returning(|_, _| Ok(Some(Account::default())));
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let account = service
+            .get_account_at_block(AccountId::new([0; 32]), 7)
+            .await
+            .expect("the read must succeed");
+        assert_eq!(account, Some(Account::default()));
+    }
+
+    #[test]
+    fn a_block_without_a_kept_state_gets_its_own_code() {
+        let code = |unavailable| {
+            map_executor_error(SendError::<(), _>::HandlerError(
+                sequencer_executor_actor::error::Error::FinalStateUnavailable(unavailable),
+            ))
+            .code()
+        };
+        assert_eq!(
+            code(
+                sequencer_executor_actor::error::FinalStateUnavailable::NotFinal {
+                    block_id: 9,
+                    final_tip: Some(8),
+                }
+            ),
+            sequencer_service_rpc::BLOCK_NOT_FINAL_ERROR_CODE
+        );
+        assert_eq!(
+            code(
+                sequencer_executor_actor::error::FinalStateUnavailable::NotRetained {
+                    block_id: 1,
+                    oldest: 4,
+                }
+            ),
+            sequencer_service_rpc::BLOCK_STATE_NOT_KEPT_ERROR_CODE
+        );
     }
 
     #[test]

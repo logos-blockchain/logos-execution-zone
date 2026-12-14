@@ -384,6 +384,7 @@ fn setup_sequencer_config() -> SequencerConfig {
         max_num_tx_in_block: 10,
         mempool_max_size: 10000,
         mempool_max_per_account: crate::config::default_mempool_max_per_account(),
+        final_state_history: crate::config::default_final_state_history(),
         block_create_timeout: Duration::from_secs(1),
         bedrock_config: BedrockConfig {
             channel_id: ChannelId::from([0; 32]),
