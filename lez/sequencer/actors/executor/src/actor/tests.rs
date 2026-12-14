@@ -1042,7 +1042,7 @@ async fn handle_transaction_rejects_a_transaction_too_large_for_any_block() -> R
 }
 
 #[test]
-async fn handle_transaction_rejects_a_bridge_deposit() -> Result<()> {
+async fn handle_transaction_rejects_a_system_injection() -> Result<()> {
     let _res = logging::try_init();
 
     let (config, _home) = sequencer_config();
@@ -1066,22 +1066,33 @@ async fn handle_transaction_rejects_a_bridge_deposit() -> Result<()> {
             amount: 1,
         },
     )?;
-    let tx: LeeTransaction =
+    let deposit: LeeTransaction =
         PublicTransaction::new(message, WitnessSet::from_raw_parts(Vec::new())).into();
-
-    let res = executor
-        .ask(protocol::Transaction {
-            transaction: tx,
-            origin: TransactionOrigin::Gossip,
-        })
-        .await;
-    assert!(
-        matches!(
-            res.map_err(SendError::err),
-            Err(Some(crate::error::Error::BridgeDepositNotSequencer))
-        ),
-        "a bridge deposit was admitted"
+    let upgrader = Actor::new(
+        recipient_id,
+        system_upgrader_core::SYSTEM_UPGRADER_ACCOUNT_ID,
     );
+    let upgrade: LeeTransaction = PublicTransaction::new(
+        Message::try_new(upgrader, [], BTreeMap::new(), ())?,
+        WitnessSet::from_raw_parts(Vec::new()),
+    )
+    .into();
+
+    for (tx, what) in [(deposit, "a bridge deposit"), (upgrade, "a system upgrade")] {
+        let res = executor
+            .ask(protocol::Transaction {
+                transaction: tx,
+                origin: TransactionOrigin::Gossip,
+            })
+            .await;
+        assert!(
+            matches!(
+                res.map_err(SendError::err),
+                Err(Some(crate::error::Error::SystemInjectionNotSequencer))
+            ),
+            "{what} was admitted"
+        );
+    }
 
     Ok(())
 }

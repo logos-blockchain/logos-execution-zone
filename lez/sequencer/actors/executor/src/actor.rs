@@ -331,9 +331,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
             return Err(Error::TransactionTooLarge { size, max });
         }
 
-        // Only the sequencer mints deposits, from their L1 events.
-        if sequencer_core::extract_bridge_deposit_id(&transaction).is_some() {
-            return Err(Error::BridgeDepositNotSequencer);
+        // Only the sequencer builds system injections, and mints deposits from their L1 events. A
+        // submitted copy is never needed, and being unsigned it takes no nonce slot to cap it.
+        if common::transaction::is_system_injection(&transaction)
+            || sequencer_core::extract_bridge_deposit_id(&transaction).is_some()
+        {
+            return Err(Error::SystemInjectionNotSequencer);
         }
 
         // Admission against the head state and the pending slots, before the
