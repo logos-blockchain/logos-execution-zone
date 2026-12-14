@@ -93,7 +93,7 @@ async fn public_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
     assert!(
         refused.is_err_and(|err| err
             .to_string()
-            .contains("Only the sequencer mints bridge deposits")),
+            .contains("Only the sequencer builds system injections")),
         "a user bridge::Deposit must be refused at submission"
     );
 
@@ -155,7 +155,7 @@ async fn public_bridge_deposit_with_zero_amount_is_rejected() -> anyhow::Result<
     assert!(
         refused.is_err_and(|err| err
             .to_string()
-            .contains("Only the sequencer mints bridge deposits")),
+            .contains("Only the sequencer builds system injections")),
         "a user bridge::Deposit must be refused at submission"
     );
 

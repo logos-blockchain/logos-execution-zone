@@ -535,7 +535,7 @@ fn map_executor_error<M>(
             | sequencer_executor_actor::error::Error::AlreadySeen(_)
             | sequencer_executor_actor::error::Error::PendingAuthentication(_)
             | sequencer_executor_actor::error::Error::PendingSlot(_)
-            | sequencer_executor_actor::error::Error::BridgeDepositNotSequencer) => {
+            | sequencer_executor_actor::error::Error::SystemInjectionNotSequencer) => {
                 // With its cause, which the sender is shown.
                 let message = std::error::Error::source(&invalid).map_or_else(
                     || invalid.to_string(),
