@@ -11200,6 +11200,7 @@ dependencies = [
  "hex",
  "lee",
  "lee_core",
+ "sequencer_core",
  "serde",
  "serde_json",
  "serde_with",
@@ -11210,6 +11211,7 @@ name = "sequencer_service_rpc"
 version = "0.1.0"
 dependencies = [
  "jsonrpsee",
+ "sequencer_core",
  "sequencer_service_protocol",
 ]
 

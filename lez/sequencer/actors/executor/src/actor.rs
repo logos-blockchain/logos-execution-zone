@@ -30,7 +30,7 @@ use sequencer_core::{
     config::SequencerConfig,
     storage::{
         CoreStorage,
-        blocks::{BlockIdByHashRecord, BlockRecord},
+        blocks::{BlockEventsRecord, BlockIdByHashRecord, BlockRecord},
     },
 };
 use sequencer_slasher_actor::SlasherActorTrait;
@@ -51,8 +51,8 @@ use crate::{
     protocol::{
         AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
         GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetEventsAtBlock,
+        GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
         GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
         GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
         GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
@@ -920,6 +920,20 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     ) -> Self::Reply {
         queries::account_transactions(&self.storage_ref, account_id, cursor, limit, newest_first)
             .await
+    }
+}
+
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetEventsAtBlock>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = Result<BlockEventsRecord>;
+
+    async fn handle(
+        &mut self,
+        GetEventsAtBlock { block_id }: GetEventsAtBlock,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        queries::events_at_block(&self.storage_ref, block_id).await
     }
 }
 

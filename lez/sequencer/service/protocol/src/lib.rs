@@ -14,6 +14,7 @@ pub use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, MembershipProof, Nullifier,
     account::Nonce,
 };
+use sequencer_core::event_filter::{EventRangeError, Selector, resolve_event_block_range};
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay, hex::Hex, serde_as};
 
@@ -104,6 +105,90 @@ pub enum SequencerStatus {
     Online { height: BlockId, is_our_turn: bool },
 }
 
+/// Request for events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetEventsFilter {
+    pub from_block: Option<BlockId>,
+    pub to_block: Option<BlockId>,
+    pub tx_hash: Option<HashType>,
+    pub program_account_id: Option<AccountId>,
+    pub selector: Option<Selector>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventFilterKinds {
+    TxHash(HashType),
+    // Inclusive.
+    BlockRange {
+        from_block: BlockId,
+        to_block: BlockId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventFilterPlan {
+    pub event_filter_kind: EventFilterKinds,
+    pub program_account_id: Option<AccountId>,
+    pub selector: Option<Selector>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlanError {
+    RangeError(EventRangeError),
+    UnresolvableRequest,
+}
+
+impl Into<PlanError> for EventRangeError {
+    fn into(self) -> PlanError {
+        PlanError::RangeError(self)
+    }
+}
+
+impl GetEventsFilter {
+    pub fn into_plan(self, tip: BlockId) -> Result<EventFilterPlan, PlanError> {
+        let GetEventsFilter {
+            from_block,
+            to_block,
+            tx_hash,
+            program_account_id,
+            selector,
+        } = self;
+
+        if tx_hash.is_some() && (from_block.is_some() || to_block.is_some()) {
+            return Err(PlanError::UnresolvableRequest);
+        }
+
+        if tx_hash.is_none() && from_block.is_none() {
+            return Err(PlanError::UnresolvableRequest);
+        }
+
+        match tx_hash {
+            Some(tx_hash) => Ok(EventFilterPlan {
+                event_filter_kind: EventFilterKinds::TxHash(tx_hash),
+                program_account_id,
+                selector,
+            }),
+            None => {
+                let (from_block, to_block) = resolve_event_block_range(
+                    from_block.expect("Must be present after previous checks"),
+                    to_block,
+                    tip,
+                )
+                .map_err(Into::into)?;
+
+                Ok(EventFilterPlan {
+                    event_filter_kind: EventFilterKinds::BlockRange {
+                        from_block,
+                        to_block,
+                    },
+                    program_account_id,
+                    selector,
+                })
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +222,41 @@ mod tests {
                 "height": 3,
             })
         );
+    }
+
+    #[test]
+    fn filter_plan_correct_unresolvability() {
+        let filter_1 = GetEventsFilter {
+            from_block: None,
+            to_block: None,
+            tx_hash: None,
+            program_account_id: None,
+            selector: None,
+        };
+
+        let filter_2 = GetEventsFilter {
+            from_block: None,
+            to_block: Some(5),
+            tx_hash: None,
+            program_account_id: None,
+            selector: None,
+        };
+
+        let filter_3 = GetEventsFilter {
+            from_block: Some(3),
+            to_block: Some(5),
+            tx_hash: Some(HashType([42; 32])),
+            program_account_id: None,
+            selector: None,
+        };
+
+        let filter_plan_1 = filter_1.into_plan(5);
+        let filter_plan_2 = filter_2.into_plan(5);
+        let filter_plan_3 = filter_3.into_plan(5);
+
+        assert_eq!(filter_plan_1, Err(PlanError::UnresolvableRequest));
+        assert_eq!(filter_plan_2, Err(PlanError::UnresolvableRequest));
+        assert_eq!(filter_plan_3, Err(PlanError::UnresolvableRequest));
     }
 }
 

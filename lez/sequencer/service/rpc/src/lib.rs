@@ -4,11 +4,12 @@ use jsonrpsee::proc_macros::rpc;
 pub use jsonrpsee::types::ErrorObjectOwned;
 #[cfg(feature = "client")]
 pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
+use sequencer_core::event_filter::EventRecord;
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
     Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    Finality, HashType, LeeTransaction, MembershipProof, Nonce, PageLimit, ProgramId,
-    PublicationsPage, SequencerStatus, SubmittedTransaction, SystemProposalReport,
+    Finality, GetEventsFilter, HashType, LeeTransaction, MembershipProof, Nonce, PageLimit,
+    ProgramId, PublicationsPage, SequencerStatus, SubmittedTransaction, SystemProposalReport,
     TransactionReceipt, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
@@ -223,5 +224,13 @@ pub trait Rpc {
     #[method(name = "getSystemProposals")]
     async fn get_system_proposals(&self) -> Result<SystemProposalReport, ErrorObjectOwned>;
 
-    // TODO: Add method to query events.
+    /// Note: `finality`: `None` means data at head state.
+    #[method(name = "getEvents")]
+    async fn get_events(
+        &self,
+        filter: GetEventsFilter,
+        finnality: Option<Finality>,
+    ) -> Result<Vec<EventRecord>, ErrorObjectOwned>;
+
+    // TODO: Add method to query event stream.
 }
