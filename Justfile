@@ -143,18 +143,6 @@ run-sequencer-standalone home="lez/sequencer/service/sequencer_home" *args:
     @test -f {{home}}/sequencer_config.json || cargo run --release -q -p sequencer_service -- setup {{home}} --config lez/sequencer/service/networks/local.json --funding-public-key {{BEDROCK_FUNDING_PUBLIC_KEY}} --create-channel
     RUST_LOG=info,risc0_zkvm=warn,kameo=warn cargo run --features standalone --release -p sequencer_service -- start {{home}} {{args}}
 
-# Run Indexer. Run with RISC0_DEV_MODE=1 to disable proof verification for faster iteration.
-[working-directory: 'lez/indexer/service']
-run-indexer mock="":
-    @echo "🔍 Running indexer"
-    @if [ "{{mock}}" = "mock" ]; then \
-        echo "🧪 Using mock data"; \
-        RUST_LOG=info cargo run --release --features mock-responses -p indexer_service configs/debug/indexer_config.json; \
-    else \
-        echo "🚀 Using real data"; \
-        RUST_LOG=info cargo run --release -p indexer_service configs/debug/indexer_config.json; \
-    fi
-
 # Run Explorer.
 [working-directory: 'lez/explorer_service']
 run-explorer:
@@ -187,7 +175,6 @@ clean:
     # Pre-`sequencer_home` layout: still present in existing checkouts, and
     # wiping the store is what the divergence error tells you to do.
     rm -rf lez/sequencer/service/rocksdb*
-    rm -rf lez/indexer/service/rocksdb*
     rm -rf lez/wallet/configs/debug/storage.json
     rm -rf rocksdb*
     docker compose --profile monitoring down -v

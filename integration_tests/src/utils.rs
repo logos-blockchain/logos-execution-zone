@@ -16,7 +16,6 @@ use test_fixtures::{
     StandaloneBedrockActor, TestContext, private_mention, public_mention,
     verify_commitment_is_in_state,
 };
-use tracing::info;
 use wallet::{
     cli::{
         CliAccountMention, Command, SubcommandReturnValue,
@@ -27,12 +26,10 @@ use wallet::{
     storage::key_chain::FoundPrivateAccount,
 };
 
-/// Maximum time to wait for the indexer to catch up to the sequencer.
+/// Maximum time to wait for the sequencer to observe block finalization.
 pub const L2_TO_L1_TIMEOUT: Duration = Duration::from_mins(6);
 /// Maximum time a single [`wait_until`] may poll before giving up.
 const PHASE_TIMEOUT: Duration = Duration::from_secs(360);
-/// Bound on the indexer's status snapshot: it goes into an error message, so it cannot wait long.
-const INDEXER_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Maximum time two sequencers may disagree at their unfinalized tips.
 const CONVERGENCE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -317,77 +314,4 @@ pub fn assert_public_account_restored(ctx: &TestContext, account_id: AccountId, 
         .key_chain()
         .pub_account_initial_key(account_id)
         .unwrap_or_else(|| panic!("{label} should be restored"));
-}
-
-/// Poll the indexer until its last finalized block id reaches the sequencer's
-/// current last block id or until [`L2_TO_L1_TIMEOUT`] elapses.
-/// Returns the last indexer block id observed.
-pub async fn wait_for_indexer_to_catch_up(ctx: &TestContext) -> anyhow::Result<u64> {
-    use indexer_service_rpc::RpcClient as _;
-
-    let block_id_to_catch_up =
-        sequencer_service_rpc::RpcClient::get_last_block_id(ctx.sequencer_client())
-            .await?
-            .unwrap_or(0);
-    let mut last_ind: u64 = 0;
-    let mut first_ind: Option<u64> = None;
-    let mut last_moved = std::time::Instant::now();
-    let inner = async {
-        loop {
-            let ind = ctx
-                .indexer_client()
-                .get_last_finalized_block_id()
-                .await?
-                .unwrap_or(0);
-            match first_ind {
-                None => first_ind = Some(ind),
-                // Only a forward move counts, so a flat or regressed reading reads as stuck.
-                Some(_) if ind > last_ind => last_moved = std::time::Instant::now(),
-                Some(_) => {}
-            }
-            last_ind = ind;
-            if ind >= block_id_to_catch_up {
-                let last_seq =
-                    sequencer_service_rpc::RpcClient::get_last_block_id(ctx.sequencer_client())
-                        .await?;
-                info!(
-                    indexer_last_block_id = ind,
-                    sequencer_last_block_id = last_seq,
-                    "Indexer caught up"
-                );
-                return anyhow::Ok(ind);
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    };
-    match tokio::time::timeout(L2_TO_L1_TIMEOUT, inner).await {
-        Ok(Ok(reached)) => Ok(reached),
-        Ok(Err(err)) => Err(err.context(format!(
-            "Indexer polling failed before catching up. Last indexer block id observed: {last_ind}, needed at least {block_id_to_catch_up}. {}",
-            indexer_diagnosis(ctx).await
-        ))),
-        Err(_elapsed) => {
-            let started_at = first_ind.unwrap_or(last_ind);
-            let unchanged_for = last_moved.elapsed();
-            let diagnosis = indexer_diagnosis(ctx).await;
-            anyhow::bail!(
-                "Indexer failed to catch up within {L2_TO_L1_TIMEOUT:?}. Last indexer block id observed: {last_ind}, but needed to catch up to at least {block_id_to_catch_up}. \
-                 Height when the wait began: {started_at}, unchanged over the last {unchanged_for:?} of the wait. {diagnosis}"
-            )
-        }
-    }
-}
-
-/// The indexer's own account of ingestion, for a wait that did not finish.
-async fn indexer_diagnosis(ctx: &TestContext) -> String {
-    use indexer_service_rpc::RpcClient as _;
-
-    match tokio::time::timeout(INDEXER_STATUS_TIMEOUT, ctx.indexer_client().get_status()).await {
-        Ok(Ok(status)) => format!(
-            "Indexer state {:?}, last error {:?}, stall reason {:?}",
-            status.state, status.last_error, status.stall_reason
-        ),
-        Ok(Err(err)) => format!("Indexer status unavailable: {err}"),
-        Err(_elapsed) => format!("Indexer status did not answer within {INDEXER_STATUS_TIMEOUT:?}"),
-    }
 }
