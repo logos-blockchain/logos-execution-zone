@@ -223,5 +223,5 @@ pub trait Rpc {
     #[method(name = "getSystemProposals")]
     async fn get_system_proposals(&self) -> Result<SystemProposalReport, ErrorObjectOwned>;
 
-    //TODO: Add method to query events.
+    // TODO: Add method to query events.
 }
