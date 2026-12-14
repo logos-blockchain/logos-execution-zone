@@ -1,3 +1,5 @@
+use std::num::NonZero;
+
 use rocksdb::{DBWithThreadMode, MultiThreaded, WriteBatch};
 
 use crate::{
@@ -31,8 +33,8 @@ pub const DB_META_LAST_BLOCK_IN_DB_KEY: &str = "last_block_in_db";
 /// Cell name for a block.
 pub const BLOCK_CELL_NAME: &str = "block";
 
-/// Interval between state breakpoints.
-pub const BREAKPOINT_INTERVAL: u8 = 100;
+/// Default number of blocks between two state breakpoints of the indexer's store.
+pub const DEFAULT_BREAKPOINT_INTERVAL: NonZero<u64> = NonZero::new(100).unwrap();
 
 /// Name of block column family.
 pub const CF_BLOCK_NAME: &str = "cf_block";

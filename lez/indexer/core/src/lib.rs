@@ -118,6 +118,7 @@ impl IndexerCore {
             *config.channel_id.as_ref(),
             Vec::new(),
             config.event_filter.to_filter()?,
+            config.breakpoint_interval,
         )?;
 
         Ok(Self {
@@ -552,6 +553,7 @@ mod tests {
             allow_chain_reset: false,
             backfill_batch_slots: crate::config::default_backfill_batch_slots(),
             event_filter: EventFilterConfig::default(),
+            breakpoint_interval: crate::config::default_breakpoint_interval(),
         };
         IndexerCore::open(config, dir).expect("open core")
     }

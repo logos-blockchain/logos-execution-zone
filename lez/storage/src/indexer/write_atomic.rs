@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use common::transaction::TxEvents;
 use rocksdb::WriteBatch;
 
-use super::{BREAKPOINT_INTERVAL, Block, DbError, DbResult, RocksDBIO, V03State};
+use super::{Block, DbError, DbResult, RocksDBIO, V03State};
 use crate::{
     DBIO as _,
     cells::shared_cells::{FirstBlockCell, FirstBlockSetCell, LastBlockCell},
@@ -218,16 +218,7 @@ impl RocksDBIO {
             self.put_account_transactions_dependant(acc_id, &tx_hashes, &mut write_batch)?;
         }
 
-        if block
-            .header
-            .block_id
-            .is_multiple_of(BREAKPOINT_INTERVAL.into())
-        {
-            let br_id = block
-                .header
-                .block_id
-                .checked_div(BREAKPOINT_INTERVAL.into())
-                .expect("Breakpoint interval is not zero");
+        if let Some(br_id) = self.breakpoint_id_at(block.header.block_id) {
             self.put_batch(&BreakpointCellRef(post_state), br_id, &mut write_batch)?;
         }
 

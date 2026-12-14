@@ -119,7 +119,8 @@ fn start_db() {
     let temp_dir = tempdir().unwrap();
     let temdir_path = temp_dir.path();
 
-    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state).unwrap();
+    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+        .unwrap();
 
     let last_id = dbio.get_meta_last_block_id_in_db().unwrap();
     let first_id = dbio.get_meta_first_block_id_in_db().unwrap();
@@ -150,7 +151,8 @@ fn one_block_insertion() {
     let temp_dir = tempdir().unwrap();
     let temdir_path = temp_dir.path();
 
-    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state).unwrap();
+    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+        .unwrap();
 
     let genesis_block = genesis_block();
     dbio.put_block(&genesis_block, [0; 32], 0, &initial_state, &[])
@@ -228,7 +230,9 @@ fn one_block_insertion() {
 fn put_block_records_tip_inscription_slot() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
 
     assert_eq!(dbio.get_meta_tip_slot_in_db().unwrap(), None);
 
@@ -252,19 +256,27 @@ fn put_block_records_tip_inscription_slot() {
 fn put_block_stores_breakpoint_in_same_batch() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
 
-    // Chain blocks 1..=BREAKPOINT_INTERVAL. The snapshot is scheduled internally
+    // Chain blocks 1..=DEFAULT_BREAKPOINT_INTERVAL. The snapshot is scheduled internally
     // by put_block at the boundary block; every call passes the same recognizable
     // marker state (the initial one), proving it's stored verbatim rather than
     // recomputed. put_block never settles, so dummy (unsettleable) blocks keep
     // this test off the zkVM entirely.
     let mut prev_hash = None;
-    for i in 1..=BREAKPOINT_INTERVAL {
-        let block = produce_dummy_block(i.into(), prev_hash, vec![]);
+    for i in 1..=DEFAULT_BREAKPOINT_INTERVAL.get() {
+        let block = produce_dummy_block(i, prev_hash, vec![]);
         prev_hash = Some(block.header.hash);
-        dbio.put_block(&block, [i; 32], 0, &initial_state, &[])
-            .unwrap();
+        dbio.put_block(
+            &block,
+            [u8::try_from(i).unwrap(); 32],
+            0,
+            &initial_state,
+            &[],
+        )
+        .unwrap();
     }
 
     let bp1 = dbio.get_breakpoint(1).unwrap();
@@ -292,14 +304,16 @@ fn put_block_stores_breakpoint_in_same_batch() {
 fn state_replay_falls_back_over_missing_breakpoints() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
 
     let from = acc1();
     let to = acc2();
     let signer = acc1_signer();
 
     let mut build_state = initial_state.clone();
-    for i in 1..=u64::from(BREAKPOINT_INTERVAL) + 1 {
+    for i in 1..=DEFAULT_BREAKPOINT_INTERVAL.get() + 1 {
         let prev_hash = dbio.get_meta_last_block_id_in_db().unwrap().map(|last_id| {
             let last_block = dbio.get_block(last_id).unwrap().unwrap();
             last_block.header.hash
@@ -333,7 +347,7 @@ fn state_replay_falls_back_over_missing_breakpoints() {
             .native_balance()
             .unwrap()
             - INITIAL_ACC2_BALANCE,
-        u128::from(BREAKPOINT_INTERVAL) + 1
+        u128::from(DEFAULT_BREAKPOINT_INTERVAL.get()) + 1
     );
     assert!(
         INITIAL_ACC1_BALANCE
@@ -342,7 +356,7 @@ fn state_replay_falls_back_over_missing_breakpoints() {
                 .data
                 .native_balance()
                 .unwrap()
-            > u128::from(BREAKPOINT_INTERVAL) + 1
+            > u128::from(DEFAULT_BREAKPOINT_INTERVAL.get()) + 1
     );
 }
 
@@ -352,7 +366,8 @@ fn simple_maps() {
     let temp_dir = tempdir().unwrap();
     let temdir_path = temp_dir.path();
 
-    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state).unwrap();
+    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+        .unwrap();
 
     let from = acc1();
     let to = acc2();
@@ -462,7 +477,8 @@ fn block_batch() {
 
     let mut block_res = vec![];
 
-    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state).unwrap();
+    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+        .unwrap();
 
     let from = acc1();
     let to = acc2();
@@ -582,7 +598,8 @@ fn account_map() {
     let temp_dir = tempdir().unwrap();
     let temdir_path = temp_dir.path();
 
-    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state).unwrap();
+    let dbio = RocksDBIO::open_or_create(temdir_path, &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+        .unwrap();
 
     let from = acc1();
     let to = acc2();
@@ -711,11 +728,134 @@ fn reopen_preserves_seeded_breakpoint() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
     {
-        let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+        let dbio =
+            RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+                .unwrap();
         assert!(dbio.get_breakpoint_opt(0).unwrap().is_some());
     } // drop releases the RocksDB lock
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
     assert!(dbio.get_breakpoint_opt(0).unwrap().is_some());
+}
+
+#[test]
+fn a_new_store_records_its_breakpoint_interval() {
+    let initial_state = initial_state();
+    let temp_dir = tempdir().unwrap();
+    let interval = NonZero::new(10).unwrap();
+
+    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state, interval).unwrap();
+
+    assert_eq!(dbio.breakpoint_interval(), interval);
+    assert_eq!(dbio.get_meta_breakpoint_interval().unwrap(), Some(10));
+}
+
+#[test]
+fn a_store_reopens_only_with_its_own_breakpoint_interval() {
+    let initial_state = initial_state();
+    let temp_dir = tempdir().unwrap();
+    let ten = NonZero::new(10).unwrap();
+    drop(RocksDBIO::open_or_create(temp_dir.path(), &initial_state, ten).unwrap());
+
+    let refused =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL);
+    assert!(
+        matches!(refused, Err(DbError::DbInteractionError { .. })),
+        "a store created with 10 blocks between breakpoints opened with 100"
+    );
+
+    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state, ten).unwrap();
+    assert_eq!(dbio.breakpoint_interval(), ten);
+}
+
+#[test]
+fn a_store_without_a_recorded_interval_has_the_default_one() {
+    let initial_state = initial_state();
+    let temp_dir = tempdir().unwrap();
+    {
+        // A store written before the interval was recorded.
+        let dbio =
+            RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+                .unwrap();
+        dbio.del::<BreakpointIntervalCell>(()).unwrap();
+    }
+
+    assert!(
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, NonZero::new(10).unwrap())
+            .is_err()
+    );
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
+    assert_eq!(
+        dbio.get_meta_breakpoint_interval().unwrap(),
+        Some(DEFAULT_BREAKPOINT_INTERVAL.get())
+    );
+}
+
+#[test]
+fn state_at_every_block_replays_from_the_configured_breakpoints() {
+    const INTERVAL: u64 = 3;
+    const CLOSED_INTERVALS: u64 = 3;
+    const BLOCKS: u64 = CLOSED_INTERVALS * INTERVAL + 1;
+
+    let initial_state = initial_state();
+    let temp_dir = tempdir().unwrap();
+    let dbio = RocksDBIO::open_or_create(
+        temp_dir.path(),
+        &initial_state,
+        NonZero::new(INTERVAL).unwrap(),
+    )
+    .unwrap();
+
+    let signer = acc1_signer();
+    let mut build_state = initial_state;
+    let mut expected = vec![];
+    let mut prev_hash = None;
+    for i in 1..=BLOCKS {
+        let transfer_tx = common::test_utils::create_transaction_native_token_transfer_in(
+            &build_state.zone(),
+            acc1(),
+            (i - 1).into(),
+            acc2(),
+            1,
+            &signer,
+        );
+        let block = settled_block_opt(i, prev_hash, vec![transfer_tx], &build_state);
+        prev_hash = Some(block.header.hash);
+        let events =
+            chain_state::apply::apply_block_to_state(&block, &mut build_state).expect("builds");
+        dbio.put_block(&block, [0; 32], 0, &build_state, &events)
+            .unwrap();
+        expected.push(build_state.get_account_by_id(acc2()));
+    }
+
+    // One snapshot per closed interval, each the state after its boundary block.
+    for br_id in 1..=CLOSED_INTERVALS {
+        assert_eq!(
+            dbio.get_breakpoint(br_id)
+                .unwrap()
+                .get_account_by_id(acc2()),
+            expected[usize::try_from(br_id * INTERVAL - 1).unwrap()]
+        );
+    }
+    assert!(
+        dbio.get_breakpoint_opt(CLOSED_INTERVALS + 1)
+            .unwrap()
+            .is_none()
+    );
+
+    for (block_id, account) in (1..=BLOCKS).zip(&expected) {
+        assert_eq!(
+            &dbio
+                .calculate_state_for_id(block_id)
+                .unwrap()
+                .get_account_by_id(acc2()),
+            account,
+            "state at block {block_id}"
+        );
+    }
 }
 
 fn tx_events_fixture(tx_index: u32, tx_hash: [u8; 32]) -> TxEvents {
@@ -745,7 +885,9 @@ fn tx_events_fixture(tx_index: u32, tx_hash: [u8; 32]) -> TxEvents {
 fn put_block_stores_events_in_same_batch() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
 
     let block = genesis_block();
     let events = vec![
@@ -765,7 +907,9 @@ fn put_block_stores_events_in_same_batch() {
 fn block_without_events_writes_no_row() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
 
     dbio.put_block(&genesis_block(), [0; 32], 0, &initial_state, &[])
         .unwrap();
@@ -778,7 +922,9 @@ fn block_without_events_writes_no_row() {
 fn get_block_events_is_none_for_unknown_block() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
 
     assert_eq!(dbio.get_block_events(999).unwrap(), None);
 }
@@ -787,7 +933,9 @@ fn get_block_events_is_none_for_unknown_block() {
 fn get_block_events_range_skips_blocks_without_events() {
     let initial_state = initial_state();
     let temp_dir = tempdir().unwrap();
-    let dbio = RocksDBIO::open_or_create(temp_dir.path(), &initial_state).unwrap();
+    let dbio =
+        RocksDBIO::open_or_create(temp_dir.path(), &initial_state, DEFAULT_BREAKPOINT_INTERVAL)
+            .unwrap();
 
     let mut prev_hash = None;
     let mut expected = vec![];

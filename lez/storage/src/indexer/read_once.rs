@@ -6,8 +6,9 @@ use crate::{
     cells::shared_cells::{BlockCell, FirstBlockCell, FirstBlockSetCell, LastBlockCell},
     indexer::indexer_cells::{
         AccNumTxCell, BlockEventsCellOwned, BlockHashToBlockIdMapCell, BreakpointCellOwned,
-        EventFilterSegmentsCellOwned, L1DepositsCellOwned, LastObservedL1LibHeaderCell,
-        StallReasonCellOwned, TipSlotCell, TxHashToBlockIdMapCell, ZoneSdkIndexerCursorCellOwned,
+        BreakpointIntervalCell, EventFilterSegmentsCellOwned, L1DepositsCellOwned,
+        LastObservedL1LibHeaderCell, StallReasonCellOwned, TipSlotCell, TxHashToBlockIdMapCell,
+        ZoneSdkIndexerCursorCellOwned,
     },
 };
 
@@ -32,6 +33,11 @@ impl RocksDBIO {
 
     pub fn get_meta_is_first_block_set(&self) -> DbResult<bool> {
         Ok(self.get_opt::<FirstBlockSetCell>(())?.is_some())
+    }
+
+    pub fn get_meta_breakpoint_interval(&self) -> DbResult<Option<u64>> {
+        self.get_opt::<BreakpointIntervalCell>(())
+            .map(|opt| opt.map(|cell| cell.0))
     }
 
     pub fn get_meta_tip_slot_in_db(&self) -> DbResult<Option<u64>> {

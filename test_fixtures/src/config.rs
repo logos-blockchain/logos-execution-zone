@@ -344,6 +344,7 @@ pub fn indexer_config(bedrock_addr: SocketAddr, channel_id: ChannelId) -> Result
         backfill_batch_slots: indexer_service::default_backfill_batch_slots(),
         allow_chain_reset: false,
         event_filter: EventFilterConfig::Archival,
+        breakpoint_interval: indexer_service::default_breakpoint_interval(),
     })
 }
 

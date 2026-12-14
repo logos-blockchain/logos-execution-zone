@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{collections::BTreeMap, num::NonZero, path::Path, sync::Arc};
 
 use anyhow::{Context as _, Result, ensure};
 use chain_state::{
@@ -38,11 +38,15 @@ struct IndexedDeposit {
 
 impl IndexerStore {
     /// Opens the database for a new chain on channel `channel_id`, creating files if needed.
+    ///
+    /// A new store snapshots the state every `breakpoint_interval` blocks; an
+    /// existing one opens only with the interval it was created with.
     pub fn open_db(
         location: &Path,
         channel_id: [u8; 32],
         genesis_seed: Vec<(AccountId, Account)>,
         event_filter: EventFilter,
+        breakpoint_interval: NonZero<u64>,
     ) -> Result<Self> {
         let initial_state = testnet_initial_state::initial_state()
             .with_zone(channel_id)
@@ -57,7 +61,7 @@ impl IndexerStore {
             fingerprint = %hex::encode(initial_state.genesis_fingerprint()),
             "Genesis fingerprint computed"
         );
-        let dbio = RocksDBIO::open_or_create(location, &initial_state)?;
+        let dbio = RocksDBIO::open_or_create(location, &initial_state, breakpoint_interval)?;
         // An existing store keeps its seeded genesis, so a disagreement here
         // means the store was built by a different build.
         if let Some(stored) = dbio.get_breakpoint_opt(0)?
@@ -488,7 +492,14 @@ fn open_default(home: &Path) -> IndexerStore {
 
 #[cfg(test)]
 fn open_with(home: &Path, filter: EventFilter) -> IndexerStore {
-    IndexerStore::open_db(home, [0; 32], test_seed(), filter).expect("open store")
+    IndexerStore::open_db(
+        home,
+        [0; 32],
+        test_seed(),
+        filter,
+        storage::DEFAULT_BREAKPOINT_INTERVAL,
+    )
+    .expect("open store")
 }
 
 /// The producer's reward account claimed, mirroring the stake a real sequencer holds, so charged
@@ -790,9 +801,14 @@ mod tests {
     #[test]
     fn a_fresh_store_starts_from_the_initial_state() {
         let home = tempdir().unwrap();
-        let storage =
-            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::default())
-                .unwrap();
+        let storage = IndexerStore::open_db(
+            home.as_ref(),
+            [0; 32],
+            Vec::new(),
+            EventFilter::default(),
+            storage::DEFAULT_BREAKPOINT_INTERVAL,
+        )
+        .unwrap();
         let genesis = storage.dbio.get_breakpoint_opt(0).unwrap().unwrap();
 
         assert_eq!(
@@ -1176,7 +1192,12 @@ mod tests {
         // What every upgrading deployment looks like: blocks already ingested, but no
         // segment history, because filtering did not exist when they were written.
         let initial_state = testnet_initial_state::initial_state();
-        let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
+        let dbio = RocksDBIO::open_or_create(
+            home.as_ref(),
+            &initial_state,
+            storage::DEFAULT_BREAKPOINT_INTERVAL,
+        )
+        .unwrap();
         dbio.del::<EventFilterSegmentsCellOwned>(()).unwrap();
         drop(dbio);
 
@@ -1359,13 +1380,24 @@ mod tests {
         drop(open_with(home.as_ref(), EventFilter::Archival));
 
         let initial_state = testnet_initial_state::initial_state();
-        let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
+        let dbio = RocksDBIO::open_or_create(
+            home.as_ref(),
+            &initial_state,
+            storage::DEFAULT_BREAKPOINT_INTERVAL,
+        )
+        .unwrap();
         dbio.put_event_filter_segments_bytes(b"garbage").unwrap();
         drop(dbio);
 
         assert!(
-            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::Archival)
-                .is_err()
+            IndexerStore::open_db(
+                home.as_ref(),
+                [0; 32],
+                Vec::new(),
+                EventFilter::Archival,
+                storage::DEFAULT_BREAKPOINT_INTERVAL
+            )
+            .is_err()
         );
     }
 
@@ -1377,14 +1409,25 @@ mod tests {
         let bad: Vec<(EventFilter, BlockId)> =
             vec![(EventFilter::Archival, 5), (EventFilter::Archival, 0)];
         let initial_state = testnet_initial_state::initial_state();
-        let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
+        let dbio = RocksDBIO::open_or_create(
+            home.as_ref(),
+            &initial_state,
+            storage::DEFAULT_BREAKPOINT_INTERVAL,
+        )
+        .unwrap();
         dbio.put_event_filter_segments_bytes(&borsh::to_vec(&bad).unwrap())
             .unwrap();
         drop(dbio);
 
         assert!(
-            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::Archival)
-                .is_err()
+            IndexerStore::open_db(
+                home.as_ref(),
+                [0; 32],
+                Vec::new(),
+                EventFilter::Archival,
+                storage::DEFAULT_BREAKPOINT_INTERVAL
+            )
+            .is_err()
         );
     }
 
@@ -1395,14 +1438,25 @@ mod tests {
 
         let ahead: Vec<(EventFilter, BlockId)> = vec![(EventFilter::Archival, 1)];
         let initial_state = testnet_initial_state::initial_state();
-        let dbio = RocksDBIO::open_or_create(home.as_ref(), &initial_state).unwrap();
+        let dbio = RocksDBIO::open_or_create(
+            home.as_ref(),
+            &initial_state,
+            storage::DEFAULT_BREAKPOINT_INTERVAL,
+        )
+        .unwrap();
         dbio.put_event_filter_segments_bytes(&borsh::to_vec(&ahead).unwrap())
             .unwrap();
         drop(dbio);
 
         assert!(
-            IndexerStore::open_db(home.as_ref(), [0; 32], Vec::new(), EventFilter::Archival)
-                .is_err()
+            IndexerStore::open_db(
+                home.as_ref(),
+                [0; 32],
+                Vec::new(),
+                EventFilter::Archival,
+                storage::DEFAULT_BREAKPOINT_INTERVAL
+            )
+            .is_err()
         );
     }
 

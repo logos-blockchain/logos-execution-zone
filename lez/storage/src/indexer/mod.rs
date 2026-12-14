@@ -1,13 +1,17 @@
-use std::{path::Path, sync::Arc};
+use std::{num::NonZero, path::Path, sync::Arc};
 
 use common::block::Block;
 use lee::V03State;
 use rocksdb::{
-    BoundColumnFamily, ColumnFamilyDescriptor, DBWithThreadMode, MultiThreaded, Options,
+    BoundColumnFamily, ColumnFamilyDescriptor, DBWithThreadMode, MultiThreaded, Options, WriteBatch,
 };
 use tracing::warn;
 
-use crate::{BREAKPOINT_INTERVAL, CF_BLOCK_NAME, CF_META_NAME, DBIO, DbResult, error::DbError};
+use crate::{
+    CF_BLOCK_NAME, CF_META_NAME, DBIO, DEFAULT_BREAKPOINT_INTERVAL, DbResult,
+    error::DbError,
+    indexer::indexer_cells::{BreakpointCellRef, BreakpointIntervalCell},
+};
 
 pub mod indexer_cells;
 pub mod read_multiple;
@@ -28,6 +32,8 @@ pub const DB_META_L1_DEPOSITS_KEY: &str = "l1_deposits";
 pub const DB_META_TIP_SLOT_KEY: &str = "tip_slot";
 /// Key base for storing the applied event-filter segments (opaque borsh bytes).
 pub const DB_META_EVENT_FILTER_SEGMENTS_KEY: &str = "event_filter_segments";
+/// Key base for storing the number of blocks between two state breakpoints.
+pub const DB_META_BREAKPOINT_INTERVAL_KEY: &str = "breakpoint_interval";
 
 /// Cell name for a breakpoint.
 pub const BREAKPOINT_CELL_NAME: &str = "breakpoint";
@@ -53,8 +59,14 @@ pub const CF_ACC_TO_TX: &str = "cf_acc_to_tx";
 /// Name of per-block events column family.
 pub const CF_EVENTS: &str = "cf_events";
 
+#[expect(
+    clippy::partial_pub_fields,
+    reason = "The interval is fixed when the store is opened; `db` stays public for its callers"
+)]
 pub struct RocksDBIO {
     pub db: DBWithThreadMode<MultiThreaded>,
+    /// Blocks between two state breakpoints; fixed when the store is created.
+    breakpoint_interval: NonZero<u64>,
 }
 
 impl DBIO for RocksDBIO {
@@ -64,8 +76,19 @@ impl DBIO for RocksDBIO {
 }
 
 impl RocksDBIO {
+    /// Opens the store at `path`, creating it if needed.
+    ///
+    /// A new store snapshots the state every `breakpoint_interval` blocks and
+    /// records that interval. Breakpoint ids are block ids divided by the
+    /// interval, so an existing store opens only with the interval it was
+    /// created with; a store created before the interval was recorded was
+    /// created with [`DEFAULT_BREAKPOINT_INTERVAL`].
     // TODO: Remove initial state when it will be included in genesis block
-    pub fn open_or_create(path: &Path, initial_state: &V03State) -> DbResult<Self> {
+    pub fn open_or_create(
+        path: &Path,
+        initial_state: &V03State,
+        breakpoint_interval: NonZero<u64>,
+    ) -> DbResult<Self> {
         let mut cf_opts = Options::default();
         cf_opts.set_max_write_buffer_number(16);
         // ToDo: Add more column families for different data
@@ -100,14 +123,62 @@ impl RocksDBIO {
             additional_info: Some("Failed to open or create DB".to_owned()),
         })?;
 
-        let dbio = Self { db };
+        let dbio = Self {
+            db,
+            breakpoint_interval,
+        };
 
-        // Seed the genesis snapshot once; reopening must not clobber it.
-        if dbio.get_breakpoint_opt(0)?.is_none() {
-            dbio.put_breakpoint(0, initial_state)?;
+        let stored_interval = dbio.get_meta_breakpoint_interval()?;
+        let seeded = dbio.get_breakpoint_opt(0)?.is_some();
+        match (stored_interval, seeded) {
+            (Some(stored), _) => dbio.check_breakpoint_interval(stored)?,
+            // Created before the interval was recorded, so with the default one.
+            (None, true) => {
+                dbio.check_breakpoint_interval(DEFAULT_BREAKPOINT_INTERVAL.get())?;
+                dbio.put(
+                    &BreakpointIntervalCell(DEFAULT_BREAKPOINT_INTERVAL.get()),
+                    (),
+                )?;
+            }
+            (None, false) => {}
+        }
+
+        // Seed the genesis snapshot once; reopening must not clobber it. The
+        // interval is written with it, so no store has one without the other.
+        if !seeded {
+            let mut write_batch = WriteBatch::default();
+            dbio.put_batch(
+                &BreakpointIntervalCell(breakpoint_interval.get()),
+                (),
+                &mut write_batch,
+            )?;
+            dbio.put_batch(&BreakpointCellRef(initial_state), 0, &mut write_batch)?;
+            dbio.db.write(write_batch).map_err(|rerr| {
+                DbError::rocksdb_cast_message(
+                    rerr,
+                    Some("Failed to seed the genesis breakpoint".to_owned()),
+                )
+            })?;
         }
 
         Ok(dbio)
+    }
+
+    /// Blocks between two state breakpoints of this store.
+    #[must_use]
+    pub const fn breakpoint_interval(&self) -> NonZero<u64> {
+        self.breakpoint_interval
+    }
+
+    fn check_breakpoint_interval(&self, stored: u64) -> DbResult<()> {
+        if stored == self.breakpoint_interval.get() {
+            return Ok(());
+        }
+        Err(DbError::db_interaction_error(format!(
+            "The store was created with a breakpoint interval of {stored} blocks, not {}; \
+             open it with {stored}, or rebuild it from an empty directory",
+            self.breakpoint_interval
+        )))
     }
 
     pub fn destroy(path: &Path) -> DbResult<()> {
@@ -178,7 +249,7 @@ impl RocksDBIO {
         }
 
         // walk down to the nearest snapshot that exists
-        let target = closest_breakpoint_id(block_id);
+        let target = self.closest_breakpoint_id(block_id);
         let mut br_id = target;
         let mut state = loop {
             match self.get_breakpoint_opt(br_id)? {
@@ -204,7 +275,9 @@ impl RocksDBIO {
             );
         }
 
-        let start = u64::from(BREAKPOINT_INTERVAL)
+        let start = self
+            .breakpoint_interval
+            .get()
             .checked_mul(br_id)
             .expect("Reached maximum breakpoint id");
 
@@ -221,6 +294,24 @@ impl RocksDBIO {
         let last_block_id = self.get_meta_last_block_id_in_db()?.unwrap_or(0);
         self.calculate_state_for_id(last_block_id)
     }
+
+    /// The breakpoint that `block_id` is replayed from.
+    const fn closest_breakpoint_id(&self, block_id: u64) -> u64 {
+        block_id
+            .saturating_sub(1)
+            .checked_div(self.breakpoint_interval.get())
+            .expect("Breakpoint interval is not zero")
+    }
+
+    /// The breakpoint id that `block_id` writes, if it closes an interval.
+    pub(crate) fn breakpoint_id_at(&self, block_id: u64) -> Option<u64> {
+        let interval = self.breakpoint_interval.get();
+        block_id.is_multiple_of(interval).then(|| {
+            block_id
+                .checked_div(interval)
+                .expect("Breakpoint interval is not zero")
+        })
+    }
 }
 
 fn apply_block_transactions(block: &Block, state: &mut V03State) -> DbResult<()> {
@@ -229,13 +320,6 @@ fn apply_block_transactions(block: &Block, state: &mut V03State) -> DbResult<()>
     chain_state::apply::apply_block_to_state(block, state)
         .map(drop)
         .map_err(|err| DbError::db_interaction_error(format!("block replay failed: {err}")))
-}
-
-fn closest_breakpoint_id(block_id: u64) -> u64 {
-    block_id
-        .saturating_sub(1)
-        .checked_div(u64::from(BREAKPOINT_INTERVAL))
-        .expect("Breakpoint interval is not zero")
 }
 
 #[expect(clippy::shadow_unrelated, reason = "Fine for tests")]

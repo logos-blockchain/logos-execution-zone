@@ -42,6 +42,15 @@ pub struct IndexerConfig {
     /// Which emitted events this indexer persists.
     #[serde(default)]
     pub event_filter: EventFilterConfig,
+    /// Blocks between two state snapshots in the store. A read of state at a
+    /// block replays every block since the snapshot before it, so a smaller
+    /// interval makes `getAccountAtBlock` faster at the cost of one stored
+    /// state per interval.
+    ///
+    /// Fixed when the store is created: a store opens only with the interval it
+    /// was created with. Defaults to 100.
+    #[serde(default = "default_breakpoint_interval")]
+    pub breakpoint_interval: NonZero<u64>,
 }
 
 impl IndexerConfig {
@@ -142,6 +151,11 @@ pub const fn default_backfill_batch_slots() -> NonZero<u64> {
     DEFAULT_BACKFILL_BATCH_SLOTS
 }
 
+#[must_use]
+pub const fn default_breakpoint_interval() -> NonZero<u64> {
+    storage::DEFAULT_BREAKPOINT_INTERVAL
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -230,6 +244,29 @@ mod tests {
             ] }}"#
         );
         assert!(serde_json::from_str::<EventFilterConfig>(&json).is_err());
+    }
+
+    #[test]
+    fn breakpoint_interval_defaults_to_100_and_refuses_zero() {
+        let base = r#""consensus_info_polling_interval": "1s",
+            "bedrock_config": { "addr": "http://localhost:18080" },
+            "channel_id": "0101010101010101010101010101010101010101010101010101010101010101""#;
+
+        let default = serde_json::from_str::<IndexerConfig>(&format!("{{ {base} }}")).unwrap();
+        assert_eq!(default.breakpoint_interval.get(), 100);
+
+        let ten = serde_json::from_str::<IndexerConfig>(&format!(
+            r#"{{ {base}, "breakpoint_interval": 10 }}"#
+        ))
+        .unwrap();
+        assert_eq!(ten.breakpoint_interval.get(), 10);
+
+        assert!(
+            serde_json::from_str::<IndexerConfig>(&format!(
+                r#"{{ {base}, "breakpoint_interval": 0 }}"#
+            ))
+            .is_err()
+        );
     }
 
     #[test]
