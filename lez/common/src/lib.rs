@@ -1,6 +1,7 @@
 use std::{fmt::Display, str::FromStr};
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use lee_core::BlockId;
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
@@ -95,11 +96,29 @@ impl From<HashType> for Vec<u8> {
 }
 
 #[derive(
-    Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, BorshSerialize, BorshDeserialize,
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
 )]
 pub enum Finality {
     Head,
     Final,
+}
+
+impl Finality {
+    pub fn finality_selector(&self, fin: BlockId, head: BlockId) -> BlockId {
+        match &self {
+            Finality::Final => fin,
+            Finality::Head => head,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -124,5 +143,15 @@ mod tests {
         assert_eq!(hash.as_ref(), &known);
         assert_eq!(hash.as_ref().len(), 32);
         assert_eq!(HashType([0_u8; 32]).as_ref().len(), 32);
+    }
+
+    #[test]
+    fn finality_selects_correctly() {
+        let fin = 5;
+        let head = 10;
+        let final_finality = Finality::Final;
+        let head_finality = Finality::Head;
+        assert_eq!(final_finality.finality_selector(fin, head), fin);
+        assert_eq!(head_finality.finality_selector(fin, head), head);
     }
 }

@@ -12,14 +12,16 @@ use kameo::{
     actor::{ActorRef, Recipient},
     error::{Infallible, SendError},
 };
-use sequencer_executor_actor::ExecutorActorTrait;
+use sequencer_core::event_filter::EventRecord;
+use sequencer_executor_actor::{ExecutorActorTrait, protocol::GetEventsAtBlock};
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
     Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce, PageLimit, ProgramId,
-    PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
-    SystemProposalReport, TransactionReceipt, ZoneId,
+    EventFilterKinds, EventFilterPlan, FeeStateQuote, GetEventsFilter, HashType, HexBytes,
+    MembershipProof, Nonce, PageLimit, PlanError, ProgramId, PublicationsPage, SequencerPublicKey,
+    SequencerStatus, SystemProposal, SystemProposalApproval, SystemProposalReport,
+    TransactionReceipt, ZoneId,
 };
 use tracing::debug;
 
@@ -489,6 +491,88 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         }
         Ok(())
     }
+
+    async fn get_events(
+        &self,
+        filter: GetEventsFilter,
+        finality: Option<Finality>,
+    ) -> Result<Vec<EventRecord>, ErrorObjectOwned> {
+        let tip = match finality.unwrap_or(Finality::Head) {
+            Finality::Final => self.get_last_final_block_id().await?,
+            Finality::Head => self.get_last_block_id().await?,
+        }
+        .ok_or(ErrorObjectOwned::owned(
+            ErrorCode::InternalError.code(),
+            "head or final block not found".to_string(),
+            None::<()>,
+        ))?;
+
+        let EventFilterPlan {
+            event_filter_kind,
+            program_account_id,
+            selector,
+        } = filter.into_plan(tip).map_err(map_plan_error)?;
+
+        let events = match event_filter_kind {
+            EventFilterKinds::TxHash(tx_hash) => {
+                let (_, tx_block_id) =
+                    self.get_transaction(tx_hash)
+                        .await?
+                        .ok_or(ErrorObjectOwned::owned(
+                            ErrorCode::InvalidParams.code(),
+                            format!("transaction at hash {tx_hash} not found"),
+                            None::<()>,
+                        ))?;
+
+                if tx_block_id > tip {
+                    return Err(ErrorObjectOwned::owned(
+                        ErrorCode::InvalidParams.code(),
+                        "transaction not finalized yet".to_string(),
+                        None::<()>,
+                    ));
+                }
+
+                self.executor_ref
+                    .ask(GetEventsAtBlock {
+                        block_id: tx_block_id,
+                    })
+                    .await
+                    .map_err(map_executor_error)?
+                    .events
+                    .into_iter()
+                    .flat_map(|tx_events| EventRecord::from_tx_events(tx_block_id, tx_events))
+                    .filter(|event_record| event_record.matches_fields(program_account_id, selector))
+                    .collect()
+            }
+            EventFilterKinds::BlockRange {
+                from_block,
+                to_block,
+            } => {
+                let mut events = vec![];
+
+                for block_id in from_block..=to_block {
+                    events.extend(
+                        self.executor_ref
+                    .ask(GetEventsAtBlock {
+                        block_id,
+                    })
+                    .await
+                    .map_err(map_executor_error)?
+                    .events
+                    .into_iter()
+                    .flat_map(|tx_events| EventRecord::from_tx_events(block_id, tx_events))
+                    .filter(|event_record| event_record.matches_fields(program_account_id, selector))
+                    );
+                }
+
+                events
+            }
+        };
+
+        // INTERTODO: Do not forget event allowance;
+
+        Ok(events)
+    }
 }
 
 #[expect(clippy::needless_pass_by_value, reason = "More convenient mapping")]
@@ -602,6 +686,15 @@ fn map_infallible_error<M>(err: SendError<M, Infallible>) -> ErrorObjectOwned {
 
 fn internal_error(err: impl std::fmt::Display) -> ErrorObjectOwned {
     ErrorObjectOwned::owned(ErrorCode::InternalError.code(), err.to_string(), None::<()>)
+}
+
+fn map_plan_error(err: PlanError) -> ErrorObjectOwned {
+    // INTERTODO: Wrapp error into thiserror.
+    ErrorObjectOwned::owned(
+        ErrorCode::InvalidParams.code(),
+        format!("{err:?}"),
+        None::<()>,
+    )
 }
 
 #[cfg(test)]

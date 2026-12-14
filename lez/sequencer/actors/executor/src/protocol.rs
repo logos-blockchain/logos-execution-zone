@@ -257,3 +257,7 @@ pub struct AccountTransactionsPage {
     /// [`None`] once the page reached the end of the account's transactions.
     pub next_cursor: Option<AccountTransactionsCursor>,
 }
+
+pub struct GetEventsAtBlock {
+    pub block_id: BlockId,
+}
