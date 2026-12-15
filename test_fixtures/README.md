@@ -1,6 +1,6 @@
 # test_fixtures
 
-Shared test/bench fixtures that spin up bedrock + sequencer + indexer + wallet end-to-end.
+Shared test/bench fixtures that spin up bedrock + sequencer + wallet end-to-end.
 
 ## Library
 
@@ -11,7 +11,6 @@ let ctx = TestContext::new().await?;              // fast: restores the prebuilt
 let ctx = TestContext::builder()
     .from_scratch()                                // apply genesis + fund private accounts live
     .with_genesis(actions)                         // custom genesis (implies from_scratch)
-    .disable_indexer()
     .build().await?;
 ```
 

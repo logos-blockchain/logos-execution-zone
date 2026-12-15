@@ -9,9 +9,8 @@ Feature: Stake account validation
   # against a deployed LEZ stack through the scenario wallet and the
   # sequencer's RPC API. The @P-NN tags are stable case ids.
   #
-  # Rejection scenarios assert non-inclusion plus unchanged accounts; the
-  # non-inclusion protocol and its two-block window are described in
-  # sequencer_registration.feature.
+  # Rejection scenarios assert a charged revert plus accounts that keep their
+  # state, as described in sequencer_registration.feature.
 
   Background:
     Given a LEZ stack with fast blocks and configured public accounts
@@ -25,8 +24,8 @@ Feature: Stake account validation
   # In-program reason: "must sign for the ownership account".
   Scenario: Registration without the ownership account's signature is rejected
     When a Stake of "twice the minimum stake" is submitted without the ownership account's signature
-    Then the stake transaction is not included within the next 2 blocks
-    And the config, funding and ownership accounts are unchanged
+    Then the stake transaction is included as a charged revert
+    And the config, funding and ownership accounts keep their pre-submission state
 
   @stake_accounts_ci @P-14 @P0 @L3
   # The Stake sends its record to the config account it derives, so a
@@ -35,9 +34,9 @@ Feature: Stake account validation
   Scenario: An ownership account cannot stand in for the config account
     Given a second sequencer key staked through its own ownership account
     When a Stake of "twice the minimum stake" is submitted with the second ownership account standing in for the config account
-    Then the stake transaction is not included within the next 2 blocks
+    Then the stake transaction is included as a charged revert
     And the ownership account is not claimed
-    And the config, funding, ownership and second ownership accounts are unchanged
+    And the config, funding, ownership and second ownership accounts keep their pre-submission state
 
   @stake_accounts_ci @P-20 @P2 @L3
   # A Stake reaches all four declared accounts, so declaring only a prefix of
@@ -46,8 +45,8 @@ Feature: Stake account validation
   # never reaches is merely unused.
   Scenario Outline: A Stake declaring too few accounts is rejected
     When a Stake of "the minimum stake" is submitted declaring only its first <count> accounts
-    Then the stake transaction is not included within the next 2 blocks
-    And the config, funding and ownership accounts are unchanged
+    Then the stake transaction is included as a charged revert
+    And the config, funding and ownership accounts keep their pre-submission state
 
     Examples:
       | count |

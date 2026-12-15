@@ -17,7 +17,7 @@ A public transaction contains:
 
 The sequencer checks the signatures and nonces, reserves the fee, runs the root and everything it triggers, and applies the result. If execution fails, or its effects would write system state a user transaction may not (the clock, the fee accounts, the bridge account other than a rise in its balance, bridge state on any account, or the system upgrader's registry), the state changes are dropped, but the payer still pays and every signer's nonce still advances. A transaction malformed before execution (a bad signature, an undeclared root) is refused instead and pays nothing.
 
-A failed execution is charged the full gas limit, except `UnboundAsyncDestination` and a nonzero guest exit code, which pay the cycles that ran (`charged_cycles`, `lee/state_machine/src/validated_state_diff/mod.rs`); a revert for writing system state also pays only the cycles that ran. The reference wallet declares the simulated cycles plus a margin, so a revert its simulation missed, such as a validity window, pays the simulated cycles plus that margin (25% by default), and a guest panic sent with `--allow-revert` pays the configured limit. The transaction receipt says only `success: false` and the fee, not why.
+A failed execution is charged the full gas limit, except `OutOfValidityWindow`, `UnboundAsyncDestination` and a nonzero guest exit code, which pay the cycles that ran (`charged_cycles`, `lee/state_machine/src/validated_state_diff/mod.rs`); a revert for writing system state also pays only the cycles that ran. The reference wallet declares the simulated cycles plus a margin, and a guest panic sent with `--allow-revert` pays the configured limit. The transaction receipt says only `success: false` and the fee, not why.
 
 ### Declaring actors
 
@@ -38,7 +38,7 @@ Admission stops messages from creating state at ids nobody can ever control. In 
 
 ### Fees
 
-A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after ([How fees are priced](#how-fees-are-priced)). Exempt shapes: genesis transactions, sequencer injections with an empty witness set, meaning bridge deposits and system upgrades, and sequencer-stake operations. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
+A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after ([How fees are priced](#how-fees-are-priced)). Exempt shapes: genesis transactions, sequencer injections with an empty witness set, meaning bridge deposits, system upgrades, and sequencer-built slashes and stake releases. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
 
 ## Private transactions
 

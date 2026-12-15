@@ -2,10 +2,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use common::{HashType, transaction::LeeTransaction};
-use integration_tests::{
-    TestContext, get_account, get_account_view, new_account, wait_for_indexer_to_catch_up,
-    wait_until,
-};
+use integration_tests::{TestContext, get_account, get_account_view, new_account, wait_until};
 use lee::{AccountId, Actor};
 use lee_core::{
     BlockId,
@@ -358,9 +355,6 @@ async fn an_approved_system_upgrade_goes_live_at_its_height() -> Result<()> {
     })
     .await?;
 
-    // The indexer validates every block, the upgrade's system_upgrader transactions included.
-    wait_for_indexer_to_catch_up(&ctx).await?;
-
     Ok(())
 }
 
@@ -406,9 +400,6 @@ async fn a_cancelled_system_upgrade_never_goes_live() -> Result<()> {
         "a cancelled upgrade never applies"
     );
 
-    // The indexer validates every block, the one at the cancelled height included.
-    wait_for_indexer_to_catch_up(&ctx).await?;
-
     Ok(())
 }
 
@@ -435,9 +426,6 @@ async fn an_approved_system_program_installs_and_runs() -> Result<()> {
 
     every_sequencer_runs(&ctx, program, new_code.id()).await?;
     run_scripted_write(&mut ctx, program).await?;
-
-    // The indexer validates every block, the `Install` included.
-    wait_for_indexer_to_catch_up(&ctx).await?;
 
     Ok(())
 }

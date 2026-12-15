@@ -2588,8 +2588,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
     /// Sends a public transaction over `accounts`, paid by `payer` if given.
     ///
-    /// `payer: None` picks the first funded signing account in `accounts`, or the first signing
-    /// account if none is funded (see [`AccountManager::fee_payer_account_id`]).
+    /// `payer: None` picks the best funded signing account in `accounts`, and fails if none is
+    /// funded (see [`AccountManager::fee_payer_account_id`]).
     ///
     /// An explicit payer may be one of `accounts`' signing entries, or any other public account
     /// whose signing key the wallet holds: the latter co-signs (nonce and signature appended
@@ -2639,17 +2639,21 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 msg.to_owned(),
             ))
         };
-        let (payer, co_signer) = match payer {
-            None => (
-                acc_manager
+        // The payer's balance where it is already read; `None` leaves the reserve unchecked.
+        let (payer, co_signer, payer_balance) = match payer {
+            None => {
+                let payer = acc_manager
                     .fee_payer_account_id(self)
                     .await?
                     .ok_or_else(|| {
-                        invalid_input("Public transaction has no signing account to pay its fees")
-                    })?,
-                None,
-            ),
-            Some(payer) if acc_manager.signs_for(payer) => (payer, None),
+                        invalid_input(
+                            "Public transaction has no funded signing account to pay its fee: \
+                             fund one or name a fee payer",
+                        )
+                    })?;
+                (payer, None, Some(acc_manager.native_balance(payer)))
+            }
+            Some(payer) if acc_manager.signs_for(payer) => (payer, None, None),
             // Signs for the fee alone; its declared actors stay without authority.
             Some(payer) => {
                 let secret = self
@@ -2678,6 +2682,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                         key_type,
                         counter,
                     )),
+                    Some(account.data.native_balance().unwrap_or(0)),
                 )
             }
         };
@@ -2729,22 +2734,25 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 stor_ceiling,
             )
         });
+        let reserve = measured.as_ref().map(|measured| {
+            fee_core::assess::fee_for(
+                gas_limit,
+                measured.wire_bytes,
+                tip,
+                measured.quote.base_fee_exec,
+                measured.quote.base_fee_stor,
+            )
+        });
         // Settlement holds the reserve from the `payer` before the action runs,
         // so an action that spends the `payer`'s balance runs on what is left of it.
         if let Some(measured) = &mut measured
+            && let Some(reserve) = reserve
             && measured
                 .run
                 .simulation
                 .public_actor_states
                 .contains_key(&Actor::native_balance(payer))
         {
-            let reserve = fee_core::assess::fee_for(
-                gas_limit,
-                measured.wire_bytes,
-                tip,
-                measured.quote.base_fee_exec,
-                measured.quote.base_fee_stor,
-            );
             // if payer has more balance than the measured reserve, do a second run to see
             // see if "balance - reserve" passed the simulation as well,
             //
@@ -2800,6 +2808,12 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             )));
         }
 
+        // The sequencer drops a payer short of the reserve; fail before submitting.
+        if let (Some(balance), Some(reserve)) = (payer_balance, reserve)
+            && balance < reserve
+        {
+            return Err(ExecutionFailureKind::InsufficientFundsError);
+        }
         self.gate_revert(measured.and_then(|measured| measured.revert_reason))?;
         let tx_hash = self
             .sequencer_client
@@ -4139,7 +4153,7 @@ mod tests {
 
         for destination in [public, bound] {
             SequencerStake(&wallet)
-                .send_unstake_request(ownership, 5, destination)
+                .send_unstake_request(ownership, 5, destination, Some(ownership))
                 .await
                 .unwrap();
             let Some(LeeTransaction::Public(tx)) = submitted.lock().unwrap().pop() else {
@@ -4154,7 +4168,7 @@ mod tests {
 
         assert!(matches!(
             SequencerStake(&wallet)
-                .send_unstake_request(ownership, 5, absent)
+                .send_unstake_request(ownership, 5, absent, None)
                 .await,
             Err(ExecutionFailureKind::TransactionBuildError(
                 lee::error::LeeError::InvalidInput(message)

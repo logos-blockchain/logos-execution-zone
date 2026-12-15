@@ -50,7 +50,6 @@ SEPARATORS = re.compile(r"\s+and\s+|,\s+|;\s+")
 
 def candidates(span):
     """Yields each repository path a backticked span names, or nothing."""
-    # `lez/indexer: the indexer` has the same shape, so a TOP prefix wins.
     if CROSS_REPO.match(span) and not span.startswith(TOP):
         return
     # Drop a trailing gloss: `a/data.rs: the account payload`.
