@@ -29,7 +29,7 @@ pub use fees::{DeclaredFee, DryRunReport, FeeParams, PrivateFee};
 use futures::TryFutureExt as _;
 use key_protocol::key_management::key_tree::chain_index::ChainIndex;
 use lee::{
-    Account, AccountId, EncryptedNote, PredictedCrossMessages, Presenter, Presenting,
+    Account, AccountId, BoundaryStep, EncryptedNote, PredictedCrossMessages, Presenter, Presenting,
     PrivacyPreservingTransaction, ProgramId, ProvingInput, PublicExecutionContext, PublicationMode,
     PublicationsPage, Recipient, RecipientEncryption, SenderPresentation, Simulation,
     privacy_preserving_transaction::{
@@ -1940,6 +1940,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             // Given cross messages stand in for the simulation; the public part is priced free.
             Some(_) => (input, simulation, programs, 0),
         };
+        let signers = acc_manager.signers();
         let run_unproven = async |input: ProvingInput, present| {
             let (present, choose_publications) =
                 present_and_publish(present, seals.clone(), clear_messages.clone());
@@ -1965,6 +1966,11 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 ),
             })
             .await
+            .map(|output| {
+                let output = output?;
+                refuse_rotating_a_signer(&output.execution.boundary, &signers)?;
+                Ok::<_, lee::error::LeeError>(output)
+            })
         };
         let run_proven = async |input: ProvingInput, present| {
             let (present, choose_publications) =
@@ -1991,6 +1997,11 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 ),
             })
             .await
+            .map(|proven| {
+                let (output, proof) = proven?;
+                refuse_rotating_a_signer(&output.execution.boundary, &signers)?;
+                Ok::<_, lee::error::LeeError>((output, proof))
+            })
         };
 
         // A public signer's declared fee lies outside the proof, so the transaction is measured
@@ -3484,6 +3495,32 @@ fn choose_publications_with(
 }
 
 // The root is one of the transaction's accounts, so it runs with the placement declared for it.
+/// Refuses a transaction that sets the key of one of its own public signers: settlement would
+/// refuse it, since the signer's own rotation would overwrite that key.
+fn refuse_rotating_a_signer(
+    boundary: &[BoundaryStep],
+    signers: &HashSet<AccountId>,
+) -> Result<(), lee::error::LeeError> {
+    let rotated_signer = boundary.iter().find_map(|step| match step {
+        BoundaryStep::PrivateToPublic(delivery)
+            if delivery.envelope.to.program_account_id == signature_program_id()
+                && signers.contains(&delivery.envelope.to.account_id) =>
+        {
+            Some(delivery.envelope.to.account_id)
+        }
+        BoundaryStep::PrivateToPublic(_)
+        | BoundaryStep::PublicToPrivate(_)
+        | BoundaryStep::EndPrivateSubtree
+        | BoundaryStep::EndPublicSubtree => None,
+    });
+    rotated_signer.map_or(Ok(()), |account| {
+        Err(lee::error::LeeError::InvalidInput(format!(
+            "{account} signs this transaction and has its key set by it: settlement refuses a \
+             transaction that rotates one of its own signers"
+        )))
+    })
+}
+
 fn root_actor(accounts: &[AccountMention], root: usize) -> Result<Actor, ExecutionFailureKind> {
     accounts
         .get(root)
@@ -4281,6 +4318,44 @@ mod tests {
                 .await,
         );
         assert!(error.contains("named twice"), "{error}");
+    }
+
+    #[test]
+    fn a_transaction_setting_one_of_its_signers_keys_is_refused() {
+        let signer = AccountId::new([2; 32]);
+        let other = AccountId::new([4; 32]);
+        let signature = lee_core::signing_key::signature_program_id();
+        let crossing =
+            |to: Actor, step: fn(lee_core::execution_state::Delivery<Actor>) -> BoundaryStep| {
+                step(lee_core::execution_state::Delivery {
+                    envelope: lee_core::program::MessageEnvelope {
+                        from: Actor::new(AccountId::new([9; 32]), signature),
+                        to,
+                        message: Vec::new(),
+                    },
+                    grants: BTreeSet::new(),
+                    pda_seeds: BTreeSet::new(),
+                })
+            };
+        let signers = std::collections::HashSet::from([signer]);
+
+        let error = super::refuse_rotating_a_signer(
+            &[
+                crossing(Actor::new(other, signature), BoundaryStep::PrivateToPublic),
+                crossing(Actor::new(signer, signature), BoundaryStep::PrivateToPublic),
+            ],
+            &signers,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(&signer.to_string()), "{error}");
+
+        for allowed in [
+            crossing(Actor::new(other, signature), BoundaryStep::PrivateToPublic),
+            crossing(Actor::native_balance(signer), BoundaryStep::PrivateToPublic),
+            crossing(Actor::new(signer, signature), BoundaryStep::PublicToPrivate),
+        ] {
+            assert!(super::refuse_rotating_a_signer(&[allowed], &signers).is_ok());
+        }
     }
 
     #[tokio::test]
