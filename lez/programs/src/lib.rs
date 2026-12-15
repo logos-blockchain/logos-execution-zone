@@ -1450,7 +1450,7 @@ mod inner {
                 test_utils::{PINNED_ACCOUNT_ID, PINNED_SECRET},
             };
             use lee_core::{
-                account::{AccountId, Actor, ActorState},
+                account::{AccountId, Actor, ActorState, Nonce},
                 program::{ReceiveInput, Transition},
                 signing_key::{KeyType, SignatureMessage, SigningKeyState},
             };
@@ -1477,6 +1477,7 @@ mod inner {
                     rotations: vec![AccountRotation {
                         secret,
                         account,
+                        rotation_count: Nonce(1),
                         next,
                     }],
                 })
@@ -1502,16 +1503,17 @@ mod inner {
                 let first = lee::signature::PublicAccountSecret::new([11; 32]);
                 let second = lee::signature::PublicAccountSecret::new([12; 32]);
                 let rotations = [
-                    (&first, key(KeyType::Schnorr, 3)),
-                    (&second, key(KeyType::Schnorr, 4)),
+                    (&first, Nonce(1), key(KeyType::Schnorr, 3)),
+                    (&second, Nonce(6), key(KeyType::Schnorr, 4)),
                 ];
                 let message = Message::ManualRotation {
                     rotations: rotations
                         .iter()
-                        .map(|(secret, next)| AccountRotation {
+                        .map(|&(secret, rotation_count, next)| AccountRotation {
                             secret: *secret.value(),
                             account: lee::signature::public_account_id(secret),
-                            next: *next,
+                            rotation_count,
+                            next,
                         })
                         .collect(),
                 };
@@ -1528,13 +1530,16 @@ mod inner {
                     .collect();
                 let expected: Vec<(Actor, SignatureMessage)> = rotations
                     .iter()
-                    .map(|(secret, next)| {
+                    .map(|&(secret, rotation_count, next)| {
                         (
                             Actor::new(
                                 lee::signature::public_account_id(secret),
                                 signature_program_id(),
                             ),
-                            SignatureMessage::SetKey { next: *next },
+                            SignatureMessage::SetKey {
+                                rotation_count,
+                                next,
+                            },
                         )
                     })
                     .collect();
@@ -1544,6 +1549,7 @@ mod inner {
             #[test]
             fn a_set_key_sent_to_the_guest_panics() {
                 let set_key = SignatureMessage::SetKey {
+                    rotation_count: Nonce(1),
                     next: key(KeyType::Schnorr, 3),
                 };
                 assert!(run(&borsh::to_vec(&set_key).unwrap()).is_err());

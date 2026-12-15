@@ -13,7 +13,7 @@ use integration_tests::{
 use lee::{AccountId, signature::PublicAccountSecret};
 use lee_core::{
     account::{ActorState, Nonce},
-    signing_key::{KeyType, signature_program_id},
+    signing_key::{KeyType, SignatureState, signature_program_id},
 };
 use tokio::test;
 use wallet::cli::{Command, SubcommandReturnValue, account::AccountSubcommand, execute_subcommand};
@@ -54,9 +54,28 @@ async fn stored_key(ctx: &TestContext, account: AccountId) -> Result<(Nonce, Act
     ))
 }
 
-/// The key the account gets from its `counter`-th manual rotation at `nonce`.
-fn rotated(secret: &PublicAccountSecret, nonce: Nonce, counter: u32) -> ActorState {
-    lee::signature::key_state_with_counter(secret, KeyType::Schnorr, nonce, counter).encode()
+/// The rotation count of the account's stored key: 0 before its first key is set.
+async fn rotation_count(ctx: &TestContext, account: AccountId) -> Result<Nonce> {
+    let (_, stored) = stored_key(ctx, account).await?;
+    Ok(SignatureState::count_of(SignatureState::stored(&stored)?))
+}
+
+/// The signature state holding the account's key at `rotation_count`.
+fn rotated(secret: &PublicAccountSecret, rotation_count: Nonce) -> ActorState {
+    SignatureState {
+        key: lee::signature::key_state(secret, KeyType::Schnorr, rotation_count),
+        rotation_count,
+    }
+    .encode()
+}
+
+const fn plus(count: Nonce, by: u128) -> Nonce {
+    Nonce(
+        count
+            .0
+            .checked_add(by)
+            .expect("a test's rotation count fits"),
+    )
 }
 
 #[test]
@@ -67,11 +86,12 @@ async fn a_manually_rotated_account_signs_again_at_the_same_nonce() -> Result<()
     let fee_payer = ctx.existing_private_accounts()[0];
     let secret = secret(&ctx, account)?;
     let (nonce, _) = stored_key(&ctx, account).await?;
+    let count = rotation_count(&ctx, account).await?;
 
     rotate_key(&mut ctx, &[account], fee_payer).await?;
     assert_eq!(
         stored_key(&ctx, account).await?,
-        (nonce, rotated(&secret, nonce, 1)),
+        (nonce, rotated(&secret, plus(count, 1))),
         "the key is replaced and the nonce is unchanged"
     );
     let tx_hash = send(
@@ -82,24 +102,28 @@ async fn a_manually_rotated_account_signs_again_at_the_same_nonce() -> Result<()
     )
     .await?;
     wait_for_inclusion(&ctx, tx_hash).await?;
-    let (after, _) = stored_key(&ctx, account).await?;
-    assert_eq!(after.0, nonce.0 + 1, "the rotated key signed");
+    assert_eq!(
+        stored_key(&ctx, account).await?,
+        (plus(nonce, 1), rotated(&secret, plus(count, 2))),
+        "the rotated key signed"
+    );
     Ok(())
 }
 
 #[test]
-async fn a_second_manual_rotation_at_a_nonce_takes_the_next_counter() -> Result<()> {
+async fn a_second_manual_rotation_at_a_nonce_takes_the_next_count() -> Result<()> {
     let mut ctx = TestContext::new().await?;
     let account = ctx.existing_public_accounts()[0];
     let fee_payer = ctx.existing_private_accounts()[0];
     let secret = secret(&ctx, account)?;
     let (nonce, _) = stored_key(&ctx, account).await?;
+    let count = rotation_count(&ctx, account).await?;
 
-    for counter in 1..=2 {
+    for rotations in 1..=2 {
         rotate_key(&mut ctx, &[account], fee_payer).await?;
         assert_eq!(
             stored_key(&ctx, account).await?,
-            (nonce, rotated(&secret, nonce, counter))
+            (nonce, rotated(&secret, plus(count, rotations)))
         );
     }
     Ok(())
@@ -114,17 +138,23 @@ async fn a_batch_rotates_two_accounts_manually() -> Result<()> {
     ];
     let fee_payer = ctx.existing_private_accounts()[0];
     let before = [
-        stored_key(&ctx, accounts[0]).await?.0,
-        stored_key(&ctx, accounts[1]).await?.0,
+        (
+            stored_key(&ctx, accounts[0]).await?.0,
+            rotation_count(&ctx, accounts[0]).await?,
+        ),
+        (
+            stored_key(&ctx, accounts[1]).await?.0,
+            rotation_count(&ctx, accounts[1]).await?,
+        ),
     ];
 
     rotate_key(&mut ctx, &accounts, fee_payer).await?;
 
-    for (account, nonce) in accounts.into_iter().zip(before) {
+    for (account, (nonce, count)) in accounts.into_iter().zip(before) {
         let secret = secret(&ctx, account)?;
         assert_eq!(
             stored_key(&ctx, account).await?,
-            (nonce, rotated(&secret, nonce, 1))
+            (nonce, rotated(&secret, plus(count, 1)))
         );
     }
     Ok(())
@@ -141,11 +171,11 @@ async fn a_fresh_account_is_rotated_manually_at_nonce_zero() -> Result<()> {
 
     assert_eq!(
         stored_key(&ctx, account).await?,
-        (Nonce(0), rotated(&secret, Nonce(0), 1))
+        (Nonce(0), rotated(&secret, Nonce(1)))
     );
     assert_eq!(
-        ctx.wallet().current_signing_key(account, &secret).await?,
-        (KeyType::Schnorr, 1)
+        ctx.wallet().current_signing_key(account).await?,
+        (KeyType::Schnorr, Nonce(1))
     );
     Ok(())
 }

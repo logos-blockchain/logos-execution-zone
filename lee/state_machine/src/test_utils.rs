@@ -13,10 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
     NullifierSecretKey, NullifierWitness, PrivateWitness, PublicationMode, RegularKey, WitnessKind,
-    account::Nonce,
+    account::{ActorState, Nonce},
     encryption::ViewingPublicKey,
     program::MessageBody,
-    signing_key::{KeyType, SigningKeyState},
+    signing_key::{KeyType, SignatureState, SigningKeyState},
 };
 
 #[cfg(feature = "test-utils")]
@@ -27,8 +27,7 @@ use crate::{
     privacy_preserving_transaction::{self, circuit::Proof},
     public_transaction::{self, WitnessEntry},
     signature::{
-        INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key, key_state,
-        key_state_with_counter, public_account_id,
+        INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key, key_state, public_account_id,
     },
 };
 
@@ -38,8 +37,8 @@ pub const PINNED_SECRET: [u8; 32] = [7; 32];
 
 /// The account id [`PINNED_SECRET`] owns.
 pub const PINNED_ACCOUNT_ID: AccountId = AccountId::new([
-    44, 60, 87, 174, 238, 36, 19, 198, 23, 200, 44, 245, 149, 242, 227, 139, 140, 107, 135, 61, 55,
-    106, 169, 227, 249, 114, 119, 51, 156, 195, 236, 5,
+    163, 181, 49, 165, 102, 63, 116, 130, 91, 42, 173, 232, 19, 197, 63, 225, 192, 66, 161, 167,
+    193, 81, 46, 25, 102, 244, 189, 180, 62, 49, 170, 123,
 ]);
 
 /// A public account's signing key material, as tests sign with it: its initial key type at
@@ -94,6 +93,16 @@ impl TestSigner {
         key_state(&self.secret, self.key_type(nonce), nonce)
     }
 
+    /// The signature actor state holding the account's key at `rotation_count`.
+    #[must_use]
+    pub fn signature_state(&self, rotation_count: Nonce) -> ActorState {
+        SignatureState {
+            key: self.key_state(rotation_count),
+            rotation_count,
+        }
+        .encode()
+    }
+
     /// The account as a signer at `nonce`, rotating to its key at the next nonce.
     #[must_use]
     pub fn signer(&self, nonce: Nonce) -> Signer {
@@ -103,30 +112,6 @@ impl TestSigner {
             self.key_type(nonce),
             self.key_type(next_nonce(nonce)),
         )
-    }
-
-    /// The key state of type `key_type` at `(nonce, counter)`: a manually rotated key.
-    #[must_use]
-    pub fn key_state_with_counter(
-        &self,
-        key_type: KeyType,
-        nonce: Nonce,
-        counter: u32,
-    ) -> SigningKeyState {
-        key_state_with_counter(&self.secret, key_type, nonce, counter)
-    }
-
-    /// The account as a signer with the manually rotated key of type `current` at
-    /// `(nonce, counter)`, rotating to the key of type `next` at the next nonce.
-    #[must_use]
-    pub fn signer_with_counter(
-        &self,
-        nonce: Nonce,
-        counter: u32,
-        current: KeyType,
-        next: KeyType,
-    ) -> Signer {
-        Signer::new_with_counter(&self.secret, nonce, counter, current, next)
     }
 
     /// One witness entry signing `message_with_keys` with the key at `nonce` and rotating to the

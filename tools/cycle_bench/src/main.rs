@@ -624,11 +624,11 @@ fn cases() -> Result<[Case; 11]> {
 fn manual_rotation_case() -> Result<Case> {
     let secret = lee::signature::PublicAccountSecret::new([7; 32]);
     let account = lee::signature::public_account_id(&secret);
-    let next = lee::signature::key_state_with_counter(
+    let rotation_count = lee_core::account::Nonce(1);
+    let next = lee::signature::key_state(
         &secret,
         lee_core::signing_key::KeyType::Schnorr,
-        lee_core::account::Nonce(0),
-        1,
+        rotation_count,
     );
     let root = Actor::new(AccountId::new([80; 32]), signature_program_id());
     Case::new(
@@ -647,6 +647,7 @@ fn manual_rotation_case() -> Result<Case> {
             rotations: vec![signature_core::AccountRotation {
                 secret: *secret.value(),
                 account,
+                rotation_count,
                 next,
             }],
         },

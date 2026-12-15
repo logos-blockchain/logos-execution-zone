@@ -25,6 +25,7 @@ fn handle_message(_input: &ReceiveInput, message: Message) -> Response {
     for AccountRotation {
         secret,
         account,
+        rotation_count,
         next,
     } in rotations
     {
@@ -35,7 +36,10 @@ fn handle_message(_input: &ReceiveInput, message: Message) -> Response {
         );
         response = response.send_sync(
             Actor::new(account, signature_program_id()),
-            &SignatureMessage::SetKey { next },
+            &SignatureMessage::SetKey {
+                rotation_count,
+                next,
+            },
         );
     }
     response

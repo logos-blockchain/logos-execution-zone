@@ -324,8 +324,8 @@ enum State {
         secret: Option<PublicAccountSecret>,
         /// The type of the account's current key, which a signing account signs with.
         key_type: KeyType,
-        /// The rotation counter of that key: 0 unless it was rotated manually.
-        counter: u32,
+        /// The rotation count the account's key is derived at.
+        rotation_count: Nonce,
         admission: Admission,
     },
     PublicKeycard {
@@ -988,24 +988,18 @@ impl AccountManager {
         })
     }
 
-    /// What `WitnessSet::sign` takes for each public account whose secret the wallet holds,
-    /// signing at its nonce in `nonces`. A Keycard account gets none: it cannot rotate its key.
-    pub fn signing_keys(&self, nonces: &BTreeMap<AccountId, Nonce>) -> Vec<Signer> {
+    /// What `WitnessSet::sign` takes for each public account whose secret the wallet holds. A
+    /// Keycard account gets none: it cannot rotate its key.
+    pub fn signing_keys(&self) -> Vec<Signer> {
         self.states
             .iter()
             .filter_map(|state| match state {
                 State::Public {
-                    account,
                     secret: Some(secret),
                     key_type,
-                    counter,
+                    rotation_count,
                     ..
-                } => {
-                    let nonce = *nonces
-                        .get(&account.account_id)
-                        .expect("every signing account is in the message's nonces");
-                    Some(signer(secret, nonce, *key_type, *counter))
-                }
+                } => Some(signer(secret, *rotation_count, *key_type)),
                 State::Public { secret: None, .. }
                 | State::PublicKeycard { .. }
                 | State::Private(_) => None,
@@ -1164,19 +1158,19 @@ async fn prepare_account<C: WalletSequencerClient>(
             ))));
         }
     };
-    let (key_type, counter) = match &secret {
-        Some(secret) => wallet
-            .current_signing_key(account_id, secret)
+    let (key_type, rotation_count) = match &secret {
+        Some(_) => wallet
+            .current_signing_key(account_id)
             .await
             .map_err(ExecutionFailureKind::SequencerError)?,
-        None => (INITIAL_KEY_TYPE, 0),
+        None => (INITIAL_KEY_TYPE, Nonce(0)),
     };
     let (account, present) = prepare_public_account(wallet, actor_state_selector).await?;
     Ok(State::Public {
         account,
         secret,
         key_type,
-        counter,
+        rotation_count,
         admission: Admission::of(present, evidence),
     })
 }
@@ -1384,15 +1378,10 @@ pub fn recipient<C: WalletSequencerClient>(
     })
 }
 
-/// What `WitnessSet::sign` takes for an account signing at `nonce` with its key of type
-/// `current` at `counter`. The wallet's transactions rotate to a Schnorr key.
-pub fn signer(
-    secret: &PublicAccountSecret,
-    nonce: Nonce,
-    current: KeyType,
-    counter: u32,
-) -> Signer {
-    Signer::new_with_counter(secret, nonce, counter, current, KeyType::Schnorr)
+/// What `WitnessSet::sign` takes for an account whose key of type `current` is at
+/// `rotation_count`. The wallet's transactions rotate to a Schnorr key.
+pub fn signer(secret: &PublicAccountSecret, rotation_count: Nonce, current: KeyType) -> Signer {
+    Signer::new(secret, rotation_count, current, KeyType::Schnorr)
 }
 
 pub fn random_bytes() -> [u8; 32] {
@@ -1485,7 +1474,7 @@ mod tests {
             account,
             secret: None,
             key_type: KeyType::Schnorr,
-            counter: 0,
+            rotation_count: Nonce(0),
             admission: Admission::Present,
         }
     }
@@ -1504,7 +1493,7 @@ mod tests {
             },
             secret: Some(secret),
             key_type: KeyType::Schnorr,
-            counter: 0,
+            rotation_count: Nonce(0),
             admission: Admission::Present,
         }
     }
@@ -1920,7 +1909,7 @@ mod tests {
             account: account(),
             secret: None,
             key_type: KeyType::Schnorr,
-            counter: 0,
+            rotation_count: Nonce(0),
             admission: Admission::Present,
         }]);
         assert!(!unsigned.selected_actor_states()[0].is_authorized);
@@ -1955,7 +1944,7 @@ mod tests {
             },
             secret,
             key_type: KeyType::Schnorr,
-            counter: 0,
+            rotation_count: Nonce(0),
             admission,
         };
         let manager = manager(vec![
@@ -1984,7 +1973,7 @@ mod tests {
             },
             secret,
             key_type: KeyType::Schnorr,
-            counter: 0,
+            rotation_count: Nonce(0),
             admission,
         };
         let pda = PublicAccountEvidence::Pda {

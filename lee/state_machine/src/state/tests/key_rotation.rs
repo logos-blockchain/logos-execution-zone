@@ -22,7 +22,7 @@ fn stored_key(state: &V03State, account_id: AccountId) -> ActorState {
 }
 
 fn key_at(signer: &TestSigner, nonce: u128) -> ActorState {
-    signer.key_state(Nonce(nonce)).encode()
+    signer.signature_state(Nonce(nonce))
 }
 
 fn assert_invalid<T>(result: Result<T, LeeError>, expected: &str) {
