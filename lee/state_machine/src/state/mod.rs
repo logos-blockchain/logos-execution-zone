@@ -6,7 +6,7 @@ use lee_core::{
     MembershipProof, Nullifier, RecoveryBinding, Timestamp,
     account::{Account, AccountId, ActorState},
     program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramId, Publication, TransactionEvent},
-    signing_key::signature_program_id,
+    signing_key::{SignatureState, signature_program_id},
 };
 use program_loader_core::get_program_via;
 use rpds::{HashTrieMapSync, HashTrieSetSync, RedBlackTreeMapSync, RedBlackTreeSetSync};
@@ -298,6 +298,21 @@ impl V03State {
                 );
             }
         }
+        // The signers' rotation counts before the transaction: each signer's next key is derived at
+        // the count after it.
+        let signers = signers
+            .into_iter()
+            .map(|(account_id, next)| {
+                let stored = self
+                    .get_account_by_id_ref(account_id)
+                    .map(|account| {
+                        SignatureState::stored(account.data.actor_state(signature_program_id()))
+                    })
+                    .transpose()?
+                    .flatten();
+                Ok((account_id, next, SignatureState::count_of(stored)))
+            })
+            .collect::<Result<Vec<_>, LeeError>>()?;
         #[expect(
             clippy::iter_over_hash_type,
             reason = "Iteration order doesn't matter here"
@@ -306,12 +321,17 @@ impl V03State {
             self.public_state.insert_mut(account_id, account);
         }
         // After `public_diff`, whose accounts carry their pre-transaction keys.
-        for (account_id, next) in signers {
+        for (account_id, next, mut rotation_count) in signers {
             let account = self.get_account_by_id_mut(account_id);
             account.nonce.public_account_nonce_increment();
+            rotation_count.public_account_nonce_increment();
+            let state = SignatureState {
+                key: next,
+                rotation_count,
+            };
             account
                 .data
-                .set_actor_state(signature_program_id(), next.encode());
+                .set_actor_state(signature_program_id(), state.encode());
         }
         let messages: Vec<Commitment> = published.iter().map(Publication::commitment).collect();
         let positions = self.private_state.0.append(&new_commitments, &messages);
