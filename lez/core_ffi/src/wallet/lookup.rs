@@ -11,7 +11,8 @@
 //! Each call tells apart three results: a record (`Success`, found), no record (`Success`, not
 //! found) and a failed query (any other code). Among failures, `NetworkError` means the sequencer
 //! could not be reached or did not answer, `SerializationError` that its reply could not be
-//! decoded, and `QueryError` that it answered with an error or with a record for another hash.
+//! decoded, `SequencerNotReady` that it is still bootstrapping, `QueryError` that it answered with
+//! an error, and `InconsistentResponse` that it answered with a record for another hash.
 
 use common::{
     HashType,
@@ -19,7 +20,7 @@ use common::{
     transaction::LeeTransaction,
 };
 use lee_core::BlockId;
-use sequencer_service_rpc::ClientError;
+use sequencer_service_rpc::{ClientError, SEQUENCER_IS_NOT_ONLINE_ERROR_CODE};
 use wallet::WalletSequencerClient;
 
 use crate::{
@@ -151,6 +152,9 @@ impl LookupFailure for ClientError {
             Self::ParseError(_) | Self::InvalidRequestId(_) => {
                 FfiOperationError::SerializationError
             }
+            Self::Call(error) if error.code() == SEQUENCER_IS_NOT_ONLINE_ERROR_CODE => {
+                FfiOperationError::SequencerNotReady
+            }
             _ => FfiOperationError::QueryError,
         }
     }
@@ -160,6 +164,9 @@ impl LookupFailure for FfiSequencerClientError {
     fn lookup_error_code(&self) -> FfiOperationError {
         match self {
             Self::ActorSendError(_) => FfiOperationError::NetworkError,
+            Self::SequencerExecutorError(sequencer_executor_actor::error::Error::NotOnline) => {
+                FfiOperationError::SequencerNotReady
+            }
             Self::SequencerExecutorError(_) | Self::ArgumentError(_) => {
                 FfiOperationError::QueryError
             }
@@ -180,7 +187,7 @@ fn is_fee_exempt(fee: &FeeReceipt) -> bool {
     *fee == TransactionReceipt::EXEMPT.fee
 }
 
-fn report<E: LookupFailure>(what: &str, error: &E) -> FfiOperationError {
+pub(crate) fn report<E: LookupFailure>(what: &str, error: &E) -> FfiOperationError {
     let code = error.lookup_error_code();
     print_error(format!("{what} failed ({code:?})"));
     code
@@ -219,7 +226,7 @@ where
         && transaction.hash() != tx_hash
     {
         print_error("Transaction lookup failed: the sequencer returned a different transaction");
-        return Err(FfiOperationError::QueryError);
+        return Err(FfiOperationError::InconsistentResponse);
     }
     Ok(found)
 }
@@ -250,6 +257,7 @@ fn wallet_client(handle: *mut WalletHandle) -> Result<WalletClient, FfiOperation
 /// - `NullPointer`: `handle` or `out_lookup` is null.
 /// - `NetworkError`: the sequencer could not be reached or did not answer.
 /// - `SerializationError`: its reply could not be decoded.
+/// - `SequencerNotReady`: it is still bootstrapping; retry later.
 /// - `QueryError`: it answered with an error.
 ///
 /// # Safety
@@ -296,10 +304,10 @@ pub unsafe extern "C" fn wallet_ffi_get_transaction_receipt(
 /// # Returns
 /// - `Success`: `out_lookup` holds the result; `found == false` means the sequencer has no such
 ///   transaction.
-/// - `NullPointer`, `NetworkError`, `SerializationError`: as for
+/// - `NullPointer`, `NetworkError`, `SerializationError`, `SequencerNotReady`: as for
 ///   `wallet_ffi_get_transaction_receipt`.
-/// - `QueryError`: the sequencer answered with an error, or with a transaction whose hash is not
-///   `tx_hash`.
+/// - `QueryError`: the sequencer answered with an error.
+/// - `InconsistentResponse`: it answered with a transaction whose hash is not `tx_hash`.
 ///
 /// # Memory
 /// Release a `Success` result with `wallet_ffi_free_transaction_lookup`, found or not.

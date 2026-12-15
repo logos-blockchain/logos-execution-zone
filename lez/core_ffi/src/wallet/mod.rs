@@ -44,6 +44,7 @@ use crate::{
 
 pub mod account;
 pub mod bridge;
+pub mod chain;
 pub mod client;
 pub mod fees;
 pub mod generic_transaction;

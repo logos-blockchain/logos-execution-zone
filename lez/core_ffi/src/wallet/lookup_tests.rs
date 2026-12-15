@@ -378,7 +378,15 @@ fn a_transaction_for_another_hash_is_refused() {
     )]);
     assert_eq!(
         block_on(lookup_transaction(&client(&url), HashType([3; 32]))).err(),
-        Some(FfiOperationError::QueryError)
+        Some(FfiOperationError::InconsistentResponse)
+    );
+}
+
+#[test]
+fn a_bootstrapping_sequencer_is_not_ready() {
+    assert_eq!(
+        receipt_lookup(Reply::RpcError(-31902, "Sequencer is not online yet")).err(),
+        Some(FfiOperationError::SequencerNotReady)
     );
 }
 
