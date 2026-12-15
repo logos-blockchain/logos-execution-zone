@@ -1,4 +1,4 @@
-//! Shared test/bench fixtures: spins up bedrock + sequencer + indexer + wallet
+//! Shared test/bench fixtures: spins up bedrock + sequencer + wallet
 //! end-to-end against docker-compose, exposes a `TestContext` callers can drive.
 
 use std::{collections::HashMap, net::SocketAddr, path::Path, sync::LazyLock};
@@ -6,11 +6,11 @@ use std::{collections::HashMap, net::SocketAddr, path::Path, sync::LazyLock};
 use anyhow::{Context as _, Result};
 use common::{HashType, transaction::LeeTransaction};
 use futures::FutureExt as _;
-use indexer_service::{ChannelId, IndexerHandle};
 use kameo::actor::{ActorRef, Spawn as _};
 use lee::{AccountId, PrivacyPreservingTransaction, signature::PublicAccountSecret};
 use lee_core::Commitment;
 use logos_blockchain_zone_sdk::key_management_system_service::keys::UnsecuredEd25519Key;
+use sequencer_bedrock_actor::protocol::ChannelId;
 use sequencer_core::config::GenesisAction;
 use sequencer_service::{GossipConfig, SequencerHandle};
 use sequencer_service_rpc::{RpcClient as _, SequencerClient};
@@ -26,15 +26,13 @@ use wallet::{
 
 use crate::{
     config::{InitialPrivateAccountForWallet, MultiNodeTestContextConfig, SequencerPartialConfig},
-    indexer_client::IndexerClient,
     setup::{
-        SequencerSetup, fund_private_accounts, setup_bedrock_node_with_settings, setup_indexer,
-        setup_wallet, sync_wallet_from_prebuilt,
+        SequencerSetup, fund_private_accounts, setup_bedrock_node_with_settings, setup_wallet,
+        sync_wallet_from_prebuilt,
     },
 };
 
 pub mod config;
-pub mod indexer_client;
 pub mod setup;
 
 // TODO: Remove this and control time from tests
@@ -51,31 +49,10 @@ static LOGGER: LazyLock<()> = LazyLock::new(|| {
 /// from genesis.
 pub type StandaloneBedrockActor = sequencer_bedrock_actor::BedrockActor<MockStorageActor>;
 
-struct IndexerComponents {
-    indexer_handle: IndexerHandle,
-    indexer_client: IndexerClient,
-    temp_dir: TempDir,
-}
-
-impl Drop for IndexerComponents {
-    fn drop(&mut self) {
-        let Self {
-            indexer_handle,
-            indexer_client: _,
-            temp_dir: _,
-        } = self;
-
-        if !indexer_handle.is_healthy() {
-            error!("Indexer handle has unexpectedly stopped before IndexerComponents drop");
-        }
-    }
-}
-
-/// Recursively-sized bytes on disk for sequencer / indexer / wallet tempdirs.
+/// Recursively-sized bytes on disk for sequencer / wallet tempdirs.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct DiskSizes {
     pub sequencer_bytes: u64,
-    pub indexer_bytes: u64,
     pub wallet_bytes: u64,
 }
 
@@ -95,7 +72,6 @@ pub struct TestContextZone {
     wallet: Option<WalletComponents>,
     /// Order of sequencers matter, as first one starts a channel, other ones connect in order.
     sequencers: Vec<SequencerComponents>,
-    indexer: Option<IndexerComponents>,
 }
 
 /// Test context which sets up a sequencer and a wallet for integration tests.
@@ -279,91 +255,7 @@ impl TestContext {
         self.bedrock_addr
     }
 
-    /// Get reference to the default indexer(1 zone).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the indexer is not enabled in the test context. See
-    /// [`ZoneTestContextBuilder::disable_indexer()`].
-    ///
-    /// Panics in case if there is more than one zone.
-    #[must_use]
-    pub fn indexer(&self) -> &IndexerHandle {
-        &self
-            .default_zone()
-            .indexer
-            .as_ref()
-            .expect("Called `TestContext::indexer()` on context with disabled indexer")
-            .indexer_handle
-    }
-
-    /// Get the default indexer's(1 zone) bound socket address.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the indexer is not enabled in the test context.
-    ///
-    /// Panics in case if there is more than one zone.
-    #[must_use]
-    pub fn indexer_addr(&self) -> SocketAddr {
-        self.indexer().addr()
-    }
-
-    /// Get reference to the default indexer(1 zone) client.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the indexer is not enabled in the test context. See
-    /// [`ZoneTestContextBuilder::disable_indexer()`].
-    ///
-    /// Panics in case if there is more than one zone.
-    #[must_use]
-    pub fn indexer_client(&self) -> &IndexerClient {
-        &self
-            .default_zone()
-            .indexer
-            .as_ref()
-            .expect("Called `TestContext::indexer()` on context with disabled indexer")
-            .indexer_client
-    }
-
-    /// Get reference to the indexer for corresponding zone.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the indexer is not enabled in the test context. See
-    /// [`ZoneTestContextBuilder::disable_indexer()`].
-    #[must_use]
-    pub fn indexer_zone(&self, channel_id: ChannelId) -> Option<&IndexerHandle> {
-        let val = self.zones.get(&channel_id)?;
-        val.indexer.as_ref().map(|val| &val.indexer_handle)
-    }
-
-    /// Get the default indexer's bound socket address for corresponding zone.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the indexer is not enabled in the test context.
-    #[must_use]
-    pub fn indexer_addr_zone(&self, channel_id: ChannelId) -> Option<SocketAddr> {
-        self.indexer_zone(channel_id)
-            .map(indexer_service::IndexerHandle::addr)
-    }
-
-    /// Get reference to the indexer client for corresponding zone.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the indexer is not enabled in the test context. See
-    /// [`ZoneTestContextBuilder::disable_indexer()`].
-    #[must_use]
-    pub fn indexer_client_zone(&self, channel_id: ChannelId) -> Option<&IndexerClient> {
-        let val = self.zones.get(&channel_id)?;
-        val.indexer.as_ref().map(|val| &val.indexer_client)
-    }
-
-    /// Recursively-sized bytes on disk for sequencer + indexer + wallet tempdirs.
-    /// Indexer bytes are zero if the indexer is disabled.
+    /// Recursively-sized bytes on disk for sequencer + wallet tempdirs.
     /// Wallet bytes are zero if the wallet is disabled.
     #[must_use]
     pub fn disk_sizes(&self) -> DiskSizes {
@@ -372,13 +264,6 @@ impl TestContext {
                 acc.saturating_add(zone.sequencers.iter().fold(0, |accc, component| {
                     accc.saturating_add(dir_size_bytes(component.temp_sequencer_dir.path()))
                 }))
-            }),
-            indexer_bytes: self.zones.values().fold(0, |acc, zone| {
-                acc.saturating_add(
-                    zone.indexer
-                        .as_ref()
-                        .map_or(0, |val| dir_size_bytes(val.temp_dir.path())),
-                )
             }),
             wallet_bytes: self.zones.values().fold(0, |acc, zone| {
                 acc.saturating_add(
@@ -466,7 +351,6 @@ impl Drop for TestContext {
         for TestContextZone {
             wallet: _,
             sequencers,
-            indexer: _,
         } in zones.values_mut()
         {
             for SequencerComponents {
@@ -510,15 +394,10 @@ impl Drop for TestContext {
 }
 
 #[derive(Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "test-context builder toggles independent features; a state machine would obscure it"
-)]
 pub struct ZoneTestContextBuilder {
     genesis_transactions: Option<Vec<GenesisAction>>,
     sequencer_partial_config: Option<config::SequencerPartialConfig>,
     follower_sequencer_partial_config: Option<config::SequencerPartialConfig>,
-    enable_indexer: bool,
     enable_wallet: bool,
     enable_gossip: bool,
     wallet_config_overrides: WalletConfigOverrides,
@@ -533,7 +412,6 @@ impl ZoneTestContextBuilder {
             genesis_transactions: None,
             sequencer_partial_config: None,
             follower_sequencer_partial_config: None,
-            enable_indexer: true,
             enable_wallet: true,
             enable_gossip: false,
             wallet_config_overrides: WalletConfigOverrides::default(),
@@ -603,17 +481,6 @@ impl ZoneTestContextBuilder {
         self
     }
 
-    /// Exclude Indexer from test context.
-    /// Indexer is enabled by default.
-    ///
-    /// Methods like [`TestContext::indexer()`] and [`TestContext::indexer_client()`] will panic if
-    /// called when indexer is disabled.
-    #[must_use]
-    pub const fn disable_indexer(mut self) -> Self {
-        self.enable_indexer = false;
-        self
-    }
-
     /// Exclude wallet from test context.
     /// Wallet is enabled by default.
     ///
@@ -634,7 +501,6 @@ impl ZoneTestContextBuilder {
             genesis_transactions,
             sequencer_partial_config,
             follower_sequencer_partial_config,
-            enable_indexer,
             enable_wallet,
             enable_gossip,
             wallet_config_overrides,
@@ -676,23 +542,6 @@ impl ZoneTestContextBuilder {
             && genesis_transactions.is_none()
             && sequencer_partial_config.unwrap_or_default().channel_params
                 == config::SequencerPartialConfig::default().channel_params;
-
-        let indexer_components = if enable_indexer {
-            let (indexer_handle, temp_indexer_dir) =
-                setup_indexer(bedrock_addr, mn_config.bedrock_channel)
-                    .await
-                    .context("Failed to setup Indexer")?;
-            let indexer_client = setup::indexer_client(indexer_handle.addr())
-                .await
-                .context("Failed to create indexer client")?;
-            Some(IndexerComponents {
-                indexer_handle,
-                indexer_client,
-                temp_dir: temp_indexer_dir,
-            })
-        } else {
-            None
-        };
 
         let initial_public_accounts = config::default_public_accounts_for_wallet();
         let initial_private_accounts = config::default_private_accounts_for_wallet();
@@ -805,7 +654,6 @@ impl ZoneTestContextBuilder {
         Ok(TestContextZone {
             wallet: wallet_components,
             sequencers: sequencer_components,
-            indexer: indexer_components,
         })
     }
 

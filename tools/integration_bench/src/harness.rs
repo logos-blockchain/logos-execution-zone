@@ -52,13 +52,13 @@ pub struct ScenarioOutput {
     pub steps: Vec<StepResult>,
     #[serde(serialize_with = "ser_duration_secs", rename = "total_s")]
     pub total: Duration,
-    /// Disk sizes (sequencer / indexer / wallet tempdirs) sampled at scenario start.
+    /// Disk sizes (sequencer / wallet tempdirs) sampled at scenario start.
     pub disk_before: Option<DiskSizes>,
     /// Disk sizes sampled at scenario end.
     pub disk_after: Option<DiskSizes>,
-    /// Bedrock-finality latency: time from final-step inclusion to the indexer
+    /// Bedrock-finality latency: time from final-step inclusion,
     /// reporting the sequencer tip as L1-finalised. Effectively measures the
-    /// sequencer→Bedrock posting + Bedrock finalisation + indexer L1 ingest path.
+    /// sequencer→Bedrock posting + Bedrock finalisation + sequencer L1 ingest path.
     /// A value at the timeout (60s) means finalisation did not happen within the bench window.
     #[serde(
         serialize_with = "ser_opt_duration_secs",

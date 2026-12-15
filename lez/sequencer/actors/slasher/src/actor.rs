@@ -605,6 +605,7 @@ mod tests {
                 })
                 .collect(),
             params_votes: BTreeMap::new(),
+            slashed: std::collections::BTreeSet::new(),
         }
     }
 
