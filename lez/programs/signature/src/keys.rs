@@ -13,7 +13,7 @@ const DS_KEY_SEED: &[u8; 32] =
 const DS_KEYGEN: &[u8; 32] = b"/LEE/v0.3/KeyGen/Schnorr/\x00\x00\x00\x00\x00\x00\x00";
 const DS_KEY: &[u8; 32] = b"/LEE/v0.3/KeyCommitment/Schnorr/";
 
-/// The seed of the initial key: Schnorr, nonce 0, counter 0.
+/// The seed of the initial key: Schnorr, rotation count 0.
 fn initial_key_seed(secret: &[u8; 32]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(DS_KEY_SEED);
@@ -22,7 +22,6 @@ fn initial_key_seed(secret: &[u8; 32]) -> [u8; 32] {
         borsh::to_vec(&KeyType::Schnorr).expect("a key type encodes to its discriminant byte"),
     );
     hasher.update(0_u128.to_le_bytes());
-    hasher.update(0_u32.to_le_bytes());
     hasher.finalize().into()
 }
 

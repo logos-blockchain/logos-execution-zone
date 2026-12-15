@@ -2,13 +2,18 @@
 
 use borsh::{BorshDeserialize, BorshSerialize};
 pub use lee_core::signing_key::{SIGNATURE_PROGRAM_NAME, signature_program_id};
-use lee_core::{account::AccountId, signing_key::SigningKeyState};
+use lee_core::{
+    account::{AccountId, Nonce},
+    signing_key::SigningKeyState,
+};
 
-/// One account to rotate manually: the secret that owns it, and the key it gets.
+/// One account to rotate manually: the secret that owns it, and the key it gets at
+/// `rotation_count`, one past the account's stored count.
 #[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct AccountRotation {
     pub secret: [u8; 32],
     pub account: AccountId,
+    pub rotation_count: Nonce,
     pub next: SigningKeyState,
 }
 
@@ -30,6 +35,7 @@ mod tests {
             rotations: vec![AccountRotation {
                 secret: [1; 32],
                 account: AccountId::new([2; 32]),
+                rotation_count: Nonce(4),
                 next: SigningKeyState {
                     key_type: KeyType::Schnorr,
                     key_commitment: [3; 32],
@@ -40,12 +46,13 @@ mod tests {
         assert_eq!(
             bytes,
             [
-                &[0][..],      // ManualRotation
-                &[1, 0, 0, 0], // one rotation
-                &[1; 32],      // secret
-                &[2; 32],      // account
-                &[0],          // next: Schnorr
-                &[3; 32],      // next: commitment
+                &[0][..],              // ManualRotation
+                &[1, 0, 0, 0],         // one rotation
+                &[1; 32],              // secret
+                &[2; 32],              // account
+                &4_u128.to_le_bytes(), // rotation count
+                &[0],                  // next: Schnorr
+                &[3; 32],              // next: commitment
             ]
             .concat()
         );

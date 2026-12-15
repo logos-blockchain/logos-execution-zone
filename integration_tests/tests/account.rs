@@ -41,7 +41,7 @@ async fn get_existing_account() -> Result<()> {
     assert_eq!(
         account.data,
         Account::funded(balance)
-            .with_actor_state(signature_program_id(), signer.key_state(Nonce(2)).encode())
+            .with_actor_state(signature_program_id(), signer.signature_state(Nonce(2)))
             .data
     );
 

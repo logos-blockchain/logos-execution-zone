@@ -14,7 +14,7 @@ use lee_core::{
         TransactionEntry, TransitionView, WholeExecution,
     },
     program::{PROGRAM_LOADER_ACCOUNT_ID, Publication, ReceiveInput, TransactionEvent, Transition},
-    signing_key::{SigningKeyState, signature_program_id},
+    signing_key::{SignatureState, SigningKeyState, signature_program_id},
 };
 use public_backend::PublicBackend;
 
@@ -725,10 +725,10 @@ fn authenticate_signer(
     };
     let account = state.get_account_by_id_ref(signer);
     let stored = account
-        .map(|account| account.data.actor_state(signature_program_id()))
-        .filter(|key| !key.is_empty())
-        .map(SigningKeyState::decode)
-        .transpose()?;
+        .map(|account| SignatureState::stored(account.data.actor_state(signature_program_id())))
+        .transpose()?
+        .flatten()
+        .map(|stored| stored.key);
     let nonce = account.map_or_else(Nonce::default, |account| account.nonce);
     ensure!(
         stored.is_some() || nonce == Nonce::default(),

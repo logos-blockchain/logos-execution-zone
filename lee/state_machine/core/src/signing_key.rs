@@ -4,7 +4,7 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::{
-    account::{AccountId, ActorState},
+    account::{AccountId, ActorState, Nonce},
     program::SystemProgramName,
 };
 
@@ -13,8 +13,12 @@ pub const SIGNATURE_PROGRAM_NAME: SystemProgramName = SystemProgramName::new(b"s
 /// Messages to an account's signature actor. Append only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SignatureMessage {
-    /// Replaces the account's key state with `next`, without advancing its nonce.
-    SetKey { next: SigningKeyState },
+    /// Replaces the account's key state with `next` at `rotation_count`, without advancing its
+    /// nonce. Refused unless `rotation_count` is one past the stored count.
+    SetKey {
+        rotation_count: Nonce,
+        next: SigningKeyState,
+    },
 }
 
 /// Append only.
@@ -80,16 +84,38 @@ impl FromStr for SigningKeyState {
     }
 }
 
-impl SigningKeyState {
-    /// This key as the signature program's actor state.
+/// A signature actor's state: the account's current key and its rotation count.
+///
+/// Every signed transaction and every `SetKey` increments the count. Keys are derived at it, so it
+/// equals the nonce until a manual rotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct SignatureState {
+    pub key: SigningKeyState,
+    pub rotation_count: Nonce,
+}
+
+impl SignatureState {
     #[must_use]
     pub fn encode(self) -> ActorState {
-        ActorState::from(borsh::to_vec(&self).expect("a signing key state encodes to 33 bytes"))
+        ActorState::from(borsh::to_vec(&self).expect("a signature state encodes to 49 bytes"))
     }
 
-    /// The key a signature program's actor state holds.
     pub fn decode(state: &ActorState) -> Result<Self, borsh::io::Error> {
         borsh::from_slice(state)
+    }
+
+    /// The state an actor stores, or `None` before its account's first key is set.
+    pub fn stored(state: &ActorState) -> Result<Option<Self>, borsh::io::Error> {
+        if state.is_empty() {
+            return Ok(None);
+        }
+        Self::decode(state).map(Some)
+    }
+
+    /// The rotation count of a stored state: 0 before the first key is set.
+    #[must_use]
+    pub fn count_of(stored: Option<Self>) -> Nonce {
+        stored.map_or(Nonce(0), |state| state.rotation_count)
     }
 }
 
@@ -161,13 +187,23 @@ mod tests {
     #[test]
     fn signature_message_encoding_is_pinned() {
         let message = SignatureMessage::SetKey {
+            rotation_count: Nonce(5),
             next: SigningKeyState {
                 key_type: KeyType::Schnorr,
                 key_commitment: [7; 32],
             },
         };
         let bytes = borsh::to_vec(&message).unwrap();
-        assert_eq!(bytes, [&[0, 0][..], &[7; 32][..]].concat());
+        assert_eq!(
+            bytes,
+            [
+                &[0][..],                  // SetKey
+                &5_u128.to_le_bytes()[..], // rotation count
+                &[0],                      // next: Schnorr
+                &[7; 32],                  // next: commitment
+            ]
+            .concat()
+        );
         assert_eq!(
             borsh::from_slice::<SignatureMessage>(&bytes).unwrap(),
             message
@@ -175,29 +211,42 @@ mod tests {
     }
 
     #[test]
-    fn a_signing_key_state_round_trips_through_an_actor_state() {
-        let state = SigningKeyState {
-            key_type: KeyType::Schnorr,
-            key_commitment: [7; 32],
+    fn a_signature_state_round_trips_through_an_actor_state() {
+        let state = SignatureState {
+            key: SigningKeyState {
+                key_type: KeyType::Schnorr,
+                key_commitment: [7; 32],
+            },
+            rotation_count: Nonce(3),
         };
         let actor_state = state.encode();
-        assert_eq!(actor_state.as_ref(), [&[0][..], &[7; 32][..]].concat());
-        assert_eq!(SigningKeyState::decode(&actor_state).unwrap(), state);
+        assert_eq!(
+            actor_state.as_ref(),
+            [&[0][..], &[7; 32][..], &3_u128.to_le_bytes()[..]].concat()
+        );
+        assert_eq!(SignatureState::decode(&actor_state).unwrap(), state);
+        assert_eq!(SignatureState::stored(&actor_state).unwrap(), Some(state));
     }
 
     #[test]
-    fn an_actor_state_of_another_shape_is_not_a_signing_key_state() {
+    fn an_empty_actor_state_stores_no_key_at_count_zero() {
+        let stored = SignatureState::stored(&ActorState::from(Vec::new())).unwrap();
+        assert_eq!(stored, None);
+        assert_eq!(SignatureState::count_of(stored), Nonce(0));
+    }
+
+    #[test]
+    fn an_actor_state_of_another_shape_is_not_a_signature_state() {
         for (bytes, error) in [
-            (Vec::new(), "Unexpected length of input"),
-            (vec![0; 32], "Unexpected length of input"),
-            (vec![0; 34], "Not all bytes read"),
+            (vec![0; 33], "Unexpected length of input"),
+            (vec![0; 50], "Not all bytes read"),
             (
-                [&[1][..], &[7; 32][..]].concat(),
+                [&[1][..], &[7; 32][..], &[0; 16][..]].concat(),
                 "Unexpected variant tag: 1",
             ),
         ] {
             assert_eq!(
-                SigningKeyState::decode(&ActorState::from(bytes))
+                SignatureState::stored(&ActorState::from(bytes))
                     .unwrap_err()
                     .to_string(),
                 error

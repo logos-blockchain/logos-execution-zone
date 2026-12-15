@@ -5,18 +5,17 @@ use anyhow::Context as _;
 use common::HashType;
 use lee::{
     AccountId, Actor, error::LeeError, privacy_preserving_transaction::circuit::ProgramCatalog,
-    signature::key_state_with_counter,
+    signature::key_state,
 };
 use lee_core::{
     program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader},
-    signing_key::{KeyType, signature_program_id},
+    signing_key::{KeyType, SignatureState, signature_program_id},
 };
 use program_loader_core::LoaderActorState as _;
 use signature_core::{AccountRotation, Message};
 
 use crate::{
     AccountIdentity, AsyncDelivery, ExecutionFailureKind, WalletCore, WalletSequencerClient,
-    rotation,
 };
 
 pub struct Signature<'wallet, C: WalletSequencerClient>(pub &'wallet WalletCore<C>);
@@ -34,6 +33,11 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
             return Err(invalid_input(
                 "A manual rotation names at least one account",
             ));
+        }
+        if let Some(duplicate) = first_duplicate(accounts) {
+            return Err(invalid_input(&format!(
+                "{duplicate} is named twice: a manual rotation sets each account's key once"
+            )));
         }
         if self
             .0
@@ -62,17 +66,18 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
                          manually"
                     ))
                 })?;
-            let (nonce, stored) = self
+            let stored = self
                 .0
-                .stored_key(account)
+                .stored_signature_state(account)
                 .await
                 .map_err(ExecutionFailureKind::SequencerError)?;
-            let counter = rotation::next_counter(&secret, stored, nonce)
-                .map_err(|error| invalid_input(&format!("{account}: {error}")))?;
+            let mut rotation_count = SignatureState::count_of(stored);
+            rotation_count.public_account_nonce_increment();
             rotations.push(AccountRotation {
                 secret: *secret.value(),
                 account,
-                next: key_state_with_counter(&secret, KeyType::Schnorr, nonce, counter),
+                rotation_count,
+                next: key_state(&secret, KeyType::Schnorr, rotation_count),
             });
         }
 
@@ -129,6 +134,14 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
         }
         Ok(())
     }
+}
+
+fn first_duplicate(accounts: &[AccountId]) -> Option<AccountId> {
+    let mut seen = std::collections::BTreeSet::new();
+    accounts
+        .iter()
+        .copied()
+        .find(|&account| !seen.insert(account))
 }
 
 fn invalid_input(message: &str) -> ExecutionFailureKind {

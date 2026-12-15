@@ -315,7 +315,10 @@ fn planted_signature_program() -> V03State {
 }
 
 fn set_key(next: SigningKeyState) -> SignatureMessage {
-    SignatureMessage::SetKey { next }
+    SignatureMessage::SetKey {
+        rotation_count: Nonce(1),
+        next,
+    }
 }
 
 /// Refused as a foreign sender, charged and reverted: the signer's nonce advances and its own
@@ -355,7 +358,7 @@ fn assert_charged_as_a_foreign_sender(
             nonce: Nonce(1),
             ..Account::default()
         }
-        .with_actor_state(signature_program_id(), signer.key_state(Nonce(1)).encode())
+        .with_actor_state(signature_program_id(), signer.signature_state(Nonce(1)))
     );
     state
 }
@@ -411,14 +414,14 @@ fn an_async_message_to_the_signature_program_is_charged_and_reverted() {
 fn a_public_program_cannot_send_set_key() {
     let key = TestSigner::new(1);
     let victim = TestSigner::new(2);
-    let victim_key = victim.key_state(Nonce(3));
+    let victim_key = victim.signature_state(Nonce(3));
     let state = planted_signature_program().with_public_accounts([(
         victim.account_id(),
         Account {
             nonce: Nonce(3),
             ..Account::default()
         }
-        .with_actor_state(signature_program_id(), victim_key.encode()),
+        .with_actor_state(signature_program_id(), victim_key.clone()),
     )]);
     let sender = Actor::new(key.account_id(), scripted_id());
     let target = Actor::new(victim.account_id(), signature_program_id());
@@ -436,7 +439,7 @@ fn a_public_program_cannot_send_set_key() {
             .get_account_by_id(victim.account_id())
             .data
             .actor_state(signature_program_id()),
-        &victim_key.encode()
+        &victim_key
     );
 }
 
