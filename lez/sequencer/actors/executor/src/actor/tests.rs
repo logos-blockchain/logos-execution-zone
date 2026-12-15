@@ -1045,7 +1045,7 @@ async fn handle_transaction_rejects_a_transaction_too_large_for_any_block() -> R
 async fn handle_transaction_rejects_a_system_injection() -> Result<()> {
     let _res = logging::try_init();
 
-    let (config, _home) = sequencer_config();
+    let (config, _home, sequencer_key) = staked_sequencer_config();
     let storage_ref = MockStorageActor::spawn(prepare_mock_storage_with_empty_genesis());
     let executor = spawn_on_genesis(
         config,
@@ -1077,21 +1077,45 @@ async fn handle_transaction_rejects_a_system_injection() -> Result<()> {
         WitnessSet::from_raw_parts(Vec::new()),
     )
     .into();
+    let stake_config = Actor::new(
+        system_accounts::sequencer_stake_config_account_id(),
+        programs::sequencer_stake_account_id(),
+    );
+    let slash: LeeTransaction = PublicTransaction::new(
+        Message::try_new(
+            stake_config,
+            [],
+            BTreeMap::new(),
+            sequencer_stake_core::Message::Slash {
+                sequencer_key,
+                inscription: [0; 32],
+                approvals: Vec::new(),
+            },
+        )?,
+        WitnessSet::from_raw_parts(Vec::new()),
+    )
+    .into();
 
-    for (tx, what) in [(deposit, "a bridge deposit"), (upgrade, "a system upgrade")] {
+    for (tx, what) in [
+        (deposit, "a bridge deposit"),
+        (upgrade, "a system upgrade"),
+        (slash, "a slash"),
+    ] {
         let res = executor
             .ask(protocol::Transaction {
                 transaction: tx,
                 origin: TransactionOrigin::Gossip,
             })
             .await;
-        assert!(
-            matches!(
-                res.map_err(SendError::err),
-                Err(Some(crate::error::Error::SystemInjectionNotSequencer))
-            ),
-            "{what} was admitted"
-        );
+        let Err(Some(err)) = res.map_err(SendError::err) else {
+            panic!("{what} was admitted");
+        };
+        assert!(matches!(
+            err,
+            crate::error::Error::SystemInjectionNotSequencer
+        ));
+        // so gossip rejects it rather than forwarding it
+        assert!(err.is_definitive(), "{what} is refused only at this head");
     }
 
     Ok(())
