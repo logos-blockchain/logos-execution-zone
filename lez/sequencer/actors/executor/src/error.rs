@@ -138,11 +138,16 @@ impl Error {
         Self::BedrockRequestFailed(BedrockRequestError::Infallible(err.erase_message()))
     }
 
-    /// Whether the transaction can never be valid, whatever the node's head: fee and mempool
+    /// Whether the transaction can **never** be valid, whatever the node's head: fee and mempool
     /// refusals depend on the head, and may pass elsewhere or later.
+    ///
+    /// Gossip neither forwards nor rechecks a definitive refusal.
     #[must_use]
     pub const fn is_definitive(&self) -> bool {
-        matches!(self, Self::InvalidTransaction(_))
+        matches!(
+            self,
+            Self::InvalidTransaction(_) | Self::SystemInjectionNotSequencer
+        )
     }
 
     /// Whether a peer should neither forward nor be penalized for it.
