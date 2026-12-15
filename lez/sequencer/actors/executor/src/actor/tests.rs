@@ -1115,7 +1115,7 @@ async fn handle_transaction_rejects_a_system_injection() -> Result<()> {
             crate::error::Error::SystemInjectionNotSequencer
         ));
         // so gossip rejects it rather than forwarding it
-        assert!(err.is_definitive(), "{what} is refused only at this head");
+        assert!(err.is_definitive(), "{what} must be refused definitively");
     }
 
     Ok(())
