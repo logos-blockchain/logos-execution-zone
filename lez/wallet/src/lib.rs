@@ -1013,7 +1013,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             group_label: group_name,
             derivation: SharedAccountDerivation::Pda {
                 seed: pda_seed,
-                account_id: actor,
+                actor,
             },
             kind: lee_core::PrivateAccountKind::Pda {
                 account_id: actor,

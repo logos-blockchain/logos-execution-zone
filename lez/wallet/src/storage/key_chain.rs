@@ -85,7 +85,7 @@ pub enum SharedAccountDerivation {
     /// A private PDA, keyed by its owning actor and seed via `derive_keys_for_pda`.
     Pda {
         seed: lee_core::program::PdaSeed,
-        account_id: AccountId,
+        actor: AccountId,
     },
 }
 
@@ -433,9 +433,7 @@ impl UserKeyChain {
             SharedAccountDerivation::Regular { derivation_id } => {
                 holder.derive_regular_shared_account_keys(derivation_id)
             }
-            SharedAccountDerivation::Pda { seed, account_id } => {
-                holder.derive_keys_for_pda(account_id, seed)
-            }
+            SharedAccountDerivation::Pda { seed, actor } => holder.derive_keys_for_pda(actor, seed),
         })
     }
 
@@ -2040,7 +2038,7 @@ pub(crate) mod tests {
             (
                 SharedAccountDerivation::Pda {
                     seed: PdaSeed::new([7_u8; 32]),
-                    account_id: AccountId::new([9; 32]),
+                    actor: AccountId::new([9; 32]),
                 },
                 PrivateAccountKind::Pda {
                     account_id: AccountId::new([9; 32]),

@@ -804,7 +804,9 @@ pub fn immutable_mirror_commitment(
     Commitment::new(&mirror_account_id, &mirrored_account)
 }
 
-fn program_id_bytes(program_id: ProgramId) -> [u8; 32] {
+/// Packs a `ProgramId` into 32 bytes as little-endian words.
+#[must_use]
+pub fn program_id_bytes(program_id: ProgramId) -> [u8; 32] {
     let bytes: Vec<u8> = program_id
         .iter()
         .flat_map(|word| word.to_le_bytes())

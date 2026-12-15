@@ -9,7 +9,10 @@ use lee::{
     privacy_preserving_transaction::circuit::{Dependency, ProgramCatalog, ProgramKind},
     program::Program,
 };
-use lee_core::{MembershipProof, program::ProgramHeader};
+use lee_core::{
+    MembershipProof,
+    program::{ProgramHeader, program_id_bytes},
+};
 use wallet::AccountMention;
 
 use crate::{
@@ -87,7 +90,7 @@ impl From<&FfiProgramHeader> for ProgramHeader {
 impl From<ProgramHeader> for FfiProgramHeader {
     fn from(value: ProgramHeader) -> Self {
         Self {
-            image_id: FfiBytes32::from_bytes(program_id_to_bytes(value.image_id)),
+            image_id: FfiBytes32::from_bytes(program_id_bytes(value.image_id)),
             program_first_segment: value.program_first_segment.into(),
             immutable: value.immutable,
         }
@@ -231,16 +234,6 @@ impl Default for FfiTransactionResult {
             fee: FfiDeclaredFee::default(),
         }
     }
-}
-
-/// Same little-endian word packing `AccountId::for_test_program` uses, so a header's
-/// `image_id` round-trips identically whichever type it's read back through.
-fn program_id_to_bytes(program_id: ProgramId) -> [u8; 32] {
-    let bytes: Vec<u8> = program_id
-        .iter()
-        .flat_map(|word| word.to_le_bytes())
-        .collect();
-    bytes.try_into().expect("8 u32 words are exactly 32 bytes")
 }
 
 fn bytes_to_program_id(bytes: [u8; 32]) -> ProgramId {
