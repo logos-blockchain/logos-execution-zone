@@ -20,7 +20,7 @@ use public_backend::PublicBackend;
 
 use crate::{
     PublicAccountEvidence, SignedTransaction, V03State, ensure,
-    error::LeeError,
+    error::{InvalidProgramBehaviorError, LeeError},
     privacy_preserving_transaction::{PrivacyPreservingTransaction, circuit::Proof},
     public_transaction::{PublicTransaction, WitnessEntry},
     signature::{authenticate, current_key},
@@ -647,6 +647,21 @@ fn settle(
             changed.then_some((account_id, post))
         })
         .collect();
+    // A signer's key is rotated when the diff is applied, which would overwrite a key a message
+    // set in this transaction.
+    for &(signer, _) in &diff.signers {
+        if let Some(post) = diff.public_diff.get(&signer) {
+            let post = post.data.actor_state(signature_program_id());
+            let unchanged = state.get_account_by_id_ref(signer).map_or_else(
+                || post.is_empty(),
+                |pre| pre.data.actor_state(signature_program_id()) == post,
+            );
+            ensure!(
+                unchanged,
+                InvalidProgramBehaviorError::SignerKeySetByMessage { account_id: signer }
+            );
+        }
+    }
     diff.new_commitments.extend(backend.finish()?);
     diff.events = events
         .into_iter()

@@ -832,14 +832,14 @@ fn set_key_setup(victim: &TestSigner) -> (V03State, TestPrivateKeys, Account) {
 }
 
 /// A privacy transaction whose planted guest sends `SetKey { rotation_count, next }` to the
-/// victim's signature actor, proven against `state`.
+/// victim's signature actor, proven against `state`, with `signers` as its public signers.
 fn private_set_key(
     state: &V03State,
     keys: &TestPrivateKeys,
     pre_account: Account,
     victim: &TestSigner,
-    rotation_count: Nonce,
-    next: SigningKeyState,
+    (rotation_count, next): (Nonce, SigningKeyState),
+    signers: &[(&TestSigner, Nonce)],
 ) -> PrivacyPreservingTransaction {
     let payer = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
     let target = Actor::new(victim.account_id(), signature_program_id());
@@ -855,7 +855,13 @@ fn private_set_key(
         .expect("the payer's commitment must be in state");
     let proven = execute_and_prove(
         ProvingInput {
-            public_context: PublicExecutionContext::new(signed_by(vec![target], []), []),
+            public_context: PublicExecutionContext::new(
+                signed_by(
+                    vec![target],
+                    signers.iter().map(|(signer, _)| signer.account_id()),
+                ),
+                signers.iter().map(|(signer, _)| signer.account_id()),
+            ),
             private_witnesses: vec![update_witness(keys, pre_account, membership_proof)],
             ..proving_input(root(Actor::new(payer, signature_program_id()), &script))
         },
@@ -876,7 +882,8 @@ fn private_set_key(
         no_seal,
     )
     .unwrap();
-    private_tx(proven, vec![], &[])
+    let (signers, nonces): (Vec<&TestSigner>, Vec<Nonce>) = signers.iter().copied().unzip();
+    private_tx(proven, nonces, &signers)
 }
 
 #[test]
@@ -884,7 +891,7 @@ fn a_private_set_key_from_the_signature_address_rotates_without_a_nonce_bump() {
     let victim = TestSigner::new(2);
     let (mut state, keys, pre_account) = set_key_setup(&victim);
     let next = victim.key_state(Nonce(4));
-    let tx = private_set_key(&state, &keys, pre_account, &victim, Nonce(4), next);
+    let tx = private_set_key(&state, &keys, pre_account, &victim, (Nonce(4), next), &[]);
     state
         .transition_from_privacy_preserving_transaction(&tx, 1, 0)
         .expect("the SetKey settles");
@@ -910,8 +917,8 @@ fn a_set_key_proven_before_a_signed_transaction_landed_is_refused() {
         &keys,
         pre_account,
         &victim,
-        Nonce(4),
-        victim.key_state(Nonce(4)),
+        (Nonce(4), victim.key_state(Nonce(4))),
+        &[],
     );
 
     // The victim signs a transaction that lands first: its nonce and rotation count reach 4.
@@ -948,6 +955,66 @@ fn a_set_key_proven_before_a_signed_transaction_landed_is_refused() {
         "expected a stale rotation count, got {error:?}"
     );
     assert_eq!(state.get_account_by_id(victim.account_id()), landed);
+}
+
+#[test]
+fn a_set_key_to_a_signer_of_the_same_transaction_is_refused() {
+    let victim = TestSigner::new(2);
+    let (mut state, keys, pre_account) = set_key_setup(&victim);
+    let before = state.get_account_by_id(victim.account_id());
+    let tx = private_set_key(
+        &state,
+        &keys,
+        pre_account,
+        &victim,
+        (Nonce(4), victim.key_state(Nonce(4))),
+        &[(&victim, Nonce(3))],
+    );
+
+    let error = state
+        .transition_from_privacy_preserving_transaction(&tx, 1, 0)
+        .expect_err("a SetKey to one of the transaction's signers must be refused");
+    assert!(
+        matches!(
+            error,
+            LeeError::InvalidProgramBehavior(
+                InvalidProgramBehaviorError::SignerKeySetByMessage { account_id }
+            ) if account_id == victim.account_id()
+        ),
+        "expected the victim's key set by a message, got {error:?}"
+    );
+    assert_eq!(state.get_account_by_id(victim.account_id()), before);
+}
+
+#[test]
+fn a_set_key_beside_another_signer_settles() {
+    let victim = TestSigner::new(2);
+    let other = TestSigner::new(5);
+    let (mut state, keys, pre_account) = set_key_setup(&victim);
+    let next = victim.key_state(Nonce(4));
+    let tx = private_set_key(
+        &state,
+        &keys,
+        pre_account,
+        &victim,
+        (Nonce(4), next),
+        &[(&other, Nonce(0))],
+    );
+
+    state
+        .transition_from_privacy_preserving_transaction(&tx, 1, 0)
+        .expect("a SetKey to an account that does not sign settles");
+    let account = state.get_account_by_id(victim.account_id());
+    assert_eq!(account.nonce, Nonce(3));
+    assert_eq!(
+        account.data.actor_state(signature_program_id()),
+        &SignatureState {
+            key: next,
+            rotation_count: Nonce(4),
+        }
+        .encode()
+    );
+    assert_eq!(state.get_account_by_id(other.account_id()).nonce, Nonce(1));
 }
 
 #[test]

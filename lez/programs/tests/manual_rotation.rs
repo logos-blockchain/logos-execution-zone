@@ -550,6 +550,44 @@ fn of_two_manual_rotations_at_one_count_only_the_first_lands() {
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(3));
 }
 
+/// An account that signs the transaction rotating it would have its rotation overwritten by its
+/// own signer rotation, so settlement refuses the transaction.
+#[test]
+fn a_manual_rotation_of_one_of_its_own_signers_is_refused() {
+    let (keys, root) = existing_root();
+    let secret = PublicAccountSecret::new([34; 32]);
+    let signer = TestSigner::new(34);
+    let account = lee::signature::public_account_id(&secret);
+    assert_eq!(signer.account_id(), account);
+    let mut state = state(&keys, &root);
+    state.force_insert_account(account, account_at(&secret, Nonce(3)));
+    let before = state.get_account_by_id(account);
+
+    let proven = prove(
+        &state,
+        &keys,
+        &root,
+        &[(&secret, Nonce(4))],
+        &[(&signer, Nonce(3))],
+        Vec::new(),
+        SenderPresentation::Canonical,
+    );
+    let error = state
+        .transition_from_privacy_preserving_transaction(&proven.tx, 1, 0)
+        .expect_err("rotating one of the transaction's own signers is refused");
+    assert!(
+        matches!(
+            &error,
+            LeeError::InvalidProgramBehavior(
+                InvalidProgramBehaviorError::SignerKeySetByMessage { account_id }
+            ) if *account_id == account
+        ),
+        "expected the signer's key set by a message, got {error:?}"
+    );
+    assert_eq!(state.get_account_by_id(account), before);
+    assert!(!state.is_spent(&proven.root_nullifier));
+}
+
 /// The public-payer mode: a fresh private account runs the guest, and a public signer is the
 /// transaction's only other participant. Replay fails on the root's initialization nullifier and
 /// on the signer's nonce.
