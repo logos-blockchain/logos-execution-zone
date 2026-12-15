@@ -594,12 +594,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                         );
                     }
 
-                    events.extend(block_events.ok_or_else(|| ErrorObjectOwned::owned(
-                        ErrorCode::InvalidParams.code(),
-                        format!("Exceeded max response size for events for block {block_id}, allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached
-                        {spent_bytes}"),
-                        None::<()>,
-                    ))?);
+                    events.extend(block_events.expect("Must be Some after previous check"));
                 }
 
                 events
@@ -733,7 +728,10 @@ fn map_plan_error(err: &PlanError) -> ErrorObjectOwned {
 
 #[cfg(test)]
 mod tests {
+    use common::transaction::TxEvents;
     use kameo::actor::Spawn as _;
+    use lee_core::program::{ProgramEvent, TransactionEvent};
+    use sequencer_core::storage::blocks::BlockEventsRecord;
     use sequencer_executor_actor::mock::MockExecutorActor;
     use sequencer_service_rpc::RpcServer as _;
 
@@ -856,5 +854,85 @@ mod tests {
             sequencer_service_rpc::PRIVATE_FEE_BELOW_HEAD_ERROR_CODE
         );
         assert!(below.message().contains("below the 2 required"));
+    }
+
+    #[tokio::test]
+    async fn get_events_fails_on_non_finalized_transaction_if_final_finality_is_requested() {
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_last_finalized_block_id()
+            .returning(|_, _| Ok(Some(10)));
+        executor.expect_handle_get_transaction().returning(|_, _| {
+            Ok(Some((
+                common::test_utils::produce_dummy_empty_transaction(),
+                12,
+            )))
+        });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let event_records_vec = service
+            .get_events(
+                GetEventsFilter {
+                    from_block: None,
+                    to_block: None,
+                    tx_hash: Some(HashType([42; 32])),
+                    program_account_id: None,
+                    selector: None,
+                },
+                Some(Finality::Final),
+            )
+            .await;
+        let ev_records_error = event_records_vec.expect_err("Must error");
+        assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
+        assert_eq!(ev_records_error.message(), "transaction not finalized yet");
+    }
+
+    #[tokio::test]
+    async fn get_events_fails_on_singular_block_size_overflow() {
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_last_block_id()
+            .returning(|_, _| Ok(Some(10)));
+        executor
+            .expect_handle_get_events_at_block()
+            .returning(|_, _| {
+                Ok(BlockEventsRecord {
+                    events: vec![TxEvents {
+                        tx_index: 0,
+                        tx_hash: HashType([42; 32]),
+                        events: vec![TransactionEvent {
+                            account_id: AccountId::new([43; 32]),
+                            event: ProgramEvent {
+                                selector: [1; 8],
+                                data: vec![0; 10_000_000],
+                            },
+                        }],
+                    }],
+                })
+            });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let event_records_vec = service
+            .get_events(
+                GetEventsFilter {
+                    from_block: Some(5),
+                    to_block: Some(5),
+                    tx_hash: None,
+                    program_account_id: None,
+                    selector: None,
+                },
+                None,
+            )
+            .await;
+        let ev_records_error = event_records_vec.expect_err("Must error");
+        assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
+        assert_eq!(
+            ev_records_error.message(),
+            format!(
+                "Exceeded max response size for events for blocks 5-5, 
+                                    allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached 13333592"
+            )
+            .as_str()
+        );
     }
 }

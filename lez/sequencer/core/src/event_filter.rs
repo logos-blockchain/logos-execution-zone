@@ -245,7 +245,7 @@ pub fn collect_up_to_a_limit(
         })
         .collect();
     (
-        (spent > MAX_EVENT_QUERY_RESPONSE_BYTES).then_some(bounded_seq),
+        (spent <= MAX_EVENT_QUERY_RESPONSE_BYTES).then_some(bounded_seq),
         spent,
     )
 }
