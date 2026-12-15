@@ -72,10 +72,10 @@ async fn submit_stake_from_another_actor(
     let mut accounts =
         vec![AccountIdentity::Public(relay_id).select_program_actor_state(relay_program_id)];
     accounts.extend(stake_accounts(funding_id, ownership_id));
-    // The transaction is not delivered to sequencer_stake, so it is
-    // fee-charged. The funding account holds only its stake, far below the
-    // wallet's default fee reserve, so a genesis supply account pays instead;
-    // that also keeps the fee off the accounts the scenario asserts on.
+    // The transaction is fee-charged. The funding account holds only its
+    // stake, far below the wallet's default fee reserve, so a genesis supply
+    // account pays instead; that also keeps the fee off the accounts the
+    // scenario asserts on.
     let payer_id = first_configured_public_account(context).await?;
     submit_and_record_paid_by(world, accounts, 0, message, Some(payer_id), amount).await
 }
@@ -152,8 +152,8 @@ async fn submit_donation_to_unclaimed_ownership(
     let ownership_id = world.stake()?.ownership_id()?;
     // The recipient deliberately does not sign: a donation is a plain
     // transfer someone else pushes at the account. The donor is a genesis
-    // supply account rather than the funding account: unlike Stake, a plain
-    // transfer is fee-charged, and the funding account holds only its stake.
+    // supply account rather than the funding account, which holds only its
+    // stake.
     let donor_id = first_configured_public_account(world.lez()?).await?;
     let accounts = vec![
         AccountIdentity::Public(donor_id).balance(),

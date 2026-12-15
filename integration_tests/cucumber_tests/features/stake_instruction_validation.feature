@@ -6,9 +6,8 @@ Feature: Stake instruction validation
   # stack through the scenario wallet and the sequencer's RPC API. The @P-NN
   # tags are stable case ids.
   #
-  # Rejection scenarios assert non-inclusion plus unchanged accounts; the
-  # non-inclusion protocol and its two-block window are described in
-  # sequencer_registration.feature.
+  # Rejection scenarios assert a charged revert plus accounts that keep their
+  # state, as described in sequencer_registration.feature.
   #
   # P-17 deploys a test program at runtime through program_loader, since test
   # guests are not in the node's compiled-in program set. A deployed program is
@@ -32,18 +31,15 @@ Feature: Stake instruction validation
   # relay, not the transaction, as its sender, so the root-origin guard is the
   # only assert that can reject it.
   #
-  # Unlike the other rejection scenarios, the transaction is delivered to the
-  # test program, not sequencer_stake, so it is fee-charged rather than exempt.
-  # A charged transaction whose execution fails is not dropped: it is included
-  # with its fee kept and its effects reverted, advancing only the signers'
-  # nonces. The rejection therefore shows as inclusion with no state change
-  # apart from those nonces. A genesis supply account pays the fee, so the
-  # funding account's balance stays put; the funds and config accounts do not
-  # sign, so they are unchanged outright.
+  # The transaction is delivered to the test program, not sequencer_stake,
+  # and reverts like any other rejected Stake: included with its fee kept and
+  # its effects undone, advancing only the signers' nonces. A genesis supply
+  # account pays the fee, so the funding account's balance stays put; the
+  # funds and config accounts do not sign, so they are unchanged outright.
   Scenario: Stake sent from another actor is rejected
     Given the scripted test program is deployed
     When a Stake of "twice the minimum stake" is sent from the scripted test program
-    Then the stake transaction is included in a block
+    Then the stake transaction is included as a charged revert
     And the ownership account is not claimed
     And the config has no entry for the sequencer key
     And the config and funds accounts are unchanged
@@ -62,5 +58,5 @@ Feature: Stake instruction validation
     And a StakeRecord carrying the bytes fails to decode
     And a Stake message carrying the bytes fails to deserialize
     When a Stake carrying the off-curve key bytes is submitted
-    Then the stake transaction is not included within the next 2 blocks
-    And the config, funding and ownership accounts are unchanged
+    Then the stake transaction is included as a charged revert
+    And the config, funding and ownership accounts keep their pre-submission state

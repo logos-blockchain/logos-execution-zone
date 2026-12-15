@@ -1,8 +1,8 @@
-# The local stack: a dev Bedrock node, the four-sequencer committee devnet, the indexer and the
+# The local stack: a dev Bedrock node, the four-sequencer committee devnet and the
 # explorer. `--profile monitoring` adds Prometheus, Loki and Tempo (with Alloy shipping container
 # logs and receiving traces) and Grafana.
 #
-# Bedrock, sequencer and indexer state live in volumes, so the stack resumes where it stopped,
+# Bedrock and sequencer states live in volumes, so the stack resumes where it stopped,
 # rebuilds included. `docker compose down -v` (or `just clean`) starts over from a fresh chain.
 #
 # Every host port, image, key path and cross-service URL is `${VAR:-default}`; `.env.local` lists
@@ -23,7 +23,6 @@ x-sequencer: &sequencer
   image: ${LEZ_COMPOSE_SEQUENCER_IMAGE:-lez/sequencer_service:mdns}
   depends_on:
     logos-blockchain-node-0: { condition: service_healthy }
-    indexer_service: { condition: service_healthy }
 
 x-sequencer-environment: &sequencer_environment
   SEQUENCER_CONFIG: /etc/sequencer_service/sequencer_config.json
@@ -41,8 +40,8 @@ x-follower-environment: &follower_environment
   SEQUENCER_WAIT_FOR_CHANNEL: "true"
 
 services:
-  # Build-only: the shared base image (toolchain + r0vm) the sequencer and indexer builds take as
-  # their `risc0_base` context. It exits immediately if started.
+  # Build-only: the shared base image (toolchain + r0vm) the sequencer build take as
+  # its `risc0_base` context. It exits immediately if started.
   risc0_base:
     image: lez/risc0_base
     build:
@@ -125,22 +124,6 @@ services:
       - ${LEZ_COMPOSE_SEQUENCER_CONFIG_FILE:-./lez/configs/docker-all-in-one/devnet/sequencer_config.json}:/etc/sequencer_service/sequencer_config.json:ro
       - ${LEZ_COMPOSE_SEQ_3_KEY_FILE:-./lez/configs/docker-all-in-one/devnet/seq-3/channel_signing_key}:/run/secrets/channel_signing_key:ro
       - sequencer_data_3:/var/lib/sequencer_service
-
-  indexer_service:
-    image: ${LEZ_COMPOSE_INDEXER_IMAGE:-lez/indexer_service}
-    build:
-      context: .
-      dockerfile: lez/indexer/service/Dockerfile
-      additional_contexts:
-        risc0_base: "service:risc0_base"
-    container_name: indexer_service
-    depends_on:
-      logos-blockchain-node-0: { condition: service_healthy }
-    ports:
-      - "${LEZ_COMPOSE_INDEXER_RPC_PORT:-8779}:8779"
-    volumes:
-      - ${LEZ_COMPOSE_INDEXER_CONFIG_FILE:-./lez/configs/docker-all-in-one/indexer_config.json}:/etc/indexer_service/indexer_config.json:ro
-      - indexer_data:/var/lib/indexer_service
 
   explorer_service:
     image: ${LEZ_COMPOSE_EXPLORER_IMAGE:-lez/explorer_service}
@@ -245,7 +228,6 @@ volumes:
   sequencer_data_1:
   sequencer_data_2:
   sequencer_data_3:
-  indexer_data:
   prometheus_data:
   loki_data:
   tempo_data:

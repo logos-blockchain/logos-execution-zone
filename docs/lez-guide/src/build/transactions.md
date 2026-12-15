@@ -38,7 +38,7 @@ Admission stops messages from creating state at ids nobody can ever control. In 
 
 ### Fees
 
-A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after ([How fees are priced](#how-fees-are-priced)). Exempt shapes: genesis transactions, sequencer injections with an empty witness set, meaning bridge deposits and system upgrades, and sequencer-stake operations. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
+A public transaction pays for execution and for the bytes it adds to the block. The fee is reserved before execution and the unused part refunded after ([How fees are priced](#how-fees-are-priced)). Exempt shapes: genesis transactions, sequencer injections with an empty witness set, meaning bridge deposits, system upgrades, and sequencer-built slashes and stake releases. The clock and fee-distribution transactions are stripped before classification and never pay. Any other user transaction that omits its fee is rejected, with `MissingFeeDeclaration` for a public one and `MissingPrivateFee` for a private one.
 
 ## Private transactions
 

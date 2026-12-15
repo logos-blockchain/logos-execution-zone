@@ -7,7 +7,6 @@ use super::error::StepError;
 pub mod accounts;
 pub mod committee;
 pub mod environment;
-pub mod indexer;
 pub mod stake;
 pub mod transfers;
 

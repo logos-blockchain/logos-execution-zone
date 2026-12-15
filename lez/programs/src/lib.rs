@@ -162,6 +162,7 @@ mod inner {
                     salt: SALT,
                     entries,
                     params_votes: BTreeMap::new(),
+                    slashed: std::collections::BTreeSet::new(),
                 };
                 (
                     committee_actor().account_id,

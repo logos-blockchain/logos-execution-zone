@@ -81,11 +81,14 @@ async fn a_sequencer_leaves_the_committee_and_rejoins() -> Result<()> {
     .await?;
     info!("Both sequencers accredited from channel creation");
 
-    // B leaves.
+    // B leaves. Its fee is paid by another account, so the settlement account moves by the
+    // released stake alone.
+    let payer = TestSigner::from(&config::default_public_accounts_for_wallet()[1].0).account_id();
     let settlement_before = account_balance(&ctx, settlement).await?;
     send_stake_tx(
         &ctx,
         ownership_b,
+        payer,
         vec![AccountIdentity::PublicNoSign(config_id).select_program_actor_state(stake_id)],
         &sequencer_stake_core::Message::UnstakeRequest {
             sequencer_key: stake_key_b,
@@ -179,10 +182,12 @@ async fn a_sequencer_leaves_the_committee_and_rejoins() -> Result<()> {
     Ok(())
 }
 
-/// Sends `message` to `ownership`'s `sequencer_stake` actor, declaring `others` too.
+/// Sends `message` to `ownership`'s `sequencer_stake` actor, declaring `others` too; `payer`
+/// covers the fee.
 async fn send_stake_tx(
     ctx: &TestContext,
     ownership: AccountId,
+    payer: AccountId,
     others: Vec<AccountMention>,
     message: &sequencer_stake_core::Message,
 ) -> Result<()> {
@@ -193,7 +198,7 @@ async fn send_stake_tx(
     let mut accounts = vec![root];
     accounts.extend(others);
     ctx.wallet()
-        .send_pub_tx(accounts, 0, data)
+        .send_pub_tx_paid_by(accounts, 0, data, Some(payer))
         .await
         .map_err(|err| anyhow::anyhow!("Failed to submit sequencer_stake transaction: {err:?}"))?;
     Ok(())

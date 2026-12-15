@@ -182,7 +182,7 @@ The windows of all handlers in a transaction are intersected, and the sequencer 
 
 ## Events
 
-A handler can emit events: an 8-byte selector and data. Events from public handlers are attached to the transaction for indexers; those from private handlers are dropped.
+A handler can emit events: an 8-byte selector and data. Events from public handlers are attached to the transaction for sequencers; those from private handlers are dropped.
 
 ## Small helpers
 

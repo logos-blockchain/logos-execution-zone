@@ -691,19 +691,6 @@ impl LezRuntime {
     }
 
     /// Signs and submits a public transaction delivering `message` to the actor
-    /// of `accounts[root]`, with the wallet picking the fee payer, if any, from
-    /// the signing accounts. See [`Self::send_program_transaction_paid_by`].
-    pub async fn send_program_transaction(
-        &self,
-        accounts: Vec<AccountMention>,
-        root: usize,
-        message: MessageData,
-    ) -> Result<HashType, DynError> {
-        self.send_program_transaction_paid_by(accounts, root, message, None)
-            .await
-    }
-
-    /// Signs and submits a public transaction delivering `message` to the actor
     /// of `accounts[root]`: an account's actor state under a compiled-in
     /// program's account, or under the header account a runtime deployment
     /// claimed.
@@ -714,7 +701,7 @@ impl LezRuntime {
     /// co-signing without joining the declared accounts. The returned hash only
     /// means the sequencer's mempool admitted the transaction; whether it
     /// executes is decided during block building.
-    pub async fn send_program_transaction_paid_by(
+    pub async fn send_program_transaction(
         &self,
         accounts: Vec<AccountMention>,
         root: usize,

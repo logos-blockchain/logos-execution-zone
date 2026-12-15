@@ -6,7 +6,6 @@ resolver = "3"
 members = [
   "integration_tests",
 
-  "lez/storage",
   "lee/key_protocol",
   "lee/state_machine",
   "lee/state_machine/core",
@@ -38,14 +37,8 @@ members = [
   "lez/sequencer/actors/storage/derive",
   "lez/sequencer/actors/bedrock",
   "lez/sequencer/actors/sharding_pool",
-  "lez/ffi_types",
-  "lez/indexer/core",
-  "lez/indexer/service",
-  "lez/indexer/service/protocol",
-  "lez/indexer/service/rpc",
   "lez/explorer_service",
   "lez/testnet_initial_state",
-  "lez/indexer/ffi",
   "lez/mempool",
   "lez/wallet",
   "lez/common",
@@ -88,7 +81,6 @@ common = { path = "lez/common" }
 chain_state = { path = "lez/chain_state" }
 mempool = { path = "lez/mempool" }
 logging = { path = "lez/logging" }
-storage = { path = "lez/storage" }
 key_protocol = { path = "lee/key_protocol" }
 sequencer_core = { path = "lez/sequencer/core" }
 sequencer_core_metrics = { path = "lez/sequencer/core/metrics" }
@@ -110,13 +102,7 @@ sequencer_storage_actor_derive = { path = "lez/sequencer/actors/storage/derive" 
 sequencer_bedrock_actor = { path = "lez/sequencer/actors/bedrock" }
 sharding_pool_actor = { path = "lez/sequencer/actors/sharding_pool" }
 sequencer_service = { path = "lez/sequencer/service" }
-ffi_types = { path = "lez/ffi_types" }
-indexer_core = { path = "lez/indexer/core" }
-indexer_service = { path = "lez/indexer/service" }
-indexer_service_protocol = { path = "lez/indexer/service/protocol" }
-indexer_service_rpc = { path = "lez/indexer/service/rpc" }
 wallet = { path = "lez/wallet" }
-indexer_ffi = { path = "lez/indexer/ffi" }
 core_ffi = { path = "lez/core_ffi", default-features = false }
 lez = { path = "lez" }
 programs = { path = "lez/programs", default-features = false, features = [
