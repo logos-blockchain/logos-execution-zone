@@ -12,7 +12,9 @@ use kameo::{
     actor::{ActorRef, Recipient},
     error::{Infallible, SendError},
 };
-use sequencer_core::event_filter::EventRecord;
+use sequencer_core::event_filter::{
+    EventRecord, MAX_EVENT_QUERY_RESPONSE_BYTES, collect_up_to_a_limit,
+};
 use sequencer_executor_actor::{ExecutorActorTrait, protocol::GetEventsAtBlock};
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
@@ -492,6 +494,11 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         Ok(())
     }
 
+    // For now, storage is only archival, we store all of the events,
+    // and custom event filter is a breaking change, considering that
+    // both `Archival` and empty event filters are unfit for default
+    // event filtration and require consideration from user side.
+    // TODO: update method after configuring event filtration on storage side.
     async fn get_events(
         &self,
         filter: GetEventsFilter,
@@ -501,37 +508,41 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             Finality::Final => self.get_last_final_block_id().await?,
             Finality::Head => self.get_last_block_id().await?,
         }
-        .ok_or(ErrorObjectOwned::owned(
-            ErrorCode::InternalError.code(),
-            "head or final block not found".to_string(),
-            None::<()>,
-        ))?;
+        .ok_or_else(|| {
+            ErrorObjectOwned::owned(
+                ErrorCode::InternalError.code(),
+                "head or final block not found".to_owned(),
+                None::<()>,
+            )
+        })?;
 
         let EventFilterPlan {
             event_filter_kind,
             program_account_id,
             selector,
-        } = filter.into_plan(tip).map_err(map_plan_error)?;
+        } = filter.into_plan(tip).map_err(|err| map_plan_error(&err))?;
 
         let events = match event_filter_kind {
             EventFilterKinds::TxHash(tx_hash) => {
-                let (_, tx_block_id) =
-                    self.get_transaction(tx_hash)
-                        .await?
-                        .ok_or(ErrorObjectOwned::owned(
-                            ErrorCode::InvalidParams.code(),
-                            format!("transaction at hash {tx_hash} not found"),
-                            None::<()>,
-                        ))?;
+                let (_, tx_block_id) = self.get_transaction(tx_hash).await?.ok_or_else(|| {
+                    ErrorObjectOwned::owned(
+                        ErrorCode::InvalidParams.code(),
+                        format!("transaction at hash {tx_hash} not found"),
+                        None::<()>,
+                    )
+                })?;
 
                 if tx_block_id > tip {
                     return Err(ErrorObjectOwned::owned(
                         ErrorCode::InvalidParams.code(),
-                        "transaction not finalized yet".to_string(),
+                        "transaction not finalized yet".to_owned(),
                         None::<()>,
                     ));
                 }
 
+                // Should return all of the events in transaction, regardless of a limit.
+                // It is the responsibility of a protocol to control amount of events in one
+                // transaction.
                 self.executor_ref
                     .ask(GetEventsAtBlock {
                         block_id: tx_block_id,
@@ -540,8 +551,11 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                     .map_err(map_executor_error)?
                     .events
                     .into_iter()
+                    .filter(|tx_events| tx_events.tx_hash == tx_hash)
                     .flat_map(|tx_events| EventRecord::from_tx_events(tx_block_id, tx_events))
-                    .filter(|event_record| event_record.matches_fields(program_account_id, selector))
+                    .filter(|event_record| {
+                        event_record.matches_fields(program_account_id, selector)
+                    })
                     .collect()
             }
             EventFilterKinds::BlockRange {
@@ -549,27 +563,48 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                 to_block,
             } => {
                 let mut events = vec![];
+                let mut spent = 0_usize;
 
                 for block_id in from_block..=to_block {
-                    events.extend(
+                    let (block_events, spent_bytes) = collect_up_to_a_limit(
                         self.executor_ref
-                    .ask(GetEventsAtBlock {
-                        block_id,
-                    })
-                    .await
-                    .map_err(map_executor_error)?
-                    .events
-                    .into_iter()
-                    .flat_map(|tx_events| EventRecord::from_tx_events(block_id, tx_events))
-                    .filter(|event_record| event_record.matches_fields(program_account_id, selector))
+                            .ask(GetEventsAtBlock { block_id })
+                            .await
+                            .map_err(map_executor_error)?
+                            .events
+                            .into_iter()
+                            .flat_map(|tx_events| EventRecord::from_tx_events(block_id, tx_events))
+                            .filter(|event_record| {
+                                event_record.matches_fields(program_account_id, selector)
+                            }),
                     );
+
+                    spent = spent.saturating_add(spent_bytes);
+
+                    if spent > MAX_EVENT_QUERY_RESPONSE_BYTES {
+                        return Err(
+                            ErrorObjectOwned::owned(
+                                ErrorCode::InvalidParams.code(),
+                                format!(
+                                    "Exceeded max response size for events for blocks {from_block}-{block_id}, 
+                                    allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached {spent}"
+                                ),
+                                None::<()>,
+                            )
+                        );
+                    }
+
+                    events.extend(block_events.ok_or_else(|| ErrorObjectOwned::owned(
+                        ErrorCode::InvalidParams.code(),
+                        format!("Exceeded max response size for events for block {block_id}, allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached
+                        {spent_bytes}"),
+                        None::<()>,
+                    ))?);
                 }
 
                 events
             }
         };
-
-        // INTERTODO: Do not forget event allowance;
 
         Ok(events)
     }
@@ -673,11 +708,10 @@ fn internal_error(err: impl std::fmt::Display) -> ErrorObjectOwned {
     ErrorObjectOwned::owned(ErrorCode::InternalError.code(), err.to_string(), None::<()>)
 }
 
-fn map_plan_error(err: PlanError) -> ErrorObjectOwned {
-    // INTERTODO: Wrapp error into thiserror.
+fn map_plan_error(err: &PlanError) -> ErrorObjectOwned {
     ErrorObjectOwned::owned(
         ErrorCode::InvalidParams.code(),
-        format!("{err:?}"),
+        format!("{err:#}"),
         None::<()>,
     )
 }

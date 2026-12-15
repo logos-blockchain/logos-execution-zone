@@ -229,7 +229,7 @@ pub trait Rpc {
     async fn get_events(
         &self,
         filter: GetEventsFilter,
-        finnality: Option<Finality>,
+        finality: Option<Finality>,
     ) -> Result<Vec<EventRecord>, ErrorObjectOwned>;
 
     // TODO: Add method to query event stream.
