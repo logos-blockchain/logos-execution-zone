@@ -15,7 +15,7 @@ The sequencer can answer clients about both the latest and finalized state, and 
 | `checkHealth()` | liveness**; an** OK response indicates that the sequencer is healthy |
 | `getBlock(block_id)` | block |
 | `getBlockByHash(block_hash)` | block |
-| `getBlockRange(start_block_id, end_block_id)` | list of blocks |
+| `getBlockRange(start_block_id, end_block_id)` | the blocks from `start_block_id` in order, ending at `end_block_id`, before the first missing block, or at the last one that fits in a 10 MiB response, whichever comes first; to read the rest, ask again after the last one |
 | `getLastBlockId()` | last block index |
 | `getLastFinalizedBlockId()` | last finalized block index |
 | `getAccountBalance(account_id, finality)` | account balance at `finality`. If `finality` is not provided, returns latest state |

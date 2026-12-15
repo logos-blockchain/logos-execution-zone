@@ -40,6 +40,7 @@ impl RpcServerActor {
                     u32::try_from(REQUEST_BODY_MAX_SIZE.as_u64())
                         .expect("REQUEST_BODY_MAX_SIZE should be less than u32::MAX"),
                 )
+                .max_response_body_size(sequencer_service_rpc::RESPONSE_BODY_MAX_SIZE)
                 .build(),
         )
         .set_rpc_middleware(RpcServiceBuilder::new().layer_fn(spans::RpcSpans))
@@ -111,5 +112,58 @@ impl Actor for RpcServerActor {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use common::block::Block;
+    use kameo::actor::Spawn as _;
+    use sequencer_executor_actor::mock::MockExecutorActor;
+    use sequencer_service_rpc::{RESPONSE_BODY_MAX_SIZE, RpcClient as _, SequencerClientBuilder};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_block_range_too_big_for_one_response_comes_back_cut_short() {
+        // Twelve blocks of 4000 transactions are more JSON than one response holds.
+        let tx = common::test_utils::produce_dummy_empty_transaction();
+        let blocks: Vec<Block> = (1..=12)
+            .map(|id| common::test_utils::produce_dummy_block(id, None, vec![tx.clone(); 4000]))
+            .collect();
+
+        let mut executor = MockExecutorActor::new();
+        let stored = blocks.clone();
+        executor
+            .expect_handle_get_block_range()
+            .returning(move |_, ctx| {
+                let (reply, sender) = ctx.reply_sender();
+                sender
+                    .expect("an ask awaits its reply")
+                    .send(Ok(stored.clone()));
+                reply
+            });
+        let server = RpcServerActor::new(
+            "127.0.0.1:0".parse().unwrap(),
+            MockExecutorActor::spawn(executor),
+            None,
+        )
+        .await
+        .unwrap();
+        let client = SequencerClientBuilder::default()
+            .max_response_size(RESPONSE_BODY_MAX_SIZE)
+            .build(format!("http://{}", server.addr()))
+            .unwrap();
+
+        let response = client
+            .get_block_range(1, 12)
+            .await
+            .expect("an oversized range must be cut short, not refused");
+        let ids: Vec<u64> = response.iter().map(|block| block.header.block_id).collect();
+        assert!(ids.len() > 1 && ids.len() < blocks.len(), "{ids:?}");
+        assert_eq!(
+            ids,
+            (1..=u64::try_from(ids.len()).unwrap()).collect::<Vec<_>>()
+        );
     }
 }

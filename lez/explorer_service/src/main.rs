@@ -46,6 +46,7 @@ async fn main() {
     // Create RPC client once
     tracing::info!(url = %args.sequencer_rpc_url, "Connecting to Sequencer RPC");
     let rpc_client = sequencer_service_rpc::SequencerClientBuilder::default()
+        .max_response_size(sequencer_service_rpc::RESPONSE_BODY_MAX_SIZE)
         .build(&args.sequencer_rpc_url)
         .expect("Failed to create RPC client");
 

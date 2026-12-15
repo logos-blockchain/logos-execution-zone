@@ -27,6 +27,9 @@ pub const PRIVATE_FEE_BELOW_HEAD_ERROR_CODE: i32 = -31901;
 /// from the channel.
 pub const SEQUENCER_IS_NOT_ONLINE_ERROR_CODE: i32 = -31902;
 
+/// The largest response body the sequencer sends and its clients accept, in bytes: 10 MiB.
+pub const RESPONSE_BODY_MAX_SIZE: u32 = 10 * 1024 * 1024;
+
 /// Type alias for RPC client. Only available when `client` feature is enabled.
 ///
 /// It's cheap to clone this client, so it can be cloned and shared across the application.
@@ -74,6 +77,9 @@ pub trait Rpc {
         block_hash: HashType,
     ) -> Result<Option<Block>, ErrorObjectOwned>;
 
+    /// The blocks from `start_block_id` in order, ending at `end_block_id`, before the first
+    /// missing block, or at the last one that fits in a [`RESPONSE_BODY_MAX_SIZE`] response,
+    /// whichever comes first.
     #[method(name = "getBlockRange")]
     async fn get_block_range(
         &self,

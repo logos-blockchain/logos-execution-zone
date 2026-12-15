@@ -3181,7 +3181,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
 impl WalletCore<SequencerClient> {
     pub fn client_from_config(config: &WalletConfig) -> Result<SequencerClient> {
-        let mut builder = SequencerClientBuilder::default();
+        let mut builder = SequencerClientBuilder::default()
+            .max_response_size(sequencer_service_rpc::RESPONSE_BODY_MAX_SIZE);
         if let Some(basic_auth) = &config.sequencer.basic_auth {
             builder = builder.set_headers(
                 std::iter::once((
@@ -3601,6 +3602,54 @@ mod tests {
         )
         .unwrap();
         (wallet, home, handle)
+    }
+
+    /// Polls blocks 1 through 7 from a sequencer holding blocks 1 through `tip` that sends at most
+    /// two per response; returns the ids polled and the ranges asked.
+    async fn poll_with_short_responses(tip: u64) -> (Vec<u64>, Vec<(u64, u64)>) {
+        use futures::TryStreamExt as _;
+
+        let asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let mut sequencer = RpcModule::new(Arc::clone(&asked));
+        sequencer
+            .register_method("getBlockRange", move |params, asked, _| {
+                let (start, end) = params.parse::<(u64, u64)>()?;
+                asked.lock().unwrap().push((start, end));
+                let end = end.min(tip).min(start.saturating_add(1));
+                Ok::<_, ErrorObjectOwned>(
+                    (start..=end)
+                        .map(|id| produce_dummy_block(id, None, Vec::new()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap();
+        let (wallet, _home, _sequencer) = served_wallet(sequencer).await;
+
+        let polled = wallet
+            .poller()
+            .poll_block_range(1..=7)
+            .map_ok(|block| block.header.block_id)
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        let asked = asked.lock().unwrap().clone();
+        (polled, asked)
+    }
+
+    #[tokio::test]
+    async fn a_block_range_response_cut_short_is_asked_again_from_after_its_last_block() {
+        let (polled, asked) = poll_with_short_responses(7).await;
+
+        assert_eq!(polled, (1..=7).collect::<Vec<_>>());
+        assert_eq!(asked, [(1, 7), (3, 7), (5, 7), (7, 7)]);
+    }
+
+    #[tokio::test]
+    async fn a_block_range_poll_ends_at_the_first_block_the_sequencer_lacks() {
+        let (polled, asked) = poll_with_short_responses(4).await;
+
+        assert_eq!(polled, [1, 2, 3, 4]);
+        assert_eq!(asked, [(1, 7), (3, 7), (5, 7)]);
     }
 
     #[tokio::test]
