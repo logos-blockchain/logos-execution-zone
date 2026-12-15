@@ -132,21 +132,17 @@ pub struct EventFilterPlan {
     pub selector: Option<Selector>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum PlanError {
-    RangeError(EventRangeError),
+    #[error("Event range check failed")]
+    RangeError(#[from] EventRangeError),
+    #[error("Failed to resolve request type")]
     UnresolvableRequest,
-}
-
-impl Into<PlanError> for EventRangeError {
-    fn into(self) -> PlanError {
-        PlanError::RangeError(self)
-    }
 }
 
 impl GetEventsFilter {
     pub fn into_plan(self, tip: BlockId) -> Result<EventFilterPlan, PlanError> {
-        let GetEventsFilter {
+        let Self {
             from_block,
             to_block,
             tx_hash,
@@ -162,29 +158,27 @@ impl GetEventsFilter {
             return Err(PlanError::UnresolvableRequest);
         }
 
-        match tx_hash {
-            Some(tx_hash) => Ok(EventFilterPlan {
+        if let Some(tx_hash) = tx_hash {
+            Ok(EventFilterPlan {
                 event_filter_kind: EventFilterKinds::TxHash(tx_hash),
                 program_account_id,
                 selector,
-            }),
-            None => {
-                let (from_block, to_block) = resolve_event_block_range(
-                    from_block.expect("Must be present after previous checks"),
-                    to_block,
-                    tip,
-                )
-                .map_err(Into::into)?;
+            })
+        } else {
+            let (from_block, to_block) = resolve_event_block_range(
+                from_block.expect("Must be present after previous checks"),
+                to_block,
+                tip,
+            )?;
 
-                Ok(EventFilterPlan {
-                    event_filter_kind: EventFilterKinds::BlockRange {
-                        from_block,
-                        to_block,
-                    },
-                    program_account_id,
-                    selector,
-                })
-            }
+            Ok(EventFilterPlan {
+                event_filter_kind: EventFilterKinds::BlockRange {
+                    from_block,
+                    to_block,
+                },
+                program_account_id,
+                selector,
+            })
         }
     }
 }
