@@ -6,9 +6,8 @@ Feature: Stake instruction validation
   # stack through the scenario wallet and the sequencer's RPC API. The @P-NN
   # tags are stable case ids.
   #
-  # Rejection scenarios assert non-inclusion plus unchanged accounts; the
-  # non-inclusion protocol and its two-block window are described in
-  # sequencer_registration.feature.
+  # Rejection scenarios assert a charged revert plus accounts that keep their
+  # state, as described in sequencer_registration.feature.
   #
   # Message cases not yet covered here:
   # - P-17, P-19 need a guest that sends the Stake from another actor
@@ -33,5 +32,5 @@ Feature: Stake instruction validation
     And a StakeRecord carrying the bytes fails to decode
     And a Stake message carrying the bytes fails to deserialize
     When a Stake carrying the off-curve key bytes is submitted
-    Then the stake transaction is not included within the next 2 blocks
-    And the config, funding and ownership accounts are unchanged
+    Then the stake transaction is included as a charged revert
+    And the config, funding and ownership accounts keep their pre-submission state
