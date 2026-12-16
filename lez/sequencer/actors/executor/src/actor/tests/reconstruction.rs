@@ -301,6 +301,7 @@ fn final_through(block2: &Block, final_msg: Option<MsgId>, held: &[Block]) -> Sh
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
             final_index: None,
+            final_slot_start: None,
             pinned_notes: std::collections::BTreeSet::new(),
         }]);
         parent = mock_msg_of(block);
@@ -320,7 +321,7 @@ async fn an_undecodable_view_drops_the_stored_head() -> Result<()> {
     let final_state = stored_head_state(&store.values).expect("the store holds a chain");
     let mut parent = genesis.header.hash;
     for block_id in 2..=70 {
-        let block = block_at(block_id, parent, 0);
+        let block = block_at(block_id, parent, block_id);
         parent = block.header.hash;
         store = with_head(store, block);
     }

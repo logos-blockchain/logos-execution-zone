@@ -297,6 +297,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             entry_block,
             &finally_absent_keys,
             entry.final_order(),
+            entry.final_slot_start,
         );
 
         // The channel's first finalized block is its genesis: one that is not

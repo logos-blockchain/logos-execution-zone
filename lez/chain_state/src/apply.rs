@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use clock_core::ClockAccountData;
 use common::{
     HashType,
     block::{Block, BlockMeta, FeeReceipt, TransactionReceipt},
@@ -31,6 +32,7 @@ use crate::{
     classify::{ClassifyError, FeeClass, classify},
     full_stake_releases,
     ingest_error::BlockIngestError,
+    timestamp,
 };
 
 /// The parent the next block must chain on.
@@ -190,6 +192,14 @@ pub fn apply_judged_block_to_state(
     };
     if *clock_tx != clock_invocation(block.header.block_id, block.header.timestamp) {
         return Err(BlockIngestError::InvalidClockTransaction);
+    }
+    // An undecodable clock fails the clock transaction itself below.
+    if let Some(parent) = clock_state(state) {
+        timestamp::check_follows_parent(
+            block.header.block_id,
+            block.header.timestamp,
+            parent.timestamp,
+        )?;
     }
 
     let (fee_entry, user_txs) = front
@@ -365,6 +375,19 @@ fn collect_tx_events(
         tx_hash: transaction.hash(),
         events,
     });
+}
+
+/// The block ID and timestamp the clock holds in `state`: those of the last block applied to it.
+/// `None` when the clock account does not decode, which its own transaction then fails on.
+#[must_use]
+pub fn clock_state(state: &V03State) -> Option<ClockAccountData> {
+    borsh::from_slice(
+        state
+            .get_account_by_id(system_accounts::clock_account_id())
+            .data
+            .actor_state(programs::clock_account_id()),
+    )
+    .ok()
 }
 
 /// Reads the fee state a block opening on `state` prices against.
@@ -1288,6 +1311,68 @@ mod tests {
         .into_pending_block();
         let err = apply_block(None, &block, &mut state).expect_err("should reject");
         assert!(matches!(err, BlockIngestError::InvalidClockTransaction));
+    }
+
+    /// A block `id` on `prev` carrying only its fee and clock transactions, stamped `timestamp`.
+    fn empty_block_at(id: u64, prev: HashType, timestamp: u64) -> Block {
+        HashableBlockData {
+            receipts: Vec::new(),
+            block_id: id,
+            prev_block_hash: prev,
+            timestamp,
+            transactions: vec![
+                LeeTransaction::Public(fee_invocation(
+                    fee_core::BlockFeeSummary::default(),
+                    0,
+                    FeePayee::Present(producer_account_for_testing()),
+                )),
+                LeeTransaction::Public(clock_invocation(id, timestamp)),
+            ],
+        }
+        .into_pending_block()
+    }
+
+    #[test]
+    fn a_block_must_be_stamped_after_its_parent() {
+        let mut state =
+            test_initial_state().with_public_accounts([common::test_utils::producer_seed()]);
+        let genesis = empty_block_at(1, HashType([0; 32]), 1_000);
+        apply_block(None, &genesis, &mut state).expect("genesis applies");
+        assert_eq!(
+            clock_state(&state).map(|clock| clock.timestamp),
+            Some(1_000)
+        );
+        let tip = tip_of(&genesis);
+
+        for timestamp in [1_000, 999] {
+            let mut scratch = state.clone();
+            let err = apply_block(
+                Some(&tip),
+                &empty_block_at(2, genesis.header.hash, timestamp),
+                &mut scratch,
+            )
+            .expect_err("a timestamp at or below the parent's is refused");
+            assert!(
+                matches!(
+                    err,
+                    BlockIngestError::TimestampNotIncreasing { parent: 1_000, got } if got == timestamp
+                ),
+                "{err:?}"
+            );
+            assert!(err.is_invalid_block());
+            assert!(!err.blames_producer(), "a bad clock is not slashable");
+        }
+
+        apply_block(
+            Some(&tip),
+            &empty_block_at(2, genesis.header.hash, 1_001),
+            &mut state,
+        )
+        .expect("a later timestamp applies");
+        assert_eq!(
+            clock_state(&state).map(|clock| clock.timestamp),
+            Some(1_001)
+        );
     }
 
     #[test]

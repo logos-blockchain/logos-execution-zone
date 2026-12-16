@@ -105,6 +105,23 @@ pub enum BlockIngestError {
     },
     #[error("system_upgrader's registry in this node's state does not decode")]
     UndecodableSystemRegistry,
+    #[error("Block timestamp {got} does not exceed its parent's {parent}")]
+    TimestampNotIncreasing {
+        /// The parent's timestamp, from the clock account, in ms.
+        parent: u64,
+        got: u64,
+    },
+    #[error(
+        "Block timestamp {timestamp} is too far from {slot_start}, the start of L1 slot {slot} it \
+         finalized in"
+    )]
+    TimestampOffL1Slot {
+        /// In ms.
+        timestamp: u64,
+        slot: u64,
+        /// In ms.
+        slot_start: u64,
+    },
 }
 
 impl From<common::system_upgrades::UndecodableRegistry> for BlockIngestError {
@@ -125,9 +142,17 @@ impl BlockIngestError {
     }
 
     /// Whether the failure is the block's producer's doing, rather than this node's own state.
+    ///
+    /// A timestamp out of bounds is not: an honest producer with a bad clock makes one, so the
+    /// block is skipped without reporting its producer for slashing.
     #[must_use]
     pub const fn blames_producer(&self) -> bool {
-        !matches!(self, Self::UndecodableSystemRegistry)
+        !matches!(
+            self,
+            Self::UndecodableSystemRegistry
+                | Self::TimestampNotIncreasing { .. }
+                | Self::TimestampOffL1Slot { .. }
+        )
     }
 
     /// Whether the block is invalid in itself, rather than out of place on the tip.
@@ -153,7 +178,9 @@ impl BlockIngestError {
             | Self::ReceiptMismatch { .. }
             | Self::UnfinalizedRelease { .. }
             | Self::UnbackedDeposit { .. }
-            | Self::StateTransition { .. } => true,
+            | Self::StateTransition { .. }
+            | Self::TimestampNotIncreasing { .. }
+            | Self::TimestampOffL1Slot { .. } => true,
         }
     }
 }

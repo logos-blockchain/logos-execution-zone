@@ -315,6 +315,7 @@ fn entry_of(block: &Block, parent: MsgId) -> ChannelEntry {
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
+        final_slot_start: None,
         pinned_notes: std::collections::BTreeSet::new(),
     }
 }
@@ -2238,6 +2239,7 @@ async fn production_chains_on_a_garbage_entry_at_the_tip() {
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
                 final_index: None,
+                final_slot_start: None,
                 pinned_notes: std::collections::BTreeSet::new(),
             }]),
             ..empty_channel_update()
@@ -2312,6 +2314,7 @@ async fn a_conflict_dropping_a_garbage_entry_rewinds_only_the_pin() {
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
                 final_index: None,
+                final_slot_start: None,
                 pinned_notes: std::collections::BTreeSet::new(),
             }]),
             ..empty_channel_update()

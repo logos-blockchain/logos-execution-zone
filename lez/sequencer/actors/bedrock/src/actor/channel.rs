@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow};
-use chain_state::{L1Order, note_key, timeout_node::TimeoutNode};
+use chain_state::{L1Order, note_key, timeout_node::TimeoutNode, timestamp::SlotClock};
 use common::block::Block;
 use logos_blockchain_zone_sdk::{
     adapter::{Node as _, NodeHttpClient},
@@ -31,7 +31,7 @@ use logos_blockchain_zone_sdk::{
         channel_inscriptions,
     },
 };
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{
     Result,
@@ -49,6 +49,9 @@ use crate::{
         SequencerCheckpoint, Slot, ViewChange, WithdrawArg, ZkPublicKey,
     },
 };
+
+/// How long to wait before asking the node for the L1 slot clock again.
+const SLOT_CLOCK_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 /// A publish, with the checkpoint that now holds it as pending.
 pub struct Published {
@@ -74,6 +77,8 @@ pub struct FollowedChannel {
     /// Checkpoint of the last event zone-sdk reported, which [`Self::into_publishing`] restarts
     /// zone-sdk from.
     last_checkpoint: Option<SequencerCheckpoint>,
+    /// When each L1 slot starts, read from the node before the first finalized entry is handled.
+    slot_clock: Option<SlotClock>,
 }
 
 /// A [`FollowedChannel`] restarted under this node's key, which publishes to the channel.
@@ -142,7 +147,30 @@ impl FollowedChannel {
             channel_id,
             backfill_batch_slots,
             last_checkpoint: initial_checkpoint,
+            slot_clock: None,
         })
+    }
+
+    /// Reads the L1's slot clock from the node before the first `event` that finalizes anything,
+    /// retrying until the node answers: a finalized block's timestamp is judged against the start
+    /// of its slot, and judging one without it would let nodes disagree.
+    pub async fn ensure_slot_clock(&mut self, event: &Event) -> Result<()> {
+        let finalizes =
+            matches!(event, Event::BlocksProcessed { finalized, .. } if !finalized.is_empty());
+        while finalizes && self.slot_clock.is_none() {
+            match self.node.time_info().await {
+                Ok(info) => {
+                    let clock = SlotClock::try_from(&info).map_err(Error::InvalidL1TimeSchedule)?;
+                    info!("Read the L1 slot clock");
+                    self.slot_clock = Some(clock);
+                }
+                Err(err) => {
+                    warn!(error = %err, "Failed to read the L1 slot clock, retrying");
+                    tokio::time::sleep(SLOT_CLOCK_RETRY_INTERVAL).await;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Restarts zone-sdk under `config`'s key from the checkpoint of the last event it reported.
@@ -291,7 +319,13 @@ impl FollowedChannel {
             last = Some(at);
             match op {
                 FinalizedOp::Inscription(inscription) => {
-                    let entry = channel_entry(&inscription, Some(at), BTreeSet::new());
+                    let slot_start = self
+                        .slot_clock
+                        .as_ref()
+                        .expect("the slot clock is read before an event finalizes anything")
+                        .slot_start_ms(slot);
+                    let mut entry = channel_entry(&inscription, Some(at), BTreeSet::new());
+                    entry.final_slot_start = slot_start;
                     let signed = inscription
                         .signer
                         .and_then(|signer| Ed25519PublicKey::try_from(signer).ok())
@@ -370,6 +404,7 @@ impl PublishingChannel {
     ) -> Result<()> {
         while !self.followed.sequencer.is_ready() {
             let event = self.followed.sequencer.next_event().await;
+            self.followed.ensure_slot_clock(&event).await?;
             self.followed.on_event(event, config_index, deliveries)?;
         }
         Ok(())
@@ -930,6 +965,7 @@ fn channel_entry(
         finally_absent_keys: BTreeSet::new(),
         final_slot: final_at.map(|at| at.slot),
         final_index: final_at.map(|at| at.index),
+        final_slot_start: None,
         pinned_notes,
     }
 }

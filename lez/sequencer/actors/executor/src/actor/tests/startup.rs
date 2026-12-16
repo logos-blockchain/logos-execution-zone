@@ -109,6 +109,7 @@ fn entry(block: &Block, parent: &Block) -> ChannelEntry {
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
+        final_slot_start: None,
         pinned_notes: std::collections::BTreeSet::new(),
     }
 }
@@ -358,6 +359,7 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
+        final_slot_start: None,
         pinned_notes: std::collections::BTreeSet::new(),
     }
 }
@@ -560,6 +562,7 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
                 finalized: vec![ChannelEntry {
                     final_slot: Some(4),
                     final_index: Some(0),
+                    final_slot_start: None,
                     pinned_notes: std::collections::BTreeSet::new(),
                     ..view_entry(&genesis, MsgId::root())
                 }],
@@ -792,6 +795,7 @@ async fn an_unfinalized_genesis_that_does_not_apply_is_fatal_once_final() -> Res
             finalized: vec![ChannelEntry {
                 final_slot: Some(6),
                 final_index: Some(0),
+                final_slot_start: None,
                 pinned_notes: std::collections::BTreeSet::new(),
                 ..view_entry(&orphan, MsgId::root())
             }],

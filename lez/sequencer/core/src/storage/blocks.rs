@@ -324,14 +324,15 @@ mod tests {
         .into_pending_block()
     }
 
-    /// `count` blocks from genesis on, each chained on the one before, made at `timestamp`.
+    /// `count` blocks from genesis on, each chained on the one before, made from `timestamp` on, a
+    /// millisecond apart.
     fn chain_of(count: u64, timestamp: u64) -> Vec<Block> {
         let mut blocks: Vec<Block> = Vec::new();
         for id in 1..=count {
             let prev = blocks
                 .last()
                 .map_or(HashType([0; 32]), |block| block.header.hash);
-            blocks.push(block_at(id, prev, timestamp));
+            blocks.push(block_at(id, prev, timestamp.saturating_add(id)));
         }
         blocks
     }
@@ -355,6 +356,7 @@ mod tests {
                     finally_absent_keys: BTreeSet::new(),
                     final_slot: None,
                     final_index: None,
+                    final_slot_start: None,
                     pinned_notes: BTreeSet::new(),
                 };
                 parent = entry.msg;

@@ -19,3 +19,4 @@ pub mod full_stake_releases;
 pub mod ingest_error;
 pub mod stall_reason;
 pub mod timeout_node;
+pub mod timestamp;
