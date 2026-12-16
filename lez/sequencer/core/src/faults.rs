@@ -139,6 +139,31 @@ mod tests {
     }
 
     #[test]
+    fn a_block_parked_for_its_timestamp_is_no_offence() {
+        let finalized = [
+            finalized(
+                1,
+                AcceptOutcome::Parked(BlockIngestError::TimestampNotIncreasing {
+                    parent: 100,
+                    got: 100,
+                }),
+                true,
+            ),
+            finalized(
+                2,
+                AcceptOutcome::Parked(BlockIngestError::TimestampOffL1Slot {
+                    timestamp: 0,
+                    slot: 7,
+                    slot_start: 10_000_000,
+                }),
+                true,
+            ),
+        ];
+        let signers = [(msg(1), signer()), (msg(2), signer())];
+        assert!(judge(&[], &finalized, &signers).is_empty());
+    }
+
+    #[test]
     fn an_unsigned_block_is_no_offence() {
         let finalized = [finalized(
             1,

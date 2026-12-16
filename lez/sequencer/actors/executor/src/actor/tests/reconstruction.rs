@@ -320,7 +320,7 @@ async fn an_undecodable_view_drops_the_stored_head() -> Result<()> {
     let final_state = stored_head_state(&store.values).expect("the store holds a chain");
     let mut parent = genesis.header.hash;
     for block_id in 2..=70 {
-        let block = block_at(block_id, parent, 0);
+        let block = block_at(block_id, parent, block_id);
         parent = block.header.hash;
         store = with_head(store, block);
     }
