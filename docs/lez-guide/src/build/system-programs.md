@@ -29,6 +29,13 @@ There is one actor per account: `Actor::native_balance(account_id)`. A program t
 
 The clock program (`lez/programs/clock`) is one actor at a fixed account, `CLOCK_PROGRAM_ACCOUNT_ID`, holding `{ block_id, timestamp }`. The sequencer sends it `Tick` as the last transaction of every block, so every other transaction in block N sees block N-1's time.
 
+A block's timestamp is its producer's clock, in milliseconds, held to two rules (`lez/chain_state/src/timestamp.rs`):
+
+- It is strictly greater than the parent block's timestamp.
+- Once final, it is at most 1 hour before and 30 seconds after the start of the L1 slot its channel message finalized in. Genesis is exempt.
+
+A block that breaks either is invalid. Programs can rely on time only moving forward, and on it staying within those bounds of the L1's clock.
+
 A program reads it, and the read is rounded down:
 
 | Message | Reply | Rounded to |
