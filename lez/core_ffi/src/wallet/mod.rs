@@ -95,6 +95,9 @@ pub(crate) fn map_execution_error(e: ExecutionFailureKind) -> FfiOperationError 
         {
             FfiOperationError::PayerCannotFund
         }
+        ExecutionFailureKind::PrivateFeeReserveInsufficient { .. } => {
+            FfiOperationError::PayerCannotFund
+        }
         ExecutionFailureKind::InsufficientFundsError => FfiOperationError::InsufficientFunds,
         ExecutionFailureKind::SimulatedRevert(_) => FfiOperationError::WouldRevert,
         ExecutionFailureKind::KeyNotFoundError => FfiOperationError::KeyNotFound,
@@ -147,5 +150,42 @@ fn c_str_to_string(ptr: *const c_char, name: &str) -> Result<String, FfiOperatio
             print_error(format!("Invalid UTF-8 in {name}: {e}"));
             Err(FfiOperationError::InvalidUtf8)
         }
+    }
+}
+
+#[cfg(test)]
+mod private_fee_error_tests {
+    use super::*;
+
+    #[test]
+    fn private_fee_error_preserves_existing_ffi_code() {
+        let error = ExecutionFailureKind::PrivateFeeReserveInsufficient {
+            payer: lee::AccountId::new([1; 32]),
+            available: 2_100_000,
+            required: 5_172_120,
+        };
+
+        assert_eq!(
+            map_execution_error(error),
+            FfiOperationError::PayerCannotFund
+        );
+        assert_eq!(FfiOperationError::PayerCannotFund as u32, 21);
+    }
+
+    #[test]
+    fn private_fee_error_does_not_classify_arbitrary_input_errors() {
+        let error = ExecutionFailureKind::TransactionBuildError(
+            lee::error::LeeError::InvalidInput("Fee payer short of the fee".to_owned()),
+        );
+
+        assert_eq!(map_execution_error(error), FfiOperationError::InternalError);
+    }
+
+    #[test]
+    fn private_fee_error_preserves_ordinary_insufficient_funds() {
+        assert_eq!(
+            map_execution_error(ExecutionFailureKind::InsufficientFundsError),
+            FfiOperationError::InsufficientFunds
+        );
     }
 }
