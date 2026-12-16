@@ -3,11 +3,50 @@
     reason = "We don't care about these in tests"
 )]
 
-use anyhow::Result;
-use integration_tests::TestContext;
+use anyhow::{Context, Result};
+use integration_tests::{TestContext, new_account, wait_for_inclusion};
+use lee::{AccountId, privacy_preserving_transaction::circuit::ProgramCatalog, program::Program};
 use sequencer_service_protocol::GetEventsFilter;
 use sequencer_service_rpc::RpcClient as _;
 use tokio::test;
+use wallet::{
+    AccountIdentity, AsyncDelivery, ExecutionFailureKind,
+    program_facades::program_loader::ProgramLoader,
+};
+
+async fn call_event_posting_program(
+    ctx: &TestContext,
+    program: AccountId,
+    user: AccountId,
+    event: u8,
+) -> Result<common::HashType, ExecutionFailureKind> {
+    ctx.wallet()
+        .send_tx(
+            vec![AccountIdentity::Public(user).select_program_actor_state(program)],
+            0,
+            Program::serialize_message(event).expect("Script should serialize"),
+            &ProgramCatalog::from([(program, test_programs::event_poster())]),
+            None,
+            AsyncDelivery::default(),
+        )
+        .await
+        .map(|(hash, _)| hash)
+}
+
+async fn deploy(ctx: &mut TestContext, program: &Program) -> Result<AccountId> {
+    let payer = ctx.existing_public_accounts()[0];
+    let header = new_account(ctx, false, None).await?;
+    let mut segments = Vec::new();
+    for _ in program
+        .user_elf()?
+        .chunks(program_loader_core::MAX_SEGMENT_DATA_LEN)
+    {
+        segments.push(new_account(ctx, false, None).await?);
+    }
+    ProgramLoader(ctx.wallet())
+        .deploy(header, &segments, program.elf().to_vec(), true, Some(payer))
+        .await
+}
 
 #[test]
 async fn get_events_at_genesis() -> Result<()> {
@@ -36,6 +75,42 @@ async fn get_events_at_genesis() -> Result<()> {
     assert!(!events_vec.is_empty());
 
     tracing::info!("Successfully retrieved genesis events");
+
+    Ok(())
+}
+
+#[test]
+async fn get_events_from_events_poster() -> Result<()> {
+    let mut ctx = TestContext::new().await?;
+    let program = deploy(&mut ctx, &test_programs::event_poster()).await?;
+    let [_, user] = [
+        ctx.existing_public_accounts()[0],
+        ctx.existing_public_accounts()[1],
+    ];
+
+    let hash =
+        call_event_posting_program(&ctx, program, user, 5)
+            .await
+            .context("the transfer the user authorizes should be sent")?;
+    wait_for_inclusion(&ctx, hash).await?;
+
+    tracing::info!("transaction with events included");
+
+    let events = ctx
+        .sequencer_client()
+        .get_events(
+            GetEventsFilter {
+                from_block: None,
+                to_block: None,
+                tx_hash: Some(hash),
+                program_account_id: None,
+                selector: None,
+            },
+            None,
+        )
+        .await;
+
+    tracing::info!("Found events {events:#?}");
 
     Ok(())
 }
