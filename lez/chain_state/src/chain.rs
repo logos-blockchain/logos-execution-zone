@@ -697,6 +697,14 @@ impl ChainState {
         // block at the tip height falls through to validation and parks.
         if let Some(tip) = &self.final_tip {
             if block.header.block_id == tip.block_id && block.header.hash == tip.hash {
+                // The caller settles a re-delivery's deposits, so its body must hash to the tip.
+                let computed = block.recompute_hash();
+                if computed != tip.hash {
+                    return AcceptOutcome::Parked(BlockIngestError::HashMismatch {
+                        computed,
+                        header: block.header.hash,
+                    });
+                }
                 return AcceptOutcome::AlreadyApplied;
             }
             if block.header.block_id < tip.block_id {
@@ -1568,6 +1576,26 @@ mod tests {
         assert!(matches!(outcome, Some(AcceptOutcome::AlreadyApplied)));
         assert_eq!(chain.final_tip().unwrap().hash, blocks[0].header.hash);
         assert_eq!(chain.final_msg(), msg(2), "the lineage moves past the copy");
+    }
+
+    #[test]
+    fn a_reinscribed_tip_header_over_another_body_parks() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let blocks = chain_of(1);
+        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+
+        // The final tip's id and hash over a body that does not hash to them.
+        let mut forged = blocks[0].clone();
+        forged.body.transactions.pop();
+
+        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&forged), NO_RELEASES);
+
+        let Some(AcceptOutcome::Parked(err)) = outcome else {
+            panic!("a forged body under the tip header must not count as a re-delivery");
+        };
+        assert!(matches!(err, BlockIngestError::HashMismatch { .. }));
+        assert!(err.is_invalid_block());
+        assert_eq!(chain.final_tip().unwrap().hash, blocks[0].header.hash);
     }
 
     #[test]
