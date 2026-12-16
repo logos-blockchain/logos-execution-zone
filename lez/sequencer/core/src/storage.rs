@@ -7,12 +7,9 @@ use sequencer_storage_actor::{
 };
 use trait_set::trait_set;
 
-use self::{
-    blocks::{
-        AccountBlockRecord, BlockDeletes, BlockEventsRecord, BlockIdByHashRecord,
-        BlockIdByTransactionRecord, BlockRecord, ChainWrites, HeadWrites,
-    },
-    bridge::{DepositWrites, PendingDepositEventRecord, PendingWithdrawalRecord, WithdrawalWrites},
+use self::blocks::{
+    AccountBlockRecord, BlockDeletes, BlockEventsRecord, BlockIdByHashRecord,
+    BlockIdByTransactionRecord, BlockRecord, ChainWrites, HeadWrites,
 };
 pub use self::{
     channel_view::ChannelViewRecord, final_snapshot::FinalSnapshotRecord,
@@ -21,7 +18,6 @@ pub use self::{
 };
 
 pub mod blocks;
-pub mod bridge;
 pub mod channel_view;
 pub mod final_snapshot;
 pub mod head_state;
@@ -43,8 +39,6 @@ pub const SCHEMA: Schema = Schema::new(&[
     StoredType::of::<BlockEventsRecord>(),
     StoredType::of::<HeadStateRecord>(),
     StoredType::of::<FinalSnapshotRecord>(),
-    StoredType::of::<PendingDepositEventRecord>(),
-    StoredType::of::<PendingWithdrawalRecord>(),
 ]);
 
 trait_set! {
@@ -59,29 +53,10 @@ trait_set! {
         + Stores<BlockEventsRecord>
         + Stores<HeadStateRecord>
         + Stores<FinalSnapshotRecord>
-        + Stores<PendingDepositEventRecord>
-        + Stores<PendingWithdrawalRecord>
         + Message<WriteBatch<ChainWrites>, Reply = Result<()>>
-        + Message<WriteBatch<FollowWrites>, Reply = Result<()>>
-        + Message<WriteBatch<PublishWrites>, Reply = Result<()>>
         + Message<WriteBatch<ReplayWrites>, Reply = Result<()>>
         + Message<WriteBatch<BlockDeletes>, Reply = Result<()>>
         + Message<WriteBatch<HeadWrites>, Reply = Result<()>>;
-}
-
-/// Writes of a channel update the sequencer follows.
-#[derive(Writes)]
-pub struct FollowWrites {
-    pub chain: ChainWrites,
-    pub deposits: DepositWrites,
-    pub withdrawals: WithdrawalWrites,
-}
-
-/// Writes of a block the sequencer publishes.
-#[derive(Writes)]
-pub struct PublishWrites {
-    pub chain: ChainWrites,
-    pub withdrawals: WithdrawalWrites,
 }
 
 /// Writes of finalized channel entries replayed while bootstrapping.
@@ -89,8 +64,6 @@ pub struct PublishWrites {
 pub struct ReplayWrites {
     pub chain: ChainWrites,
     pub anchor: Option<Store<ZoneAnchorRecord>>,
-    pub deposits: DepositWrites,
-    pub withdrawals: WithdrawalWrites,
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use sequencer_bedrock_actor::{
         FollowStart, L1Order, MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
     },
 };
+use sequencer_bridge_actor::BridgeActor;
 use sequencer_core::{config::SequencerConfig, storage::blocks::BlockEventsRecord};
 use sequencer_slasher_actor::SlasherActor;
 use sequencer_storage_actor::{
@@ -47,7 +48,12 @@ use crate::{
     },
 };
 
-type Executor = ExecutorActor<MockStorageActor, MockBedrockActor, SlasherActor<MockStorageActor>>;
+type Executor = ExecutorActor<
+    MockStorageActor,
+    MockBedrockActor,
+    SlasherActor<MockStorageActor>,
+    BridgeActor<MockStorageActor, MockBedrockActor>,
+>;
 
 /// Starts an executor over `store`, against a Bedrock serving `channel`.
 async fn start(
@@ -86,7 +92,7 @@ async fn replay(
 
 /// A follow update carrying nothing, to fill in the fields a test does not
 /// exercise via `..empty_channel_update()`.
-fn empty_channel_update() -> ChannelUpdate {
+pub(super) fn empty_channel_update() -> ChannelUpdate {
     ChannelUpdate {
         lib_slot: Slot::from(0),
         finalized_config: MsgId::root(),
@@ -918,7 +924,7 @@ async fn bootstrapping_records_replayed_deposits() -> Result<()> {
 
     let recorded: Vec<[u8; 32]> = stored_pending_deposits(&store.values())
         .iter()
-        .map(|record| record.deposit_op_id.0)
+        .map(|record| record.deposit_op_id)
         .collect();
     assert_eq!(recorded, [[1; 32]]);
     Ok(())

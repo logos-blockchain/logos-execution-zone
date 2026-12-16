@@ -15,6 +15,8 @@ sequencer_gossip_actor = { workspace = true, features = ["actor"] }
 sequencer_rpc_server_actor = { workspace = true, optional = true }
 sequencer_executor_actor = { workspace = true, features = ["actor"] }
 sequencer_slasher_actor.workspace = true
+sequencer_bridge.workspace = true
+sequencer_bridge_actor.workspace = true
 sequencer_storage_actor = { workspace = true, features = ["actor"] }
 sequencer_bedrock_actor = { workspace = true, features = ["actor"] }
 sharding_pool_actor = { workspace = true, features = ["actor"] }

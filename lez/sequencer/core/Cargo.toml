@@ -15,6 +15,7 @@ common.workspace = true
 sequencer_core_metrics = { workspace = true, features = ["record"] }
 sequencer_channel_signing_actor.workspace = true
 sequencer_bridge.workspace = true
+sequencer_bridge_actor.workspace = true
 sequencer_genesis.workspace = true
 sequencer_slasher_actor.workspace = true
 sequencer_storage_actor.workspace = true
@@ -47,7 +48,6 @@ borsh.workspace = true
 trait-set.workspace = true
 hex.workspace = true
 url.workspace = true
-num-bigint.workspace = true
 futures.workspace = true
 libp2p.workspace = true
 thiserror.workspace = true
@@ -59,6 +59,7 @@ prove = ["lee/prove", "chain_state/prove"]
 
 [dev-dependencies]
 chain_state = { workspace = true, features = ["test-utils"] }
+num-bigint.workspace = true
 sequencer_genesis = { workspace = true, features = ["test-utils"] }
 common = { workspace = true, features = ["test-utils"] }
 sequencer_storage_actor = { workspace = true, features = [

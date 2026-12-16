@@ -12,6 +12,7 @@ use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{ChannelId, FollowStart, MsgId, Slot},
 };
+use sequencer_bridge_actor::{BridgeActorTrait, protocol::FinalDeposits};
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_core::{
     StakeConfigUpdate,
@@ -19,7 +20,6 @@ use sequencer_core::{
     storage::{
         ChannelViewRecord, CoreStorage, FinalSnapshotRecord, HeadStateRecord, ZoneAnchorRecord,
         blocks::{BlockRecord, block_deletes, head_writes},
-        bridge::pending_deposits,
     },
 };
 use sequencer_slasher_actor::SlasherActorTrait;
@@ -45,14 +45,16 @@ const CHANNEL_PROBE_RETRIES: u32 = 29;
 /// How many stored blocks one read takes when going over all of them.
 const STORED_BLOCKS_PAGE: usize = 64;
 
-pub enum State<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
+pub enum State<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait> {
     /// An error or future cancellation happened during [`Self::modify()`].
     Error(String),
-    Bootstrapping(bootstrapping::BootstrappingState<S, B, Sl>),
-    Online(online::OnlineState<S, B, Sl>),
+    Bootstrapping(bootstrapping::BootstrappingState<S, B, Sl, Br>),
+    Online(online::OnlineState<S, B, Sl, Br>),
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    State<S, B, Sl, Br>
+{
     /// The state a start following the channel from `follow_start` begins in.
     pub async fn initialize(
         Args {
@@ -62,8 +64,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             bedrock_pool_ref,
             stake_config_pubsub_ref,
             slasher_ref,
+            bridge_ref,
             channel_signer_ref,
-        }: Args<S, B, Sl>,
+        }: Args<S, B, Sl, Br>,
         follow_start: FollowStart,
     ) -> Result<Self> {
         // TODO: Rework this encapsulation cringe
@@ -75,7 +78,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             check_startup_channel_params(&genesis.channel_params, &config)?;
         }
 
-        let chain = Self::restore_chain_state(&storage_ref, *channel_id.as_ref()).await?;
+        let chain =
+            Self::restore_chain_state(&storage_ref, &bridge_ref, *channel_id.as_ref()).await?;
         let get_channel_tip_slot = || async {
             bedrock_pool_ref
                 .ask(sequencer_bedrock_actor::protocol::GetChannelTipSlot { channel_id })
@@ -120,6 +124,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             bedrock_pool_ref,
             stake_config_pubsub_ref,
             slasher_ref,
+            bridge_ref,
             channel_signer_ref,
         };
 
@@ -177,7 +182,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
         }
     }
 
-    pub const fn online(&self) -> Result<&online::OnlineState<S, B, Sl>> {
+    pub const fn online(&self) -> Result<&online::OnlineState<S, B, Sl, Br>> {
         if let Self::Online(online) = self {
             Ok(online)
         } else {
@@ -185,7 +190,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
         }
     }
 
-    pub const fn online_mut(&mut self) -> Result<&mut online::OnlineState<S, B, Sl>> {
+    pub const fn online_mut(&mut self) -> Result<&mut online::OnlineState<S, B, Sl, Br>> {
         if let Self::Online(online) = self {
             Ok(online)
         } else {
@@ -227,6 +232,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
     /// persisted channel view over it.
     async fn restore_chain_state(
         storage_ref: &ActorRef<S>,
+        bridge_ref: &ActorRef<Br>,
         channel_id: [u8; 32],
     ) -> Result<ChainState> {
         let final_snapshot = storage_ref
@@ -259,8 +265,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
                 }
             },
         };
-        let stored_deposits = pending_deposits(storage_ref).await?;
-        sequencer_core::record_stored_l1_deposits(&mut chain, &stored_deposits);
+        // The final deposits not minted yet, which a restored view may lack.
+        let final_deposits = bridge_ref
+            .ask(FinalDeposits {
+                final_state: chain.final_state().clone(),
+            })
+            .await
+            .map_err(Error::from_infallible_bridge_error)?;
+        chain.merge_deposits(final_deposits);
         if !restored {
             return Ok(chain);
         }
@@ -343,11 +355,17 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
     clippy::struct_field_names,
     reason = "Every field is an actor ref, named the way they are everywhere else"
 )]
-struct ActorsBundle<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
+struct ActorsBundle<
+    S: CoreStorage,
+    B: BedrockActorTrait,
+    Sl: SlasherActorTrait,
+    Br: BridgeActorTrait,
+> {
     storage_ref: ActorRef<S>,
     bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
     stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
     slasher_ref: ActorRef<Sl>,
+    bridge_ref: ActorRef<Br>,
     channel_signer_ref: ActorRef<ChannelSigningActor>,
 }
 

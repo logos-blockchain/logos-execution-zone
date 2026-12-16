@@ -38,6 +38,7 @@ common.workspace = true
 lee_core.workspace = true
 sequencer_actors_common.workspace = true
 sequencer_slasher_actor.workspace = true
+sequencer_bridge_actor.workspace = true
 sequencer_storage_actor.workspace = true
 sequencer_bedrock_actor.workspace = true
 chain_state.workspace = true
@@ -82,9 +83,11 @@ sequencer_genesis = { workspace = true, features = ["test-utils"] }
 lee = { workspace = true, features = ["test-utils"] }
 sequencer_storage_actor = { workspace = true, features = ["mock"] }
 sequencer_bedrock_actor = { workspace = true, features = ["mock"] }
+sequencer_bridge_actor = { workspace = true, features = ["mock"] }
 bridge_core.workspace = true
 chain_state.workspace = true
 fee_core.workspace = true
+num-bigint.workspace = true
 logos-blockchain-zone-sdk.workspace = true
 system_accounts.workspace = true
 sequencer_stake_core.workspace = true

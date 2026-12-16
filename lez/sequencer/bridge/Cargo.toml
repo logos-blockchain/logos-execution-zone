@@ -8,9 +8,13 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
-borsh.workspace = true
+common.workspace = true
 lee.workspace = true
 programs.workspace = true
 system_accounts.workspace = true
 bridge_core = { workspace = true, features = ["host"] }
+
+logos-blockchain-zone-sdk.workspace = true
+anyhow.workspace = true
+borsh.workspace = true
+num-bigint.workspace = true

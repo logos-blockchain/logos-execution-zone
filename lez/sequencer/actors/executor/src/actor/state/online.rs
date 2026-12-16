@@ -12,6 +12,7 @@ use sequencer_bedrock_actor::{
         ChannelId, Ed25519Key, Ed25519PublicKey, MsgId, PendingBlock, PublishOutcome, Slot,
     },
 };
+use sequencer_bridge_actor::BridgeActorTrait;
 use sequencer_core::{
     SequencerCore, TransactionOrigin,
     config::SequencerConfig,
@@ -42,19 +43,26 @@ use crate::{
 mod tests;
 mod turn;
 
-pub struct OnlineState<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
-    sequencer: SequencerCore<S, B, Sl>,
+pub struct OnlineState<
+    S: CoreStorage,
+    B: BedrockActorTrait,
+    Sl: SlasherActorTrait,
+    Br: BridgeActorTrait,
+> {
+    sequencer: SequencerCore<S, B, Sl, Br>,
     mempool_handle: MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
     /// Whose turn it is to write: blocks are only produced in ours.
     turn: Turn,
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S, B, Sl> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    OnlineState<S, B, Sl, Br>
+{
     /// Goes online once bootstrapping replayed the channel's finalized history.
     pub(super) async fn from_bootstrapping(
-        bootstrapping_state: bootstrapping::BootstrappingState<S, B, Sl>,
+        bootstrapping_state: bootstrapping::BootstrappingState<S, B, Sl, Br>,
     ) -> Result<Self> {
-        let mut online = Self::start(
+        Self::start(
             true,
             bootstrapping_state.finalized_config,
             bootstrapping_state.config,
@@ -62,12 +70,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
             bootstrapping_state.channel_signing_key,
             bootstrapping_state.actors,
         )
-        .await?;
-        online
-            .sequencer
-            .on_observed_deposits(&bootstrapping_state.observed_deposits)
-            .await;
-        Ok(online)
+        .await
     }
 
     pub(super) async fn from_stored_chain(
@@ -75,7 +78,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
         chain: ChainState,
         channel_signing_key: Ed25519Key,
         finalized_config: MsgId,
-        actors: ActorsBundle<S, B, Sl>,
+        actors: ActorsBundle<S, B, Sl, Br>,
     ) -> Result<Self> {
         Self::start(
             true,
@@ -95,7 +98,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
         chain: ChainState,
         channel_signing_key: Ed25519Key,
         finalized_config: MsgId,
-        actors: ActorsBundle<S, B, Sl>,
+        actors: ActorsBundle<S, B, Sl, Br>,
     ) -> Result<Self> {
         Self::start(
             false,
@@ -108,11 +111,11 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
         .await
     }
 
-    pub const fn sequencer(&self) -> &SequencerCore<S, B, Sl> {
+    pub const fn sequencer(&self) -> &SequencerCore<S, B, Sl, Br> {
         &self.sequencer
     }
 
-    pub const fn sequencer_mut(&mut self) -> &mut SequencerCore<S, B, Sl> {
+    pub const fn sequencer_mut(&mut self) -> &mut SequencerCore<S, B, Sl, Br> {
         &mut self.sequencer
     }
 
@@ -138,13 +141,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
         config: SequencerConfig,
         mut chain: ChainState,
         channel_signing_key: Ed25519Key,
-        actors: ActorsBundle<S, B, Sl>,
+        actors: ActorsBundle<S, B, Sl, Br>,
     ) -> Result<Self> {
         let ActorsBundle {
             storage_ref,
             bedrock_pool_ref,
             stake_config_pubsub_ref,
             slasher_ref,
+            bridge_ref,
             channel_signer_ref,
         } = actors;
 
@@ -169,7 +173,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
             .map_err(SendErrorExt::flatten)?;
 
         if channel_exists {
-            Self::recover_pending_blocks(&mut chain, &storage_ref, pending_blocks).await?;
+            Self::recover_pending_blocks(&mut chain, &storage_ref, &bridge_ref, pending_blocks)
+                .await?;
         } else {
             let holds_blocks = storage_ref
                 .ask(GetLast::<BlockRecord>::new())
@@ -253,6 +258,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
             bedrock_pool_ref,
             stake_config_pubsub_ref,
             slasher_ref,
+            bridge_ref,
             channel_signer_ref,
         )
         .await
@@ -269,10 +275,11 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
     async fn recover_pending_blocks(
         chain: &mut ChainState,
         storage_ref: &ActorRef<S>,
+        bridge_ref: &ActorRef<Br>,
         pending_blocks: Vec<PendingBlock>,
     ) -> Result<()> {
         for PendingBlock { block, outcome } in pending_blocks {
-            sequencer_core::record_published_block(chain, storage_ref, outcome, block)
+            sequencer_core::record_published_block(chain, storage_ref, bridge_ref, outcome, block)
                 .await
                 .map_err(Error::SequencerStartFailed)?;
         }

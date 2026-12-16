@@ -67,10 +67,13 @@ pub enum Error {
     BedrockActorStartFailed,
 
     #[error("Bedrock request failed")]
-    BedrockRequestFailed(#[source] BedrockRequestError),
+    BedrockRequestFailed(#[source] RequestError<sequencer_bedrock_actor::error::Error>),
 
     #[error("Slasher request failed")]
     SlasherRequestFailed(#[source] SendError<ErasedMessage, sequencer_slasher_actor::error::Error>),
+
+    #[error("Bridge request failed")]
+    BridgeRequestFailed(#[source] RequestError<sequencer_bridge_actor::error::Error>),
 
     #[error("Failed to read the system_upgrader proposals")]
     SystemProposalsUnavailable(#[source] anyhow::Error),
@@ -112,16 +115,21 @@ pub enum Error {
     PrivateFeeBelowHead { required: u128, reserve: u128 },
 }
 
+/// A failed request to an actor whose handlers fail with `E` or never fail.
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
-pub enum BedrockRequestError {
-    WithError(SendError<ErasedMessage, sequencer_bedrock_actor::error::Error>),
+pub enum RequestError<E> {
+    WithError(SendError<ErasedMessage, E>),
     Infallible(SendError<ErasedMessage, Infallible>),
 }
 
 impl Error {
     pub fn from_infallible_bedrock_error<M>(err: SendError<M, Infallible>) -> Self {
-        Self::BedrockRequestFailed(BedrockRequestError::Infallible(err.erase_message()))
+        Self::BedrockRequestFailed(RequestError::Infallible(err.erase_message()))
+    }
+
+    pub fn from_infallible_bridge_error<M>(err: SendError<M, Infallible>) -> Self {
+        Self::BridgeRequestFailed(RequestError::Infallible(err.erase_message()))
     }
 
     /// Whether the transaction can never be valid, whatever the node's head: fee and mempool
@@ -150,8 +158,14 @@ impl<M> From<SendError<M, sequencer_slasher_actor::error::Error>> for Error {
     }
 }
 
+impl<M> From<SendError<M, sequencer_bridge_actor::error::Error>> for Error {
+    fn from(err: SendError<M, sequencer_bridge_actor::error::Error>) -> Self {
+        Self::BridgeRequestFailed(RequestError::WithError(err.erase_message()))
+    }
+}
+
 impl<M> From<SendError<M, sequencer_bedrock_actor::error::Error>> for Error {
     fn from(err: SendError<M, sequencer_bedrock_actor::error::Error>) -> Self {
-        Self::BedrockRequestFailed(BedrockRequestError::WithError(err.erase_message()))
+        Self::BedrockRequestFailed(RequestError::WithError(err.erase_message()))
     }
 }

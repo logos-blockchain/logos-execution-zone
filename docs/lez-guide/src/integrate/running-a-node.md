@@ -77,7 +77,7 @@ That server binds before the sequencer starts, deliberately: `/ping` and `/metri
 
 ## Stopping it
 
-Both services shut down on Ctrl-C or on SIGTERM, which a container runtime sends first. The sequencer then stops the ops server and its actors in order (scheduler, RPC server, gossip, supervisor, slasher, L1 client, storage) and waits for each, rather than dropping the handles and exiting: a dropped store stays open for an unbounded stretch, so a quick restart can find its own home locked. `Sequencer shutdown complete` says it finished properly.
+Both services shut down on Ctrl-C or on SIGTERM, which a container runtime sends first. The sequencer then stops the ops server and its actors in order (scheduler, RPC server, gossip, supervisor, slasher, bridge, L1 client, storage) and waits for each, rather than dropping the handles and exiting: a dropped store stays open for an unbounded stretch, so a quick restart can find its own home locked. `Sequencer shutdown complete` says it finished properly.
 
 ## Every flag is also an environment variable
 
