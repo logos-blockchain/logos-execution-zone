@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context as _, Result, anyhow};
 use chain_state::{
     AcceptOutcome, ChainState, ChannelEntry, L1DepositRecord, L1Order, PublishRecord,
-    full_stake_releases, note_key,
+    full_stake_releases, note_key, timestamp,
 };
 use common::{
     Finality, HashType,
@@ -1361,8 +1361,20 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         )
         .expect("`max_block_size` should fit into usize");
 
-        let new_block_timestamp = u64::try_from(chrono::Utc::now().timestamp_millis())
+        let now_ms = u64::try_from(chrono::Utc::now().timestamp_millis())
             .expect("Timestamp must be positive");
+        // A block must be stamped after its parent; the clock holds the parent's stamp.
+        let parent_timestamp =
+            chain_state::apply::clock_state(&working_state).map_or(0, |clock| clock.timestamp);
+        if parent_timestamp > now_ms.saturating_add(timestamp::MAX_LEAD_OF_LOCAL_CLOCK_MS) {
+            warn!(
+                parent_timestamp,
+                now_ms,
+                "The parent block is stamped ahead of this node's clock: one of the two is off, \
+                 and this block is stamped just after the parent"
+            );
+        }
+        let new_block_timestamp = timestamp::next_block_timestamp(now_ms, parent_timestamp);
 
         // Look up this sequencer's stake ownership account as the reward target.
         let own_sequencer_key = sequencer_stake_core::SequencerKey::new(
