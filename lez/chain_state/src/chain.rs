@@ -21,6 +21,7 @@ use tracing::{error, warn};
 use crate::{
     AcceptOutcome, BlockIngestError,
     apply::{Tip, apply_judged_block_to_state, check_injected_deposits, validate_against_tip},
+    timestamp,
 };
 
 /// Attempts at a block whose failure may be transient before it counts as invalid.
@@ -40,6 +41,9 @@ pub struct ChannelEntry {
     pub final_slot: Option<u64>,
     /// Its op's order within `final_slot`, `None` until it is reported final.
     pub final_index: Option<u32>,
+    /// When `final_slot` starts, in ms since the Unix epoch, from the L1's era schedule. The final
+    /// tier checks the block's timestamp against it; `None` skips that check.
+    pub final_slot_start: Option<u64>,
     /// The channel notes its L1 tx spends to pin deposits; a pinned deposit precedes it on L1.
     pub pinned_notes: BTreeSet<[u8; 32]>,
 }
@@ -139,6 +143,9 @@ pub struct ChainState {
     l1_deposits: BTreeMap<[u8; 32], L1Deposit>,
     /// Where the entry being finalized sits on L1, set only during [`Self::apply_finalized_at`].
     finalizing_at: Option<L1Order>,
+    /// When the L1 slot of the entry being finalized starts, in ms, set only during
+    /// [`Self::apply_finalized_at`].
+    finalizing_slot_start: Option<u64>,
 }
 
 /// The head after folding one view entry.
@@ -168,6 +175,7 @@ impl ChainState {
             folds: Vec::new(),
             l1_deposits: BTreeMap::new(),
             finalizing_at: None,
+            finalizing_slot_start: None,
         }
     }
 
@@ -418,6 +426,7 @@ impl ChainState {
                 finally_absent_keys: entry.finally_absent_keys,
                 final_slot: None,
                 final_index: None,
+                final_slot_start: None,
                 pinned_notes: entry.pinned_notes,
             })
             .collect();
@@ -505,8 +514,9 @@ impl ChainState {
         }
     }
 
-    /// [`Self::apply_finalized`] for an entry at `at` on L1: only deposits before it back its
-    /// mints. A held ancestor it finalizes is judged at `at` too.
+    /// [`Self::apply_finalized`] for an entry at `at` on L1, in a slot starting at `slot_start`
+    /// ms: only deposits before it back its mints, and its block's timestamp must be near
+    /// `slot_start`. A held ancestor it finalizes is judged at `at` and `slot_start` too.
     pub fn apply_finalized_at(
         &mut self,
         msg: MsgId,
@@ -514,10 +524,13 @@ impl ChainState {
         block: Option<&Block>,
         finally_absent_keys: &BTreeSet<SequencerKey>,
         at: Option<L1Order>,
+        slot_start: Option<u64>,
     ) -> Option<AcceptOutcome> {
-        let outer = std::mem::replace(&mut self.finalizing_at, at);
+        let outer_at = std::mem::replace(&mut self.finalizing_at, at);
+        let outer_start = std::mem::replace(&mut self.finalizing_slot_start, slot_start);
         let outcome = self.apply_finalized(msg, parent, block, finally_absent_keys);
-        self.finalizing_at = outer;
+        self.finalizing_at = outer_at;
+        self.finalizing_slot_start = outer_start;
         outcome
     }
 
@@ -722,6 +735,17 @@ impl ChainState {
             return AcceptOutcome::Parked(err);
         }
 
+        if let (Some(at), Some(slot_start)) = (self.finalizing_at, self.finalizing_slot_start)
+            && let Err(err) = timestamp::check_near_l1_slot(
+                block.header.block_id,
+                block.header.timestamp,
+                at.slot,
+                slot_start,
+            )
+        {
+            return AcceptOutcome::Parked(err);
+        }
+
         let applied = match self.folded(block, finally_absent_keys) {
             Some(folded) => Ok(folded),
             None => apply_with_retries(
@@ -877,6 +901,7 @@ mod tests {
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
             final_index: None,
+            final_slot_start: None,
             pinned_notes: BTreeSet::new(),
         }
     }
@@ -1353,8 +1378,14 @@ mod tests {
         restored.apply_extension(entries_for(&[genesis]));
 
         let before = L1Order { slot: 10, index: 1 };
-        let outcome =
-            restored.apply_finalized_at(msg(2), msg(1), Some(&block), NO_RELEASES, Some(before));
+        let outcome = restored.apply_finalized_at(
+            msg(2),
+            msg(1),
+            Some(&block),
+            NO_RELEASES,
+            Some(before),
+            None,
+        );
         assert!(matches!(
             outcome,
             Some(AcceptOutcome::Parked(
@@ -1835,6 +1866,94 @@ mod tests {
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
         assert_head_is_the_fold(&chain);
+    }
+
+    /// Finalizes `entry` in a slot starting at `slot_start` ms.
+    fn finalize_in_slot(
+        chain: &mut ChainState,
+        entry: &ChannelEntry,
+        slot_start: u64,
+    ) -> Option<AcceptOutcome> {
+        chain.apply_finalized_at(
+            entry.msg,
+            entry.parent,
+            entry.block.as_ref(),
+            NO_RELEASES,
+            Some(L1Order { slot: 7, index: 0 }),
+            Some(slot_start),
+        )
+    }
+
+    #[test]
+    fn a_final_block_stamped_far_before_its_l1_slot_parks() {
+        use crate::timestamp::MAX_LAG_OF_L1_SLOT_MS;
+
+        // Block 2 is stamped 200 ms. The lead side is covered in `timestamp`'s own tests: a block
+        // this early cannot be too far ahead of any slot.
+        let blocks = chain_of(2);
+        let entries = entries_for(&blocks);
+        let slot_start = 200 + MAX_LAG_OF_L1_SLOT_MS + 1;
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.apply_extension(entries.clone());
+        // Genesis is exempt wherever it lands.
+        assert!(matches!(
+            finalize_in_slot(&mut chain, &entries[0], slot_start),
+            Some(AcceptOutcome::Applied(_))
+        ));
+
+        let outcome = finalize_in_slot(&mut chain, &entries[1], slot_start);
+
+        assert!(matches!(
+            outcome,
+            Some(AcceptOutcome::Parked(BlockIngestError::TimestampOffL1Slot {
+                timestamp: 200,
+                slot: 7,
+                slot_start: start,
+            })) if start == slot_start
+        ));
+        assert_eq!(chain.final_tip().map(|tip| tip.block_id), Some(1));
+    }
+
+    #[test]
+    fn a_final_block_stamped_near_its_l1_slot_applies() {
+        use crate::timestamp::{MAX_LAG_OF_L1_SLOT_MS, MAX_LEAD_OF_L1_SLOT_MS};
+
+        let blocks = chain_of(2);
+        let entries = entries_for(&blocks);
+        for slot_start in [
+            200 + MAX_LAG_OF_L1_SLOT_MS,
+            200,
+            200_u64.saturating_sub(MAX_LEAD_OF_L1_SLOT_MS),
+        ] {
+            let mut chain = ChainState::new(claimed_initial_state());
+            chain.apply_extension(entries.clone());
+            finalize_in_slot(&mut chain, &entries[0], slot_start);
+
+            assert!(matches!(
+                finalize_in_slot(&mut chain, &entries[1], slot_start),
+                Some(AcceptOutcome::Applied(_))
+            ));
+            assert_eq!(chain.final_tip().map(|tip| tip.block_id), Some(2));
+        }
+    }
+
+    #[test]
+    fn a_final_block_without_its_slot_start_skips_the_l1_check() {
+        let blocks = chain_of(2);
+        let entries = entries_for(&blocks);
+        let mut chain = ChainState::new(claimed_initial_state());
+        chain.apply_extension(entries.clone());
+        for entry in &entries {
+            let outcome = chain.apply_finalized_at(
+                entry.msg,
+                entry.parent,
+                entry.block.as_ref(),
+                NO_RELEASES,
+                Some(L1Order { slot: 7, index: 0 }),
+                None,
+            );
+            assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
+        }
     }
 
     #[test]

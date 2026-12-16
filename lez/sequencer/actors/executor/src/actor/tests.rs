@@ -569,6 +569,7 @@ pub(super) fn finalized_updates(
                         finally_absent_keys: BTreeSet::new(),
                         final_slot: Some(finalized.slot),
                         final_index: Some(0),
+                        final_slot_start: None,
                         pinned_notes: std::collections::BTreeSet::new(),
                     }],
                     deposits: Vec::new(),

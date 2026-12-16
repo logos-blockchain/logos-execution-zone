@@ -29,6 +29,9 @@ pub enum Error {
     #[error("Node request failed")]
     NodeRequestFailed(#[source] anyhow::Error),
 
+    #[error("The node's L1 era schedule gives no slot clock")]
+    InvalidL1TimeSchedule(#[source] chain_state::timestamp::SlotClockError),
+
     #[error("The node holds no final block at slot {0}")]
     FinalBlockMissing(u64),
 

@@ -257,6 +257,7 @@ impl<S: BedrockStorage> Actor for BedrockActor<S> {
                         return Ok(signal)
                     }
                     event = followed.next_event() => {
+                        followed.ensure_slot_clock(&event).await?;
                         let span = info_span!("bedrock_event", otel.name = channel::span_name(&event));
                         span.in_scope(|| {
                             followed.on_event(event, &mut self.config_index, &mut self.deliveries)

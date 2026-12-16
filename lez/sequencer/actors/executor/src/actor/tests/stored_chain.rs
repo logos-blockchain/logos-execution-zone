@@ -77,6 +77,7 @@ pub(in crate::actor) fn with_view(store: CannedStore) -> CannedStore {
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
                 final_index: None,
+                final_slot_start: None,
                 pinned_notes: std::collections::BTreeSet::new(),
             };
             parent = entry.msg;

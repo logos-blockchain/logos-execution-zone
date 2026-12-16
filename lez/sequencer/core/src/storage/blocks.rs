@@ -356,6 +356,7 @@ mod tests {
                     finally_absent_keys: BTreeSet::new(),
                     final_slot: None,
                     final_index: None,
+                    final_slot_start: None,
                     pinned_notes: BTreeSet::new(),
                 };
                 parent = entry.msg;

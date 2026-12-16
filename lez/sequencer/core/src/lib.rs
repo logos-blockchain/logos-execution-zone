@@ -406,6 +406,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     entry.block.as_ref(),
                     &entry.finally_absent_keys,
                     entry.final_order(),
+                    entry.final_slot_start,
                 );
                 let (Some(block), Some(outcome)) = (&entry.block, outcome) else {
                     continue;
@@ -2200,6 +2201,7 @@ pub async fn record_published_block<S: CoreStorage>(
         finally_absent_keys: full_stake_releases::finalize_unstake_keys(&block),
         final_slot: None,
         final_index: None,
+        final_slot_start: None,
         pinned_notes: pinned_notes.iter().map(note_key).collect(),
     });
     match record {
