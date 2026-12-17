@@ -247,17 +247,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
                 info!("No stored channel view; starting on the final tier");
                 false
             }
-            Some(view) => match chain.restore_view(&view.bytes) {
-                Ok(()) => true,
-                Err(err) => {
-                    warn!(
-                        error = %err,
-                        "Stored channel view does not decode; starting on the final tier"
-                    );
-                    trim_stored_head(storage_ref, &chain).await?;
-                    false
-                }
-            },
+            Some(view) => {
+                chain.restore_view(&view.bytes).map_err(|err| {
+                    Error::StorageInconsistency(format!(
+                        "Stored channel view does not decode, a storage migration is missing: {err}"
+                    ))
+                })?;
+                true
+            }
         };
         let stored_deposits = pending_deposits(storage_ref).await?;
         sequencer_core::record_stored_l1_deposits(&mut chain, &stored_deposits);

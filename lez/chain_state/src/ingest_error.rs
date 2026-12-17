@@ -12,6 +12,8 @@ pub enum BlockIngestError {
     Deserialize(String),
     #[error("Unexpected block id: expected {expected}, got {got}")]
     UnexpectedBlockId { expected: u64, got: u64 },
+    #[error("Block {block_id} is on a finalized entry off the channel lineage")]
+    OffLineage { block_id: u64 },
     #[error("Broken chain link: expected prev {expected_prev}, got {got_prev}")]
     BrokenChainLink {
         expected_prev: HashType,
@@ -127,7 +129,10 @@ impl BlockIngestError {
     /// Whether the failure is the block's producer's doing, rather than this node's own state.
     #[must_use]
     pub const fn blames_producer(&self) -> bool {
-        !matches!(self, Self::UndecodableSystemRegistry)
+        !matches!(
+            self,
+            Self::UndecodableSystemRegistry | Self::OffLineage { .. }
+        )
     }
 
     /// Whether the block is invalid in itself, rather than out of place on the tip.
@@ -135,6 +140,7 @@ impl BlockIngestError {
     pub const fn is_invalid_block(&self) -> bool {
         match self {
             Self::UnexpectedBlockId { .. }
+            | Self::OffLineage { .. }
             | Self::BrokenChainLink { .. }
             | Self::UndecodableSystemRegistry => false,
             Self::Deserialize(_)
