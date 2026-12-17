@@ -201,7 +201,7 @@ mod tests {
         assert!(!LeeError::UnknownProgram { at_root: true }.is_chargeable());
         assert!(
             LeeError::InvalidProgramBehavior(super::InvalidProgramBehaviorError::SetKeyFailed(
-                crate::signature::program::SetKeyError::ForeignSender
+                crate::signature::program::SetKeyError::NotARotation
             ))
             .is_chargeable()
         );
