@@ -752,7 +752,7 @@ fn public_account_evidence(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         alloc::{GlobalAlloc, Layout, System},
         cell::Cell,
@@ -806,7 +806,7 @@ mod tests {
         LIVE_ALLOCATIONS.with(|live| live.set(live.get().saturating_add(delta)));
     }
 
-    fn net_allocations(scenario: impl Fn()) -> isize {
+    pub fn net_allocations(scenario: impl Fn()) -> isize {
         scenario();
         let before = LIVE_ALLOCATIONS.with(Cell::get);
         scenario();

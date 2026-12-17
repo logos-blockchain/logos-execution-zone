@@ -223,6 +223,25 @@ typedef enum FfiProgramKind {
 } FfiProgramKind;
 
 /**
+ * What the sequencer reported for a transaction hash.
+ */
+typedef enum FfiReceiptStatus {
+  /**
+   * No receipt: the sequencer does not know the hash, or it names a block's trailing fee or
+   * clock transaction, which carry none. `wallet_ffi_get_transaction` tells the two apart.
+   */
+  FfiReceiptStatus_Unknown = 0,
+  /**
+   * Included, and its action applied.
+   */
+  FfiReceiptStatus_Applied = 1,
+  /**
+   * Included, but its action reverted. Its fee was still charged.
+   */
+  FfiReceiptStatus_Reverted = 2,
+} FfiReceiptStatus;
+
+/**
  * 32-byte array type for `AccountId`, keys, hashes, etc.
  */
 typedef struct FfiBytes32 {
@@ -1277,6 +1296,43 @@ typedef struct FfiCreateWalletOutput {
    */
   char *mnemonic;
 } FfiCreateWalletOutput;
+
+/**
+ * The receipt the sequencer reported for one transaction hash. Holds no heap memory.
+ */
+typedef struct FfiTransactionReceiptLookup {
+  enum FfiReceiptStatus status;
+  /**
+   * Set when every fee field is zero: a fee-exempt transaction (genesis or system-injected),
+   * which paid nothing. Always `false` when `status` is `Unknown`.
+   */
+  bool fee_exempt;
+  /**
+   * The receipt as reported, fees as exact little-endian `u128`s. All zeros when `status` is
+   * `Unknown`. Charged amount: `fee_base + tip`; `refund` went back to the payer.
+   */
+  struct FfiTransactionReceipt receipt;
+} FfiTransactionReceiptLookup;
+
+/**
+ * One transaction as the sequencer reported it.
+ *
+ * Owns `transaction` when it is non-null; release with `wallet_ffi_free_transaction_lookup`.
+ */
+typedef struct FfiTransactionLookup {
+  /**
+   * `false`: the sequencer has no transaction with this hash.
+   */
+  bool found;
+  /**
+   * The block the sequencer reports the transaction in; 0 when not found.
+   */
+  FfiBlockId block_id;
+  /**
+   * The transaction, or null when not found.
+   */
+  struct FfiTransaction *transaction;
+} FfiTransactionLookup;
 
 typedef struct FfiBytes32 FfiNullifierPublicKey;
 
@@ -2870,6 +2926,73 @@ enum FfiOperationError wallet_ffi_restore_data(struct WalletHandle *handle,
  * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
  */
 char *wallet_ffi_get_sequencer_addr(struct WalletHandle *handle);
+
+/**
+ * Look up the receipt the wallet's sequencer reports for a transaction hash.
+ *
+ * A receipt is the sequencer's report of an included transaction's outcome, not a proof of
+ * finality. `Unknown` is not a failure: it means the sequencer has no receipt for the hash.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `tx_hash`: The 32 hash bytes.
+ * - `out_lookup`: Written on every call that returns a code other than `NullPointer` for it; it
+ *   holds the `Unknown` value unless the call returns `Success`. It owns no memory.
+ *
+ * # Returns
+ * - `Success`: `out_lookup` holds the result, `Unknown` included.
+ * - `NullPointer`: `handle` or `out_lookup` is null.
+ * - `NetworkError`: the sequencer could not be reached or did not answer.
+ * - `SerializationError`: its reply could not be decoded.
+ * - `QueryError`: it answered with an error.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_lookup` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_transaction_receipt(struct WalletHandle *handle,
+                                                          struct FfiBytes32 tx_hash,
+                                                          struct FfiTransactionReceiptLookup *out_lookup);
+
+/**
+ * Look up a transaction by hash at the wallet's sequencer.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `tx_hash`: The 32 hash bytes.
+ * - `out_lookup`: Overwritten without being freed, so it must not hold an unreleased result.
+ *   Written on every call that returns a code other than `NullPointer` for it; it holds the
+ *   not-found value unless the call returns `Success`.
+ *
+ * # Returns
+ * - `Success`: `out_lookup` holds the result; `found == false` means the sequencer has no such
+ *   transaction.
+ * - `NullPointer`, `NetworkError`, `SerializationError`: as for
+ *   `wallet_ffi_get_transaction_receipt`.
+ * - `QueryError`: the sequencer answered with an error, or with a transaction whose hash is not
+ *   `tx_hash`.
+ *
+ * # Memory
+ * Release a `Success` result with `wallet_ffi_free_transaction_lookup`, found or not.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_lookup` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_transaction(struct WalletHandle *handle,
+                                                  struct FfiBytes32 tx_hash,
+                                                  struct FfiTransactionLookup *out_lookup);
+
+/**
+ * Release what a `wallet_ffi_get_transaction` result owns, and reset it to not-found.
+ *
+ * Null-safe, and safe to call again on a result it has already released.
+ *
+ * # Safety
+ * `lookup` must be null, or point to a result written by `wallet_ffi_get_transaction` (or one
+ * already released by this function) that nothing else frees.
+ */
+void wallet_ffi_free_transaction_lookup(struct FfiTransactionLookup *lookup);
 
 /**
  * Produce account id for public PDA.
