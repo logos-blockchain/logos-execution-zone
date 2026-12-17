@@ -1,6 +1,6 @@
 use lee_core::{
     FeeTransfer,
-    signing_key::{SigningKeyState, signature_program_id},
+    signing_key::{RotationCount, SignatureState, SigningKeyState, signature_program_id},
 };
 
 use super::*;
@@ -8,6 +8,7 @@ use crate::{
     HeadAuthError, ValidatedStateDiff, authenticate_transaction_at_head,
     public_transaction::WitnessEntry,
     signature::{AuthError, authenticate, current_key},
+    validated_state_diff::StateDiff,
 };
 
 const FEE: Balance = 5;
@@ -563,12 +564,12 @@ fn public_a_signer_whose_account_the_transaction_also_writes_ends_with_its_new_k
         0,
     )
     .unwrap();
-    // The debited sender's written account still carries the key it authenticated with.
+    // The debited sender's written account carries the key the signature program rotated it to.
     assert_eq!(
         diff.public_diff()[&sender.account_id()]
             .data
             .actor_state(signature_program_id()),
-        &key_at(&sender, 1)
+        &key_at(&sender, 2)
     );
     state.apply_state_diff(diff).unwrap();
 
@@ -579,6 +580,75 @@ fn public_a_signer_whose_account_the_transaction_also_writes_ends_with_its_new_k
         account.data.actor_state(signature_program_id()),
         &key_at(&sender, 2)
     );
+}
+
+fn unchecked(
+    signers: Vec<(AccountId, SigningKeyState)>,
+    public_diff: HashMap<AccountId, Account>,
+) -> ValidatedStateDiff {
+    ValidatedStateDiff::new_unchecked(StateDiff {
+        signers,
+        public_diff,
+        ..StateDiff::default()
+    })
+}
+
+// Settlement always rotates its signers through the signature program, so a diff that does not is
+// a state-machine bug: it is refused as invalid input, rejecting the block, and applies nothing.
+#[test]
+fn a_diff_whose_signer_the_signature_program_did_not_rotate_is_refused() {
+    let signer = TestSigner::new(51);
+    let account_id = signer.account_id();
+    let account = Account {
+        nonce: Nonce(1),
+        ..Account::funded(100)
+    }
+    .with_actor_state(signature_program_id(), key_at(&signer, 1));
+    let state = V03State::new().with_public_accounts([(account_id, account.clone())]);
+    let next = signer.key_state(Nonce(2));
+    let written = |data: Account| HashMap::from([(account_id, data)]);
+    let rotated_to = |key: SigningKeyState, rotation_count: u128| {
+        written(
+            account.clone().with_actor_state(
+                signature_program_id(),
+                SignatureState {
+                    key,
+                    rotation_count: RotationCount(rotation_count),
+                }
+                .encode(),
+            ),
+        )
+    };
+
+    for public_diff in [
+        HashMap::new(),
+        rotated_to(next, 3),
+        rotated_to(signer.key_state(Nonce(3)), 2),
+        written(
+            Account {
+                nonce: Nonce(1),
+                ..Account::funded(90)
+            }
+            .with_actor_state(signature_program_id(), key_at(&signer, 1)),
+        ),
+    ] {
+        let mut applied = state.clone();
+        assert_invalid(
+            applied.apply_state_diff(unchecked(vec![(account_id, next)], public_diff)),
+            &format!("Signer {account_id} was not rotated"),
+        );
+        assert_eq!(applied.get_account_by_id(account_id), account);
+    }
+
+    let mut applied = state.clone();
+    applied
+        .apply_state_diff(unchecked(vec![(account_id, next)], rotated_to(next, 2)))
+        .expect("a signer rotated to its next key one past its count applies");
+    assert_eq!(applied.get_account_by_id(account_id).nonce, Nonce(2));
+    let mut state = state;
+    state
+        .apply_state_diff(unchecked(Vec::new(), HashMap::new()))
+        .expect("a diff without signers needs no rotation");
 }
 
 #[test]
@@ -905,12 +975,12 @@ fn privacy_a_signer_whose_account_the_transaction_also_writes_ends_with_its_new_
     let tx = privacy_shield(&state, &[&sender], &test_private_account_keys_1(), 10);
 
     let diff = ValidatedStateDiff::from_privacy_preserving_transaction(&tx, &state, 1, 0).unwrap();
-    // The debited sender's written account still carries the key it authenticated with.
+    // The debited sender's written account carries the key the signature program rotated it to.
     assert_eq!(
         diff.public_diff()[&sender.account_id()]
             .data
             .actor_state(signature_program_id()),
-        &key_at(&sender, 1)
+        &key_at(&sender, 2)
     );
     state.apply_state_diff(diff).unwrap();
 

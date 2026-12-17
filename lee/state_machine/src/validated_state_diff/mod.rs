@@ -14,13 +14,13 @@ use lee_core::{
         TransactionEntry, TransitionView, WholeExecution,
     },
     program::{PROGRAM_LOADER_ACCOUNT_ID, Publication, ReceiveInput, TransactionEvent, Transition},
-    signing_key::{SignatureState, SigningKeyState, signature_program_id},
+    signing_key::{SignatureRotation, SignatureState, SigningKeyState, signature_program_id},
 };
 use public_backend::PublicBackend;
 
 use crate::{
     PublicAccountEvidence, SignedTransaction, V03State, ensure,
-    error::{InvalidProgramBehaviorError, LeeError},
+    error::LeeError,
     privacy_preserving_transaction::{PrivacyPreservingTransaction, circuit::Proof},
     public_transaction::{PublicTransaction, WitnessEntry},
     signature::{authenticate, current_key},
@@ -72,7 +72,7 @@ pub struct StateDiff {
 /// downstream validation logic; that feature must never be enabled in a production build.
 pub struct ValidatedStateDiff(StateDiff);
 
-#[cfg(feature = "test-utils")]
+#[cfg(any(test, feature = "test-utils"))]
 impl ValidatedStateDiff {
     /// Test-only constructor that wraps an already-built [`StateDiff`] **without validating it**.
     ///
@@ -188,16 +188,22 @@ impl ValidatedStateDiff {
         let (diff, revert) = match result {
             Ok(diff) => (diff, None),
             // A chargeable action failure keeps no effects but still advances the
-            // signers' nonces and rotates their keys, so what `apply_state_diff`
-            // receives is the signers alone: the fee stays committed and the tx
+            // signers' nonces and rotates their keys: the fee stays committed and the tx
             // cannot be replayed.
-            Err(err) if err.is_chargeable() => (
-                Self(StateDiff {
-                    signers,
-                    ..StateDiff::default()
-                }),
-                Some(err.to_string()),
-            ),
+            Err(err) if err.is_chargeable() => {
+                match reverted(signers, state, block_id, timestamp) {
+                    Ok(diff) => (Self(diff), Some(err.to_string())),
+                    Err(error) => {
+                        return (
+                            ExecutionCharge {
+                                cycles,
+                                revert: None,
+                            },
+                            Err(error),
+                        );
+                    }
+                }
+            }
             // A non-chargeable failure is a structural defect a correct proposer
             // would never include; reject the whole block.
             Err(err) => {
@@ -304,6 +310,7 @@ impl ValidatedStateDiff {
             TransactionEntry::Sync(root),
             Vec::new(),
             None,
+            rotations(&signers, state)?,
             &[],
         )
         .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
@@ -403,10 +410,12 @@ impl ValidatedStateDiff {
 
         // 6. Entry: the public part runs a public root; a privately received message is spent by
         // its private action alone.
+        let rotations = rotations(&signers, state)?;
         let request = PublicPart::new(
             message.public_context.clone(),
             execution.public_root.clone(),
             execution.boundary.clone(),
+            rotations.clone(),
         )
         .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
         let mut cycles_used = 0;
@@ -455,6 +464,7 @@ impl ValidatedStateDiff {
                     message.public_context.clone(),
                     None,
                     fallback.boundary.clone(),
+                    rotations,
                 )
                 .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
                 let payer = if let Some(BoundaryStep::PrivateToPublic(crossing)) =
@@ -495,10 +505,7 @@ impl ValidatedStateDiff {
             // A declared fee is paid outside the proof: the revert keeps only the signers' nonce
             // advances and key rotations.
             (Err(err), None) if err.is_chargeable() && message.fee.is_some() => (
-                StateDiff {
-                    signers,
-                    ..StateDiff::default()
-                },
+                reverted(signers, state, block_id, timestamp)?,
                 Some(err.to_string()),
             ),
             (Err(err), _) => return Err(err),
@@ -517,12 +524,13 @@ impl ValidatedStateDiff {
 
     /// The diff reverted: only the signers' nonce advances and key rotations, as a chargeable
     /// failure keeps.
-    #[must_use]
-    pub fn into_signers_only(self) -> Self {
-        Self(StateDiff {
-            signers: self.0.signers,
-            ..StateDiff::default()
-        })
+    pub fn into_reverted(
+        self,
+        state: &V03State,
+        block_id: BlockId,
+        timestamp: Timestamp,
+    ) -> Result<Self, LeeError> {
+        reverted(self.0.signers, state, block_id, timestamp).map(Self)
     }
 
     pub(crate) fn into_state_diff(self) -> StateDiff {
@@ -647,21 +655,6 @@ fn settle(
             changed.then_some((account_id, post))
         })
         .collect();
-    // A signer's key is rotated when the diff is applied, which would overwrite a key a message
-    // set in this transaction.
-    for &(signer, _) in &diff.signers {
-        if let Some(post) = diff.public_diff.get(&signer) {
-            let post = post.data.actor_state(signature_program_id());
-            let unchanged = state.get_account_by_id_ref(signer).map_or_else(
-                || post.is_empty(),
-                |pre| pre.data.actor_state(signature_program_id()) == post,
-            );
-            ensure!(
-                unchanged,
-                InvalidProgramBehaviorError::SignerKeySetByMessage { account_id: signer }
-            );
-        }
-    }
     diff.new_commitments.extend(backend.finish()?);
     diff.events = events
         .into_iter()
@@ -675,6 +668,54 @@ fn settle(
         .map(|body| publish(state, &diff.recovery_bindings, Publication::Clear(body)))
         .collect::<Result<_, _>>()?;
     Ok(diff)
+}
+
+/// Each signer's rotation to its next key, one past its stored count.
+fn rotations(signers: &[Signer], state: &V03State) -> Result<Vec<SignatureRotation>, LeeError> {
+    signers
+        .iter()
+        .map(|&(signer, next)| {
+            let mut rotation_count = state.stored_rotation_count(signer)?;
+            rotation_count.increment();
+            Ok(SignatureRotation {
+                signer,
+                rotation_count,
+                next,
+            })
+        })
+        .collect()
+}
+
+/// A reverted transaction's diff: its signers' rotations alone, against the pre-transaction state.
+fn reverted(
+    signers: Vec<Signer>,
+    state: &V03State,
+    block_id: BlockId,
+    timestamp: Timestamp,
+) -> Result<StateDiff, LeeError> {
+    let request = WholeExecution::rotations_only(
+        PublicExecutionContext::default(),
+        rotations(&signers, state)?,
+    )
+    .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
+    let mut cycles_used = 0;
+    let backend = PublicBackend::new(
+        state,
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        &mut cycles_used,
+        BTreeSet::new(),
+        evidence(&signers, &[]),
+    );
+    settle(
+        backend,
+        |backend| Ok(request.execute(backend)?.public),
+        block_id,
+        timestamp,
+        StateDiff {
+            signers,
+            ..StateDiff::default()
+        },
+    )
 }
 
 fn evidence(

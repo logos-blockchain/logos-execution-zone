@@ -1011,6 +1011,7 @@ fn preparation_meters_a_public_self_call_chain_as_settlement_does() {
             TransactionEntry::Sync(tx.message.execution.root.clone()),
             Vec::new(),
             None,
+            Vec::new(),
             &[],
         )?
         .execute(&mut simulator)?;

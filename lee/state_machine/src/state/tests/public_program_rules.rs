@@ -412,6 +412,24 @@ fn an_async_message_to_the_signature_program_is_charged_and_reverted() {
     assert_charged_as_not_a_rotation(planted_signature_program(), &tx, &key);
 }
 
+// The signer's rotation declares its signature actor, so an async message there is delivered
+// within the transaction and refused, not published.
+#[test]
+fn an_async_message_to_a_signers_undeclared_signature_actor_is_charged_and_reverted() {
+    let key = TestSigner::new(1);
+    let sender = Actor::new(key.account_id(), scripted_id());
+    let signature = Actor::new(key.account_id(), signature_program_id());
+    let tx = public_tx(
+        sender,
+        vec![sender],
+        vec![Nonce(0)],
+        Script::write(vec![7; 4]).send_async(signature, &Script::default()),
+        &[&key],
+    );
+
+    assert_charged_as_not_a_rotation(planted_signature_program(), &tx, &key);
+}
+
 #[test]
 fn a_public_program_cannot_send_set_key() {
     let key = TestSigner::new(1);

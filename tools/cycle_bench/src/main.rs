@@ -299,6 +299,7 @@ impl Case {
             TransactionEntry::Sync(RootCall { to: root, message }),
             Vec::new(),
             None,
+            Vec::new(),
             &[],
         )?
         .execute(&mut meter)?;
