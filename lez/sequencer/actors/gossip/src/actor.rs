@@ -577,9 +577,15 @@ impl GossipActor {
                     gossipsub::MessageAcceptance::Ignore
                 } else if self.admitting.len() >= ADMISSION_QUEUE_CAPACITY {
                     tracing::debug!(tx_hash = %hash, "Ignoring gossiped tx: too many await the node");
+                    sequencer_gossip_actor_metrics::increment_admission_queue_overflow_total();
+                    // Not forwarded: the executor hasn't checked its signatures, and forwarding
+                    // every tx past the limit would forward any number of unchecked txs.
                     gossipsub::MessageAcceptance::Ignore
                 } else {
                     self.admitting.insert(hash);
+                    sequencer_gossip_actor_metrics::record_admission_queue_size(
+                        self.admitting.len(),
+                    );
                     let verdict = (self.submit)(*tx);
                     let message_id = message_id.clone();
                     let gossip = gossip.clone();
@@ -618,6 +624,7 @@ impl GossipActor {
             verdict,
         } = verdict;
         self.admitting.remove(&hash);
+        sequencer_gossip_actor_metrics::record_admission_queue_size(self.admitting.len());
         match &verdict {
             IngestVerdict::Admitted => {}
             IngestVerdict::Refused(reason) | IngestVerdict::AlreadySeen(reason) => {
@@ -905,6 +912,7 @@ impl Actor for GossipActor {
     type Error = Infallible;
 
     async fn on_start(args: Self::Args, _actor_ref: ActorRef<Self>) -> Result<Self, Infallible> {
+        sequencer_gossip_actor_metrics::init(ADMISSION_QUEUE_CAPACITY);
         Ok(args)
     }
 
