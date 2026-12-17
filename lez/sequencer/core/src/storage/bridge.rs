@@ -40,31 +40,41 @@ pub struct WithdrawalWrites {
 /// Writes recording the deposits of `observed` not already pending and dropping the records of
 /// `finalized`, with how many deposits they record.
 ///
-/// A deposit finalized along with being observed is never recorded.
+/// A deposit finalized along with being observed is never recorded, nor one that `never_mints`,
+/// and a pending record that `never_mints` is dropped.
 pub async fn deposit_writes<S: Stores<PendingDepositEventRecord>>(
     storage_ref: &ActorRef<S>,
     observed: Vec<PendingDepositEventRecord>,
     finalized: &HashSet<HashType>,
-) -> Result<(DepositWrites, usize), SendError<Get<PendingDepositEventRecord>, Error>> {
+    never_mints: impl Fn(&PendingDepositEventRecord) -> bool,
+) -> Result<(DepositWrites, usize), SendError<GetRange<PendingDepositEventRecord>, Error>> {
+    let pending = pending_deposits(storage_ref).await?;
+    let pending_ids: HashSet<HashType> =
+        pending.iter().map(|record| record.deposit_op_id).collect();
     let deletes = finalized
         .iter()
-        .map(|deposit_op_id| Delete::new(*deposit_op_id))
+        .copied()
+        .chain(
+            pending
+                .iter()
+                .filter(|record| !finalized.contains(&record.deposit_op_id) && never_mints(record))
+                .map(|record| record.deposit_op_id),
+        )
+        .map(Delete::new)
         .collect();
-    let mut stores = Vec::new();
 
     let mut seen = HashSet::new();
-    let mut recorded = 0_usize;
-    for record in observed.into_iter().filter(|record| {
-        !finalized.contains(&record.deposit_op_id) && seen.insert(record.deposit_op_id)
-    }) {
-        let pending = storage_ref
-            .ask(Get::<PendingDepositEventRecord>::new(record.deposit_op_id))
-            .await?;
-        if pending.is_none() {
-            stores.push(Store::new(record.deposit_op_id, record));
-            recorded = recorded.saturating_add(1);
-        }
-    }
+    let stores: Vec<_> = observed
+        .into_iter()
+        .filter(|record| {
+            !finalized.contains(&record.deposit_op_id)
+                && !pending_ids.contains(&record.deposit_op_id)
+                && seen.insert(record.deposit_op_id)
+                && !never_mints(record)
+        })
+        .map(|record| Store::new(record.deposit_op_id, record))
+        .collect();
+    let recorded = stores.len();
 
     Ok((DepositWrites { deletes, stores }, recorded))
 }
@@ -148,17 +158,20 @@ mod tests {
         }
     }
 
-    /// Records the deposits of `observed` and drops the records of the `finalized` op ids,
-    /// returning how many deposits were recorded.
+    /// Records the deposits of `observed` and drops the records of the `finalized` op ids and of
+    /// those that `never_mints`, returning how many deposits were recorded.
     async fn record_deposits(
         storage_ref: &ActorRef<MockStorageActor>,
         observed: Vec<PendingDepositEventRecord>,
         finalized: &[u8],
+        never_mints: &[u8],
     ) -> usize {
         let finalized = finalized.iter().map(|byte| HashType([*byte; 32])).collect();
-        let (writes, recorded) = deposit_writes(storage_ref, observed, &finalized)
-            .await
-            .expect("Failed to read the pending deposits");
+        let (writes, recorded) = deposit_writes(storage_ref, observed, &finalized, |record| {
+            never_mints.contains(&record.deposit_op_id.0[0])
+        })
+        .await
+        .expect("Failed to read the pending deposits");
         storage_ref
             .ask(WriteBatch(writes))
             .await
@@ -267,6 +280,7 @@ mod tests {
             record_deposits(
                 &storage_ref,
                 vec![deposit_record(1), deposit_record(2), deposit_record(2)],
+                &[],
                 &[]
             )
             .await,
@@ -278,6 +292,7 @@ mod tests {
             record_deposits(
                 &storage_ref,
                 vec![deposit_record(2), deposit_record(3)],
+                &[],
                 &[]
             )
             .await,
@@ -299,7 +314,7 @@ mod tests {
         let storage_ref = MockStorageActor::spawn(MockStorageActor::new());
 
         assert_eq!(
-            record_deposits(&storage_ref, vec![deposit_record(1)], &[1]).await,
+            record_deposits(&storage_ref, vec![deposit_record(1)], &[1], &[]).await,
             0
         );
         assert!(
@@ -319,9 +334,35 @@ mod tests {
             &storage_ref,
             vec![deposit_record(1), deposit_record(2)],
             &[],
+            &[],
         )
         .await;
-        record_deposits(&storage_ref, Vec::new(), &[1]).await;
+        record_deposits(&storage_ref, Vec::new(), &[1], &[]).await;
+
+        assert_eq!(
+            pending_deposits(&storage_ref)
+                .await
+                .expect("Failed to read the pending deposits"),
+            vec![deposit_record(2)]
+        );
+    }
+
+    /// A deposit that can never mint is neither recorded nor kept pending.
+    #[tokio::test]
+    async fn a_deposit_that_never_mints_is_not_kept() {
+        let storage_ref = MockStorageActor::spawn(MockStorageActor::new());
+
+        record_deposits(
+            &storage_ref,
+            vec![deposit_record(1), deposit_record(2)],
+            &[],
+            &[],
+        )
+        .await;
+        assert_eq!(
+            record_deposits(&storage_ref, vec![deposit_record(3)], &[], &[1, 3]).await,
+            0
+        );
 
         assert_eq!(
             pending_deposits(&storage_ref)

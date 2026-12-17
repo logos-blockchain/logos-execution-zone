@@ -204,6 +204,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                 .map(|(_, deposit)| sequencer_core::pending_deposit_event_record(deposit))
                 .collect(),
             &settled_deposits,
+            |record| sequencer_core::deposit_never_mints(self.chain.final_state(), record),
         )
         .await?;
         let (withdrawal_records_writes, unmatched_withdrawals) = withdrawal_writes(

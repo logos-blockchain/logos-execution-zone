@@ -122,7 +122,16 @@ fn deposit(op_id: [u8; 32]) -> DepositInfo {
         inputs: Inputs::empty(),
         notes: DepositRecreatedNotes::default(),
         amount: 5,
-        metadata: Metadata::new_unchecked(Vec::new()),
+        metadata: Metadata::new_unchecked(
+            borsh::to_vec(&bridge_core::DepositMetadata {
+                recipient: bridge_core::DepositRecipient::Identified(
+                    lee::PublicAccountEvidence::Key(lee::signature::initial_key(
+                        &testnet_initial_state::initial_pub_accounts_private_keys()[0].secret,
+                    )),
+                ),
+            })
+            .expect("deposit metadata encodes"),
+        ),
     }
 }
 

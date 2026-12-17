@@ -499,9 +499,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             self.tell_final_mints(&finalized_deposit_ids).await;
 
             let persisted = async {
-                let (deposit_records_writes, recorded_deposits) =
-                    deposit_writes(&self.storage_ref, deposit_records, &finalized_deposit_ids)
-                        .await?;
+                let (deposit_records_writes, recorded_deposits) = deposit_writes(
+                    &self.storage_ref,
+                    deposit_records,
+                    &finalized_deposit_ids,
+                    |record| deposit_never_mints(chain.final_state(), record),
+                )
+                .await?;
                 let (withdrawal_records_writes, unmatched_withdrawals) =
                     withdrawal_writes(&self.storage_ref, &HashSet::new(), &consumed_withdrawals)
                         .await?;
@@ -2141,6 +2145,28 @@ fn retain_on_branch(
                 .iter()
                 .all(|note| channel_notes.contains(&note.note_id))
     });
+}
+
+/// Whether a pending deposit can never mint: minted on the final state, or to a restricted account,
+/// which is logged. One this binary cannot build is kept for a release that can.
+#[must_use]
+pub fn deposit_never_mints(
+    final_state: &lee::V03State,
+    record: &PendingDepositEventRecord,
+) -> bool {
+    if deposit_already_minted(final_state, record.deposit_op_id) {
+        return true;
+    }
+    let restricted = build_bridge_deposit_tx_from_event(record)
+        .is_ok_and(|tx| extract_bridge_deposit_recipient(&tx).is_some_and(is_restricted_recipient));
+    if restricted {
+        warn!(
+            deposit = %hex::encode(record.deposit_op_id),
+            amount = record.amount,
+            "Dropping a deposit to a restricted account"
+        );
+    }
+    restricted
 }
 
 /// Whether `deposit_op_id`'s mint is already reflected in `state` — the bridge

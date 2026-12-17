@@ -68,7 +68,7 @@ use crate::{
     SequencerCore, TransactionOrigin, build_bridge_deposit_tx_from_event,
     build_finalize_unstake_tx, build_finalize_unstake_txs,
     config::{self, BedrockConfig, SequencerConfig},
-    config_target, deposit_already_minted, extract_bridge_deposit_recipient,
+    config_target, deposit_already_minted, deposit_never_mints, extract_bridge_deposit_recipient,
     is_restricted_recipient, is_sequencer_only_program, resubmittable_txs,
     storage::{
         self, ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord,
@@ -3078,6 +3078,38 @@ fn a_deposit_mint_names_its_recipient_and_fee_accounts_are_restricted() {
         assert!(is_restricted_recipient(account_id));
     }
     assert!(!is_restricted_recipient(deposit_recipient()));
+}
+
+#[test]
+fn only_a_minted_or_restricted_deposit_never_mints() {
+    let state = testnet_initial_state::initial_state();
+    let record = |op_id: u8, metadata: Vec<u8>| PendingDepositEventRecord {
+        deposit_op_id: HashType([op_id; 32]),
+        source_tx_hash: HashType([op_id; 32]),
+        amount: 1,
+        metadata,
+    };
+    let to = |recipient| borsh::to_vec(&DepositMetadata { recipient }).unwrap();
+    let inbox = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
+        program: programs::fee_account_id(),
+        seed: fee_core::fee_inbox_seed(),
+    });
+    let user = DepositRecipient::Identified(create_signing_key_for_account2().evidence());
+
+    assert!(deposit_never_mints(&state, &record(1, to(inbox))));
+    assert!(!deposit_never_mints(&state, &record(2, vec![0xff])));
+    assert!(!deposit_never_mints(&state, &record(3, to(user.clone()))));
+
+    let mut state = state;
+    let LeeTransaction::Public(mint) =
+        build_bridge_deposit_tx_from_event(&record(3, to(user.clone()))).unwrap()
+    else {
+        panic!("a bridge deposit is a public transaction");
+    };
+    state
+        .transition_from_public_transaction(&mint, 2, 0)
+        .unwrap();
+    assert!(deposit_never_mints(&state, &record(3, to(user))));
 }
 
 #[tokio::test]
