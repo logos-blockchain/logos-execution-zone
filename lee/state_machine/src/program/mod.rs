@@ -25,6 +25,9 @@ mod tests;
 /// `gas_limit` instead.
 pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
 
+/// The most bytes logged per guest output stream per run, and kept of a guest's failure message.
+const GUEST_OUTPUT_CAP: usize = 4096;
+
 /// What `execute_session` needs off a no-proof run: the committed journal and the user-cycle
 /// count. Narrower than `risc0_zkvm::SessionInfo`, which is `#[non_exhaustive]` and so cannot be
 /// built outside risc0.
@@ -39,6 +42,27 @@ pub(crate) struct SessionOutcome {
 pub struct Program {
     id: ProgramId,
     elf: Cow<'static, [u8]>,
+}
+
+/// Never fails a write: a node's stdout must not decide a transaction, nor a guest fill its logs.
+#[derive(Default)]
+struct GuestOutput {
+    logged: usize,
+}
+
+impl std::io::Write for GuestOutput {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let take = buf.len().min(GUEST_OUTPUT_CAP.saturating_sub(self.logged));
+        if take > 0 {
+            self.logged = self.logged.saturating_add(take);
+            tracing::debug!(target: "guest", output = ?String::from_utf8_lossy(&buf[..take]));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Program {
@@ -110,7 +134,10 @@ impl Program {
         cycle_budget: Cycles,
     ) -> Result<(Vec<u8>, Cycles), LeeError> {
         let mut env_builder = ExecutorEnv::builder();
-        env_builder.session_limit(Some(cycle_budget));
+        env_builder
+            .session_limit(Some(cycle_budget))
+            .stdout(GuestOutput::default())
+            .stderr(GuestOutput::default());
         write(&mut env_builder)?;
         let env = env_builder.build().unwrap();
 
@@ -175,7 +202,12 @@ fn execution_error(err: &anyhow::Error, cycle_budget: Cycles, r0vm: bool) -> Lee
     } else if r0vm && is_r0vm_host_failure(err, &root) {
         LeeError::HostFailure(format!("{err:#}"))
     } else {
-        LeeError::ProgramExecutionFailed(err.to_string())
+        let mut message = err.to_string();
+        if message.len() > GUEST_OUTPUT_CAP {
+            let end = message.floor_char_boundary(GUEST_OUTPUT_CAP);
+            message.truncate(end);
+        }
+        LeeError::ProgramExecutionFailed(message)
     }
 }
 
