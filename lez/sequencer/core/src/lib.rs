@@ -400,6 +400,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             for entry in finalized {
                 // A root lineage over a held tier is a store restored without its view.
                 let judgeable = chain.final_tip().is_some() && chain.final_msg() != MsgId::root();
+                let final_before = chain.final_msg();
                 let outcome = chain.apply_finalized_at(
                     entry.msg,
                     entry.parent,
@@ -435,7 +436,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 judged.push(faults::Finalized {
                     msg: entry.msg,
                     outcome,
-                    next: judgeable && chain.final_msg() == entry.msg,
+                    next: faults::became_next(
+                        judgeable,
+                        final_before,
+                        chain.final_msg(),
+                        entry.msg,
+                    ),
                 });
             }
             // Before the persist, as Bedrock stores the checkpoint past this update once it is.

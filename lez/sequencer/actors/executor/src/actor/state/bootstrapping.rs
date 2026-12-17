@@ -291,6 +291,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
         let judgeable = !was_empty && self.chain.final_msg() != MsgId::root();
+        let final_before = self.chain.final_msg();
         let outcome = self.chain.apply_finalized_at(
             msg,
             entry.parent,
@@ -312,7 +313,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             });
         }
 
-        let next = judgeable && self.chain.final_msg() == msg;
+        let next = faults::became_next(judgeable, final_before, self.chain.final_msg(), msg);
         let offence = match (signed, &outcome) {
             (Some(Signed::NotABlock(signer)), _) => Some(faults::not_a_block(msg, signer)),
             (Some(Signed::Block(signer)), Some(outcome)) => {

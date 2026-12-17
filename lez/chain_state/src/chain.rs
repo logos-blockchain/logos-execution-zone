@@ -16,7 +16,7 @@ use common::{
 use lee::V03State;
 use logos_blockchain_zone_sdk::core::mantle::{NoteId, ops::channel::MsgId};
 use sequencer_stake_core::SequencerKey;
-use tracing::{error, warn};
+use tracing::warn;
 
 use crate::{
     AcceptOutcome, BlockIngestError,
@@ -524,7 +524,8 @@ impl ChainState {
     /// A finalized entry chained on `parent`. Returns the final tier's outcome
     /// for its block, `None` when it carries none. `final_msg` moves only to an
     /// entry chained on it; anything else leaves the view if held, and its
-    /// block still applies to the final tier.
+    /// block only confirms the final tip, unless it is the final entry's own
+    /// next block.
     pub fn apply_finalized(
         &mut self,
         msg: MsgId,
@@ -545,15 +546,7 @@ impl ChainState {
         }
 
         if parent != self.final_msg {
-            let outcome = self.apply_finalized_redelivery(msg, block, finally_absent_keys);
-            if let (Some(AcceptOutcome::Applied(_)), Some(block)) = (&outcome, block) {
-                error!(
-                    block_id = block.header.block_id,
-                    msg_id = %msg,
-                    "Block in a finalized message extended the final tier"
-                );
-            }
-            return outcome;
+            return self.confirm_finalized_off_lineage(msg, block, finally_absent_keys);
         }
 
         self.apply_reconstructed(msg, block, finally_absent_keys)
@@ -572,18 +565,38 @@ impl ChainState {
         outcome
     }
 
-    /// A finalized entry not chained on `final_msg`: its block applies to the
-    /// final tier, `final_msg` stays, and a held copy leaves the view.
-    pub fn apply_finalized_redelivery(
+    /// A finalized entry not chained on `final_msg`: its block only confirms
+    /// the final tip (audit-reports#329), unless it is the final entry's own
+    /// block and next. A held copy leaves the view.
+    pub fn confirm_finalized_off_lineage(
         &mut self,
         msg: MsgId,
         block: Option<&Block>,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) -> Option<AcceptOutcome> {
-        // TODO: Drop this apply once host failures retry until they succeed (see
-        // `BlockIngestError::is_retryable`) and a store restored with a root `final_msg`
-        // over a held tier is repaired elsewhere.
-        let outcome = block.map(|block| self.apply_final_block(block, finally_absent_keys));
+        let next_id = self
+            .final_tip
+            .as_ref()
+            .map_or(lee::GENESIS_BLOCK_ID, |tip| tip.block_id.saturating_add(1));
+        let outcome = block.map(|block| {
+            if msg == self.final_msg && block.header.block_id == next_id {
+                return self.apply_final_block(block, finally_absent_keys);
+            }
+            self.check_against_final_tip(block).unwrap_or_else(|| {
+                AcceptOutcome::Parked(
+                    if self.final_tip.is_some() || block.header.block_id == next_id {
+                        BlockIngestError::OffLineage {
+                            block_id: block.header.block_id,
+                        }
+                    } else {
+                        BlockIngestError::UnexpectedBlockId {
+                            expected: next_id,
+                            got: block.header.block_id,
+                        }
+                    },
+                )
+            })
+        });
         let held_at = self.view.iter().position(|entry| entry.msg == msg);
         if let Some(idx) = held_at {
             self.view.remove(idx);
@@ -686,33 +699,37 @@ impl ChainState {
         }
     }
 
+    /// The final tip again is a re-delivery; a block below it parks. `None`
+    /// for any other block.
+    fn check_against_final_tip(&self, block: &Block) -> Option<AcceptOutcome> {
+        let tip = self.final_tip.as_ref()?;
+        if block.header.block_id == tip.block_id && block.header.hash == tip.hash {
+            // The caller settles a re-delivery's deposits, so its body must hash to the tip.
+            let computed = block.recompute_hash();
+            if computed != tip.hash {
+                return Some(AcceptOutcome::Parked(BlockIngestError::HashMismatch {
+                    computed,
+                    header: block.header.hash,
+                }));
+            }
+            return Some(AcceptOutcome::AlreadyApplied);
+        }
+        (block.header.block_id < tip.block_id).then(|| {
+            AcceptOutcome::Parked(BlockIngestError::UnexpectedBlockId {
+                expected: tip.block_id.saturating_add(1),
+                got: block.header.block_id,
+            })
+        })
+    }
+
     /// Applies a finalized block straight to the final tier.
     fn apply_final_block(
         &mut self,
         block: &Block,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) -> AcceptOutcome {
-        // The final tip again is a re-delivery. A block below it cannot be
-        // checked against the tier, so it is not taken as final; a different
-        // block at the tip height falls through to validation and parks.
-        if let Some(tip) = &self.final_tip {
-            if block.header.block_id == tip.block_id && block.header.hash == tip.hash {
-                // The caller settles a re-delivery's deposits, so its body must hash to the tip.
-                let computed = block.recompute_hash();
-                if computed != tip.hash {
-                    return AcceptOutcome::Parked(BlockIngestError::HashMismatch {
-                        computed,
-                        header: block.header.hash,
-                    });
-                }
-                return AcceptOutcome::AlreadyApplied;
-            }
-            if block.header.block_id < tip.block_id {
-                return AcceptOutcome::Parked(BlockIngestError::UnexpectedBlockId {
-                    expected: tip.block_id.saturating_add(1),
-                    got: block.header.block_id,
-                });
-            }
+        if let Some(outcome) = self.check_against_final_tip(block) {
+            return outcome;
         }
 
         if let Err(err) = check_injected_deposits(block, |op_id| {
@@ -1447,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finalized_block_off_the_lineage_advances_the_tier_not_the_lineage() {
+    fn a_finalized_block_off_the_lineage_does_not_extend_the_tier() {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(2);
         chain.apply_extension(entries_for(&blocks));
@@ -1456,14 +1473,13 @@ mod tests {
         // Block 2 again, on an entry we never saw.
         let outcome = chain.apply_finalized(msg(9), msg(8), Some(&blocks[1]), NO_RELEASES);
 
-        assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
-        assert_eq!(chain.final_tip().unwrap().block_id, 2);
+        assert!(matches!(
+            outcome,
+            Some(AcceptOutcome::Parked(BlockIngestError::OffLineage { .. }))
+        ));
+        assert_eq!(chain.final_tip().unwrap().block_id, 1);
         assert_eq!(chain.final_msg(), msg(1));
-        assert_eq!(chain.pin(), msg(2));
-        assert!(
-            chain.head_blocks().next().is_none(),
-            "the head drops the now-final block"
-        );
+        assert_eq!(head_id(&chain), Some(2));
         assert_head_is_the_fold(&chain);
     }
 
@@ -1969,22 +1985,21 @@ mod tests {
         chain.apply_extension(vec![entry(3, msg(2), Some(&blocks[2]))]);
         assert!(matches!(
             chain.apply_finalized(msg(3), msg(2), Some(&blocks[2]), NO_RELEASES),
-            Some(AcceptOutcome::Parked(_))
+            Some(AcceptOutcome::Parked(BlockIngestError::OffLineage { .. }))
         ));
         assert_eq!(chain.final_msg(), msg(1));
         assert!(chain.view().is_empty());
 
-        // A block past the gap still advances the tier, not the lineage.
         assert!(matches!(
             chain.apply_finalized(msg(9), msg(8), Some(&blocks[1]), NO_RELEASES),
-            Some(AcceptOutcome::Applied(_))
+            Some(AcceptOutcome::Parked(BlockIngestError::OffLineage { .. }))
         ));
-        assert_eq!(chain.final_tip().unwrap().block_id, 2);
+        assert_eq!(chain.final_tip().unwrap().block_id, 1);
         assert_eq!(chain.final_msg(), msg(1));
     }
 
     #[test]
-    fn a_late_redelivery_that_now_applies_does_not_rewind_the_lineage() {
+    fn a_late_block_off_the_lineage_does_not_extend_the_tier() {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(2);
         finalize_all(&mut chain, &blocks[..1]);
@@ -1994,10 +2009,53 @@ mod tests {
 
         assert!(matches!(
             chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES),
+            Some(AcceptOutcome::Parked(BlockIngestError::OffLineage { .. }))
+        ));
+        assert_eq!(chain.final_tip().unwrap().block_id, 1);
+        assert_eq!(chain.final_msg(), msg(3));
+    }
+
+    #[test]
+    fn the_final_entry_read_again_applies_its_block_once_it_is_next() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let blocks = chain_of(3);
+        finalize_all(&mut chain, &blocks[..1]);
+        chain.apply_finalized(msg(2), msg(1), None, NO_RELEASES);
+
+        // Only a block that is next: one skipping ahead parks.
+        assert!(matches!(
+            chain.apply_finalized(msg(2), msg(1), Some(&blocks[2]), NO_RELEASES),
+            Some(AcceptOutcome::Parked(_))
+        ));
+        assert!(matches!(
+            chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
-        assert_eq!(chain.final_msg(), msg(3));
+        assert_eq!(chain.final_msg(), msg(2));
+    }
+
+    #[test]
+    fn the_stored_view_layout_is_pinned() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let mut held = entry(1, MsgId::root(), None);
+        held.pinned_notes.insert([0xaa; 32]);
+        let signing = sequencer_stake_core::ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        held.finally_absent_keys
+            .insert(SequencerKey::new(signing.verifying_key().to_bytes()).unwrap());
+        chain.apply_extension(vec![held]);
+        chain.record_l1_deposits([deposit(
+            [7; 32],
+            HashType([5; 32]),
+            true,
+            Some(L1Order { slot: 9, index: 2 }),
+        )]);
+
+        // A change here needs a storage migration of the channel view.
+        assert_eq!(
+            hex::encode(chain.encode_view()),
+            "000000000000000000000000000000000000000000000000000000000000000001000000010101010101010101010101010101010101010101010101010101010101010100000000000000000000000000000000000000000000000000000000000000000001000000ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d101000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa010000000707070707070707070707070707070707070707070707070707070707070707050505050505050505050505050505050505050505050505050505050505050501000000d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d00101090000000000000002000000"
+        );
     }
 
     #[test]
@@ -2032,7 +2090,7 @@ mod tests {
 
         // A warm start re-reads entries 1 and 2 before resuming the lineage.
         for (block, n) in blocks[..2].iter().zip(1_u8..) {
-            chain.apply_finalized_redelivery(msg(n), Some(block), NO_RELEASES);
+            chain.confirm_finalized_off_lineage(msg(n), Some(block), NO_RELEASES);
         }
 
         assert_eq!(chain.final_msg(), msg(2));
@@ -2243,7 +2301,7 @@ mod tests {
         ]);
         mark_fold(&mut chain, 0);
 
-        chain.apply_finalized_redelivery(msg(9), None, NO_RELEASES);
+        chain.confirm_finalized_off_lineage(msg(9), None, NO_RELEASES);
 
         assert_eq!(chain.view().len(), 2);
         assert!(is_marked(&chain.folds[0].state));
