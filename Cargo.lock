@@ -11119,9 +11119,12 @@ dependencies = [
 name = "sequencer_rpc_server_actor"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "async-stream",
  "borsh",
  "bytesize",
  "common",
+ "futures",
  "jsonrpsee",
  "kameo",
  "lee",
@@ -11132,6 +11135,7 @@ dependencies = [
  "sequencer_rpc_server_actor_metrics",
  "sequencer_service_protocol",
  "sequencer_service_rpc",
+ "serde_json",
  "system_upgrader_core",
  "thiserror 2.0.18",
  "tokio",
