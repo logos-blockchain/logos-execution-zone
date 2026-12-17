@@ -1627,6 +1627,14 @@ InitializedSequencerServiceFFIResult sequencer_ffi_start_sequencer(const struct 
                                                                    const char *overrides_json);
 
 /**
+ * Sets the caller name `blockchain_module` sees; call before [`sequencer_ffi_start_sequencer`].
+ *
+ * # Safety
+ * `module_name` must be a valid C string.
+ */
+enum FfiOperationError sequencer_ffi_set_module_origin(const char *module_name);
+
+/**
  * Whether every task of the sequencer is still running, as its `/health` reports.
  *
  * Gossip is not part of it: without gossip the node keeps running on L1 alone. A sequencer that
@@ -2254,10 +2262,10 @@ enum FfiOperationError wallet_ffi_get_fee_state(struct WalletHandle *handle,
  * - `account_mentions`: Valid pointer to list of `FfiAccountMention`
  * - `root_mention`: Index into `account_mentions` of the actor the message is delivered to
  * - `message`: Valid pointer to the message bytes
- * - `payer`: Fee payer, or null to self-pay from the first funded signing account in
- *   `account_mentions` (the first signing account if none is funded). May be one of those signing
- *   accounts, or any other public account whose signing key the wallet holds (it co-signs without
- *   joining the account list).
+ * - `payer`: Fee payer, or null to self-pay from the best funded signing account in
+ *   `account_mentions` (an error if none is funded). May be one of those signing accounts, or any
+ *   other public account whose signing key the wallet holds (it co-signs without joining the
+ *   account list).
  * - `out_result`: Valid pointer to `FfiTransactionResult`
  *
  * # Returns
@@ -3249,6 +3257,45 @@ enum FfiOperationError wallet_ffi_transfer_public(struct WalletHandle *handle,
                                                   const struct FfiBytes32 *to,
                                                   const uint8_t (*amount)[16],
                                                   struct FfiTransferResult *out_result);
+
+/**
+ * Send a public token transfer to a recipient identified by its initial key.
+ *
+ * This supports the first credit of a public account whose signing key is not held
+ * by the sending wallet, using the same admission logic as the wallet CLI.
+ * Already-admitted recipients are also supported; their admission evidence
+ * is not needed and is discarded.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle
+ * - `from`: Source account ID (must be owned by this wallet)
+ * - `to_initial_key`: Recipient's initial signing key state
+ * - `amount`: Amount to transfer as little-endian [u8; 16]
+ * - `out_result`: Output pointer for transfer result
+ *
+ * # Returns
+ * - `Success` if the transfer was submitted successfully
+ * - `InsufficientFunds` if the source account doesn't have enough balance
+ * - `KeyNotFound` if the source account's signing key is not in this wallet
+ * - `InvalidKeyValue` if the recipient's initial key is invalid
+ * - `NullPointer` if a required pointer argument is null
+ * - Error code on other failures
+ *
+ * # Memory
+ * The result must be freed with `wallet_ffi_free_transfer_result()`.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `from` must be a valid pointer to a `FfiBytes32` struct
+ * - `to_initial_key` must be a valid pointer to a `FfiSigningKeyState` struct
+ * - `amount` must be a valid pointer to a `[u8; 16]` array
+ * - `out_result` must be a valid pointer to a `FfiTransferResult` struct
+ */
+enum FfiOperationError wallet_ffi_transfer_public_with_initial_key(struct WalletHandle *handle,
+                                                                   const struct FfiBytes32 *from,
+                                                                   const struct FfiSigningKeyState *to_initial_key,
+                                                                   const uint8_t (*amount)[16],
+                                                                   struct FfiTransferResult *out_result);
 
 /**
  * Send a shielded token transfer.

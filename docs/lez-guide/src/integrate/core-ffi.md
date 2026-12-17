@@ -41,9 +41,7 @@ Null is not an error: it points an FFI wallet at a remote node, which most calle
 
 Seventeen functions. Lifecycle is `sequencer_ffi_setup`, then `sequencer_ffi_start_sequencer` and `sequencer_ffi_stop_sequencer`, mirroring the `setup` and `start` subcommands of `sequencer_service`, with options as JSON. `sequencer_ffi_is_healthy` answers like the node's `/health` route, and `sequencer_ffi_init_logger` turns on logging.
 
-Ten reads ask the in-process sequencer, not the indexer: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account (at most 100 per call, more returns `InvalidArgument`), events, executor status. Plus `sequencer_ffi_send_transaction`, and `sequencer_ffi_free_query_block_id_by_transaction` to free what one read returns.
-
-For history rather than current state, use the indexer ([Reading state from a client](reading-state.md) explains the split).
+Ten reads ask the in-process sequencer: account, block, block by hash, block by transaction hash, block range, last block, transaction, transactions by account (at most 100 per call, more returns `InvalidArgument`), events, executor status. Plus `sequencer_ffi_send_transaction`, and `sequencer_ffi_free_query_block_id_by_transaction` to free what one read returns.
 
 ## The wallet side
 
@@ -84,5 +82,3 @@ The build and link recipe above, creating a wallet from C with a null sequencer 
 ## Getting the header
 
 `core_ffi.h` is generated with cbindgen and committed, so you can read it without building. It is the authoritative signature list, 99 declarations long.
-
-The indexer has a separate header at `lez/indexer/ffi/indexer_ffi.h`, not covered here.

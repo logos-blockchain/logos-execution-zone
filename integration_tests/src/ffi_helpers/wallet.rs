@@ -137,6 +137,14 @@ unsafe extern "C" {
         out_result: *mut FfiTransferResult,
     ) -> error::FfiOperationError;
 
+    pub fn wallet_ffi_transfer_public_with_initial_key(
+        handle: *mut WalletHandle,
+        from: *const FfiBytes32,
+        to_initial_key: *const FfiSigningKeyState,
+        amount: *const [u8; 16],
+        out_result: *mut FfiTransferResult,
+    ) -> error::FfiOperationError;
+
     pub fn wallet_ffi_transfer_shielded(
         handle: *mut WalletHandle,
         from: *const FfiBytes32,

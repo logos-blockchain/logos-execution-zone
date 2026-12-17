@@ -100,7 +100,8 @@ fn test_wallet_ffi_transfer_generic_public() -> Result<()> {
             0,
             message_ptr,
             message_size,
-            std::ptr::null(),
+            // Both mentions sign, and auto-selection takes the better-funded one.
+            &raw const from,
             &raw mut transaction_result,
         )
         .unwrap();

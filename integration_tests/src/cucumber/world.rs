@@ -148,17 +148,6 @@ pub struct AccountState {
     pub public_receiver_label: Option<String>,
 }
 
-/// Indexer observations recorded during a scenario.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct IndexerState {
-    /// Last indexer block observed by a generic convergence step.
-    pub observed_height: Option<u64>,
-    /// Sequencer height used as the committee indexer convergence target.
-    pub committee_target_height: Option<u64>,
-    /// Actual indexer finalized height reached during committee convergence.
-    pub committee_finalized_height: Option<u64>,
-}
-
 /// Committee observations recorded during a multi-sequencer scenario.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CommitteeState {
@@ -177,8 +166,6 @@ pub struct EnvironmentState {
     pub accounts: AccountState,
     /// Transfer artifacts and transfer attempts.
     pub transfers: TransferState,
-    /// Indexer observations.
-    pub indexer: IndexerState,
     /// Multi-sequencer committee observations.
     pub committee: CommitteeState,
 }
@@ -387,7 +374,6 @@ impl CucumberWorld {
             )
             .field("accounts", &diagnostic_environment.accounts)
             .field("transfers", &diagnostic_environment.transfers)
-            .field("indexer", &diagnostic_environment.indexer)
             .field("committee", &diagnostic_environment.committee)
             .field("test_context", &self.test_context)
             .field("scenario_base_dir", &self.scenario_base_dir)
