@@ -304,8 +304,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         // ours means a different chain, not an offence to step over.
         if was_empty
             && let Some(block) = entry_block
-            && let Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) =
-                &outcome
+            && let Some(AcceptOutcome::Parked(err)) = &outcome
         {
             return Err(Error::BlockReconstructionFailed {
                 block_id: block.header.block_id,
@@ -380,7 +379,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     replayed.finalized.push(stored);
                 }
                 Some(AcceptOutcome::AlreadyApplied) | None => {}
-                Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) => {
+                Some(AcceptOutcome::Parked(err)) => {
                     let err = anyhow::anyhow!(err);
                     warn!(
                         block_id,
