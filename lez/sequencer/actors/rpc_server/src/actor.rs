@@ -18,6 +18,7 @@ use crate::{Result, error::Error};
 
 mod service;
 mod spans;
+mod subscription;
 
 /// Room for the base64 of the largest transaction any block can carry, about 2.4 MB, and the JSON
 /// around it.

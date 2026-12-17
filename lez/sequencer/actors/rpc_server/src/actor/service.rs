@@ -5,7 +5,7 @@ use common::{
     transaction::{LeeTransaction, SubmittedTransaction},
 };
 use jsonrpsee::{
-    core::async_trait,
+    core::{SubscriptionResult, async_trait},
     types::{ErrorCode, ErrorObjectOwned},
 };
 use kameo::{
@@ -20,10 +20,10 @@ use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
     Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    EventFilterKinds, EventFilterPlan, FeeStateQuote, GetEventsFilter, HashType, HexBytes,
-    MembershipProof, Nonce, PageLimit, PlanError, ProgramId, PublicationsPage, SequencerPublicKey,
-    SequencerStatus, SystemProposal, SystemProposalApproval, SystemProposalReport,
-    TransactionReceipt, ZoneId,
+    EventFilterKinds, EventFilterPlan, EventSubscriptionFilter, FeeStateQuote, GetEventsFilter,
+    HashType, HexBytes, MembershipProof, Nonce, PageLimit, PlanError, ProgramId, PublicationsPage,
+    SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
+    SystemProposalReport, TransactionReceipt, TransactionSubscriptionFilter, ZoneId,
 };
 use tracing::debug;
 
@@ -40,6 +40,71 @@ impl<E: ExecutorActorTrait> Service<E> {
             executor_ref,
             gossip,
         }
+    }
+
+    pub async fn produce_block_stream(
+        &self,
+        finality: Finality,
+        poll_interval: std::time::Duration,
+    ) -> Result<impl futures::Stream<Item = Result<Block, ErrorObjectOwned>>, ErrorObjectOwned>
+    {
+        let mut tip = match finality {
+            Finality::Final => self
+                .executor_ref
+                .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
+                .await
+                .map_err(map_executor_error)?,
+            Finality::Head => self
+                .executor_ref
+                .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+                .await
+                .map_err(map_executor_error)?,
+        }
+        .ok_or_else(|| {
+            ErrorObjectOwned::owned(
+                ErrorCode::InternalError.code(),
+                "Sequencer is not ready for streaming yet".to_string(),
+                None::<()>,
+            )
+        })?;
+
+        let stream_ref = self.executor_ref.clone();
+
+        Ok(async_stream::try_stream! {
+            loop {
+                let tip_next_opt = match finality {
+                    Finality::Final => {
+                        stream_ref
+                            .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
+                            .await
+                            .map_err(map_executor_error)?
+                    },
+                    Finality::Head => {
+                        stream_ref
+                            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+                            .await
+                            .map_err(map_executor_error)?
+                    },
+                };
+
+                let Some(tip_next) = tip_next_opt else { break };
+
+                for block_id in tip..=tip_next {
+                    let block_opt = stream_ref
+                                .ask(sequencer_executor_actor::protocol::GetBlock { block_id })
+                                .await
+                                .map_err(map_executor_error)?;
+
+                    let Some(block) = block_opt else { break };
+
+                    yield block;
+                }
+
+                tip = tip_next;
+
+                tokio::time::sleep(poll_interval).await;
+            }
+        })
     }
 }
 
@@ -602,6 +667,32 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         };
 
         Ok(events)
+    }
+
+    async fn subscribe_to_blocks(
+        &self,
+        _subscription_sink: jsonrpsee::PendingSubscriptionSink,
+        _finality: Option<Finality>,
+    ) -> SubscriptionResult {
+        todo!();
+    }
+
+    async fn subscribe_to_transactions(
+        &self,
+        _subscription_sink: jsonrpsee::PendingSubscriptionSink,
+        _filter: TransactionSubscriptionFilter,
+        _finality: Option<Finality>,
+    ) -> SubscriptionResult {
+        todo!();
+    }
+
+    async fn subscribe_to_events(
+        &self,
+        _subscription_sink: jsonrpsee::PendingSubscriptionSink,
+        _filter: EventSubscriptionFilter,
+        _finality: Option<Finality>,
+    ) -> SubscriptionResult {
+        todo!();
     }
 }
 
