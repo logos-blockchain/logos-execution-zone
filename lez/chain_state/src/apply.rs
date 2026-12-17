@@ -22,7 +22,7 @@ use fee_core::{
     state::FeeState,
     validity::{FeeError, accumulate_exec_gas, accumulate_stor_gas, validate_static_tx},
 };
-use lee::{GENESIS_BLOCK_ID, V03State};
+use lee::{GENESIS_BLOCK_ID, V03State, error::LeeError};
 use lee_core::{BlockId, Timestamp, program::TransactionEvent};
 use sequencer_stake_core::SequencerKey;
 use sha2::{Digest as _, Sha256};
@@ -76,10 +76,30 @@ pub enum AcceptOutcome {
     AlreadyApplied,
     /// Did not chain or failed to apply; the tip stays frozen.
     Parked(BlockIngestError),
-    /// Chained but failed to apply, possibly transiently
-    /// ([`BlockIngestError::is_retryable`]); nothing recorded, tip and state
-    /// untouched. The caller retries and parks once it gives up.
-    RetryableFailure(BlockIngestError),
+}
+
+/// A host failure of the executor is this node's, so it never counts against the block.
+fn transition_error(tx_index: u64, err: LeeError) -> BlockIngestError {
+    if let LeeError::HostFailure(reason) = err {
+        BlockIngestError::HostFailure { tx_index, reason }
+    } else {
+        BlockIngestError::StateTransition {
+            tx_index,
+            reason: format!("{:#}", anyhow::Error::from(err)),
+        }
+    }
+}
+
+/// A fee step's failure, unless the executor failed on this host.
+fn fee_error(tx_index: u64, step: &str, err: LeeError) -> BlockIngestError {
+    if matches!(err, LeeError::HostFailure(_)) {
+        transition_error(tx_index, err)
+    } else {
+        BlockIngestError::InvalidFeeClass {
+            tx_index,
+            reason: format!("{step} failed: {err}"),
+        }
+    }
 }
 
 /// Validates `block` against `tip`, then applies it to `state`.
@@ -221,10 +241,6 @@ pub fn apply_judged_block_to_state(
     let is_genesis = block.header.block_id == GENESIS_BLOCK_ID;
     for (tx_index, transaction) in user_txs.iter().enumerate() {
         let tx_index_u64 = u64::try_from(tx_index).expect("tx index fits in u64");
-        let state_transition = |err: anyhow::Error| BlockIngestError::StateTransition {
-            tx_index: tx_index_u64,
-            reason: format!("{err:#}"),
-        };
 
         // Genesis transactions transition directly; every other user transaction
         // settles its fee. Both surface the events their execution emitted.
@@ -238,7 +254,7 @@ pub fn apply_judged_block_to_state(
                     block.header.block_id,
                     block.header.timestamp,
                 )
-                .map_err(|err| state_transition(err.into()))?;
+                .map_err(|err| transition_error(tx_index_u64, err))?;
             (events, TransactionReceipt::EXEMPT)
         } else {
             let entries_before = finally_absent_keys
@@ -305,9 +321,11 @@ pub fn apply_judged_block_to_state(
 
     let fee_events = state
         .transition_from_public_transaction(fee_tx, block.header.block_id, block.header.timestamp)
-        .map_err(|err| BlockIngestError::StateTransition {
-            tx_index: user_txs.len().try_into().expect("tx index fits in u64"),
-            reason: format!("{:#}", anyhow::Error::from(err)),
+        .map_err(|err| {
+            transition_error(
+                user_txs.len().try_into().expect("tx index fits in u64"),
+                err,
+            )
         })?;
     collect_tx_events(&mut block_events, user_txs.len(), fee_entry, fee_events);
 
@@ -315,11 +333,13 @@ pub fn apply_judged_block_to_state(
     // none; this future-proofs the design with no bearing on current semantics.
     let clock_events = state
         .transition_from_public_transaction(clock_tx, block.header.block_id, block.header.timestamp)
-        .map_err(|err| BlockIngestError::StateTransition {
-            tx_index: (user_txs.len().saturating_add(1))
-                .try_into()
-                .expect("tx index fits in u64"),
-            reason: format!("{:#}", anyhow::Error::from(err)),
+        .map_err(|err| {
+            transition_error(
+                (user_txs.len().saturating_add(1))
+                    .try_into()
+                    .expect("tx index fits in u64"),
+                err,
+            )
         })?;
     collect_tx_events(
         &mut block_events,
@@ -459,10 +479,7 @@ pub fn settle_transaction(
         FeeClass::Exempt => {
             let diff = transaction
                 .compute_state_diff(state, block_id, timestamp)
-                .map_err(|err| BlockIngestError::StateTransition {
-                    tx_index,
-                    reason: format!("{:#}", anyhow::Error::from(err)),
-                })?;
+                .map_err(|err| transition_error(tx_index, err))?;
 
             // A deposit or dispatch forged in the injection shape still passes;
             // only verifying it against its source can close that (#809).
@@ -473,13 +490,9 @@ pub fn settle_transaction(
                 }
             })?;
 
-            let events =
-                state
-                    .apply_state_diff(diff)
-                    .map_err(|err| BlockIngestError::StateTransition {
-                        tx_index,
-                        reason: format!("{:#}", anyhow::Error::from(err)),
-                    })?;
+            let events = state
+                .apply_state_diff(diff)
+                .map_err(|err| transition_error(tx_index, err))?;
             (events, TransactionReceipt::EXEMPT)
         }
         FeeClass::Charged(view @ FeeTxView::Private { .. }) => settle_private_transaction(
@@ -574,10 +587,7 @@ fn settle_private_transaction(
         timestamp,
         cycle_budget,
     )
-    .map_err(|err| BlockIngestError::StateTransition {
-        tx_index,
-        reason: format!("{:#}", anyhow::Error::from(err)),
-    })?;
+    .map_err(|err| transition_error(tx_index, err))?;
     // The cycle count can overshoot the budget it ran out of.
     let charged_cycles = charge.cycles.min(cycle_budget);
     let gas_used_exec = accumulate_exec_gas(gas_used_exec, charged_cycles).map_err(gas_cap)?;
@@ -609,7 +619,7 @@ fn settle_private_transaction(
         })?;
     let events = state
         .apply_state_diff(diff)
-        .map_err(|err| fee_validity(format!("private action failed: {err}")))?;
+        .map_err(|err| fee_error(tx_index, "private action", err))?;
 
     // A surplus worth a note goes to the refund target, else to a bound payer; otherwise it
     // adds to the tip.
@@ -644,10 +654,10 @@ fn settle_private_transaction(
             block_id,
             timestamp,
         )
-        .map_err(|err| fee_validity(format!("private fee refund failed: {err}")))?;
+        .map_err(|err| fee_error(tx_index, "private fee refund", err))?;
         state
             .apply_state_diff(refund_diff)
-            .map_err(|err| fee_validity(format!("private fee refund failed: {err}")))?;
+            .map_err(|err| fee_error(tx_index, "private fee refund", err))?;
     }
 
     summary.gas_used_exec = gas_used_exec;
@@ -731,11 +741,11 @@ fn settle_charged_transaction(
         block_id,
         timestamp,
     )
-    .map_err(|err| fee_validity(format!("fee reserve failed: {err}")))?;
+    .map_err(|err| fee_error(tx_index, "fee reserve", err))?;
     // Reserve is a fee-internal move; its events are not the user's.
     state
         .apply_state_diff(reserve_diff)
-        .map_err(|err| fee_validity(format!("fee reserve failed: {err}")))?;
+        .map_err(|err| fee_error(tx_index, "fee reserve", err))?;
 
     // Phase 2: Action
     //
@@ -767,7 +777,7 @@ fn settle_charged_transaction(
             (charge, result, market::PRIVATE_VERIFY_GAS)
         }
     };
-    let action_diff = result.map_err(|err| fee_validity(format!("fee action failed: {err}")))?;
+    let action_diff = result.map_err(|err| fee_error(tx_index, "fee action", err))?;
     // r0 cycle count can overshoot, clamp to `gas_limit`
     let charged_cycles = charge.cycles.saturating_add(verify_gas).min(gas_limit);
 
@@ -798,7 +808,7 @@ fn settle_charged_transaction(
     // The action's events are the transaction's user-facing events.
     let action_events = state
         .apply_state_diff(action_diff)
-        .map_err(|err| fee_validity(format!("fee action failed: {err}")))?;
+        .map_err(|err| fee_error(tx_index, "fee action", err))?;
 
     // Phase 3: Refund
     //
@@ -822,11 +832,11 @@ fn settle_charged_transaction(
             block_id,
             timestamp,
         )
-        .map_err(|err| fee_validity(format!("fee refund failed: {err}")))?;
+        .map_err(|err| fee_error(tx_index, "fee refund", err))?;
         // Refund is a fee-internal move; its events are not the user's.
         state
             .apply_state_diff(refund_diff)
-            .map_err(|err| fee_validity(format!("fee refund failed: {err}")))?;
+            .map_err(|err| fee_error(tx_index, "fee refund", err))?;
     }
 
     summary.revenue_base = summary
@@ -1569,6 +1579,30 @@ mod tests {
                 .unwrap(),
             recipient_before
         );
+    }
+
+    #[test]
+    fn a_host_failure_is_not_taken_as_the_blocks() {
+        assert!(matches!(
+            transition_error(3, LeeError::HostFailure("broken pipe".into())),
+            BlockIngestError::HostFailure { tx_index: 3, .. }
+        ));
+        assert!(matches!(
+            transition_error(3, LeeError::ProgramExecutionFailed("guest panicked".into())),
+            BlockIngestError::StateTransition { tx_index: 3, .. }
+        ));
+        assert!(matches!(
+            fee_error(3, "fee refund", LeeError::HostFailure("broken pipe".into())),
+            BlockIngestError::HostFailure { tx_index: 3, .. }
+        ));
+        assert!(matches!(
+            fee_error(
+                3,
+                "fee refund",
+                LeeError::ProgramExecutionFailed("guest panicked".into())
+            ),
+            BlockIngestError::InvalidFeeClass { tx_index: 3, .. }
+        ));
     }
 
     #[test]

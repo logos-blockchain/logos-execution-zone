@@ -141,20 +141,8 @@ impl Program {
 
         // NOTE: risc0 bails with an untyped anyhow error and the r0vm IPC path
         // flattens it to a string. the best we can do is a string match...
-        let outcome = raw.map_err(|e| {
-            // check the root cause specifically to avoid spoofed errors
-            // like "Guest panicked: Session limit exceeded"
-            if e.root_cause()
-                .to_string()
-                .starts_with("Session limit exceeded:")
-            {
-                LeeError::OutOfGas {
-                    budget: cycle_budget,
-                }
-            } else {
-                LeeError::ProgramExecutionFailed(e.to_string())
-            }
-        })?;
+        let outcome =
+            raw.map_err(|e| execution_error(&e, cycle_budget, cfg!(not(feature = "prove"))))?;
 
         check_exit_code(
             outcome.exit_code,
@@ -173,6 +161,38 @@ impl Program {
         env_builder.write_slice(&to_frame(&payload));
         Ok(())
     }
+}
+
+/// The executor's error as lee's, `r0vm` when it came through the r0vm subprocess.
+fn execution_error(err: &anyhow::Error, cycle_budget: Cycles, r0vm: bool) -> LeeError {
+    // check the root cause specifically to avoid spoofed errors
+    // like "Guest panicked: Session limit exceeded"
+    let root = err.root_cause().to_string();
+    if root.starts_with("Session limit exceeded:") {
+        LeeError::OutOfGas {
+            budget: cycle_budget,
+        }
+    } else if r0vm && is_r0vm_host_failure(err, &root) {
+        LeeError::HostFailure(format!("{err:#}"))
+    } else {
+        LeeError::ProgramExecutionFailed(err.to_string())
+    }
+}
+
+/// Whether r0vm failed on this host rather than the guest, whose failure it reports as a bare
+/// message. Only the r0vm path asks: in process, a guest's own I/O errors could pose as one.
+fn is_r0vm_host_failure(err: &anyhow::Error, root: &str) -> bool {
+    err.chain().any(|cause| {
+        cause.is::<std::io::Error>()
+            || cause.is::<std::sync::mpsc::RecvTimeoutError>()
+            || cause.is::<std::string::FromUtf8Error>()
+    }) || [
+        "Child finished with:",
+        "Your installation of the r0vm server",
+        "failed to parse server version number",
+    ]
+    .iter()
+    .any(|prefix| root.starts_with(prefix))
 }
 
 /// Gates a finished session on its exit code.

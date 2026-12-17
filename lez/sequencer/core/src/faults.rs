@@ -109,11 +109,6 @@ mod tests {
         let finalized = [
             finalized(1, AcceptOutcome::Applied(vec![]), true),
             finalized(2, AcceptOutcome::AlreadyApplied, true),
-            finalized(
-                3,
-                AcceptOutcome::RetryableFailure(BlockIngestError::EmptyBlock),
-                true,
-            ),
             finalized(4, AcceptOutcome::Parked(BlockIngestError::EmptyBlock), true),
             finalized(5, AcceptOutcome::Parked(wrong_id.clone()), true),
             finalized(6, AcceptOutcome::Parked(wrong_id), false),

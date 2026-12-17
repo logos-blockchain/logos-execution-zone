@@ -147,3 +147,55 @@ fn nonzero_exit_is_rejected_with_its_cycles() {
         "expected ProgramExitedWithCode {{ code: 3, cycles > 0 }}, got: {err:?}"
     );
 }
+
+#[test]
+fn r0vm_failing_to_start_is_a_host_failure() {
+    use risc0_zkvm::Executor as _;
+
+    let err = risc0_zkvm::ExternalProver::new("ipc", "/nonexistent/r0vm")
+        .execute(ExecutorEnv::default(), &[])
+        .expect_err("there is no r0vm to spawn");
+
+    assert!(matches!(
+        super::execution_error(&err, 1, true),
+        LeeError::HostFailure(_)
+    ));
+    // In process, the same error is the guest's.
+    assert!(matches!(
+        super::execution_error(&err, 1, false),
+        LeeError::ProgramExecutionFailed(_)
+    ));
+}
+
+#[test]
+fn only_r0vm_failures_are_host_failures() {
+    let host = [
+        anyhow::Error::msg("Child finished with: 1"),
+        anyhow::Error::msg("Your installation of the r0vm server is not compatible"),
+        anyhow::Error::msg("failed to parse server version number"),
+        anyhow::Error::from(std::sync::mpsc::RecvTimeoutError::Timeout),
+    ];
+    for err in host {
+        assert!(
+            matches!(
+                super::execution_error(&err, 1, true),
+                LeeError::HostFailure(_)
+            ),
+            "{err}"
+        );
+    }
+    // A guest's failure reaches the client as r0vm's message, whatever the guest printed.
+    for guest in [
+        "Guest panicked: boom",
+        "Guest panicked: Child finished with: 1",
+    ] {
+        assert!(matches!(
+            super::execution_error(&anyhow::Error::msg(guest), 1, true),
+            LeeError::ProgramExecutionFailed(_)
+        ));
+    }
+    assert!(matches!(
+        super::execution_error(&anyhow::Error::msg("Session limit exceeded: 9"), 1, true),
+        LeeError::OutOfGas { budget: 1 }
+    ));
+}

@@ -23,7 +23,7 @@ use crate::{
     apply::{Tip, apply_judged_block_to_state, check_injected_deposits, validate_against_tip},
 };
 
-/// Attempts at a block whose failure may be transient before it counts as invalid.
+/// Attempts at a block whose failure may be transient before giving up on it.
 const APPLY_ATTEMPTS: usize = 3;
 
 /// One inscription on the channel's message lineage.
@@ -524,8 +524,7 @@ impl ChainState {
     /// A finalized entry chained on `parent`. Returns the final tier's outcome
     /// for its block, `None` when it carries none. `final_msg` moves only to an
     /// entry chained on it; anything else leaves the view if held, and its
-    /// block only confirms the final tip, unless it is the final entry's own
-    /// next block.
+    /// block only confirms the final tip.
     pub fn apply_finalized(
         &mut self,
         msg: MsgId,
@@ -546,7 +545,7 @@ impl ChainState {
         }
 
         if parent != self.final_msg {
-            return self.confirm_finalized_off_lineage(msg, block, finally_absent_keys);
+            return self.confirm_finalized_off_lineage(msg, block);
         }
 
         self.apply_reconstructed(msg, block, finally_absent_keys)
@@ -566,22 +565,17 @@ impl ChainState {
     }
 
     /// A finalized entry not chained on `final_msg`: its block only confirms
-    /// the final tip (audit-reports#329), unless it is the final entry's own
-    /// block and next. A held copy leaves the view.
+    /// the final tip (audit-reports#329). A held copy leaves the view.
     pub fn confirm_finalized_off_lineage(
         &mut self,
         msg: MsgId,
         block: Option<&Block>,
-        finally_absent_keys: &BTreeSet<SequencerKey>,
     ) -> Option<AcceptOutcome> {
         let next_id = self
             .final_tip
             .as_ref()
             .map_or(lee::GENESIS_BLOCK_ID, |tip| tip.block_id.saturating_add(1));
         let outcome = block.map(|block| {
-            if msg == self.final_msg && block.header.block_id == next_id {
-                return self.apply_final_block(block, finally_absent_keys);
-            }
             self.check_against_final_tip(block).unwrap_or_else(|| {
                 AcceptOutcome::Parked(
                     if self.final_tip.is_some() || block.header.block_id == next_id {
@@ -597,15 +591,9 @@ impl ChainState {
                 )
             })
         });
-        let held_at = self.view.iter().position(|entry| entry.msg == msg);
-        if let Some(idx) = held_at {
+        if let Some(idx) = self.view.iter().position(|entry| entry.msg == msg) {
             self.view.remove(idx);
-        }
-        // The folds sit on the final tier, so none survives it moving.
-        match held_at {
-            _ if matches!(outcome, Some(AcceptOutcome::Applied(_))) => self.fold_from(0),
-            Some(idx) => self.fold_from(idx),
-            None => {}
+            self.fold_from(idx);
         }
         outcome
     }
@@ -778,9 +766,6 @@ impl ChainState {
     /// The state and events the fold reached by applying `block`, when that
     /// fold sat on the final tier: `block` extends the final tip, so the head
     /// it was applied to holds the same chain as the final state.
-    ///
-    /// A block the fold skipped is applied again rather than taken as skipped,
-    /// so a transient failure gets another chance before it parks.
     fn folded(
         &self,
         block: &Block,
@@ -842,6 +827,11 @@ fn fold_block(
 }
 
 /// Applies `block` on a copy of `state`, retrying a failure that may be transient.
+///
+/// # Panics
+///
+/// When the executor keeps failing on this host: judging the block would fork this node, and a
+/// restart retries it from the store.
 fn apply_with_retries(
     tip: Option<&Tip>,
     block: &Block,
@@ -864,6 +854,10 @@ fn apply_with_retries(
                 );
                 attempt = attempt.saturating_add(1);
             }
+            Err(err) if err.is_retryable() => panic!(
+                "Block {} keeps failing on this host, not judging it: {err}",
+                block.header.block_id
+            ),
             Err(err) => return Err(err),
         }
     }
@@ -2016,26 +2010,6 @@ mod tests {
     }
 
     #[test]
-    fn the_final_entry_read_again_applies_its_block_once_it_is_next() {
-        let mut chain = ChainState::new(claimed_initial_state());
-        let blocks = chain_of(3);
-        finalize_all(&mut chain, &blocks[..1]);
-        chain.apply_finalized(msg(2), msg(1), None, NO_RELEASES);
-
-        // Only a block that is next: one skipping ahead parks.
-        assert!(matches!(
-            chain.apply_finalized(msg(2), msg(1), Some(&blocks[2]), NO_RELEASES),
-            Some(AcceptOutcome::Parked(_))
-        ));
-        assert!(matches!(
-            chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES),
-            Some(AcceptOutcome::Applied(_))
-        ));
-        assert_eq!(chain.final_tip().unwrap().block_id, 2);
-        assert_eq!(chain.final_msg(), msg(2));
-    }
-
-    #[test]
     fn the_stored_view_layout_is_pinned() {
         let mut chain = ChainState::new(claimed_initial_state());
         let mut held = entry(1, MsgId::root(), None);
@@ -2090,7 +2064,7 @@ mod tests {
 
         // A warm start re-reads entries 1 and 2 before resuming the lineage.
         for (block, n) in blocks[..2].iter().zip(1_u8..) {
-            chain.confirm_finalized_off_lineage(msg(n), Some(block), NO_RELEASES);
+            chain.confirm_finalized_off_lineage(msg(n), Some(block));
         }
 
         assert_eq!(chain.final_msg(), msg(2));
@@ -2301,7 +2275,7 @@ mod tests {
         ]);
         mark_fold(&mut chain, 0);
 
-        chain.confirm_finalized_off_lineage(msg(9), None, NO_RELEASES);
+        chain.confirm_finalized_off_lineage(msg(9), None);
 
         assert_eq!(chain.view().len(), 2);
         assert!(is_marked(&chain.folds[0].state));

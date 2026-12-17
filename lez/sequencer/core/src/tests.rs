@@ -6250,8 +6250,10 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
         )
     };
 
-    assert!(apply(fee_less).is_none());
-    let receipt = apply(paying).expect("a fee-paying stake is included");
+    assert!(apply(fee_less).unwrap().is_none());
+    let receipt = apply(paying)
+        .unwrap()
+        .expect("a fee-paying stake is included");
     assert!(receipt.success);
     let balance = state
         .get_account_by_id(funding_id)
@@ -6290,9 +6292,9 @@ async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
         )
     };
 
-    assert!(apply(TransactionOrigin::User).is_none());
-    assert!(apply(TransactionOrigin::Gossip).is_none());
-    assert!(apply(TransactionOrigin::Sequencer).is_some());
+    assert!(apply(TransactionOrigin::User).unwrap().is_none());
+    assert!(apply(TransactionOrigin::Gossip).unwrap().is_none());
+    assert!(apply(TransactionOrigin::Sequencer).unwrap().is_some());
 }
 
 #[tokio::test]
@@ -7573,6 +7575,55 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
             .iter()
             .any(|(_, included)| included.hash() == tx.hash()),
         "the next block includes the transaction"
+    );
+}
+
+#[tokio::test]
+async fn a_host_failure_skips_the_turn_and_keeps_its_transactions() {
+    let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let txs: Vec<_> = [(0, 1), (1, 0)]
+        .into_iter()
+        .map(|(from, to)| {
+            common::test_utils::create_transaction_native_token_transfer_in(
+                &zone,
+                accounts[from].account_id,
+                0,
+                accounts[to].account_id,
+                1,
+                &TestSigner::from(&accounts[from].secret),
+            )
+        })
+        .collect();
+    for tx in &txs {
+        sequencer.admit(tx).await.unwrap();
+        mempool_handle
+            .push((TransactionOrigin::User, tx.clone()))
+            .await
+            .unwrap();
+        sequencer.record_pending(tx);
+    }
+
+    sequencer.host_failure_on = Some(txs[1].hash());
+    assert!(sequencer.build_block_from_mempool().await.is_err());
+    sequencer.host_failure_on = None;
+
+    for tx in &txs {
+        assert_eq!(
+            sequencer.admit(tx).await.unwrap(),
+            crate::pending::Admission::Duplicate
+        );
+    }
+    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let included: Vec<_> = built
+        .mempool_transactions
+        .iter()
+        .map(|(_, tx)| tx.hash())
+        .collect();
+    assert_eq!(
+        included,
+        txs.iter().map(LeeTransaction::hash).collect::<Vec<_>>()
     );
 }
 

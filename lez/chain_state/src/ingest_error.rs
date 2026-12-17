@@ -107,6 +107,12 @@ pub enum BlockIngestError {
     },
     #[error("system_upgrader's registry in this node's state does not decode")]
     UndecodableSystemRegistry,
+    #[error("Executor failed on this host at transaction {tx_index}: {reason}")]
+    HostFailure {
+        /// Index of the transaction whose execution failed.
+        tx_index: u64,
+        reason: String,
+    },
 }
 
 impl From<common::system_upgrades::UndecodableRegistry> for BlockIngestError {
@@ -117,13 +123,9 @@ impl From<common::system_upgrades::UndecodableRegistry> for BlockIngestError {
 
 impl BlockIngestError {
     /// Whether the failure may be transient rather than a property of the block.
-    ///
-    /// FIXME: `StateTransition` is too coarse — its `reason` string mixes genuine
-    /// state-transition rejections with host failures of the risc0 executor. Once it
-    /// carries a structured cause, narrow this so only host failures retry.
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
-        matches!(self, Self::StateTransition { .. })
+        matches!(self, Self::HostFailure { .. })
     }
 
     /// Whether the failure is the block's producer's doing, rather than this node's own state.
@@ -131,7 +133,7 @@ impl BlockIngestError {
     pub const fn blames_producer(&self) -> bool {
         !matches!(
             self,
-            Self::UndecodableSystemRegistry | Self::OffLineage { .. }
+            Self::UndecodableSystemRegistry | Self::OffLineage { .. } | Self::HostFailure { .. }
         )
     }
 
@@ -142,7 +144,8 @@ impl BlockIngestError {
             Self::UnexpectedBlockId { .. }
             | Self::OffLineage { .. }
             | Self::BrokenChainLink { .. }
-            | Self::UndecodableSystemRegistry => false,
+            | Self::UndecodableSystemRegistry
+            | Self::HostFailure { .. } => false,
             Self::Deserialize(_)
             | Self::HashMismatch { .. }
             | Self::EmptyBlock
@@ -187,5 +190,23 @@ mod tests {
                 got: 7
             }
         ));
+    }
+
+    #[test]
+    fn only_a_host_failure_is_retried_and_it_blames_no_one() {
+        let host = BlockIngestError::HostFailure {
+            tx_index: 0,
+            reason: "broken pipe".into(),
+        };
+        assert!(host.is_retryable());
+        assert!(!host.blames_producer());
+        assert!(!host.is_invalid_block());
+
+        let rejected = BlockIngestError::StateTransition {
+            tx_index: 0,
+            reason: "guest panicked".into(),
+        };
+        assert!(!rejected.is_retryable());
+        assert!(rejected.blames_producer());
     }
 }

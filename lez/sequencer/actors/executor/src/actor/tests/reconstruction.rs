@@ -355,27 +355,6 @@ async fn a_reread_block_that_does_not_apply_is_not_reported() -> Result<()> {
     Ok(())
 }
 
-/// A final entry whose block never reached the tier applies on a warm start.
-#[test]
-async fn a_warm_start_applies_the_final_entrys_missing_block() -> Result<()> {
-    let [genesis, block2, block3] = three_blocks();
-    let store = final_through(&block2, Some(mock_msg_of(&block3)), &[]);
-
-    start(
-        &store,
-        vec![
-            finalized_at(&genesis, 10),
-            finalized_at(&block2, 15),
-            signed_at(&block3, 20),
-        ],
-    )
-    .await?;
-
-    assert_reconstructed(&store, &block3, 20);
-    assert!(!slash_recorded(&store));
-    Ok(())
-}
-
 /// A warm start re-reading a final entry whose block did not apply reports nothing.
 #[test]
 async fn a_reread_final_entry_is_not_reported_again() -> Result<()> {
