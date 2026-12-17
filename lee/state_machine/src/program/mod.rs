@@ -25,8 +25,14 @@ mod tests;
 /// `gas_limit` instead.
 pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
 
-/// The most bytes logged per guest output stream per run, and kept of a guest's failure message.
+/// The most bytes a run's guest writes, every descriptor but the journal together, and kept of its
+/// failure message. The host reads guest writes without metering them in cycles.
 const GUEST_OUTPUT_CAP: usize = 4096;
+
+/// One past the highest descriptor risc0 gives a guest pipe (its `sys_pipe` `MAX_FD`): holding
+/// them all, with stdin on 0, leaves a guest no pipe to fill. The executor takes 3 back for the
+/// journal.
+const GUEST_FDS: u32 = 1000;
 
 /// What `execute_session` needs off a no-proof run: the committed journal and the user-cycle
 /// count. Narrower than `risc0_zkvm::SessionInfo`, which is `#[non_exhaustive]` and so cannot be
@@ -44,20 +50,21 @@ pub struct Program {
     elf: Cow<'static, [u8]>,
 }
 
-/// Never fails a write: a node's stdout must not decide a transaction, nor a guest fill its logs.
-#[derive(Default)]
-struct GuestOutput {
-    logged: usize,
-}
+/// A run's guest output, logged at debug. A write past the cap fails the run, the same on every
+/// node; nothing about the host fails one.
+#[derive(Clone, Default)]
+struct GuestOutput(std::rc::Rc<std::cell::Cell<usize>>);
 
 impl std::io::Write for GuestOutput {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let take = buf.len().min(GUEST_OUTPUT_CAP.saturating_sub(self.logged));
-        if take > 0 {
-            self.logged = self.logged.saturating_add(take);
-            tracing::debug!(target: "guest", output = ?String::from_utf8_lossy(&buf[..take]));
+        let written = self.0.get();
+        let take = buf.len().min(GUEST_OUTPUT_CAP.saturating_sub(written));
+        if take == 0 && !buf.is_empty() {
+            return Err(std::io::Error::other("guest output past its cap"));
         }
-        Ok(buf.len())
+        self.0.set(written.saturating_add(take));
+        tracing::debug!(target: "guest", output = ?String::from_utf8_lossy(&buf[..take]));
+        Ok(take)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -133,11 +140,7 @@ impl Program {
         write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
         cycle_budget: Cycles,
     ) -> Result<(Vec<u8>, Cycles), LeeError> {
-        let mut env_builder = ExecutorEnv::builder();
-        env_builder
-            .session_limit(Some(cycle_budget))
-            .stdout(GuestOutput::default())
-            .stderr(GuestOutput::default());
+        let mut env_builder = guest_env(cycle_budget);
         write(&mut env_builder)?;
         let env = env_builder.build().unwrap();
 
@@ -188,6 +191,17 @@ impl Program {
         env_builder.write_slice(&to_frame(&payload));
         Ok(())
     }
+}
+
+/// An executor environment whose guest writes go to one capped [`GuestOutput`].
+fn guest_env(cycle_budget: Cycles) -> ExecutorEnvBuilder<'static> {
+    let mut env_builder = ExecutorEnv::builder();
+    env_builder.session_limit(Some(cycle_budget));
+    let output = GuestOutput::default();
+    for fd in 1..GUEST_FDS {
+        env_builder.write_fd(fd, output.clone());
+    }
+    env_builder
 }
 
 /// The executor's error as lee's, `r0vm` when it came through the r0vm subprocess.

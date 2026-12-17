@@ -201,15 +201,46 @@ fn only_r0vm_failures_are_host_failures() {
 }
 
 #[test]
-fn guest_output_never_fails_and_stops_logging_at_the_cap() {
+fn guest_output_fails_past_its_cap_across_descriptors() {
     use std::io::Write as _;
-    let mut out = GuestOutput::default();
-    let chunk = [b'x'; 3000];
-    assert_eq!(out.write(&chunk).unwrap(), 3000);
-    assert_eq!(out.write(&chunk).unwrap(), 3000);
-    assert_eq!(out.write(&chunk).unwrap(), 3000);
-    assert_eq!(out.logged, GUEST_OUTPUT_CAP);
-    out.flush().unwrap();
+    let mut stdout = GuestOutput::default();
+    let mut stderr = stdout.clone();
+    assert_eq!(stdout.write(&[b'x'; 3000]).unwrap(), 3000);
+    assert_eq!(
+        stderr.write(&[b'x'; 3000]).unwrap(),
+        GUEST_OUTPUT_CAP - 3000
+    );
+    assert!(stdout.write(b"x").is_err());
+    assert_eq!(stderr.write(&[]).unwrap(), 0);
+}
+
+/// Runs the `writes_large` guest: `mode` 1 writes `len` bytes `repeat` times to stdout, 2 to a
+/// pipe.
+fn write_large(mode: u32, len: u32, repeat: u32) -> anyhow::Result<()> {
+    let mut env_builder = super::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET);
+    env_builder.write(&(mode, len, repeat))?;
+    let session =
+        default_executor().execute(env_builder.build()?, test_methods::WRITES_LARGE_ELF)?;
+    assert_eq!(session.journal.bytes, b"done");
+    Ok(())
+}
+
+#[test]
+fn a_guest_writes_up_to_the_cap_and_opens_no_pipe() {
+    write_large(1, 1024, 4).unwrap();
+    for (err, reason) in [
+        (write_large(1, 1024, 5), "past its cap"),
+        (write_large(1, 64 << 20, 1), "past its cap"),
+        (write_large(2, 1, 1), "Could not allocate pipe"),
+    ] {
+        let err = err.unwrap_err();
+        let LeeError::ProgramExecutionFailed(message) =
+            super::execution_error(&err, 1, cfg!(not(feature = "prove")))
+        else {
+            panic!("a guest's write is the guest's: {err:#}");
+        };
+        assert!(format!("{err:#} {message}").contains(reason), "{err:#}");
+    }
 }
 
 #[test]
