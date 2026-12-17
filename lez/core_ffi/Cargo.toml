@@ -17,6 +17,7 @@ common.workspace = true
 programs.workspace = true
 wallet.workspace = true
 key_protocol.workspace = true
+borsh.workspace = true
 
 tokio = { features = ["rt-multi-thread"], workspace = true }
 tracing.workspace = true
