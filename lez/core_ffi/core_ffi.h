@@ -5,6 +5,16 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+/**
+ * The deadline a call gets when it passes 0.
+ */
+#define WALLET_FFI_CHAIN_DEFAULT_DEADLINE_MS 30000
+
+/**
+ * The longest deadline a call may ask for.
+ */
+#define WALLET_FFI_CHAIN_MAX_DEADLINE_MS 120000
+
 typedef enum FfiPublicAccountEvidenceKind {
   FfiPublicAccountEvidenceKind_Key = 0,
   FfiPublicAccountEvidenceKind_Pda,
@@ -167,6 +177,16 @@ typedef enum FfiOperationError {
    */
   FfiOperationError_InvalidHex = 28,
   /**
+   * The sequencer is not online yet (still bootstrapping from its channel); retry later.
+   */
+  FfiOperationError_SequencerNotReady = 29,
+  /**
+   * The sequencer's reply decoded but contradicts itself or the protocol: a record for
+   * another key, a block whose hash does not recompute, or one that breaks the block layout.
+   * A security signal, not a transient failure.
+   */
+  FfiOperationError_InconsistentResponse = 30,
+  /**
    * Internal error (catch-all).
    */
   FfiOperationError_InternalError = 99,
@@ -195,6 +215,186 @@ typedef enum FfiFeeKind {
   FfiFeeKind_Public = 1,
   FfiFeeKind_Private = 2,
 } FfiFeeKind;
+
+/**
+ * What the head lookup found.
+ */
+typedef enum FfiChainHeadStatus {
+  /**
+   * `head` holds a verified block at the head.
+   */
+  FfiChainHeadStatus_Present = 0,
+  /**
+   * The sequencer reports an empty chain.
+   */
+  FfiChainHeadStatus_Empty = 1,
+  /**
+   * The head moved on every attempt (it rewound between reading its id and its block). No
+   * claim about the chain is made; ask again.
+   */
+  FfiChainHeadStatus_Unsettled = 2,
+} FfiChainHeadStatus;
+
+/**
+ * The endpoint the wallet's client talks to.
+ */
+typedef enum FfiEndpointKind {
+  FfiEndpointKind_Http = 0,
+  /**
+   * A sequencer running in this process.
+   */
+  FfiEndpointKind_Embedded = 1,
+} FfiEndpointKind;
+
+/**
+ * How the zone an endpoint reports serving compares with the wallet's. Says nothing about which
+ * zone a returned block belongs to: see [`FfiZoneBinding`].
+ */
+typedef enum FfiZoneVerification {
+  /**
+   * The endpoint's zone was not compared with anything: the wallet has no configured zone and
+   * has not resolved one yet.
+   */
+  FfiZoneVerification_Unverified = 0,
+  /**
+   * The endpoint serves the zone the wallet config pins.
+   */
+  FfiZoneVerification_Configured = 1,
+  /**
+   * The endpoint serves the zone the wallet resolved earlier (its signing zone).
+   */
+  FfiZoneVerification_WalletResolved = 2,
+} FfiZoneVerification;
+
+/**
+ * Whether a returned block is bound to a zone by the protocol.
+ */
+typedef enum FfiZoneBinding {
+  /**
+   * Nothing in the block commits to a zone, so the endpoint's zone report does not establish
+   * the block's zone. The only value the pinned protocol supports.
+   */
+  FfiZoneBinding_Unbound = 0,
+} FfiZoneBinding;
+
+/**
+ * Why a reply was refused as inconsistent.
+ */
+typedef enum FfiChainViolation {
+  FfiChainViolation_None = 0,
+  /**
+   * The block's id is not the id asked for.
+   */
+  FfiChainViolation_BlockIdMismatch = 1,
+  /**
+   * The block's contents do not hash to its header hash.
+   */
+  FfiChainViolation_HashMismatch = 2,
+  /**
+   * Fewer than the two trailing fee and clock transactions.
+   */
+  FfiChainViolation_TooFewTransactions = 3,
+  /**
+   * Not exactly one receipt per transaction before the trailing two.
+   */
+  FfiChainViolation_ReceiptCount = 4,
+  /**
+   * The last transaction is not the clock transaction for this block's id and timestamp.
+   */
+  FfiChainViolation_ClockTransaction = 5,
+  /**
+   * The second to last transaction is not a fee transaction.
+   */
+  FfiChainViolation_FeeTransaction = 6,
+  /**
+   * A `system_upgrader` transaction anywhere but directly before the fee transaction.
+   */
+  FfiChainViolation_SystemUpgradePlacement = 7,
+  /**
+   * A sequencer-injected transaction with a receipt other than the fee-exempt one.
+   */
+  FfiChainViolation_SystemInjectionReceipt = 8,
+  /**
+   * Block 1 is not shaped like genesis.
+   */
+  FfiChainViolation_GenesisShape = 9,
+  /**
+   * The endpoint serves another zone than the wallet's.
+   */
+  FfiChainViolation_ZoneMismatch = 10,
+  /**
+   * The sequencer returned a transaction for another hash.
+   */
+  FfiChainViolation_TransactionHashMismatch = 11,
+} FfiChainViolation;
+
+/**
+ * A transaction's place in its block, as the pinned block layout fixes it.
+ */
+typedef enum FfiTransactionRole {
+  /**
+   * A user transaction. Its receipt is the block's receipt at the same position.
+   */
+  FfiTransactionRole_User = 0,
+  /**
+   * A bridge deposit the sequencer injected. Fee-exempt.
+   */
+  FfiTransactionRole_BridgeDeposit = 1,
+  /**
+   * The block's one `system_upgrader` transaction, directly before the fee transaction.
+   */
+  FfiTransactionRole_SystemUpgrade = 2,
+  /**
+   * The block's fee transaction, second to last. Has no receipt.
+   */
+  FfiTransactionRole_Fee = 3,
+  /**
+   * The block's clock transaction, last. Has no receipt.
+   */
+  FfiTransactionRole_Clock = 4,
+  /**
+   * A genesis setup transaction, in block 1. Fee-exempt.
+   */
+  FfiTransactionRole_Genesis = 5,
+} FfiTransactionRole;
+
+/**
+ * What the inclusion lookup found.
+ */
+typedef enum FfiInclusionStatus {
+  /**
+   * The transaction is in the block described.
+   */
+  FfiInclusionStatus_Found = 0,
+  /**
+   * The sequencer has no transaction with this hash.
+   */
+  FfiInclusionStatus_NotFound = 1,
+  /**
+   * The transaction moved between blocks on every attempt, or vanished after it was seen
+   * moving. No claim is made that it is absent; ask again.
+   */
+  FfiInclusionStatus_Unsettled = 2,
+} FfiInclusionStatus;
+
+/**
+ * What the sequencer reported for a transaction hash.
+ */
+typedef enum FfiReceiptStatus {
+  /**
+   * No receipt: the sequencer does not know the hash, or it names a block's trailing fee or
+   * clock transaction, which carry none. `wallet_ffi_get_transaction` tells the two apart.
+   */
+  FfiReceiptStatus_Unknown = 0,
+  /**
+   * Included, and its action applied.
+   */
+  FfiReceiptStatus_Applied = 1,
+  /**
+   * Included, but its action reverted. Its fee was still charged.
+   */
+  FfiReceiptStatus_Reverted = 2,
+} FfiReceiptStatus;
 
 /**
  * Enumeration to represent kinds of `FfiAccountIdentity`.
@@ -1081,6 +1281,155 @@ typedef struct FfiTransferResult {
 } FfiTransferResult;
 
 /**
+ * A verified block's header, status and counts. Holds no heap memory.
+ */
+typedef struct FfiBlockHeaderView {
+  struct FfiBlockHeader header;
+  /**
+   * As the sequencer reports it. Not covered by the block hash and not proven.
+   */
+  enum FfiBedrockStatus bedrock_status;
+  /**
+   * Transactions in the block, the trailing fee and clock transactions included.
+   */
+  uint64_t transaction_count;
+  /**
+   * Receipts in the block: `transaction_count - 2`.
+   */
+  uint64_t receipt_count;
+} FfiBlockHeaderView;
+
+/**
+ * Where an answer came from.
+ */
+typedef struct FfiChainProvenance {
+  enum FfiEndpointKind endpoint_kind;
+  /**
+   * SHA-256 of a domain tag and the endpoint URL without credentials or fragment; a fixed
+   * value for an embedded sequencer. Identifies the endpoint without exposing its URL.
+   */
+  struct FfiBytes32 endpoint_id;
+  /**
+   * The zone the endpoint reports serving, read in a separate request from the block.
+   */
+  struct FfiBytes32 endpoint_zone_id;
+  /**
+   * How that report compares with the wallet's zone. Not the block's provenance.
+   */
+  enum FfiZoneVerification endpoint_zone_verification;
+  /**
+   * Whether the block itself is bound to a zone: always `Unbound` at the pinned protocol.
+   */
+  enum FfiZoneBinding block_zone_binding;
+} FfiChainProvenance;
+
+/**
+ * The chain head. Holds no heap memory.
+ */
+typedef struct FfiChainHead {
+  enum FfiChainHeadStatus status;
+  /**
+   * Meaningful only when `status` is `Present`; zeroed otherwise.
+   */
+  struct FfiBlockHeaderView head;
+  struct FfiChainProvenance provenance;
+  /**
+   * Set only when the call returns `InconsistentResponse`.
+   */
+  enum FfiChainViolation violation;
+} FfiChainHead;
+
+/**
+ * A block's header. Holds no heap memory.
+ */
+typedef struct FfiBlockHeaderLookup {
+  bool found;
+  /**
+   * Meaningful only when `found`; zeroed otherwise.
+   */
+  struct FfiBlockHeaderView view;
+  struct FfiChainProvenance provenance;
+  /**
+   * Set only when the call returns `InconsistentResponse`.
+   */
+  enum FfiChainViolation violation;
+} FfiBlockHeaderLookup;
+
+typedef struct FfiVec_FfiTransactionRole {
+  enum FfiTransactionRole *entries;
+  uintptr_t len;
+  uintptr_t capacity;
+} FfiVec_FfiTransactionRole;
+
+/**
+ * A whole block. Owns `block` and `roles`; release with `wallet_ffi_free_block_lookup`.
+ */
+typedef struct FfiBlockLookup {
+  bool found;
+  /**
+   * The verified block, or null when not found.
+   */
+  struct FfiBlock *block;
+  /**
+   * One role per transaction in `block`, in order; empty when not found.
+   */
+  struct FfiVec_FfiTransactionRole roles;
+  struct FfiChainProvenance provenance;
+  /**
+   * Set only when the call returns `InconsistentResponse`.
+   */
+  enum FfiChainViolation violation;
+} FfiBlockLookup;
+
+/**
+ * The receipt the sequencer reported for one transaction hash. Holds no heap memory.
+ */
+typedef struct FfiTransactionReceiptLookup {
+  enum FfiReceiptStatus status;
+  /**
+   * Set when every fee field is zero: a fee-exempt transaction (genesis or system-injected),
+   * which paid nothing. Always `false` when `status` is `Unknown`.
+   */
+  bool fee_exempt;
+  /**
+   * The receipt as reported, fees as exact little-endian `u128`s. All zeros when `status` is
+   * `Unknown`. Charged amount: `fee_base + tip`; `refund` went back to the payer.
+   */
+  struct FfiTransactionReceipt receipt;
+} FfiTransactionReceiptLookup;
+
+/**
+ * Where a transaction sits. Holds no heap memory.
+ */
+typedef struct FfiTransactionInclusion {
+  enum FfiInclusionStatus status;
+  /**
+   * The rest is meaningful only when `status` is `Found`; zeroed otherwise.
+   */
+  FfiBlockId block_id;
+  struct FfiBytes32 block_hash;
+  /**
+   * As the sequencer reports it. Not proven.
+   */
+  enum FfiBedrockStatus bedrock_status;
+  /**
+   * Index in the block's transactions.
+   */
+  uint64_t position;
+  enum FfiTransactionRole role;
+  /**
+   * The block's own receipt at `position`, classified as T32.2 does; `Unknown` for the fee
+   * and clock transactions, which have none.
+   */
+  struct FfiTransactionReceiptLookup receipt;
+  struct FfiChainProvenance provenance;
+  /**
+   * Set only when the call returns `InconsistentResponse`.
+   */
+  enum FfiChainViolation violation;
+} FfiTransactionInclusion;
+
+/**
  * What every send declares in place of the wallet's defaults. A field whose `has_*` flag is
  * false keeps the default.
  */
@@ -1277,6 +1626,26 @@ typedef struct FfiCreateWalletOutput {
    */
   char *mnemonic;
 } FfiCreateWalletOutput;
+
+/**
+ * One transaction as the sequencer reported it.
+ *
+ * Owns `transaction` when it is non-null; release with `wallet_ffi_free_transaction_lookup`.
+ */
+typedef struct FfiTransactionLookup {
+  /**
+   * `false`: the sequencer has no transaction with this hash.
+   */
+  bool found;
+  /**
+   * The block the sequencer reports the transaction in; 0 when not found.
+   */
+  FfiBlockId block_id;
+  /**
+   * The transaction, or null when not found.
+   */
+  struct FfiTransaction *transaction;
+} FfiTransactionLookup;
 
 typedef struct FfiBytes32 FfiNullifierPublicKey;
 
@@ -2216,6 +2585,131 @@ enum FfiOperationError wallet_ffi_bridge_withdraw(struct WalletHandle *handle,
                                                   struct FfiTransferResult *out_result);
 
 /**
+ * Look up the chain head at the wallet's sequencer.
+ *
+ * The head is read as its id and then its block, two requests; the block is verified. If the
+ * head rewinds between them the pair is read again, and if it keeps moving the result is
+ * `Unsettled`, not an error. The result is a recent head, not an atomic snapshot.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `deadline_ms`: Async lookup timeout, including zone queries and retries; 0 for
+ *   [`WALLET_FFI_CHAIN_DEFAULT_DEADLINE_MS`], at most [`WALLET_FFI_CHAIN_MAX_DEADLINE_MS`]. Not a
+ *   hard wall-clock bound: session acquisition, synchronous processing and result marshalling may
+ *   extend call duration.
+ * - `out_head`: Written on every call that returns a code other than `NullPointer` for it. Owns no
+ *   memory.
+ *
+ * # Returns
+ * - `Success`: `out_head.status` is `Present`, `Empty` or `Unsettled`.
+ * - `NullPointer`: `handle` or `out_head` is null.
+ * - `InvalidArgument`: `deadline_ms` is above the maximum.
+ * - `NetworkError`: the sequencer could not be reached, or the deadline passed.
+ * - `SerializationError`: a reply could not be decoded.
+ * - `SequencerNotReady`: the sequencer is still bootstrapping.
+ * - `QueryError`: the sequencer answered with an error.
+ * - `InconsistentResponse`: a reply broke a rule; `out_head.violation` names it.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_head` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_chain_head(struct WalletHandle *handle,
+                                                 uint64_t deadline_ms,
+                                                 struct FfiChainHead *out_head);
+
+/**
+ * Look up a block's header at the wallet's sequencer.
+ *
+ * The whole block is downloaded and verified (the pinned sequencer serves no header-only
+ * read); only its header, status and counts cross the FFI.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `block_id`: The block id.
+ * - `deadline_ms`: As for `wallet_ffi_get_chain_head`.
+ * - `out_lookup`: Written on every call that returns a code other than `NullPointer` for it. Owns
+ *   no memory.
+ *
+ * # Returns
+ * - `Success`: `out_lookup.found` tells whether the sequencer has the block.
+ * - Otherwise as for `wallet_ffi_get_chain_head`.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_lookup` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_block_header(struct WalletHandle *handle,
+                                                   FfiBlockId block_id,
+                                                   uint64_t deadline_ms,
+                                                   struct FfiBlockHeaderLookup *out_lookup);
+
+/**
+ * Look up a whole block at the wallet's sequencer, verified, with each transaction's role.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `block_id`: The block id.
+ * - `deadline_ms`: As for `wallet_ffi_get_chain_head`.
+ * - `out_lookup`: Overwritten without being freed, so it must not hold an unreleased result.
+ *   Written on every call that returns a code other than `NullPointer` for it; it holds the
+ *   not-found value, owning nothing, unless the call returns `Success`.
+ *
+ * # Returns
+ * As for `wallet_ffi_get_block_header`.
+ *
+ * # Memory
+ * Release a `Success` result with `wallet_ffi_free_block_lookup`, found or not.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_lookup` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_block(struct WalletHandle *handle,
+                                            FfiBlockId block_id,
+                                            uint64_t deadline_ms,
+                                            struct FfiBlockLookup *out_lookup);
+
+/**
+ * Release what a `wallet_ffi_get_block` result owns, and reset it to not-found.
+ *
+ * Null-safe, and safe to call again on a result it has already released.
+ *
+ * # Safety
+ * `lookup` must be null, or point to a result written by `wallet_ffi_get_block` (or one already
+ * released by this function) that nothing else frees.
+ */
+void wallet_ffi_free_block_lookup(struct FfiBlockLookup *lookup);
+
+/**
+ * Look up where a transaction sits, at the wallet's sequencer.
+ *
+ * The transaction's block id is read (as `wallet_ffi_get_transaction` does), then that block,
+ * which is verified, then the transaction's position in it. Its receipt comes from the same
+ * block, so position, receipt and block hash agree. A transaction that moves between the reads
+ * is looked up again; if it keeps moving, or vanishes after moving, the result is `Unsettled`.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `tx_hash`: The 32 hash bytes.
+ * - `deadline_ms`: As for `wallet_ffi_get_chain_head`.
+ * - `out_inclusion`: Written on every call that returns a code other than `NullPointer` for it.
+ *   Owns no memory.
+ *
+ * # Returns
+ * - `Success`: `out_inclusion.status` is `Found`, `NotFound` or `Unsettled`.
+ * - Otherwise as for `wallet_ffi_get_chain_head`.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_inclusion` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_transaction_inclusion(struct WalletHandle *handle,
+                                                            struct FfiBytes32 tx_hash,
+                                                            uint64_t deadline_ms,
+                                                            struct FfiTransactionInclusion *out_inclusion);
+
+/**
  * Simulate sends and report their cost instead of sending them. A send then succeeds with a
  * null `tx_hash` and its result's `is_dry_run` set.
  *
@@ -2870,6 +3364,74 @@ enum FfiOperationError wallet_ffi_restore_data(struct WalletHandle *handle,
  * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
  */
 char *wallet_ffi_get_sequencer_addr(struct WalletHandle *handle);
+
+/**
+ * Look up the receipt the wallet's sequencer reports for a transaction hash.
+ *
+ * A receipt is the sequencer's report of an included transaction's outcome, not a proof of
+ * finality. `Unknown` is not a failure: it means the sequencer has no receipt for the hash.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `tx_hash`: The 32 hash bytes.
+ * - `out_lookup`: Written on every call that returns a code other than `NullPointer` for it; it
+ *   holds the `Unknown` value unless the call returns `Success`. It owns no memory.
+ *
+ * # Returns
+ * - `Success`: `out_lookup` holds the result, `Unknown` included.
+ * - `NullPointer`: `handle` or `out_lookup` is null.
+ * - `NetworkError`: the sequencer could not be reached or did not answer.
+ * - `SerializationError`: its reply could not be decoded.
+ * - `SequencerNotReady`: it is still bootstrapping; retry later.
+ * - `QueryError`: it answered with an error.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_lookup` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_transaction_receipt(struct WalletHandle *handle,
+                                                          struct FfiBytes32 tx_hash,
+                                                          struct FfiTransactionReceiptLookup *out_lookup);
+
+/**
+ * Look up a transaction by hash at the wallet's sequencer.
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle.
+ * - `tx_hash`: The 32 hash bytes.
+ * - `out_lookup`: Overwritten without being freed, so it must not hold an unreleased result.
+ *   Written on every call that returns a code other than `NullPointer` for it; it holds the
+ *   not-found value unless the call returns `Success`.
+ *
+ * # Returns
+ * - `Success`: `out_lookup` holds the result; `found == false` means the sequencer has no such
+ *   transaction.
+ * - `NullPointer`, `NetworkError`, `SerializationError`, `SequencerNotReady`: as for
+ *   `wallet_ffi_get_transaction_receipt`.
+ * - `QueryError`: the sequencer answered with an error.
+ * - `InconsistentResponse`: it answered with a transaction whose hash is not `tx_hash`.
+ *
+ * # Memory
+ * Release a `Success` result with `wallet_ffi_free_transaction_lookup`, found or not.
+ *
+ * # Safety
+ * - `handle` must be null or a valid wallet handle.
+ * - `out_lookup` must be null or valid for writes.
+ */
+enum FfiOperationError wallet_ffi_get_transaction(struct WalletHandle *handle,
+                                                  struct FfiBytes32 tx_hash,
+                                                  struct FfiTransactionLookup *out_lookup);
+
+/**
+ * Release what a `wallet_ffi_get_transaction` result owns, and reset it to not-found.
+ *
+ * Null-safe, and safe to call again on a result it has already released.
+ *
+ * # Safety
+ * `lookup` must be null, or point to a result written by `wallet_ffi_get_transaction` (or one
+ * already released by this function) that nothing else frees.
+ */
+void wallet_ffi_free_transaction_lookup(struct FfiTransactionLookup *lookup);
 
 /**
  * Produce account id for public PDA.

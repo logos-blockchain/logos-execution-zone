@@ -44,6 +44,7 @@ use crate::{
 
 pub mod account;
 pub mod bridge;
+pub mod chain;
 pub mod client;
 pub mod fees;
 pub mod generic_transaction;
@@ -51,6 +52,7 @@ pub mod group;
 pub mod keys;
 pub mod label;
 pub mod lifecycle;
+pub mod lookup;
 pub mod pda;
 pub mod pending;
 pub mod program_deployment;
