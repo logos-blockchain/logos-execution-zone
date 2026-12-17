@@ -610,6 +610,7 @@ pub fn simulate_public_transaction(
             TransactionEntry::Sync(root),
             Vec::new(),
             None,
+            Vec::new(),
             &[],
         )
         .map_err(|error| LeeError::InvalidInput(error.to_string()))
@@ -653,6 +654,7 @@ fn simulate_whole(
         input.root.clone().map(|witness| witness.body),
         claim_bodies(input),
         input.fee,
+        Vec::new(),
         &input.private_witnesses,
     )?
     .execute(&mut simulator)?
