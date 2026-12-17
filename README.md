@@ -102,21 +102,31 @@ lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git
   Ubuntu / Debian
 
 ```sh
-apt install build-essential clang libclang-dev libssl-dev pkg-config
+apt install build-essential clang libclang-dev libssl-dev pkg-config git-lfs
 ```
 
 - On Fedora
 
 ```sh
-sudo dnf install clang clang-devel openssl-devel pkgconf
+sudo dnf install clang clang-devel openssl-devel pkgconf git-lfs
 ```
 
 - On Mac
 
 ```sh
 xcode-select --install
-brew install pkg-config openssl
+brew install pkg-config openssl git-lfs
 ```
+
+### Set up Git LFS
+
+The test fixture dump is stored in Git LFS. Run once per machine, before cloning:
+
+```sh
+git lfs install
+```
+
+In a clone made without it, run `git lfs pull` to fetch the dump. Without it, tests that use the prebuilt fixture fail.
 
 ### Install Rust
 
