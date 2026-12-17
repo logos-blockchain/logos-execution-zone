@@ -8,7 +8,7 @@ use test_guest_core::Script;
 
 use crate::{
     error::LeeError,
-    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program},
+    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, GUEST_OUTPUT_CAP, GuestOutput, Program},
 };
 
 fn receive_input(program: &Program, message: Vec<u8>) -> ReceiveInput {
@@ -198,4 +198,26 @@ fn only_r0vm_failures_are_host_failures() {
         super::execution_error(&anyhow::Error::msg("Session limit exceeded: 9"), 1, true),
         LeeError::OutOfGas { budget: 1 }
     ));
+}
+
+#[test]
+fn guest_output_never_fails_and_stops_logging_at_the_cap() {
+    use std::io::Write as _;
+    let mut out = GuestOutput::default();
+    let chunk = [b'x'; 3000];
+    assert_eq!(out.write(&chunk).unwrap(), 3000);
+    assert_eq!(out.write(&chunk).unwrap(), 3000);
+    assert_eq!(out.write(&chunk).unwrap(), 3000);
+    assert_eq!(out.logged, GUEST_OUTPUT_CAP);
+    out.flush().unwrap();
+}
+
+#[test]
+fn a_guest_failure_message_is_capped() {
+    let err = anyhow::anyhow!("Guest panicked: {}", "\u{e9}".repeat(GUEST_OUTPUT_CAP));
+    let LeeError::ProgramExecutionFailed(message) = super::execution_error(&err, 1, false) else {
+        panic!("a guest panic is the guest's");
+    };
+    assert!(message.len() <= GUEST_OUTPUT_CAP);
+    assert!(message.starts_with("Guest panicked: \u{e9}"));
 }
