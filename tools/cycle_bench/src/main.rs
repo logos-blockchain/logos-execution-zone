@@ -320,7 +320,7 @@ impl ExecutionEnvironment for Meter {
     fn handle_message(
         &mut self,
         input: &ReceiveInput,
-        _: &TransitionView<'_>,
+        view: &TransitionView<'_>,
     ) -> Result<Transition> {
         let program_account_id = input.receiver.program_account_id;
         if program_account_id == NATIVE_TOKEN_PROGRAM_ID {
@@ -328,7 +328,7 @@ impl ExecutionEnvironment for Meter {
         }
         // Native, like the token program: no guest cycles to record.
         if program_account_id == signature_program_id() && input.from_own_program() {
-            return Ok(lee::signature::program::handle_message(input)?);
+            return Ok(lee::signature::program::handle_message(input, view.at_root())?);
         }
         if program_account_id == PROGRAM_LOADER_ACCOUNT_ID {
             const ABSENT: &ActorState = &ActorState::empty();

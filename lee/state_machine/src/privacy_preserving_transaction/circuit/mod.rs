@@ -290,8 +290,10 @@ impl ExecutionEnvironment for Simulator<'_> {
         let runs_privately = view.runs_privately(input.receiver.account_id);
         // Publicly, a signature actor is native, as in settlement; privately, it runs the guest.
         if input.receiver.program_account_id == signature_program_id() && !runs_privately {
-            return Ok(crate::signature::program::handle_message(input)
-                .map_err(InvalidProgramBehaviorError::SetKeyFailed)?);
+            return Ok(
+                crate::signature::program::handle_message(input, view.at_root())
+                    .map_err(InvalidProgramBehaviorError::SetKeyFailed)?,
+            );
         }
         handle_message_with(self.programs, input, |program| {
             if runs_privately {
