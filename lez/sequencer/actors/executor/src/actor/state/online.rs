@@ -1,10 +1,6 @@
 use chain_state::{ChainState, ChannelEntry};
-use common::{
-    block::{BedrockStatus, Block},
-    transaction::LeeTransaction,
-};
+use common::block::{BedrockStatus, Block};
 use kameo::actor::ActorRef;
-use mempool::{MemPool, MemPoolHandle};
 use sequencer_actors_common::SendErrorExt;
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
@@ -13,7 +9,7 @@ use sequencer_bedrock_actor::{
     },
 };
 use sequencer_core::{
-    SequencerCore, TransactionOrigin,
+    SequencerCore,
     config::SequencerConfig,
     storage::{
         CoreStorage, HeadStateRecord,
@@ -44,7 +40,6 @@ mod turn;
 
 pub struct OnlineState<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
     sequencer: SequencerCore<S, B, Sl>,
-    mempool_handle: MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
     /// Whose turn it is to write: blocks are only produced in ours.
     turn: Turn,
 }
@@ -114,10 +109,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
 
     pub const fn sequencer_mut(&mut self) -> &mut SequencerCore<S, B, Sl> {
         &mut self.sequencer
-    }
-
-    pub const fn mempool_handle(&self) -> &MemPoolHandle<(TransactionOrigin, LeeTransaction)> {
-        &self.mempool_handle
     }
 
     pub const fn is_our_turn(&self) -> bool {
@@ -229,8 +220,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
             info!(%reward_account, "Producer reward account (stake ownership)");
         }
 
-        let mempool = MemPool::new(config.mempool_max_size);
-        let mempool_handle = mempool.handle().clone();
+        let mempool = sequencer_core::new_mempool(config.mempool_max_size);
 
         let is_our_turn = bedrock_pool_ref
             .ask(sequencer_bedrock_actor::protocol::CheckIsOurTurn {
@@ -259,7 +249,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
         .map_err(Error::SequencerStartFailed)?;
 
         Ok(Self {
-            mempool_handle,
             turn: Turn::new(is_our_turn),
             sequencer,
         })
