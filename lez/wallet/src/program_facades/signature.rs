@@ -72,7 +72,7 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
                 .await
                 .map_err(ExecutionFailureKind::SequencerError)?;
             let mut rotation_count = SignatureState::count_of(stored);
-            rotation_count.public_account_nonce_increment();
+            rotation_count.increment();
             rotations.push(AccountRotation {
                 secret: *secret.value(),
                 account,

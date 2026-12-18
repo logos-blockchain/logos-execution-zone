@@ -4,19 +4,32 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::{
-    account::{AccountId, ActorState, Nonce},
+    account::{AccountId, ActorState},
     program::SystemProgramName,
 };
 
 pub const SIGNATURE_PROGRAM_NAME: SystemProgramName = SystemProgramName::new(b"signature");
 
+/// How many times an account's key has been set.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, BorshSerialize, BorshDeserialize,
+)]
+pub struct RotationCount(pub u128);
+
+impl RotationCount {
+    pub const fn increment(&mut self) {
+        self.0 = self
+            .0
+            .checked_add(1)
+            .expect("Overflow when incrementing rotation count");
+    }
+}
+
 /// Messages to an account's signature actor. Append only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SignatureMessage {
-    /// Replaces the account's key state with `next` at `rotation_count`, without advancing its
-    /// nonce. Refused unless `rotation_count` is one past the stored count.
     SetKey {
-        rotation_count: Nonce,
+        rotation_count: RotationCount,
         next: SigningKeyState,
     },
 }
@@ -99,7 +112,7 @@ impl FromStr for SigningKeyState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct SignatureState {
     pub key: SigningKeyState,
-    pub rotation_count: Nonce,
+    pub rotation_count: RotationCount,
 }
 
 impl SignatureState {
@@ -122,8 +135,8 @@ impl SignatureState {
 
     /// The rotation count of a stored state: 0 before the first key is set.
     #[must_use]
-    pub fn count_of(stored: Option<Self>) -> Nonce {
-        stored.map_or(Nonce(0), |state| state.rotation_count)
+    pub fn count_of(stored: Option<Self>) -> RotationCount {
+        stored.map_or(RotationCount(0), |state| state.rotation_count)
     }
 }
 
@@ -195,7 +208,7 @@ mod tests {
     #[test]
     fn signature_message_encoding_is_pinned() {
         let message = SignatureMessage::SetKey {
-            rotation_count: Nonce(5),
+            rotation_count: RotationCount(5),
             next: SigningKeyState {
                 key_type: KeyType::Schnorr,
                 key_commitment: [7; 32],
@@ -225,7 +238,7 @@ mod tests {
                 key_type: KeyType::Schnorr,
                 key_commitment: [7; 32],
             },
-            rotation_count: Nonce(3),
+            rotation_count: RotationCount(3),
         };
         let actor_state = state.encode();
         assert_eq!(
@@ -240,7 +253,7 @@ mod tests {
     fn an_empty_actor_state_stores_no_key_at_count_zero() {
         let stored = SignatureState::stored(&ActorState::from(Vec::new())).unwrap();
         assert_eq!(stored, None);
-        assert_eq!(SignatureState::count_of(stored), Nonce(0));
+        assert_eq!(SignatureState::count_of(stored), RotationCount(0));
     }
 
     #[test]

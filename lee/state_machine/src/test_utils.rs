@@ -16,7 +16,7 @@ use lee_core::{
     account::{ActorState, Nonce},
     encryption::ViewingPublicKey,
     program::MessageBody,
-    signing_key::{KeyType, SignatureState, SigningKeyState},
+    signing_key::{KeyType, RotationCount, SignatureState, SigningKeyState},
 };
 
 #[cfg(feature = "test-utils")]
@@ -90,15 +90,15 @@ impl TestSigner {
     /// The key state of the account's key at `nonce`.
     #[must_use]
     pub fn key_state(&self, nonce: Nonce) -> SigningKeyState {
-        key_state(&self.secret, self.key_type(nonce), nonce)
+        key_state(&self.secret, self.key_type(nonce), count_at(nonce))
     }
 
-    /// The signature actor state holding the account's key at `rotation_count`.
+    /// The signature actor state holding the account's key at `nonce`.
     #[must_use]
-    pub fn signature_state(&self, rotation_count: Nonce) -> ActorState {
+    pub fn signature_state(&self, nonce: Nonce) -> ActorState {
         SignatureState {
-            key: self.key_state(rotation_count),
-            rotation_count,
+            key: self.key_state(nonce),
+            rotation_count: count_at(nonce),
         }
         .encode()
     }
@@ -108,7 +108,7 @@ impl TestSigner {
     pub fn signer(&self, nonce: Nonce) -> Signer {
         Signer::new(
             &self.secret,
-            nonce,
+            count_at(nonce),
             self.key_type(nonce),
             self.key_type(next_nonce(nonce)),
         )
@@ -253,6 +253,11 @@ fn signing_keys(nonces: &BTreeMap<AccountId, Nonce>, signers: &[&TestSigner]) ->
             signer.signer(nonce)
         })
         .collect()
+}
+
+/// A test signer is never rotated manually, so its rotation count is its nonce.
+const fn count_at(nonce: Nonce) -> RotationCount {
+    RotationCount(nonce.0)
 }
 
 const fn next_nonce(mut nonce: Nonce) -> Nonce {

@@ -72,32 +72,36 @@ pub async fn fee_paid_by<C: WalletSequencerClient>(
     payer: AccountId,
 ) -> anyhow::Result<(FeeDeclaration, Nonce, Signer)> {
     let nonce = wallet_core.get_accounts_nonces(&[payer]).await?[0];
-    let signer = signer_at(wallet_core, payer, nonce)
+    let signer = current_signer(wallet_core, payer)
+        .await?
         .ok_or_else(|| anyhow::anyhow!("fee payer {payer} is not a self owned public account"))?;
     let gas_limit = wallet_core.config().gas_limit;
     let fee = FeeDeclaration::new(payer, gas_limit, 0, max_fee_for(gas_limit));
     Ok((fee, nonce, signer))
 }
 
-/// `account_id`'s signer at `nonce`, or `None` if this wallet does not hold its secret.
+/// `account_id`'s signer, or `None` if this wallet does not hold its secret.
 ///
-/// Its Schnorr key at that nonce commits to its key at the next nonce, which the account rotates
-/// to.
-pub fn signer_at<C: WalletSequencerClient>(
+/// It signs with the key at the account's stored rotation count and commits to its Schnorr key at
+/// the next count, which the account rotates to.
+pub async fn current_signer<C: WalletSequencerClient>(
     wallet_core: &WalletCore<C>,
     account_id: AccountId,
-    nonce: Nonce,
-) -> Option<Signer> {
-    let secret = wallet_core
+) -> anyhow::Result<Option<Signer>> {
+    let Some(secret) = wallet_core
         .storage()
         .key_chain()
-        .pub_account_secret(account_id)?;
-    Some(Signer::new(
+        .pub_account_secret(account_id)
+    else {
+        return Ok(None);
+    };
+    let (key_type, rotation_count) = wallet_core.current_signing_key(account_id).await?;
+    Ok(Some(Signer::new(
         secret,
-        nonce,
+        rotation_count,
+        key_type,
         KeyType::Schnorr,
-        KeyType::Schnorr,
-    ))
+    )))
 }
 
 /// Admits `account_id` as a public actor of a hand-built transaction if this wallet holds its key.

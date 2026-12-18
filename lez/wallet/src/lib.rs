@@ -46,7 +46,7 @@ use lee_core::{
     execution_state::{Authority, TransactionEntry},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::{MessageBody, MessageData, PROGRAM_LOADER_ACCOUNT_ID, Publication},
-    signing_key::{KeyType, SignatureState, SigningKeyState, signature_program_id},
+    signing_key::{KeyType, RotationCount, SignatureState, SigningKeyState, signature_program_id},
 };
 /// The fee quote a [`WalletSequencerClient`] returns.
 pub use sequencer_service_rpc::FeeStateQuote;
@@ -1338,11 +1338,14 @@ impl<C: WalletSequencerClient> WalletCore<C> {
     }
 
     /// The type of a held public account's current key and the rotation count it is derived at.
-    pub async fn current_signing_key(&self, account_id: AccountId) -> Result<(KeyType, Nonce)> {
+    pub async fn current_signing_key(
+        &self,
+        account_id: AccountId,
+    ) -> Result<(KeyType, RotationCount)> {
         Ok(self
             .stored_signature_state(account_id)
             .await?
-            .map_or((INITIAL_KEY_TYPE, Nonce(0)), |state| {
+            .map_or((INITIAL_KEY_TYPE, RotationCount(0)), |state| {
                 (state.key.key_type, state.rotation_count)
             }))
     }
@@ -3567,7 +3570,7 @@ mod tests {
         encryption::ViewingPublicKey,
         native_token::{self, TransferError},
         program::{MessageBody, PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramHeader, Publication},
-        signing_key::{KeyType, SignatureState},
+        signing_key::{KeyType, RotationCount, SignatureState},
     };
     use program_loader_core::{LoaderActorState as _, MAX_SEGMENT_DATA_LEN, ProgramSegment};
     use sequencer_service_rpc::SequencerClient;
@@ -4362,7 +4365,7 @@ mod tests {
     async fn the_current_key_is_at_the_stored_rotation_count() {
         let secret = lee::signature::PublicAccountSecret::new([3; 32]);
         let account = lee::signature::public_account_id(&secret);
-        for rotation_count in [Nonce(4), Nonce(6)] {
+        for rotation_count in [RotationCount(4), RotationCount(6)] {
             let stored = SignatureState {
                 key: lee::signature::key_state(&secret, KeyType::Schnorr, rotation_count),
                 rotation_count,
@@ -4386,7 +4389,7 @@ mod tests {
                 .current_signing_key(AccountId::new([2; 32]))
                 .await
                 .unwrap(),
-            (INITIAL_KEY_TYPE, Nonce(0))
+            (INITIAL_KEY_TYPE, RotationCount(0))
         );
     }
 
