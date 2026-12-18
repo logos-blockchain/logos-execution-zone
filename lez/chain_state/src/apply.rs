@@ -481,8 +481,8 @@ pub fn settle_transaction(
                 .compute_state_diff(state, block_id, timestamp)
                 .map_err(|err| transition_error(tx_index, err))?;
 
-            // A deposit or dispatch forged in the injection shape still passes;
-            // only verifying it against its source can close that (#809).
+            // An injected deposit matches this node's L1 view: `check_injected_deposits` checked
+            // an adopted block's, and the builder mints only from its own L1 records.
             validate_user_state_modification(transaction, state, &diff).map_err(|err| {
                 BlockIngestError::RestrictedAccountModification {
                     tx_index,
