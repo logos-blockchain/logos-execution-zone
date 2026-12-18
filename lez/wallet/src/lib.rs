@@ -2738,23 +2738,14 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let fee = lee::FeeDeclaration::new(payer, gas_limit, tip, max_fee);
         message.fee = Some(fee);
 
-        let mut signers = acc_manager.signing_keys(&message.nonces);
-        signers.extend(co_signer);
-        let witness_set =
-            lee::public_transaction::WitnessSet::sign(&message, &self.zone().await?, &signers);
-
-        let tx = lee::public_transaction::PublicTransaction::new(message, witness_set);
-        if self.dry_run
-            && let Some(PublicMeasure {
+        if self.dry_run {
+            let PublicMeasure {
                 cycles,
                 revert_reason,
+                wire_bytes,
                 quote,
                 ..
-            }) = measured
-        {
-            let wire_bytes = LeeTransaction::Public(tx)
-                .charged_bytes()
-                .map_err(|err| ExecutionFailureKind::SignError(err.into()))?;
+            } = measured.expect("a public dry run is measured");
             // The fee of `gas` execution gas at the head base fees; the reserve prices the limit.
             let at_head = |gas| {
                 fee_core::assess::fee_for(
@@ -2779,6 +2770,12 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             )));
         }
 
+        let mut signers = acc_manager.signing_keys(&message.nonces);
+        signers.extend(co_signer);
+        let witness_set =
+            lee::public_transaction::WitnessSet::sign(&message, &self.zone().await?, &signers);
+
+        let tx = lee::public_transaction::PublicTransaction::new(message, witness_set);
         // The sequencer drops a payer short of the reserve; fail before submitting.
         if let (Some(balance), Some(reserve)) = (payer_balance, reserve)
             && balance < reserve
@@ -3339,6 +3336,84 @@ fn signed_wire_bytes(unsigned: &LeeTransaction) -> Result<u64, ExecutionFailureK
         .map_err(|err| ExecutionFailureKind::SignError(err.into()))?;
     Ok(unsigned
         .saturating_add(u64::try_from(witness_bytes).expect("the witness entries' size fits u64")))
+}
+
+#[cfg(test)]
+mod public_dry_run_wire_size_tests {
+    use super::signed_wire_bytes;
+    use common::transaction::LeeTransaction;
+    use lee::{
+        AccountId, Authority,
+        public_transaction::{Message, WitnessSet},
+        signature::{PublicAccountSecret, Signer, public_account_id},
+    };
+    use lee_core::{
+        account::{Actor, Nonce},
+        signing_key::KeyType,
+    };
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn public_dry_run_wire_size_matches_signed_transaction() {
+        for (nonce, co_nonce) in [
+            (Nonce(0), None),
+            (Nonce(1), None),
+            (Nonce(0), Some(Nonce(0))),
+            (Nonce(1), Some(Nonce(2))),
+        ] {
+            let secret = PublicAccountSecret::new([1; 32]);
+            let co_secret = PublicAccountSecret::new([2; 32]);
+            let account = public_account_id(&secret);
+            let co_account = public_account_id(&co_secret);
+
+            let mut message = Message::try_new(
+                Actor::new(account, AccountId::from_builtin_program([0; 8])),
+                vec![(Actor::native_balance(account), Authority::Signer)],
+                BTreeMap::from([(account, nonce)]),
+                vec![1, 2, 3, 4],
+            )
+            .unwrap();
+
+            let payer = if let Some(co_nonce) = co_nonce {
+                message.nonces.insert(co_account, co_nonce);
+                co_account
+            } else {
+                account
+            };
+
+            message.fee = Some(lee::FeeDeclaration::new(payer, 500_000, 7, 0));
+
+            let unsigned = LeeTransaction::Public(lee::PublicTransaction::new(
+                message.clone(),
+                WitnessSet::from_raw_parts(Vec::new()),
+            ));
+            let estimated = signed_wire_bytes(&unsigned).unwrap();
+
+            // The final fee declaration changes values, not serialized width.
+            message.fee = Some(lee::FeeDeclaration::new(payer, 400_000, 7, 1_000_000));
+
+            let mut signers = vec![Signer::new(
+                &secret,
+                nonce,
+                KeyType::Schnorr,
+                KeyType::Schnorr,
+            )];
+
+            if let Some(co_nonce) = co_nonce {
+                signers.push(Signer::new(
+                    &co_secret,
+                    co_nonce,
+                    KeyType::Schnorr,
+                    KeyType::Schnorr,
+                ));
+            }
+
+            let witnesses = WitnessSet::sign(&message, &[0; 32], &signers);
+            let signed = LeeTransaction::Public(lee::PublicTransaction::new(message, witnesses));
+
+            assert_eq!(estimated, signed.charged_bytes().unwrap());
+        }
+    }
 }
 
 /// The nullifiers `block` spends: a reverted transaction's fee fallback alone, every private
