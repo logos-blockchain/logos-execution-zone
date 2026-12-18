@@ -95,7 +95,16 @@ impl From<HashType> for Vec<u8> {
 }
 
 #[derive(
-    Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, BorshSerialize, BorshDeserialize,
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
 )]
 pub enum Finality {
     Head,

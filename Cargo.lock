@@ -4581,6 +4581,7 @@ dependencies = [
  "sequencer_bedrock_actor",
  "sequencer_core",
  "sequencer_service",
+ "sequencer_service_protocol",
  "sequencer_service_rpc",
  "sequencer_stake_core",
  "serde_json",
@@ -11117,6 +11118,7 @@ dependencies = [
  "jsonrpsee",
  "kameo",
  "lee",
+ "lee_core",
  "sequencer_core",
  "sequencer_executor_actor",
  "sequencer_gossip_actor",
@@ -11200,9 +11202,11 @@ dependencies = [
  "hex",
  "lee",
  "lee_core",
+ "sequencer_core",
  "serde",
  "serde_json",
  "serde_with",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -11210,6 +11214,7 @@ name = "sequencer_service_rpc"
 version = "0.1.0"
 dependencies = [
  "jsonrpsee",
+ "sequencer_core",
  "sequencer_service_protocol",
 ]
 

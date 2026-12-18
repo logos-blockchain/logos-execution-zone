@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use common::{HashType, transaction::TxEvents};
 use lee_core::{BlockId, account::AccountId, program::TransactionEvent};
+use serde::{Deserialize, Serialize};
 
 // Largest block span a single events range query may cover. Lives here so every surface
 // that serves the query (RPC service, FFI) enforces the identical bound.
@@ -84,7 +85,7 @@ impl EventFilter {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selector(pub [u8; 8]);
 
 impl From<[u8; 8]> for Selector {
@@ -93,7 +94,7 @@ impl From<[u8; 8]> for Selector {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventRecord {
     pub block_id: BlockId,
     pub tx_index: u32,
@@ -143,11 +144,15 @@ impl EventRecord {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum EventRangeError {
+    #[error("{from} is past {tip}")]
     FromPastTip { from: BlockId, tip: BlockId },
+    #[error("{to} is past {tip}")]
     ToPastTip { to: BlockId, tip: BlockId },
+    #[error("Inverted bounds {to}<{from}")]
     Inverted { from: BlockId, to: BlockId },
+    #[error("Event span exceeded, given {span}, max is {MAX_EVENT_QUERY_BLOCK_SPAN}")]
     SpanExceeded { span: u64 },
 }
 
@@ -181,6 +186,7 @@ pub fn covered_over_range(
     })
 }
 
+/// `tip` may mean head or final depending on a request.
 pub fn resolve_event_block_range(
     from_block: BlockId,
     to_block: Option<BlockId>,
@@ -225,6 +231,23 @@ pub const fn record_charge(record: &EventRecord) -> usize {
         data,
     } = record;
     EVENT_RECORD_BASE_BYTES.saturating_add(data.len().div_ceil(3).saturating_mul(4))
+}
+
+pub fn collect_up_to_a_limit(
+    ev_seq: impl IntoIterator<Item = EventRecord>,
+) -> (Option<Vec<EventRecord>>, usize) {
+    let mut spent = 0_usize;
+    let bounded_seq = ev_seq
+        .into_iter()
+        .take_while(|ev_record| {
+            spent = spent.saturating_add(record_charge(ev_record));
+            spent <= MAX_EVENT_QUERY_RESPONSE_BYTES
+        })
+        .collect();
+    (
+        (spent <= MAX_EVENT_QUERY_RESPONSE_BYTES).then_some(bounded_seq),
+        spent,
+    )
 }
 
 #[cfg(test)]

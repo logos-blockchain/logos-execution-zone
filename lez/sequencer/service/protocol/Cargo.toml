@@ -9,12 +9,14 @@ workspace = true
 
 [dependencies]
 common.workspace = true
+sequencer_core.workspace = true
 lee.workspace = true
 lee_core.workspace = true
 
 hex.workspace = true
 serde.workspace = true
 serde_with = { workspace = true, features = ["hex"] }
+thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

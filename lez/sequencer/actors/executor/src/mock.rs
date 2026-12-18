@@ -20,6 +20,7 @@ use lee_core::{
 };
 use sequencer_actors_common::Reply;
 pub use sequencer_actors_common::mock::{Checkpoint, Replace, ReplaceReply};
+use sequencer_core::storage::blocks::BlockEventsRecord;
 
 use crate::{
     ExecutorActorTrait, Result,
@@ -27,8 +28,8 @@ use crate::{
     protocol::{
         AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
         GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetEventsAtBlock,
+        GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
         GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
         GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
         GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
@@ -186,6 +187,12 @@ mockall::mock! {
             msg: GetFeeQuote,
             ctx: &mut Context<Self, Result<FeeStateQuote>>
         ) -> Result<FeeStateQuote>;
+
+        pub fn handle_get_events_at_block(
+            &mut self,
+            msg: GetEventsAtBlock,
+            ctx: &mut Context<Self, Result<BlockEventsRecord>>
+        ) -> Result<BlockEventsRecord>;
     }
 }
 
@@ -518,5 +525,17 @@ impl Message<GetFeeQuote> for MockExecutorActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_fee_quote(msg, ctx)
+    }
+}
+
+impl Message<GetEventsAtBlock> for MockExecutorActor {
+    type Reply = Result<BlockEventsRecord>;
+
+    async fn handle(
+        &mut self,
+        msg: GetEventsAtBlock,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_events_at_block(msg, ctx)
     }
 }
