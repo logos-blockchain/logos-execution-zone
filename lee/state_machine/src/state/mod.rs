@@ -27,6 +27,7 @@ use crate::{
 mod genesis;
 mod merkle_entries;
 mod past_roots;
+mod state_root;
 
 #[derive(Clone, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]

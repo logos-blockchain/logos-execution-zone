@@ -56,6 +56,11 @@ impl Node {
 }
 
 impl MerkleTree {
+    /// The number of leaves.
+    pub const fn len(&self) -> usize {
+        self.length
+    }
+
     pub fn root(&self) -> Digest {
         digest(&self.root, self.depth())
     }

@@ -55,6 +55,7 @@ mod public_program_rules;
 mod publications;
 mod recovery_bindings;
 mod sealed_messages;
+mod state_root;
 mod validity_window;
 
 // A second deployment of `scripted`: a distinct program for dispatch and PDA derivation.
