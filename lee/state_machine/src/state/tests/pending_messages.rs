@@ -1094,7 +1094,7 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
 #[test]
 fn a_transaction_records_one_root_over_its_account_leaves_and_then_its_message_leaves() {
     let mut state = bound(PrivateAccountKind::Regular);
-    let roots = |state: &V03State| state.private_state.0.root_history.size();
+    let roots = |state: &V03State| state.private_state.0.past_roots.merkle_tree.leaves().len();
     let recorded = roots(&state);
     // The private root's account leaf, then its async message's leaf.
     let tx = proven_publishing(

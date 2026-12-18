@@ -9,9 +9,10 @@ use lee_core::{
     signing_key::signature_program_id,
 };
 use program_loader_core::get_program_via;
-use rpds::{HashTrieMapSync, HashTrieSetSync, RedBlackTreeMapSync};
+use rpds::{HashTrieMapSync, RedBlackTreeMapSync};
 
 pub use self::genesis::GenesisBuilder;
+use self::past_roots::PastRoots;
 use crate::{
     encoding::persistent::{serialize_map, serialize_ordered_map},
     ensure,
@@ -25,6 +26,7 @@ use crate::{
 
 mod genesis;
 mod merkle_entries;
+mod past_roots;
 
 #[derive(Clone, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]
@@ -35,11 +37,7 @@ pub struct CommitmentSet {
         deserialize_with = "crate::encoding::persistent::deserialize_map"
     )]
     commitments: HashTrieMapSync<Commitment, usize>,
-    #[borsh(
-        serialize_with = "crate::encoding::persistent::serialize_set",
-        deserialize_with = "crate::encoding::persistent::deserialize_set"
-    )]
-    root_history: HashTrieSetSync<CommitmentSetDigest>,
+    past_roots: PastRoots,
 }
 
 impl CommitmentSet {
@@ -84,7 +82,9 @@ impl CommitmentSet {
                     .expect("a leaf position fits in u64")
             })
             .collect();
-        self.root_history.insert_mut(self.digest());
+        if !(commitments.is_empty() && messages.is_empty()) {
+            self.past_roots.push(self.digest());
+        }
         positions
     }
 
@@ -494,7 +494,7 @@ impl V03State {
 
     /// Whether `digest` is a root the commitment tree has actually had at some point.
     pub(crate) fn is_known_commitment_root(&self, digest: &CommitmentSetDigest) -> bool {
-        self.private_state.0.root_history.contains(digest)
+        self.private_state.0.past_roots.contains(digest)
     }
 
     pub(crate) fn check_recovery_bindings_are_unbound(

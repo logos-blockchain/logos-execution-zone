@@ -48,6 +48,7 @@ mod flash_swap;
 mod genesis;
 mod key_rotation;
 mod native_transfer;
+mod past_roots;
 mod pending_messages;
 mod privacy_preserving;
 mod public_program_rules;

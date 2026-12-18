@@ -1,4 +1,4 @@
-//! An append-only Merkle tree.
+//! The append-only Merkle tree of the commitments and of the past commitment roots.
 
 use std::{
     io::{Read, Result, Write},
@@ -106,7 +106,7 @@ impl MerkleTree {
         Some(path)
     }
 
-    fn leaves(&self) -> Vec<Value> {
+    pub fn leaves(&self) -> Vec<Value> {
         let mut leaves = Vec::with_capacity(self.length);
         let mut links = vec![&self.root];
         while let Some(link) = links.pop() {

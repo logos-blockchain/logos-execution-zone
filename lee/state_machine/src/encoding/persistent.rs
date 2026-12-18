@@ -1,14 +1,14 @@
-//! Borsh encodings of the persistent collections the state is built on, byte-identical to the
-//! `HashMap`, `HashSet` and `BTreeMap` each one replaced, so stored states keep decoding.
+//! Borsh encodings of the persistent collections the state is built on, byte-identical to those of
+//! `HashMap` and `BTreeMap`.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     hash::Hash,
     io::{Read, Result, Write},
 };
 
 use borsh::{BorshDeserialize, BorshSerialize};
-use rpds::{HashTrieMapSync, HashTrieSetSync, RedBlackTreeMapSync};
+use rpds::{HashTrieMapSync, RedBlackTreeMapSync};
 
 pub fn serialize_map<K, V, W>(map: &HashTrieMapSync<K, V>, writer: &mut W) -> Result<()>
 where
@@ -48,26 +48,6 @@ where
     R: Read,
 {
     Ok(BTreeMap::<K, V>::deserialize_reader(reader)?
-        .into_iter()
-        .collect())
-}
-
-pub fn serialize_set<T, W>(set: &HashTrieSetSync<T>, writer: &mut W) -> Result<()>
-where
-    T: BorshSerialize + Eq + Hash + Ord,
-    W: Write,
-{
-    let mut items: Vec<&T> = set.iter().collect();
-    items.sort_unstable();
-    items.serialize(writer)
-}
-
-pub fn deserialize_set<T, R>(reader: &mut R) -> Result<HashTrieSetSync<T>>
-where
-    T: BorshDeserialize + Eq + Hash + Ord,
-    R: Read,
-{
-    Ok(HashSet::<T>::deserialize_reader(reader)?
         .into_iter()
         .collect())
 }
@@ -121,18 +101,5 @@ mod tests {
                 "{keys:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_set_encodes_and_decodes_as_a_hash_set() {
-        let std: HashSet<u32> = (0..100).collect();
-        let set: HashTrieSetSync<u32> = std.clone().into_iter().collect();
-
-        let bytes = encoded(|writer| serialize_set(&set, writer));
-        assert_eq!(bytes, borsh::to_vec(&std).unwrap());
-        assert_eq!(
-            deserialize_set::<u32, _>(&mut bytes.as_slice()).unwrap(),
-            set
-        );
     }
 }
