@@ -156,18 +156,24 @@ impl Program {
         elf: &[u8],
         cycle_budget: Cycles,
     ) -> Result<SessionOutcome, LeeError> {
-        #[cfg(feature = "prove")]
-        let raw = image_cache::execute(env, elf);
+        // Built outside the catch, so a misconfigured executor still fails loudly.
         #[cfg(not(feature = "prove"))]
-        let raw = default_executor().execute(env, elf).map(|info| {
-            // Cycles first so the journal moves instead of cloning.
-            let cycles = info.cycles();
-            SessionOutcome {
-                journal: info.journal.bytes,
-                cycles,
-                exit_code: info.exit_code,
-            }
-        });
+        let executor = default_executor();
+        let raw = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(feature = "prove")]
+            return image_cache::execute(env, elf);
+            #[cfg(not(feature = "prove"))]
+            executor.execute(env, elf).map(|info| {
+                // Cycles first so the journal moves instead of cloning.
+                let cycles = info.cycles();
+                SessionOutcome {
+                    journal: info.journal.bytes,
+                    cycles,
+                    exit_code: info.exit_code,
+                }
+            })
+        }))
+        .map_err(executor_panic)?;
 
         // NOTE: risc0 bails with an untyped anyhow error and the r0vm IPC path
         // flattens it to a string. the best we can do is a string match...
@@ -204,6 +210,24 @@ fn guest_env(cycle_budget: Cycles) -> ExecutorEnvBuilder<'static> {
     env_builder
 }
 
+/// A panic in the executor as lee's error. A guest can panic the executor, which is its own
+/// failure; a thread the host cannot spawn is the host's.
+fn executor_panic(payload: Box<dyn std::any::Any + Send>) -> LeeError {
+    let mut message = match payload.downcast::<String>() {
+        Ok(message) => *message,
+        Err(payload) => payload.downcast_ref::<&str>().map_or_else(
+            || "a non-string payload".to_owned(),
+            |message| (*message).to_owned(),
+        ),
+    };
+    if message.starts_with("failed to spawn thread") {
+        return LeeError::HostFailure(message);
+    }
+    let end = message.floor_char_boundary(GUEST_OUTPUT_CAP);
+    message.truncate(end);
+    LeeError::ProgramExecutionFailed(format!("the executor panicked: {message}"))
+}
+
 /// The executor's error as lee's, `r0vm` when it came through the r0vm subprocess.
 fn execution_error(err: &anyhow::Error, cycle_budget: Cycles, r0vm: bool) -> LeeError {
     // check the root cause specifically to avoid spoofed errors
@@ -227,18 +251,23 @@ fn execution_error(err: &anyhow::Error, cycle_budget: Cycles, r0vm: bool) -> Lee
 
 /// Whether r0vm failed on this host rather than the guest, whose failure it reports as a bare
 /// message. Only the r0vm path asks: in process, a guest's own I/O errors could pose as one.
+/// Exit 101 is r0vm's panic, which a guest can cause; a killed r0vm surfaces as an I/O error.
 fn is_r0vm_host_failure(err: &anyhow::Error, root: &str) -> bool {
     err.chain().any(|cause| {
         cause.is::<std::io::Error>()
             || cause.is::<std::sync::mpsc::RecvTimeoutError>()
             || cause.is::<std::string::FromUtf8Error>()
-    }) || [
-        "Child finished with:",
-        "Your installation of the r0vm server",
-        "failed to parse server version number",
-    ]
-    .iter()
-    .any(|prefix| root.starts_with(prefix))
+            || cause.to_string() == "rx decode failed"
+    }) || (root.starts_with("Child finished with:") && root != "Child finished with: 101")
+        || [
+            "Your installation of the r0vm server",
+            "failed to parse server version number",
+            "incompatible server version",
+            "Malformed error",
+            "Illegal client callback",
+        ]
+        .iter()
+        .any(|prefix| root.starts_with(prefix))
 }
 
 /// Gates a finished session on its exit code.

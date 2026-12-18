@@ -173,6 +173,10 @@ fn only_r0vm_failures_are_host_failures() {
         anyhow::Error::msg("Child finished with: 1"),
         anyhow::Error::msg("Your installation of the r0vm server is not compatible"),
         anyhow::Error::msg("failed to parse server version number"),
+        anyhow::Error::msg("incompatible server version: 3.0.5"),
+        anyhow::Error::msg("Malformed error: kind"),
+        anyhow::Error::msg("Illegal client callback"),
+        anyhow::Error::msg("invalid wire type").context("rx decode failed"),
         anyhow::Error::from(std::sync::mpsc::RecvTimeoutError::Timeout),
     ];
     for err in host {
@@ -188,6 +192,7 @@ fn only_r0vm_failures_are_host_failures() {
     for guest in [
         "Guest panicked: boom",
         "Guest panicked: Child finished with: 1",
+        "Child finished with: 101",
     ] {
         assert!(matches!(
             super::execution_error(&anyhow::Error::msg(guest), 1, true),
@@ -251,4 +256,36 @@ fn a_guest_failure_message_is_capped() {
     };
     assert!(message.len() <= GUEST_OUTPUT_CAP);
     assert!(message.starts_with("Guest panicked: \u{e9}"));
+}
+
+#[test]
+fn a_guest_that_panics_the_executor_fails_chargeably() {
+    let env = super::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET)
+        .build()
+        .unwrap();
+    let Err(LeeError::ProgramExecutionFailed(message)) = Program::execute_session(
+        env,
+        test_methods::CRASHES_HOST_ELF,
+        DEFAULT_PUBLIC_CYCLE_BUDGET,
+    ) else {
+        panic!("a guest that panics the executor fails as the guest's");
+    };
+    #[cfg(feature = "prove")]
+    assert!(message.contains("the executor panicked"), "{message}");
+    #[cfg(not(feature = "prove"))]
+    assert!(message.contains("Child finished with: 101"), "{message}");
+}
+
+#[test]
+fn only_a_failed_thread_spawn_panic_is_the_hosts() {
+    let host = super::executor_panic(Box::new(String::from(
+        "failed to spawn thread: Os { code: 35, .. }",
+    )));
+    assert!(matches!(host, LeeError::HostFailure(_)));
+    let assert = super::executor_panic(Box::new("Word-aligned read buffer must be fully filled"));
+    assert!(matches!(assert, LeeError::ProgramExecutionFailed(_)));
+    let LeeError::ProgramExecutionFailed(message) = super::executor_panic(Box::new(0_u8)) else {
+        panic!("a non-string panic is the guest's");
+    };
+    assert!(message.ends_with("a non-string payload"));
 }
