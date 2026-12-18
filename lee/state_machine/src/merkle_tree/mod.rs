@@ -1,171 +1,229 @@
-#![expect(clippy::arithmetic_side_effects, reason = "TODO: fix later")]
+//! The append-only Merkle tree of the commitments and of the past commitment roots.
+
+use std::{
+    io::{Read, Result, Write},
+    sync::{Arc, OnceLock},
+};
 
 use borsh::{BorshDeserialize, BorshSerialize};
-use rpds::VectorSync;
 use sha2::{Digest as _, Sha256};
 
 mod default_values;
 
 type Value = [u8; 32];
-type Node = [u8; 32];
+type Digest = [u8; 32];
 
+/// `None` is an empty subtree.
+type Link = Option<Arc<Node>>;
+
+/// The tree is padded on the right to a power of two. Its nodes are shared between clones, and
+/// hashed when a root or a path is asked for.
 #[cfg_attr(test, derive(Debug))]
-#[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[derive(Clone, Default)]
 pub struct MerkleTree {
-    #[borsh(
-        serialize_with = "crate::encoding::persistent::serialize_vector",
-        deserialize_with = "crate::encoding::persistent::deserialize_vector"
-    )]
-    nodes: VectorSync<Node>,
-    capacity: usize,
+    root: Link,
     length: usize,
 }
 
-impl MerkleTree {
-    pub fn with_capacity(capacity: usize) -> Self {
-        // Adjust capacity to ensure power of two
-        let capacity = capacity.next_power_of_two();
-        let total_depth = usize::try_from(capacity.trailing_zeros()).expect("u32 fits in usize");
+#[cfg_attr(test, derive(Debug))]
+enum Node {
+    Leaf {
+        value: Value,
+        digest: OnceLock<Digest>,
+    },
+    Branch {
+        left: Link,
+        right: Link,
+        digest: OnceLock<Digest>,
+    },
+}
 
-        let nodes = default_values::DEFAULT_VALUES[..=total_depth]
-            .iter()
-            .rev()
-            .enumerate()
-            .flat_map(|(level, default_value)| std::iter::repeat_n(default_value, 1 << level))
-            .copied()
-            .collect();
-
-        Self {
-            nodes,
-            capacity,
-            length: 0,
+impl Node {
+    const fn leaf(value: Value) -> Self {
+        Self::Leaf {
+            value,
+            digest: OnceLock::new(),
         }
     }
 
-    pub fn root(&self) -> Node {
-        let root_index = self.root_index();
-        *self.get_node(root_index)
-    }
-
-    fn root_index(&self) -> usize {
-        let tree_depth = self.depth();
-        let capacity_depth =
-            usize::try_from(self.capacity.trailing_zeros()).expect("u32 fits in usize");
-
-        if tree_depth == capacity_depth {
-            0
-        } else {
-            // 2^(capacity_depth - tree_depth) - 1
-            (1 << (capacity_depth - tree_depth)) - 1
+    const fn branch(left: Link, right: Link) -> Self {
+        Self::Branch {
+            left,
+            right,
+            digest: OnceLock::new(),
         }
-    }
-
-    /// Number of levels required to hold all nodes.
-    fn depth(&self) -> usize {
-        usize::try_from(self.length.next_power_of_two().trailing_zeros())
-            .expect("u32 fits in usize")
-    }
-
-    fn get_node(&self, index: usize) -> &Node {
-        &self.nodes[index]
-    }
-
-    fn set_node(&mut self, index: usize, node: Node) {
-        self.nodes[index] = node;
-    }
-
-    /// Reallocates storage of Merkle tree for double capacity.
-    /// The current tree is embedded into the new tree as a subtree.
-    fn reallocate_to_double_capacity(&mut self) {
-        let old_capacity = self.capacity;
-        let new_capacity = old_capacity << 1;
-
-        let mut this = Self::with_capacity(new_capacity);
-
-        for (index, value) in self.nodes.iter().enumerate() {
-            let offset = prev_power_of_two(index + 1);
-            let new_index = index + offset;
-            this.set_node(new_index, *value);
-        }
-
-        this.length = self.length;
-
-        *self = this;
-    }
-
-    pub fn insert(&mut self, value: Value) -> usize {
-        if self.length == self.capacity {
-            self.reallocate_to_double_capacity();
-        }
-
-        let new_index = self.length;
-
-        let mut node_index = new_index + self.capacity - 1;
-        let mut node_hash = hash_value(&value);
-
-        // Insert the new node at the bottom layer
-        self.set_node(node_index, node_hash);
-        self.length += 1;
-
-        // Update upper levels for the newly inserted node
-        for _ in 0..self.depth() {
-            let parent_index = (node_index - 1) >> 1;
-            let left_child = self.get_node((parent_index << 1) + 1);
-            let right_child = self.get_node((parent_index << 1) + 2);
-            node_hash = hash_two(left_child, right_child);
-            self.set_node(parent_index, node_hash);
-            node_index = parent_index;
-        }
-
-        new_index
-    }
-
-    pub fn get_authentication_path_for(&self, index: usize) -> Option<Vec<Node>> {
-        if index >= self.length {
-            return None;
-        }
-
-        let mut path = Vec::with_capacity(self.depth());
-
-        let mut node_index = self.capacity + index - 1;
-        let root_index = self.root_index();
-
-        while node_index != root_index {
-            let parent_index = (node_index - 1) >> 1;
-            // Left children have odd indices, and right children have even indices
-            let is_left_child = node_index & 1 == 1;
-            let sibling_index = if is_left_child {
-                node_index + 1
-            } else {
-                node_index - 1
-            };
-            path.push(*self.get_node(sibling_index));
-            node_index = parent_index;
-        }
-
-        Some(path)
     }
 }
 
-/// Compute parent as the hash of two child nodes.
-fn hash_two(left: &Node, right: &Node) -> Node {
+impl MerkleTree {
+    /// The number of leaves.
+    pub const fn len(&self) -> usize {
+        self.length
+    }
+
+    pub fn root(&self) -> Digest {
+        digest(&self.root, self.depth())
+    }
+
+    /// Number of levels above the leaves.
+    const fn depth(&self) -> u32 {
+        self.length.next_power_of_two().trailing_zeros()
+    }
+
+    /// Appends a leaf and returns its index.
+    pub fn insert(&mut self, value: Value) -> usize {
+        let index = self.length;
+        let depth_before = self.depth();
+        self.length = index.checked_add(1).expect("a leaf count fits in usize");
+        let depth = self.depth();
+
+        let root = self.root.take();
+        let root = if depth > depth_before {
+            Some(Arc::new(Node::branch(root, None)))
+        } else {
+            root
+        };
+        self.root = Some(with_leaf(&root, depth, index, value));
+        index
+    }
+
+    /// The siblings of the leaf at `index` and of its ancestors, from the leaf up. `None` when the
+    /// tree has no such leaf.
+    pub fn get_authentication_path_for(&self, index: usize) -> Option<Vec<Digest>> {
+        if index >= self.length {
+            return None;
+        }
+        let mut path = Vec::new();
+        let mut node = self.root.as_deref()?;
+        for level in (0..self.depth()).rev() {
+            let Node::Branch { left, right, .. } = node else {
+                unreachable!("every leaf is at level 0");
+            };
+            let (next, sibling) = if is_right(index, level) {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            path.push(digest(sibling, level));
+            node = next.as_deref()?;
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    pub fn leaves(&self) -> Vec<Value> {
+        let mut leaves = Vec::with_capacity(self.length);
+        let mut links = vec![&self.root];
+        while let Some(link) = links.pop() {
+            match link.as_deref() {
+                None => {}
+                Some(Node::Leaf { value, .. }) => leaves.push(*value),
+                Some(Node::Branch { left, right, .. }) => links.extend([right, left]),
+            }
+        }
+        leaves
+    }
+}
+
+impl FromIterator<Value> for MerkleTree {
+    fn from_iter<I: IntoIterator<Item = Value>>(iter: I) -> Self {
+        let values: Vec<Value> = iter.into_iter().collect();
+        let mut tree = Self {
+            root: None,
+            length: values.len(),
+        };
+        tree.root = subtree(&values, tree.depth());
+        tree
+    }
+}
+
+impl PartialEq for MerkleTree {
+    fn eq(&self, other: &Self) -> bool {
+        self.length == other.length && self.root() == other.root()
+    }
+}
+
+impl Eq for MerkleTree {}
+
+/// The leaves in order.
+impl BorshSerialize for MerkleTree {
+    fn serialize<W: Write>(&self, writer: &mut W) -> Result<()> {
+        self.leaves().serialize(writer)
+    }
+}
+
+impl BorshDeserialize for MerkleTree {
+    fn deserialize_reader<R: Read>(reader: &mut R) -> Result<Self> {
+        Ok(Vec::<Value>::deserialize_reader(reader)?
+            .into_iter()
+            .collect())
+    }
+}
+
+/// Whether the leaf at `index` is under the right child of its ancestor at `level + 1`.
+const fn is_right(index: usize, level: u32) -> bool {
+    (index >> level) & 1 == 1
+}
+
+fn digest(link: &Link, level: u32) -> Digest {
+    let Some(node) = link else {
+        let level = usize::try_from(level).expect("u32 fits in usize");
+        return default_values::DEFAULT_VALUES[level];
+    };
+    match node.as_ref() {
+        Node::Leaf { value, digest } => *digest.get_or_init(|| hash_leaf(value)),
+        Node::Branch {
+            left,
+            right,
+            digest: cached,
+        } => *cached.get_or_init(|| {
+            let below = level.checked_sub(1).expect("a branch is above the leaves");
+            hash_branch(&digest(left, below), &digest(right, below))
+        }),
+    }
+}
+
+/// The subtree of height `level` at `link` with `value` at `index`, sharing what it keeps.
+fn with_leaf(link: &Link, level: u32, index: usize, value: Value) -> Arc<Node> {
+    let Some(below) = level.checked_sub(1) else {
+        return Arc::new(Node::leaf(value));
+    };
+    let (left, right) = match link.as_deref() {
+        None => (&None, &None),
+        Some(Node::Branch { left, right, .. }) => (left, right),
+        Some(Node::Leaf { .. }) => unreachable!("every leaf is at level 0"),
+    };
+    Arc::new(if is_right(index, below) {
+        Node::branch(left.clone(), Some(with_leaf(right, below, index, value)))
+    } else {
+        Node::branch(Some(with_leaf(left, below, index, value)), right.clone())
+    })
+}
+
+/// The subtree of height `level` over `values`, its leftmost leaves.
+fn subtree(values: &[Value], level: u32) -> Link {
+    let first = values.first()?;
+    let Some(below) = level.checked_sub(1) else {
+        return Some(Arc::new(Node::leaf(*first)));
+    };
+    let (left, right) = values.split_at(values.len().min(1 << below));
+    Some(Arc::new(Node::branch(
+        subtree(left, below),
+        subtree(right, below),
+    )))
+}
+
+fn hash_branch(left: &Digest, right: &Digest) -> Digest {
     let mut hasher = Sha256::new();
     hasher.update(left);
     hasher.update(right);
     hasher.finalize().into()
 }
 
-fn hash_value(value: &Value) -> Node {
+fn hash_leaf(value: &Value) -> Digest {
     let mut hasher = Sha256::new();
     hasher.update(value);
     hasher.finalize().into()
-}
-
-const fn prev_power_of_two(x: usize) -> usize {
-    if x == 0 {
-        return 0;
-    }
-    1 << (usize::BITS - x.leading_zeros() - 1)
 }
 
 #[cfg(test)]

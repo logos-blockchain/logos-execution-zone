@@ -50,7 +50,7 @@ Confidentiality and addressing are tested together: `a_sealed_message_opens_only
 
 ## What the sequencer checks itself
 
-Before verifying the proof against the published journal, settlement checks the parts it can derive independently: the authorized accounts must be exactly the accounts whose signatures and nonces the transaction carries, each disclosed image claim must name the image deployed at that account id now, and each undisclosed claim's root must be a commitment root the chain has had. A prover that claimed a different image, or claimed an account was authorized when no signature covered it, is refused even though its proof verifies against its own journal. The nullifier and commitment freshness lookups a replay fails also run before proof verification.
+Before verifying the proof against the published journal, settlement checks the parts it can derive independently: the authorized accounts must be exactly the accounts whose signatures and nonces the transaction carries, each disclosed image claim must name the image deployed at that account id now, and each undisclosed claim's root must be a commitment root the chain has had. A prover that claimed a different image, or claimed an account was authorized when no signature covered it, is refused even though its proof verifies against its own journal. The nullifier and recovery binding freshness lookups a replay fails also run before proof verification.
 
 ## How this chapter was checked
 

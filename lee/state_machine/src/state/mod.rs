@@ -9,13 +9,15 @@ use lee_core::{
     signing_key::signature_program_id,
 };
 use program_loader_core::get_program_via;
-use rpds::{HashTrieMapSync, HashTrieSetSync, RedBlackTreeMapSync, RedBlackTreeSetSync};
+use rpds::{HashTrieMapSync, RedBlackTreeMapSync};
 
 pub use self::genesis::GenesisBuilder;
+use self::past_roots::PastRoots;
 use crate::{
     encoding::persistent::{serialize_map, serialize_ordered_map},
     ensure,
     error::LeeError,
+    merkle_map::MerkleMap,
     merkle_tree::MerkleTree,
     privacy_preserving_transaction::PrivacyPreservingTransaction,
     public_transaction::PublicTransaction,
@@ -23,8 +25,11 @@ use crate::{
 };
 
 mod genesis;
+mod merkle_entries;
+mod past_roots;
+mod state_root;
 
-#[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[derive(Clone, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]
 pub struct CommitmentSet {
     merkle_tree: MerkleTree,
@@ -33,11 +38,7 @@ pub struct CommitmentSet {
         deserialize_with = "crate::encoding::persistent::deserialize_map"
     )]
     commitments: HashTrieMapSync<Commitment, usize>,
-    #[borsh(
-        serialize_with = "crate::encoding::persistent::serialize_set",
-        deserialize_with = "crate::encoding::persistent::deserialize_set"
-    )]
-    root_history: HashTrieSetSync<CommitmentSetDigest>,
+    past_roots: PastRoots,
 }
 
 impl CommitmentSet {
@@ -59,14 +60,15 @@ impl CommitmentSet {
             })
     }
 
-    /// Inserts a list of commitments to the `CommitmentSet`.
+    /// Inserts a list of commitments to the `CommitmentSet`, and records its new root.
     pub(crate) fn extend(&mut self, commitments: &[Commitment]) {
         self.append(commitments, &[]);
+        self.record_root();
     }
 
-    // One transaction's leaves under one recorded root. A message leaf is found by its position
-    // alone: one body may be published at several.
-    pub(crate) fn append(
+    // Returns the positions of the messages: a message leaf is found by its position alone, as one
+    // body may be published at several.
+    fn append(
         &mut self,
         commitments: &[Commitment],
         messages: &[Commitment],
@@ -75,15 +77,18 @@ impl CommitmentSet {
             let index = self.merkle_tree.insert(commitment.to_byte_array());
             self.commitments.insert_mut(commitment, index);
         }
-        let positions = messages
+        messages
             .iter()
             .map(|message| {
                 CommitmentPosition::try_from(self.merkle_tree.insert(message.to_byte_array()))
                     .expect("a leaf position fits in u64")
             })
-            .collect();
-        self.root_history.insert_mut(self.digest());
-        positions
+            .collect()
+    }
+
+    /// Makes the current root one that proofs can anchor to.
+    fn record_root(&mut self) {
+        self.past_roots.push(self.digest());
     }
 
     fn get_proof_at(&self, position: CommitmentPosition) -> Option<MembershipProof> {
@@ -92,87 +97,21 @@ impl CommitmentSet {
             .get_authentication_path_for(index)
             .map(|path| (position, path))
     }
-
-    fn contains(&self, commitment: &Commitment) -> bool {
-        self.commitments.contains_key(commitment)
-    }
-
-    /// Initializes an empty `CommitmentSet` with a given capacity.
-    /// If the capacity is not a `power_of_two`, then capacity is taken
-    /// to be the next `power_of_two`.
-    pub(crate) fn with_capacity(capacity: usize) -> Self {
-        Self {
-            merkle_tree: MerkleTree::with_capacity(capacity),
-            commitments: HashTrieMapSync::new_sync(),
-            root_history: HashTrieSetSync::new_sync(),
-        }
-    }
 }
 
-#[cfg_attr(test, derive(Debug))]
-#[derive(Clone, PartialEq, Eq)]
-struct NullifierSet(RedBlackTreeSetSync<Nullifier>);
-
-impl NullifierSet {
-    fn new() -> Self {
-        Self(RedBlackTreeSetSync::new_sync())
-    }
-
-    fn extend(&mut self, new_nullifiers: &[Nullifier]) {
-        for nullifier in new_nullifiers {
-            self.0.insert_mut(*nullifier);
-        }
-    }
-
-    fn contains(&self, nullifier: &Nullifier) -> bool {
-        self.0.contains(nullifier)
-    }
-}
-
-impl BorshSerialize for NullifierSet {
-    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        self.0.iter().collect::<Vec<_>>().serialize(writer)
-    }
-}
-
-impl BorshDeserialize for NullifierSet {
-    fn deserialize_reader<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
-        let vec = Vec::<Nullifier>::deserialize_reader(reader)?;
-
-        let mut set = RedBlackTreeSetSync::new_sync();
-        for n in vec {
-            if set.contains(&n) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "duplicate nullifier in NullifierSet",
-                ));
-            }
-            set.insert_mut(n);
-        }
-
-        Ok(Self(set))
-    }
-}
+type NullifierSet = MerkleMap<Nullifier, ()>;
 
 #[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]
 pub struct V03State {
-    #[borsh(
-        serialize_with = "crate::encoding::persistent::serialize_map",
-        deserialize_with = "crate::encoding::persistent::deserialize_map"
-    )]
-    public_state: HashTrieMapSync<AccountId, Account>,
+    public_state: MerkleMap<AccountId, Account>,
     private_state: (CommitmentSet, NullifierSet),
     #[borsh(
         serialize_with = "crate::encoding::persistent::serialize_ordered_map",
         deserialize_with = "crate::encoding::persistent::deserialize_ordered_map"
     )]
     publications: RedBlackTreeMapSync<CommitmentPosition, Publication>,
-    #[borsh(
-        serialize_with = "crate::encoding::persistent::serialize_ordered_map",
-        deserialize_with = "crate::encoding::persistent::deserialize_ordered_map"
-    )]
-    recovery_bindings: RedBlackTreeMapSync<AccountId, EncryptedNote>,
+    recovery_bindings: MerkleMap<AccountId, EncryptedNote>,
     /// The id of the zone this state belongs to, which every signature is bound to.
     zone: [u8; 32],
 }
@@ -185,16 +124,16 @@ pub struct PublicationsPage {
 
 impl Default for V03State {
     fn default() -> Self {
-        let mut commitment_set = CommitmentSet::with_capacity(32);
+        let mut commitment_set = CommitmentSet::default();
         commitment_set.extend(&[DUMMY_COMMITMENT]);
         let nullifier_set = NullifierSet::new();
         let private_state = (commitment_set, nullifier_set);
 
         Self {
-            public_state: HashTrieMapSync::new_sync(),
+            public_state: MerkleMap::new(),
             private_state,
             publications: RedBlackTreeMapSync::new_sync(),
-            recovery_bindings: RedBlackTreeMapSync::new_sync(),
+            recovery_bindings: MerkleMap::new(),
             zone: [0; 32],
         }
     }
@@ -229,7 +168,7 @@ impl V03State {
         public_accounts: impl IntoIterator<Item = (AccountId, Account)>,
     ) -> Self {
         for (account_id, account) in public_accounts {
-            self.public_state.insert_mut(account_id, account);
+            self.public_state.insert(account_id, account);
         }
         self
     }
@@ -244,7 +183,9 @@ impl V03State {
         let (commitments, nullifiers): (Vec<Commitment>, Vec<Nullifier>) =
             private_accounts.into_iter().unzip();
         self.private_state.0.extend(&commitments);
-        self.private_state.1.extend(&nullifiers);
+        for nullifier in nullifiers {
+            self.private_state.1.insert(nullifier, ());
+        }
         self
     }
 
@@ -256,8 +197,7 @@ impl V03State {
         bindings: impl IntoIterator<Item = RecoveryBinding>,
     ) -> Self {
         for binding in bindings {
-            self.recovery_bindings
-                .insert_mut(binding.address, binding.note);
+            self.recovery_bindings.insert(binding.address, binding.note);
         }
         self
     }
@@ -303,25 +243,27 @@ impl V03State {
             reason = "Iteration order doesn't matter here"
         )]
         for (account_id, account) in public_diff {
-            self.public_state.insert_mut(account_id, account);
+            self.public_state.insert(account_id, account);
         }
         // After `public_diff`, whose accounts carry their pre-transaction keys.
         for (account_id, next) in signers {
-            let account = self.get_account_by_id_mut(account_id);
+            let mut account = self.get_account_by_id(account_id);
             account.nonce.public_account_nonce_increment();
             account
                 .data
                 .set_actor_state(signature_program_id(), next.encode());
+            self.public_state.insert(account_id, account);
         }
         let messages: Vec<Commitment> = published.iter().map(Publication::commitment).collect();
         let positions = self.private_state.0.append(&new_commitments, &messages);
-        self.private_state.1.extend(&spent);
+        for nullifier in spent {
+            self.private_state.1.insert(nullifier, ());
+        }
         for (position, publication) in positions.into_iter().zip(published) {
             self.publications.insert_mut(position, publication);
         }
         for binding in recovery_bindings {
-            self.recovery_bindings
-                .insert_mut(binding.address, binding.note);
+            self.recovery_bindings.insert(binding.address, binding.note);
         }
         Ok(events)
     }
@@ -348,13 +290,10 @@ impl V03State {
         Ok(())
     }
 
-    fn get_account_by_id_mut(&mut self, account_id: AccountId) -> &mut Account {
-        if !self.public_state.contains_key(&account_id) {
-            self.public_state.insert_mut(account_id, Account::default());
-        }
-        self.public_state
-            .get_mut(&account_id)
-            .expect("the account was just inserted")
+    /// Ends a block, after its last transaction. Only then can proofs anchor to the commitments the
+    /// block added.
+    pub fn close_block(&mut self) {
+        self.private_state.0.record_root();
     }
 
     #[must_use]
@@ -457,7 +396,7 @@ impl V03State {
 
     #[must_use]
     pub fn is_spent(&self, nullifier: &Nullifier) -> bool {
-        self.private_state.1.contains(nullifier)
+        self.private_state.1.contains_key(nullifier)
     }
 
     #[must_use]
@@ -488,7 +427,7 @@ impl V03State {
             zone,
         } = self;
 
-        let mut accounts: Vec<(&AccountId, &Account)> = public_state.iter().collect();
+        let mut accounts = public_state.entries();
         accounts.sort_by(|a, b| a.0.as_ref().cmp(b.0.as_ref()));
         let account_count = u64::try_from(accounts.len()).expect("account count fits in u64");
 
@@ -507,7 +446,7 @@ impl V03State {
         serialize_map(&commitment_set.commitments, &mut encoded)
             .and_then(|()| nullifier_set.serialize(&mut encoded))
             .and_then(|()| serialize_ordered_map(publications, &mut encoded))
-            .and_then(|()| serialize_ordered_map(recovery_bindings, &mut encoded))
+            .and_then(|()| recovery_bindings.serialize(&mut encoded))
             .expect("borsh serialization is infallible");
         hasher.update(encoded);
 
@@ -516,27 +455,13 @@ impl V03State {
         out
     }
 
-    pub(crate) fn check_commitments_are_new(
-        &self,
-        new_commitments: &[Commitment],
-    ) -> Result<(), LeeError> {
-        for commitment in new_commitments {
-            if self.private_state.0.contains(commitment) {
-                return Err(LeeError::InvalidInput(format!(
-                    "Commitment {commitment:?} already seen"
-                )));
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) fn check_nullifiers_are_unspent(
         &self,
         new_nullifiers: &[(Nullifier, CommitmentSetDigest)],
     ) -> Result<(), LeeError> {
         if new_nullifiers
             .iter()
-            .any(|(nullifier, _)| self.private_state.1.contains(nullifier))
+            .any(|(nullifier, _)| self.is_spent(nullifier))
         {
             return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
         }
@@ -560,7 +485,7 @@ impl V03State {
 
     /// Whether `digest` is a root the commitment tree has actually had at some point.
     pub(crate) fn is_known_commitment_root(&self, digest: &CommitmentSetDigest) -> bool {
-        self.private_state.0.root_history.contains(digest)
+        self.private_state.0.past_roots.contains(digest)
     }
 
     pub(crate) fn check_recovery_bindings_are_unbound(
@@ -623,6 +548,7 @@ impl V03State {
         let publications: Vec<Publication> = publications.into_iter().collect();
         let messages: Vec<Commitment> = publications.iter().map(Publication::commitment).collect();
         let positions = self.private_state.0.append(&[], &messages);
+        self.private_state.0.record_root();
         for (position, publication) in positions.into_iter().zip(publications) {
             self.publications.insert_mut(position, publication);
         }
@@ -630,7 +556,7 @@ impl V03State {
     }
 
     pub fn force_insert_account(&mut self, account_id: AccountId, account: Account) {
-        self.public_state.insert_mut(account_id, account);
+        self.public_state.insert(account_id, account);
     }
 
     #[must_use]
@@ -640,7 +566,7 @@ impl V03State {
     ) -> Self {
         for account_id in account_ids {
             if !self.public_state.contains_key(&account_id) {
-                self.public_state.insert_mut(account_id, Account::default());
+                self.public_state.insert(account_id, Account::default());
             }
         }
         self

@@ -89,6 +89,7 @@ fn publishing(script: Script) -> PublicTransaction {
     PublicTransaction::new(message, witness_set)
 }
 
+// Publishes to `to` in a block of its own.
 fn publish(state: &mut V03State, to: Actor) -> Record {
     publish_script(state, to, &received())
 }
@@ -101,6 +102,7 @@ fn publish_script(state: &mut V03State, to: Actor, script: &Script) -> Record {
             0,
         )
         .unwrap();
+    state.close_block();
     records(state, 0).pop().unwrap()
 }
 
@@ -862,7 +864,7 @@ fn prove_receipt(
     )
 }
 
-// Receives `record` privately into `witness`'s account.
+// Receives `record` privately into `witness`'s account, in a block of its own.
 fn receive_privately(
     state: &mut V03State,
     record: &Record,
@@ -877,6 +879,7 @@ fn receive_privately(
             0,
         )
         .unwrap();
+    state.close_block();
 }
 
 // The private receiver's account once a `received()` message has initialized it.
@@ -925,6 +928,7 @@ fn a_private_receipt_discloses_only_its_root_and_nullifier_for_a_new_or_a_record
                 0,
             )
             .unwrap();
+        state.close_block();
         assert!(record.received_privately(state, &keys));
     };
 
@@ -1055,6 +1059,7 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
             0,
         )
         .unwrap();
+    state.close_block();
     let [_, first, second] = <[_; 3]>::try_from(records(&state, 0)).unwrap();
     assert_eq!(
         (&first.body, first.position + 1),
@@ -1072,8 +1077,7 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
     assert!(second.received_privately(&state, &keys));
     assert!(!first.received_privately(&state, &keys));
 
-    // Account leaves stay fresh: recording the receiver's account again is refused before any
-    // nullifier is checked.
+    // Recording the receiver's account again spends its nullifier twice.
     let reinitialized = private_tx(
         prove_receipt(first.privately(&state), init_witness(&keys)).unwrap(),
         vec![],
@@ -1082,7 +1086,7 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
     let before = state.clone();
     assert!(matches!(
         state.transition_from_privacy_preserving_transaction(&reinitialized, 3, 0),
-        Err(LeeError::InvalidInput(message)) if message.ends_with("already seen")
+        Err(LeeError::InvalidInput(message)) if message == "Nullifier already seen"
     ));
     assert_eq!(state, before);
 
@@ -1092,10 +1096,8 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
 }
 
 #[test]
-fn a_transaction_records_one_root_over_its_account_leaves_and_then_its_message_leaves() {
+fn a_transaction_adds_its_account_leaves_and_then_its_message_leaves() {
     let mut state = bound(PrivateAccountKind::Regular);
-    let roots = |state: &V03State| state.private_state.0.root_history.size();
-    let recorded = roots(&state);
     // The private root's account leaf, then its async message's leaf.
     let tx = proven_publishing(
         &Script::default().send_async(private_actor(), &received()),
@@ -1115,7 +1117,6 @@ fn a_transaction_records_one_root_over_its_account_leaves_and_then_its_message_l
     .unwrap();
     let [account] = <[_; 1]>::try_from(tx.message.execution.commitments()).unwrap();
     let (index, path) = state.get_proof_for_commitment(&account).unwrap();
-    assert_eq!(roots(&state), recorded + 1);
     assert_eq!(index + 1, position);
     assert_eq!(
         compute_digest_for_path(&account, index, &path),
@@ -1131,7 +1132,40 @@ fn a_transaction_records_one_root_over_its_account_leaves_and_then_its_message_l
 
     let live = publish(&mut state, private_actor());
     assert_eq!(live.position, position + 1);
-    assert_eq!(roots(&state), recorded + 2);
+}
+
+#[test]
+fn a_message_is_received_privately_only_after_its_block_closes() {
+    let mut state = bound(PrivateAccountKind::Regular);
+    state
+        .transition_from_public_transaction(
+            &publishing(Script::default().send_async(private_actor(), &received())),
+            1,
+            0,
+        )
+        .unwrap();
+    let [record] = <[_; 1]>::try_from(records(&state, 0)).unwrap();
+    let receipt = private_tx(
+        prove_receipt(
+            record.privately(&state),
+            init_witness(&test_private_account_keys_1()),
+        )
+        .unwrap(),
+        vec![],
+        &[],
+    );
+
+    let before = state.clone();
+    assert!(matches!(
+        state.transition_from_privacy_preserving_transaction(&receipt, 1, 0),
+        Err(LeeError::InvalidInput(message)) if message == "Unrecognized commitment set digest"
+    ));
+    assert_eq!(state, before);
+
+    state.close_block();
+    state
+        .transition_from_privacy_preserving_transaction(&receipt, 2, 0)
+        .unwrap();
 }
 
 #[test]
@@ -1150,6 +1184,7 @@ fn a_validated_private_receipt_is_refused_at_apply_once_its_message_is_spent_or_
                 0,
             )
             .unwrap();
+        state.close_block();
         state
     };
     let published = publishing_twice(&received());
@@ -1159,11 +1194,10 @@ fn a_validated_private_receipt_is_refused_at_apply_once_its_message_is_spent_or_
     receive_privately(&mut fresh, &twin, init_witness(&keys), 2);
     // As if received elsewhere, the record's message alone is spent, under every root `fresh` has.
     let mut spent = fresh.clone();
-    spent.private_state.1.extend(&[Nullifier::for_message(
-        &keys.nsk(),
-        &record.commitment(),
-        record.position,
-    )]);
+    spent.private_state.1.insert(
+        Nullifier::for_message(&keys.nsk(), &record.commitment(), record.position),
+        (),
+    );
     let validate = |root, witness, state: &V03State| {
         let tx = private_tx(prove_receipt(root, witness).unwrap(), vec![], &[]);
         ValidatedStateDiff::from_privacy_preserving_transaction(&tx, state, 3, 0).unwrap()

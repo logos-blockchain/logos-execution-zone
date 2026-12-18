@@ -48,12 +48,14 @@ mod flash_swap;
 mod genesis;
 mod key_rotation;
 mod native_transfer;
+mod past_roots;
 mod pending_messages;
 mod privacy_preserving;
 mod public_program_rules;
 mod publications;
 mod recovery_bindings;
 mod sealed_messages;
+mod state_root;
 mod validity_window;
 
 // A second deployment of `scripted`: a distinct program for dispatch and PDA derivation.
@@ -77,6 +79,10 @@ impl V03State {
         let commitment = Commitment::new(&account_id, account);
         self.private_state.0.extend(&[commitment]);
         self
+    }
+
+    fn has_commitment(&self, commitment: &Commitment) -> bool {
+        self.get_proof_for_commitment(commitment).is_some()
     }
 }
 

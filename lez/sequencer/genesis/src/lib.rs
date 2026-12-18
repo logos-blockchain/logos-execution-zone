@@ -226,6 +226,7 @@ fn apply_genesis_transactions(
                 .expect("Failed to execute genesis transaction"),
         })
         .collect();
+    state.close_block();
     let genesis_txs = genesis_txs
         .into_iter()
         .map(LeeTransaction::Public)
