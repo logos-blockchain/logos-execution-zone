@@ -123,11 +123,7 @@ pub struct V03State {
         deserialize_with = "crate::encoding::persistent::deserialize_ordered_map"
     )]
     publications: RedBlackTreeMapSync<CommitmentPosition, Publication>,
-    #[borsh(
-        serialize_with = "crate::encoding::persistent::serialize_ordered_map",
-        deserialize_with = "crate::encoding::persistent::deserialize_ordered_map"
-    )]
-    recovery_bindings: RedBlackTreeMapSync<AccountId, EncryptedNote>,
+    recovery_bindings: MerkleMap<AccountId, EncryptedNote>,
     /// The id of the zone this state belongs to, which every signature is bound to.
     zone: [u8; 32],
 }
@@ -149,7 +145,7 @@ impl Default for V03State {
             public_state: MerkleMap::new(),
             private_state,
             publications: RedBlackTreeMapSync::new_sync(),
-            recovery_bindings: RedBlackTreeMapSync::new_sync(),
+            recovery_bindings: MerkleMap::new(),
             zone: [0; 32],
         }
     }
@@ -213,8 +209,7 @@ impl V03State {
         bindings: impl IntoIterator<Item = RecoveryBinding>,
     ) -> Self {
         for binding in bindings {
-            self.recovery_bindings
-                .insert_mut(binding.address, binding.note);
+            self.recovery_bindings.insert(binding.address, binding.note);
         }
         self
     }
@@ -280,8 +275,7 @@ impl V03State {
             self.publications.insert_mut(position, publication);
         }
         for binding in recovery_bindings {
-            self.recovery_bindings
-                .insert_mut(binding.address, binding.note);
+            self.recovery_bindings.insert(binding.address, binding.note);
         }
         Ok(events)
     }
@@ -458,7 +452,7 @@ impl V03State {
         serialize_map(&commitment_set.commitments, &mut encoded)
             .and_then(|()| nullifier_set.serialize(&mut encoded))
             .and_then(|()| serialize_ordered_map(publications, &mut encoded))
-            .and_then(|()| serialize_ordered_map(recovery_bindings, &mut encoded))
+            .and_then(|()| recovery_bindings.serialize(&mut encoded))
             .expect("borsh serialization is infallible");
         hasher.update(encoded);
 

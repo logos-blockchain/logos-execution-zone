@@ -2,7 +2,7 @@
 
 use borsh::BorshSerialize;
 use lee_core::{
-    Nullifier,
+    EncryptedNote, Nullifier,
     account::{Account, AccountId},
 };
 use sha2::{Digest as _, Sha256};
@@ -29,6 +29,12 @@ impl MerkleKey for Nullifier {
 }
 
 impl MerkleValue for Account {
+    fn digest(&self) -> Digest {
+        hash_encoded(self)
+    }
+}
+
+impl MerkleValue for EncryptedNote {
     fn digest(&self) -> Digest {
         hash_encoded(self)
     }
