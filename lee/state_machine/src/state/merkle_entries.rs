@@ -1,7 +1,10 @@
 //! Where each kind of key the state holds is in its tree, and how its value is hashed.
 
 use borsh::BorshSerialize;
-use lee_core::account::{Account, AccountId};
+use lee_core::{
+    Nullifier,
+    account::{Account, AccountId},
+};
 use sha2::{Digest as _, Sha256};
 
 use crate::merkle_map::{Digest, MerkleKey, MerkleValue, Position};
@@ -15,6 +18,13 @@ impl MerkleKey for AccountId {
         hasher.update(PREFIX);
         hasher.update(self.value());
         hasher.finalize().into()
+    }
+}
+
+/// Already a hash.
+impl MerkleKey for Nullifier {
+    fn position(&self) -> Position {
+        self.to_byte_array()
     }
 }
 

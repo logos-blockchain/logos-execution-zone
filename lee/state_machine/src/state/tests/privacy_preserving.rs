@@ -232,7 +232,7 @@ fn transition_from_privacy_preserving_transaction_private() {
     assert!(state.private_state.0.contains(&sender_pre_commitment));
     assert!(!state.private_state.0.contains(&expected_new_commitment_1));
     assert!(!state.private_state.0.contains(&expected_new_commitment_2));
-    assert!(!state.private_state.1.contains(&expected_new_nullifier));
+    assert!(!state.private_state.1.contains_key(&expected_new_nullifier));
 
     state
         .transition_from_privacy_preserving_transaction(&tx, 1, 0)
@@ -242,7 +242,7 @@ fn transition_from_privacy_preserving_transaction_private() {
     assert!(state.private_state.0.contains(&sender_pre_commitment));
     assert!(state.private_state.0.contains(&expected_new_commitment_1));
     assert!(state.private_state.0.contains(&expected_new_commitment_2));
-    assert!(state.private_state.1.contains(&expected_new_nullifier));
+    assert!(state.private_state.1.contains_key(&expected_new_nullifier));
 }
 
 /// After a valid fully-private tx is proven, tampering with a note's epk should
@@ -418,7 +418,7 @@ fn a_failing_public_transition_leaves_the_state_untouched() {
         !state
             .private_state
             .1
-            .contains(&Nullifier::for_account_initialization(
+            .contains_key(&Nullifier::for_account_initialization(
                 &recipient_id,
                 &recipient_keys.nsk()
             ))
@@ -476,7 +476,7 @@ fn transition_from_privacy_preserving_transaction_deshielded() {
 
     assert!(state.private_state.0.contains(&sender_pre_commitment));
     assert!(!state.private_state.0.contains(&expected_new_commitment));
-    assert!(!state.private_state.1.contains(&expected_new_nullifier));
+    assert!(!state.private_state.1.contains_key(&expected_new_nullifier));
 
     state
         .transition_from_privacy_preserving_transaction(&tx, 1, 0)
@@ -486,7 +486,7 @@ fn transition_from_privacy_preserving_transaction_deshielded() {
     assert_eq!(recipient_post, expected_recipient_post);
     assert!(state.private_state.0.contains(&sender_pre_commitment));
     assert!(state.private_state.0.contains(&expected_new_commitment));
-    assert!(state.private_state.1.contains(&expected_new_nullifier));
+    assert!(state.private_state.1.contains_key(&expected_new_nullifier));
     assert_eq!(
         state
             .get_account_by_id(recipient_keys.account_id())
@@ -829,7 +829,7 @@ fn admission_leaves_an_unknown_root_to_settlement_and_refuses_a_spent_nullifier(
     tx.check_unseen(&state).unwrap();
     assert!(tx.check_unspent(&state).is_err());
 
-    state.private_state.1.extend(&[nullifier]);
+    state.private_state.1.insert(nullifier, ());
     assert!(tx.check_unseen(&state).is_err());
 }
 

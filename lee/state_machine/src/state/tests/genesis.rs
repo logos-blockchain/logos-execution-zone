@@ -39,8 +39,8 @@ fn new_includes_nullifiers_for_private_accounts() {
 
     let state = V03State::new().with_private_accounts(initial_private_accounts);
 
-    assert!(state.private_state.1.contains(&init_nullifier1));
-    assert!(state.private_state.1.contains(&init_nullifier2));
+    assert!(state.private_state.1.contains_key(&init_nullifier1));
+    assert!(state.private_state.1.contains_key(&init_nullifier2));
 }
 
 #[test]
@@ -54,13 +54,10 @@ fn the_genesis_fingerprint_changes_when_a_nullifier_is_added() {
         .extend(&[Commitment::new(&account_id, &Account::funded(100))]);
     let fingerprint = state.genesis_fingerprint();
 
-    state
-        .private_state
-        .1
-        .extend(&[Nullifier::for_account_initialization(
-            &account_id,
-            &keys.nsk(),
-        )]);
+    state.private_state.1.insert(
+        Nullifier::for_account_initialization(&account_id, &keys.nsk()),
+        (),
+    );
 
     assert_ne!(state.genesis_fingerprint(), fingerprint);
 }

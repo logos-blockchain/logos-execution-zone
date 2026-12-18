@@ -9,7 +9,7 @@ use lee_core::{
     signing_key::signature_program_id,
 };
 use program_loader_core::get_program_via;
-use rpds::{HashTrieMapSync, HashTrieSetSync, RedBlackTreeMapSync, RedBlackTreeSetSync};
+use rpds::{HashTrieMapSync, HashTrieSetSync, RedBlackTreeMapSync};
 
 pub use self::genesis::GenesisBuilder;
 use crate::{
@@ -111,50 +111,7 @@ impl CommitmentSet {
     }
 }
 
-#[cfg_attr(test, derive(Debug))]
-#[derive(Clone, PartialEq, Eq)]
-struct NullifierSet(RedBlackTreeSetSync<Nullifier>);
-
-impl NullifierSet {
-    fn new() -> Self {
-        Self(RedBlackTreeSetSync::new_sync())
-    }
-
-    fn extend(&mut self, new_nullifiers: &[Nullifier]) {
-        for nullifier in new_nullifiers {
-            self.0.insert_mut(*nullifier);
-        }
-    }
-
-    fn contains(&self, nullifier: &Nullifier) -> bool {
-        self.0.contains(nullifier)
-    }
-}
-
-impl BorshSerialize for NullifierSet {
-    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        self.0.iter().collect::<Vec<_>>().serialize(writer)
-    }
-}
-
-impl BorshDeserialize for NullifierSet {
-    fn deserialize_reader<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
-        let vec = Vec::<Nullifier>::deserialize_reader(reader)?;
-
-        let mut set = RedBlackTreeSetSync::new_sync();
-        for n in vec {
-            if set.contains(&n) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "duplicate nullifier in NullifierSet",
-                ));
-            }
-            set.insert_mut(n);
-        }
-
-        Ok(Self(set))
-    }
-}
+type NullifierSet = MerkleMap<Nullifier, ()>;
 
 #[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]
@@ -242,7 +199,9 @@ impl V03State {
         let (commitments, nullifiers): (Vec<Commitment>, Vec<Nullifier>) =
             private_accounts.into_iter().unzip();
         self.private_state.0.extend(&commitments);
-        self.private_state.1.extend(&nullifiers);
+        for nullifier in nullifiers {
+            self.private_state.1.insert(nullifier, ());
+        }
         self
     }
 
@@ -314,7 +273,9 @@ impl V03State {
         }
         let messages: Vec<Commitment> = published.iter().map(Publication::commitment).collect();
         let positions = self.private_state.0.append(&new_commitments, &messages);
-        self.private_state.1.extend(&spent);
+        for nullifier in spent {
+            self.private_state.1.insert(nullifier, ());
+        }
         for (position, publication) in positions.into_iter().zip(published) {
             self.publications.insert_mut(position, publication);
         }
@@ -447,7 +408,7 @@ impl V03State {
 
     #[must_use]
     pub fn is_spent(&self, nullifier: &Nullifier) -> bool {
-        self.private_state.1.contains(nullifier)
+        self.private_state.1.contains_key(nullifier)
     }
 
     #[must_use]
@@ -526,7 +487,7 @@ impl V03State {
     ) -> Result<(), LeeError> {
         if new_nullifiers
             .iter()
-            .any(|(nullifier, _)| self.private_state.1.contains(nullifier))
+            .any(|(nullifier, _)| self.is_spent(nullifier))
         {
             return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
         }

@@ -1159,11 +1159,10 @@ fn a_validated_private_receipt_is_refused_at_apply_once_its_message_is_spent_or_
     receive_privately(&mut fresh, &twin, init_witness(&keys), 2);
     // As if received elsewhere, the record's message alone is spent, under every root `fresh` has.
     let mut spent = fresh.clone();
-    spent.private_state.1.extend(&[Nullifier::for_message(
-        &keys.nsk(),
-        &record.commitment(),
-        record.position,
-    )]);
+    spent.private_state.1.insert(
+        Nullifier::for_message(&keys.nsk(), &record.commitment(), record.position),
+        (),
+    );
     let validate = |root, witness, state: &V03State| {
         let tx = private_tx(prove_receipt(root, witness).unwrap(), vec![], &[]);
         ValidatedStateDiff::from_privacy_preserving_transaction(&tx, state, 3, 0).unwrap()

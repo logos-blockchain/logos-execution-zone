@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hex_literal::hex;
 
@@ -148,6 +148,15 @@ fn a_map_is_stored_as_a_btree_map() {
         borsh::from_slice::<MerkleMap<Key, u64>>(&bytes).unwrap(),
         map
     );
+}
+
+#[test]
+fn a_map_used_as_a_set_is_stored_as_a_btree_set() {
+    let keys = keys(40);
+    let set: MerkleMap<Key, ()> = keys.iter().map(|&key| (key, ())).collect();
+    let std: BTreeSet<Key> = keys.into_iter().collect();
+
+    assert_eq!(borsh::to_vec(&set).unwrap(), borsh::to_vec(&std).unwrap());
 }
 
 #[test]

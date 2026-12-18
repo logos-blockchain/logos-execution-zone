@@ -27,6 +27,13 @@ pub trait MerkleValue {
     fn digest(&self) -> Digest;
 }
 
+/// The value of a map used as a set.
+impl MerkleValue for () {
+    fn digest(&self) -> Digest {
+        [0; 32]
+    }
+}
+
 /// `None` is an empty subtree.
 type Link<K, V> = Option<Arc<Node<K, V>>>;
 
