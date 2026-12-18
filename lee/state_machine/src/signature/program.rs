@@ -8,8 +8,6 @@ use lee_core::{
 };
 use thiserror::Error;
 
-use super::scheme::is_allowed_rotation_target;
-
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetKeyError {
     #[error("only the signature program may send to a signature actor")]
@@ -27,7 +25,7 @@ pub enum SetKeyError {
 /// Handles a message to an account's signature actor.
 pub fn handle_message(input: &ReceiveInput) -> Result<Transition, SetKeyError> {
     // The policy is a parameter so tests can refuse a type while every type is allowed.
-    handle_message_with(input, is_allowed_rotation_target)
+    handle_message_with(input, KeyType::is_allowed_rotation_target)
 }
 
 fn handle_message_with(
