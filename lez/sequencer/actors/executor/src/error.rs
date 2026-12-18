@@ -131,10 +131,11 @@ impl Error {
         matches!(self, Self::InvalidTransaction(_))
     }
 
-    /// Whether a peer should neither forward nor be penalized for it.
+    /// Whether the head refused it (a replay, a stale nonce, a failing signer): a peer neither
+    /// forwards it nor is penalized for it, since another node's head may accept it.
     #[must_use]
-    pub const fn is_already_seen(&self) -> bool {
-        matches!(self, Self::AlreadySeen(_))
+    pub const fn is_refused_at_head(&self) -> bool {
+        matches!(self, Self::AlreadySeen(_) | Self::RefusedAtHead(_))
     }
 }
 

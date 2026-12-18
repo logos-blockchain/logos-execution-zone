@@ -1053,6 +1053,7 @@ async fn handle_transaction_refuses_a_bad_signature_at_the_head_non_definitively
     };
     assert!(matches!(err, crate::error::Error::RefusedAtHead(_)));
     assert!(!err.is_definitive());
+    assert!(err.is_refused_at_head());
 
     Ok(())
 }
@@ -1134,6 +1135,7 @@ async fn handle_transaction_checks_a_future_nonce_against_its_pending_key() -> R
         panic!("a bad signature against the pending key was admitted: {res:?}");
     };
     assert!(matches!(err, crate::error::Error::PendingAuthentication(_)));
+    assert!(!err.is_refused_at_head());
     assert!(!err.is_definitive());
 
     Ok(())
