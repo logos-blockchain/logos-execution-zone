@@ -1,7 +1,9 @@
 use lee_core::{
     RootCall,
     execution_state::{Authority, BoundaryStep},
-    signing_key::{SignatureMessage, SignatureState, SigningKeyState, signature_program_id},
+    signing_key::{
+        RotationCount, SignatureMessage, SignatureState, SigningKeyState, signature_program_id,
+    },
 };
 
 use super::*;
@@ -838,7 +840,7 @@ fn private_set_key(
     keys: &TestPrivateKeys,
     pre_account: Account,
     victim: &TestSigner,
-    (rotation_count, next): (Nonce, SigningKeyState),
+    (rotation_count, next): (RotationCount, SigningKeyState),
     signers: &[(&TestSigner, Nonce)],
 ) -> PrivacyPreservingTransaction {
     let payer = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
@@ -891,7 +893,14 @@ fn a_private_set_key_from_the_signature_address_rotates_without_a_nonce_bump() {
     let victim = TestSigner::new(2);
     let (mut state, keys, pre_account) = set_key_setup(&victim);
     let next = victim.key_state(Nonce(4));
-    let tx = private_set_key(&state, &keys, pre_account, &victim, (Nonce(4), next), &[]);
+    let tx = private_set_key(
+        &state,
+        &keys,
+        pre_account,
+        &victim,
+        (RotationCount(4), next),
+        &[],
+    );
     state
         .transition_from_privacy_preserving_transaction(&tx, 1, 0)
         .expect("the SetKey settles");
@@ -902,7 +911,7 @@ fn a_private_set_key_from_the_signature_address_rotates_without_a_nonce_bump() {
         account.data.actor_state(signature_program_id()),
         &SignatureState {
             key: next,
-            rotation_count: Nonce(4),
+            rotation_count: RotationCount(4),
         }
         .encode()
     );
@@ -917,7 +926,7 @@ fn a_set_key_proven_before_a_signed_transaction_landed_is_refused() {
         &keys,
         pre_account,
         &victim,
-        (Nonce(4), victim.key_state(Nonce(4))),
+        (RotationCount(4), victim.key_state(Nonce(4))),
         &[],
     );
 
@@ -947,8 +956,8 @@ fn a_set_key_proven_before_a_signed_transaction_landed_is_refused() {
             error,
             LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::SetKeyFailed(
                 SetKeyError::StaleRotationCount {
-                    sent: Nonce(4),
-                    stored: Nonce(4),
+                    sent: RotationCount(4),
+                    stored: RotationCount(4),
                 }
             ))
         ),
@@ -967,7 +976,7 @@ fn a_set_key_to_a_signer_of_the_same_transaction_is_refused() {
         &keys,
         pre_account,
         &victim,
-        (Nonce(4), victim.key_state(Nonce(4))),
+        (RotationCount(4), victim.key_state(Nonce(4))),
         &[(&victim, Nonce(3))],
     );
 
@@ -997,7 +1006,7 @@ fn a_set_key_beside_another_signer_settles() {
         &keys,
         pre_account,
         &victim,
-        (Nonce(4), next),
+        (RotationCount(4), next),
         &[(&other, Nonce(0))],
     );
 
@@ -1010,7 +1019,7 @@ fn a_set_key_beside_another_signer_settles() {
         account.data.actor_state(signature_program_id()),
         &SignatureState {
             key: next,
-            rotation_count: Nonce(4),
+            rotation_count: RotationCount(4),
         }
         .encode()
     );

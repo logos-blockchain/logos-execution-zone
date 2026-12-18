@@ -324,7 +324,7 @@ impl V03State {
         for (account_id, next, mut rotation_count) in signers {
             let account = self.get_account_by_id_mut(account_id);
             account.nonce.public_account_nonce_increment();
-            rotation_count.public_account_nonce_increment();
+            rotation_count.increment();
             let state = SignatureState {
                 key: next,
                 rotation_count,

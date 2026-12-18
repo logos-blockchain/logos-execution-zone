@@ -3,8 +3,8 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 pub use lee_core::signing_key::{SIGNATURE_PROGRAM_NAME, signature_program_id};
 use lee_core::{
-    account::{AccountId, Nonce},
-    signing_key::SigningKeyState,
+    account::AccountId,
+    signing_key::{RotationCount, SigningKeyState},
 };
 
 /// One account to rotate manually: the secret that owns it, and the key it gets at
@@ -13,7 +13,7 @@ use lee_core::{
 pub struct AccountRotation {
     pub secret: [u8; 32],
     pub account: AccountId,
-    pub rotation_count: Nonce,
+    pub rotation_count: RotationCount,
     pub next: SigningKeyState,
 }
 
@@ -35,7 +35,7 @@ mod tests {
             rotations: vec![AccountRotation {
                 secret: [1; 32],
                 account: AccountId::new([2; 32]),
-                rotation_count: Nonce(4),
+                rotation_count: RotationCount(4),
                 next: SigningKeyState {
                     key_type: KeyType::Schnorr,
                     key_commitment: [3; 32],

@@ -2,9 +2,8 @@
 //! program's own guest sends `SetKey`.
 
 use lee_core::{
-    account::Nonce,
     program::{ReceiveInput, Response, Transition},
-    signing_key::{KeyType, SignatureMessage, SignatureState},
+    signing_key::{KeyType, RotationCount, SignatureMessage, SignatureState},
 };
 use thiserror::Error;
 
@@ -19,7 +18,10 @@ pub enum SetKeyError {
     #[error("undecodable signature actor state")]
     InvalidState,
     #[error("rotation count {sent} is not one past the stored count {stored}", sent = .sent.0, stored = .stored.0)]
-    StaleRotationCount { sent: Nonce, stored: Nonce },
+    StaleRotationCount {
+        sent: RotationCount,
+        stored: RotationCount,
+    },
 }
 
 /// Handles a message to an account's signature actor.
@@ -70,7 +72,7 @@ mod tests {
     use super::*;
 
     const ACCOUNT: AccountId = AccountId::new([1; 32]);
-    const STORED_COUNT: Nonce = Nonce(4);
+    const STORED_COUNT: RotationCount = RotationCount(4);
 
     fn signature_sender() -> Actor {
         Actor::new(AccountId::new([9; 32]), signature_program_id())
@@ -83,7 +85,7 @@ mod tests {
         }
     }
 
-    fn set_key_at(rotation_count: Nonce, next: SigningKeyState) -> Vec<u8> {
+    fn set_key_at(rotation_count: RotationCount, next: SigningKeyState) -> Vec<u8> {
         borsh::to_vec(&SignatureMessage::SetKey {
             rotation_count,
             next,
@@ -92,7 +94,7 @@ mod tests {
     }
 
     fn set_key(next: SigningKeyState) -> Vec<u8> {
-        set_key_at(Nonce(STORED_COUNT.0 + 1), next)
+        set_key_at(RotationCount(STORED_COUNT.0 + 1), next)
     }
 
     fn stored() -> ActorState {
@@ -124,7 +126,7 @@ mod tests {
 
         let expected = SignatureState {
             key: next,
-            rotation_count: Nonce(5),
+            rotation_count: RotationCount(5),
         };
         assert_eq!(transition.response.post_state, Some(expected.encode()));
         assert!(transition.response.sync_messages.is_empty());
@@ -139,12 +141,12 @@ mod tests {
         let transition = handle_message(&input_over(
             empty.clone(),
             Some(signature_sender()),
-            set_key_at(Nonce(1), next),
+            set_key_at(RotationCount(1), next),
         ))
         .unwrap();
         let expected = SignatureState {
             key: next,
-            rotation_count: Nonce(1),
+            rotation_count: RotationCount(1),
         };
         assert_eq!(transition.response.post_state, Some(expected.encode()));
 
@@ -152,19 +154,23 @@ mod tests {
             handle_message(&input_over(
                 empty,
                 Some(signature_sender()),
-                set_key_at(Nonce(2), next)
+                set_key_at(RotationCount(2), next)
             ))
             .err(),
             Some(SetKeyError::StaleRotationCount {
-                sent: Nonce(2),
-                stored: Nonce(0)
+                sent: RotationCount(2),
+                stored: RotationCount(0)
             })
         );
     }
 
     #[test]
     fn a_count_other_than_one_past_the_stored_one_is_refused() {
-        for sent in [Nonce(0), STORED_COUNT, Nonce(STORED_COUNT.0 + 2)] {
+        for sent in [
+            RotationCount(0),
+            STORED_COUNT,
+            RotationCount(STORED_COUNT.0 + 2),
+        ] {
             assert_eq!(
                 handle_message(&input(
                     Some(signature_sender()),

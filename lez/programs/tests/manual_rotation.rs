@@ -21,7 +21,7 @@ use lee_core::{
     AuthorizationSecretKey, Commitment, Nullifier, ProvingInput, RootCall, SenderPresentation,
     account::{Actor, ActorState, Nonce},
     execution_state::{Authority, BoundaryStep, PublicExecutionContext, TransactionEntry},
-    signing_key::{KeyType, SignatureState, signature_program_id},
+    signing_key::{KeyType, RotationCount, SignatureState, signature_program_id},
 };
 use programs::signature_program;
 use signature_core::{AccountRotation, Message as SignatureGuestMessage};
@@ -63,7 +63,7 @@ fn state(keys: &TestPrivateKeys, root: &Root) -> V03State {
 }
 
 /// The signature state holding `secret`'s key at `rotation_count`.
-fn signature_state(secret: &PublicAccountSecret, rotation_count: Nonce) -> ActorState {
+fn signature_state(secret: &PublicAccountSecret, rotation_count: RotationCount) -> ActorState {
     SignatureState {
         key: key_state(secret, KeyType::Schnorr, rotation_count),
         rotation_count,
@@ -77,7 +77,10 @@ fn account_at(secret: &PublicAccountSecret, nonce: Nonce) -> Account {
         nonce,
         ..Account::default()
     }
-    .with_actor_state(signature_program_id(), signature_state(secret, nonce))
+    .with_actor_state(
+        signature_program_id(),
+        signature_state(secret, RotationCount(nonce.0)),
+    )
 }
 
 struct Proven {
@@ -92,7 +95,7 @@ fn prove(
     state: &V03State,
     keys: &TestPrivateKeys,
     root: &Root,
-    rotations: &[(&PublicAccountSecret, Nonce)],
+    rotations: &[(&PublicAccountSecret, RotationCount)],
     signers: &[(&TestSigner, Nonce)],
     evidence: Vec<PublicAccountEvidence>,
     presentation: SenderPresentation,
@@ -235,7 +238,7 @@ fn manual_rotation_installs_next_without_a_nonce_bump() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(4))],
+        &[(&secret, RotationCount(4))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -247,7 +250,7 @@ fn manual_rotation_installs_next_without_a_nonce_bump() {
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(3));
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(4))
+        &signature_state(&secret, RotationCount(4))
     );
     assert!(state.is_spent(&proven.root_nullifier));
 }
@@ -263,7 +266,7 @@ fn the_next_transaction_signs_with_the_manually_rotated_key() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(4))],
+        &[(&secret, RotationCount(4))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -273,18 +276,23 @@ fn the_next_transaction_signs_with_the_manually_rotated_key() {
         .unwrap();
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(4))
+        &signature_state(&secret, RotationCount(4))
     );
 
     // Signed at nonce 3 with the key at rotation count 4, rotating to the key at count 5.
-    let signer = Signer::new(&secret, Nonce(4), KeyType::Schnorr, KeyType::Schnorr);
+    let signer = Signer::new(
+        &secret,
+        RotationCount(4),
+        KeyType::Schnorr,
+        KeyType::Schnorr,
+    );
     state
         .transition_from_public_transaction(&signed_by(signer, Nonce(3)), 2, 0)
         .expect("the manually rotated key signs");
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(4));
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(5))
+        &signature_state(&secret, RotationCount(5))
     );
 }
 
@@ -299,7 +307,7 @@ fn an_old_key_fails_after_a_manual_rotation() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(4))],
+        &[(&secret, RotationCount(4))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -308,7 +316,12 @@ fn an_old_key_fails_after_a_manual_rotation() {
         .transition_from_privacy_preserving_transaction(&proven.tx, 1, 0)
         .unwrap();
 
-    let old = Signer::new(&secret, Nonce(3), KeyType::Schnorr, KeyType::Schnorr);
+    let old = Signer::new(
+        &secret,
+        RotationCount(3),
+        KeyType::Schnorr,
+        KeyType::Schnorr,
+    );
     assert!(
         state
             .transition_from_public_transaction(&signed_by(old, Nonce(3)), 2, 0)
@@ -328,7 +341,7 @@ fn manual_rotation_at_nonce_zero() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(1))],
+        &[(&secret, RotationCount(1))],
         &[],
         vec![PublicAccountEvidence::Key(initial_key(&secret))],
         SenderPresentation::Canonical,
@@ -339,18 +352,23 @@ fn manual_rotation_at_nonce_zero() {
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(0));
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(1))
+        &signature_state(&secret, RotationCount(1))
     );
 
     // The stored key is the current one, so the entry carries no initial-key prefix.
-    let signer = Signer::new(&secret, Nonce(1), KeyType::Schnorr, KeyType::Schnorr);
+    let signer = Signer::new(
+        &secret,
+        RotationCount(1),
+        KeyType::Schnorr,
+        KeyType::Schnorr,
+    );
     state
         .transition_from_public_transaction(&signed_by(signer, Nonce(0)), 2, 0)
         .expect("the manually rotated key signs at nonce 0");
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(1));
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(2))
+        &signature_state(&secret, RotationCount(2))
     );
 }
 
@@ -364,7 +382,7 @@ fn an_unadmitted_account_cannot_be_rotated() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(1))],
+        &[(&secret, RotationCount(1))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -399,7 +417,7 @@ fn manual_rotation_batches_two_accounts() {
         &state,
         &keys,
         &root,
-        &[(&first, Nonce(3)), (&second, Nonce(3))],
+        &[(&first, RotationCount(3)), (&second, RotationCount(3))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -412,7 +430,7 @@ fn manual_rotation_batches_two_accounts() {
         let account = lee::signature::public_account_id(secret);
         assert_eq!(
             stored_key(&state, account),
-            &signature_state(secret, Nonce(3))
+            &signature_state(secret, RotationCount(3))
         );
         assert_eq!(state.get_account_by_id(account).nonce, Nonce(2));
     }
@@ -430,7 +448,7 @@ fn a_replayed_manual_rotation_is_refused() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(4))],
+        &[(&secret, RotationCount(4))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -446,7 +464,7 @@ fn a_replayed_manual_rotation_is_refused() {
     );
 }
 
-fn assert_stale(error: &LeeError, sent: Nonce, stored: Nonce) {
+fn assert_stale(error: &LeeError, sent: RotationCount, stored: RotationCount) {
     assert!(
         matches!(
             error,
@@ -472,13 +490,18 @@ fn a_signed_transaction_that_lands_first_refuses_the_manual_rotation() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(4))],
+        &[(&secret, RotationCount(4))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
     );
 
-    let signer = Signer::new(&secret, Nonce(3), KeyType::Schnorr, KeyType::Schnorr);
+    let signer = Signer::new(
+        &secret,
+        RotationCount(3),
+        KeyType::Schnorr,
+        KeyType::Schnorr,
+    );
     state
         .transition_from_public_transaction(&signed_by(signer, Nonce(3)), 1, 0)
         .expect("the signed transaction lands");
@@ -486,13 +509,13 @@ fn a_signed_transaction_that_lands_first_refuses_the_manual_rotation() {
     assert_eq!(signed.nonce, Nonce(4));
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(4))
+        &signature_state(&secret, RotationCount(4))
     );
 
     let error = state
         .transition_from_privacy_preserving_transaction(&late.tx, 2, 0)
         .expect_err("a rotation at a spent count is refused");
-    assert_stale(&error, Nonce(4), Nonce(4));
+    assert_stale(&error, RotationCount(4), RotationCount(4));
     assert_eq!(state.get_account_by_id(account), signed);
 
     let fresh_keys = private_keys(15);
@@ -500,7 +523,7 @@ fn a_signed_transaction_that_lands_first_refuses_the_manual_rotation() {
         &state,
         &fresh_keys,
         &Root::Fresh,
-        &[(&secret, Nonce(5))],
+        &[(&secret, RotationCount(5))],
         &[],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -511,7 +534,7 @@ fn a_signed_transaction_that_lands_first_refuses_the_manual_rotation() {
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(4));
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(5))
+        &signature_state(&secret, RotationCount(5))
     );
 }
 
@@ -529,7 +552,7 @@ fn of_two_manual_rotations_at_one_count_only_the_first_lands() {
             &state,
             keys,
             &Root::Fresh,
-            &[(&secret, Nonce(4))],
+            &[(&secret, RotationCount(4))],
             &[],
             Vec::new(),
             SenderPresentation::Canonical,
@@ -542,10 +565,10 @@ fn of_two_manual_rotations_at_one_count_only_the_first_lands() {
     let error = state
         .transition_from_privacy_preserving_transaction(&second.tx, 2, 0)
         .expect_err("the second rotation at count 4 is refused");
-    assert_stale(&error, Nonce(4), Nonce(4));
+    assert_stale(&error, RotationCount(4), RotationCount(4));
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(4))
+        &signature_state(&secret, RotationCount(4))
     );
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(3));
 }
@@ -567,7 +590,7 @@ fn a_manual_rotation_of_one_of_its_own_signers_is_refused() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(4))],
+        &[(&secret, RotationCount(4))],
         &[(&signer, Nonce(3))],
         Vec::new(),
         SenderPresentation::Canonical,
@@ -613,7 +636,7 @@ fn a_manual_rotation_with_a_fresh_private_root_and_a_public_signer() {
         &state,
         &keys,
         &root,
-        &[(&secret, Nonce(4))],
+        &[(&secret, RotationCount(4))],
         &[(&payer, Nonce(1))],
         Vec::new(),
         SenderPresentation::Blinded([5; 32]),
@@ -624,7 +647,7 @@ fn a_manual_rotation_with_a_fresh_private_root_and_a_public_signer() {
 
     assert_eq!(
         stored_key(&state, account),
-        &signature_state(&secret, Nonce(4))
+        &signature_state(&secret, RotationCount(4))
     );
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(3));
     assert_eq!(state.get_account_by_id(payer.account_id()).nonce, Nonce(2));
@@ -653,7 +676,7 @@ fn the_disclosed_sender_is_the_signature_program() {
             &state,
             &keys,
             &root,
-            &[(&secret, Nonce(4))],
+            &[(&secret, RotationCount(4))],
             &[],
             Vec::new(),
             presentation,
@@ -682,7 +705,7 @@ fn the_disclosed_sender_is_the_signature_program() {
             .unwrap();
         assert_eq!(
             stored_key(&state, account),
-            &signature_state(&secret, Nonce(4))
+            &signature_state(&secret, RotationCount(4))
         );
     }
 }

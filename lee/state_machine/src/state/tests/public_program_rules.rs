@@ -1,4 +1,6 @@
-use lee_core::signing_key::{SignatureMessage, SigningKeyState, signature_program_id};
+use lee_core::signing_key::{
+    RotationCount, SignatureMessage, SigningKeyState, signature_program_id,
+};
 
 use super::*;
 use crate::{Authority, ValidatedStateDiff, signature::program::SetKeyError};
@@ -316,7 +318,7 @@ fn planted_signature_program() -> V03State {
 
 fn set_key(next: SigningKeyState) -> SignatureMessage {
     SignatureMessage::SetKey {
-        rotation_count: Nonce(1),
+        rotation_count: RotationCount(1),
         next,
     }
 }

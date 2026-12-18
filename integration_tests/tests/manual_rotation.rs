@@ -13,7 +13,7 @@ use integration_tests::{
 use lee::{AccountId, signature::PublicAccountSecret};
 use lee_core::{
     account::{ActorState, Nonce},
-    signing_key::{KeyType, SignatureState, signature_program_id},
+    signing_key::{KeyType, RotationCount, SignatureState, signature_program_id},
 };
 use tokio::test;
 use wallet::cli::{Command, SubcommandReturnValue, account::AccountSubcommand, execute_subcommand};
@@ -55,13 +55,13 @@ async fn stored_key(ctx: &TestContext, account: AccountId) -> Result<(Nonce, Act
 }
 
 /// The rotation count of the account's stored key: 0 before its first key is set.
-async fn rotation_count(ctx: &TestContext, account: AccountId) -> Result<Nonce> {
+async fn rotation_count(ctx: &TestContext, account: AccountId) -> Result<RotationCount> {
     let (_, stored) = stored_key(ctx, account).await?;
     Ok(SignatureState::count_of(SignatureState::stored(&stored)?))
 }
 
 /// The signature state holding the account's key at `rotation_count`.
-fn rotated(secret: &PublicAccountSecret, rotation_count: Nonce) -> ActorState {
+fn rotated(secret: &PublicAccountSecret, rotation_count: RotationCount) -> ActorState {
     SignatureState {
         key: lee::signature::key_state(secret, KeyType::Schnorr, rotation_count),
         rotation_count,
@@ -69,8 +69,8 @@ fn rotated(secret: &PublicAccountSecret, rotation_count: Nonce) -> ActorState {
     .encode()
 }
 
-const fn plus(count: Nonce, by: u128) -> Nonce {
-    Nonce(
+const fn plus(count: RotationCount, by: u128) -> RotationCount {
+    RotationCount(
         count
             .0
             .checked_add(by)
@@ -104,7 +104,7 @@ async fn a_manually_rotated_account_signs_again_at_the_same_nonce() -> Result<()
     wait_for_inclusion(&ctx, tx_hash).await?;
     assert_eq!(
         stored_key(&ctx, account).await?,
-        (plus(nonce, 1), rotated(&secret, plus(count, 2))),
+        (Nonce(nonce.0 + 1), rotated(&secret, plus(count, 2))),
         "the rotated key signed"
     );
     Ok(())
@@ -171,11 +171,11 @@ async fn a_fresh_account_is_rotated_manually_at_nonce_zero() -> Result<()> {
 
     assert_eq!(
         stored_key(&ctx, account).await?,
-        (Nonce(0), rotated(&secret, Nonce(1)))
+        (Nonce(0), rotated(&secret, RotationCount(1)))
     );
     assert_eq!(
         ctx.wallet().current_signing_key(account).await?,
-        (KeyType::Schnorr, Nonce(1))
+        (KeyType::Schnorr, RotationCount(1))
     );
     Ok(())
 }

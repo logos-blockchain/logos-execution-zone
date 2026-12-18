@@ -1440,9 +1440,9 @@ mod inner {
                 test_utils::{PINNED_ACCOUNT_ID, PINNED_SECRET},
             };
             use lee_core::{
-                account::{AccountId, Actor, ActorState, Nonce},
+                account::{AccountId, Actor, ActorState},
                 program::{ReceiveInput, Transition},
-                signing_key::{KeyType, SignatureMessage, SigningKeyState},
+                signing_key::{KeyType, RotationCount, SignatureMessage, SigningKeyState},
             };
             use signature_core::{AccountRotation, Message};
 
@@ -1467,7 +1467,7 @@ mod inner {
                     rotations: vec![AccountRotation {
                         secret,
                         account,
-                        rotation_count: Nonce(1),
+                        rotation_count: RotationCount(1),
                         next,
                     }],
                 })
@@ -1493,8 +1493,8 @@ mod inner {
                 let first = lee::signature::PublicAccountSecret::new([11; 32]);
                 let second = lee::signature::PublicAccountSecret::new([12; 32]);
                 let rotations = [
-                    (&first, Nonce(1), key(KeyType::Schnorr, 3)),
-                    (&second, Nonce(6), key(KeyType::Schnorr, 4)),
+                    (&first, RotationCount(1), key(KeyType::Schnorr, 3)),
+                    (&second, RotationCount(6), key(KeyType::Schnorr, 4)),
                 ];
                 let message = Message::ManualRotation {
                     rotations: rotations
@@ -1539,7 +1539,7 @@ mod inner {
             #[test]
             fn a_set_key_sent_to_the_guest_panics() {
                 let set_key = SignatureMessage::SetKey {
-                    rotation_count: Nonce(1),
+                    rotation_count: RotationCount(1),
                     next: key(KeyType::Schnorr, 3),
                 };
                 assert!(run(&borsh::to_vec(&set_key).unwrap()).is_err());
