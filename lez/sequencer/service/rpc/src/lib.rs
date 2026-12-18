@@ -27,6 +27,13 @@ pub const PRIVATE_FEE_BELOW_HEAD_ERROR_CODE: i32 = -31901;
 /// from the channel.
 pub const SEQUENCER_IS_NOT_ONLINE_ERROR_CODE: i32 = -31902;
 
+/// Error code of a read at a block that is not final yet: it may pass once the block finalizes.
+pub const BLOCK_NOT_FINAL_ERROR_CODE: i32 = -31903;
+
+/// Error code of a read at a finalized block older than the states the sequencer keeps
+/// (`final_state_history`): it will not pass on this sequencer.
+pub const BLOCK_STATE_NOT_KEPT_ERROR_CODE: i32 = -31904;
+
 /// Type alias for RPC client. Only available when `client` feature is enabled.
 ///
 /// It's cheap to clone this client, so it can be cloned and shared across the application.
@@ -199,6 +206,26 @@ pub trait Rpc {
         &self,
         account_id: AccountId,
         finality: Option<Finality>,
+    ) -> Result<Option<Account>, ErrorObjectOwned>;
+
+    /// The account as it was after the finalized block `block_id`; `None` for an account that
+    /// did not exist then. Answered from the final state and the `final_state_history` finalized
+    /// blocks below it; any other block is refused with [`BLOCK_NOT_FINAL_ERROR_CODE`] or
+    /// [`BLOCK_STATE_NOT_KEPT_ERROR_CODE`].
+    #[method(name = "getAccountAtBlock")]
+    async fn get_account_at_block(
+        &self,
+        account_id: AccountId,
+        block_id: BlockId,
+    ) -> Result<Option<Account>, ErrorObjectOwned>;
+
+    /// The account's nonce and the selected actor state as they were after the finalized block
+    /// `block_id`, as `getAccountView` returns them, from the states `getAccountAtBlock` reads.
+    #[method(name = "getAccountViewAtBlock")]
+    async fn get_account_view_at_block(
+        &self,
+        actor_state_selector: Actor,
+        block_id: BlockId,
     ) -> Result<Option<Account>, ErrorObjectOwned>;
 
     #[method(name = "getProgramIds")]

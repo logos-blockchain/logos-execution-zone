@@ -78,6 +78,12 @@ pub struct SequencerConfig {
     /// Most pending transactions one account may have in the mempool, across its nonces.
     #[serde(default = "default_mempool_max_per_account")]
     pub mempool_max_per_account: usize,
+    /// Finalized blocks below the final tip whose state the sequencer keeps in memory, so
+    /// `getAccountAtBlock` and `getAccountViewAtBlock` answer for them. `0` answers only at the
+    /// final tip. The states share structure, so each costs about what its block changed. Not
+    /// persisted: after a restart the history starts again at the final tip.
+    #[serde(default = "default_final_state_history")]
+    pub final_state_history: usize,
     /// Interval in which blocks produced.
     #[serde(with = "humantime_serde")]
     pub block_create_timeout: Duration,
@@ -281,6 +287,11 @@ fn default_gossip_listen_addr() -> libp2p::Multiaddr {
 #[must_use]
 pub const fn default_mempool_max_per_account() -> usize {
     16
+}
+
+#[must_use]
+pub const fn default_final_state_history() -> usize {
+    1024
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "Required by serde")]

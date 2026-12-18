@@ -50,12 +50,13 @@ use crate::{
     error::Error,
     protocol::{
         AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
-        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
-        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
-        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
+        GetAccount, GetAccountAtBlock, GetAccountBalance, GetAccountNonces, GetAccountSummary,
+        GetAccountTransactions, GetAccountView, GetAccountViewAtBlock, GetBlock, GetBlockByHash,
+        GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId,
+        GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
+        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
+        SubmitSystemApproval, Transaction,
     },
 };
 
@@ -664,6 +665,60 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 finality,
             )
             .await)
+    }
+}
+
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountAtBlock>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = Result<Option<Account>>;
+
+    async fn handle(
+        &mut self,
+        GetAccountAtBlock {
+            account_id,
+            block_id,
+        }: GetAccountAtBlock,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .with_final_state_at(block_id, |state| {
+                state.get_account_by_id_ref(account_id).cloned()
+            })
+            .await?)
+    }
+}
+
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountViewAtBlock>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = Result<Option<Account>>;
+
+    async fn handle(
+        &mut self,
+        GetAccountViewAtBlock {
+            actor_state_selector:
+                Actor {
+                    account_id,
+                    program_account_id,
+                },
+            block_id,
+        }: GetAccountViewAtBlock,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .with_final_state_at(block_id, |state| {
+                state
+                    .get_account_by_id_ref(account_id)
+                    .map(|account| account.project([program_account_id]))
+            })
+            .await?)
     }
 }
 

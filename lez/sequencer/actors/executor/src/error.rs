@@ -1,4 +1,5 @@
 use chain_state::ChainMismatch;
+pub use chain_state::FinalStateUnavailable;
 use kameo::error::{Infallible, SendError};
 use lee_core::BlockId;
 use sequencer_actors_common::{ErasedMessage, SendErrorExt as _};
@@ -47,6 +48,10 @@ pub enum Error {
 
     #[error("The sequencer is not online, wait until bootstrap completes")]
     NotOnline,
+
+    /// No state is kept after the block a historical read asked for.
+    #[error(transparent)]
+    FinalStateUnavailable(#[from] FinalStateUnavailable),
 
     #[error("The mempool is full")]
     MempoolIsFull,

@@ -26,12 +26,13 @@ use crate::{
     error::Error,
     protocol::{
         AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
-        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
-        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
-        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
-        GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
+        GetAccount, GetAccountAtBlock, GetAccountBalance, GetAccountNonces, GetAccountSummary,
+        GetAccountTransactions, GetAccountView, GetAccountViewAtBlock, GetBlock, GetBlockByHash,
+        GetBlockRange, GetChannelId, GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId,
+        GetMessagePath, GetProofsAndRoot, GetProofsAndRootReply, GetPublications,
+        GetPublicationsReply, GetRecoveryBinding, GetStatus, GetSystemProposals,
+        GetSystemProposalsReply, GetTransaction, GetTransactionReceipt, GetZoneId, ProduceBlock,
+        SubmitSystemApproval, Transaction,
     },
 };
 
@@ -124,6 +125,18 @@ mockall::mock! {
         pub fn handle_get_account_view(
             &mut self,
             msg: GetAccountView,
+            ctx: &mut Context<Self, Result<Option<Account>>>
+        ) -> Result<Option<Account>>;
+
+        pub fn handle_get_account_at_block(
+            &mut self,
+            msg: GetAccountAtBlock,
+            ctx: &mut Context<Self, Result<Option<Account>>>
+        ) -> Result<Option<Account>>;
+
+        pub fn handle_get_account_view_at_block(
+            &mut self,
+            msg: GetAccountViewAtBlock,
             ctx: &mut Context<Self, Result<Option<Account>>>
         ) -> Result<Option<Account>>;
 
@@ -398,6 +411,30 @@ impl Message<GetAccountView> for MockExecutorActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_account_view(msg, ctx)
+    }
+}
+
+impl Message<GetAccountAtBlock> for MockExecutorActor {
+    type Reply = Result<Option<Account>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetAccountAtBlock,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_account_at_block(msg, ctx)
+    }
+}
+
+impl Message<GetAccountViewAtBlock> for MockExecutorActor {
+    type Reply = Result<Option<Account>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetAccountViewAtBlock,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_account_view_at_block(msg, ctx)
     }
 }
 

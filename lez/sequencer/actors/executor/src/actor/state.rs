@@ -75,7 +75,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             check_startup_channel_params(&genesis.channel_params, &config)?;
         }
 
-        let chain = Self::restore_chain_state(&storage_ref, *channel_id.as_ref()).await?;
+        let chain = Self::restore_chain_state(&storage_ref, *channel_id.as_ref())
+            .await?
+            .with_final_history(config.final_state_history);
         let get_channel_tip_slot = || async {
             bedrock_pool_ref
                 .ask(sequencer_bedrock_actor::protocol::GetChannelTipSlot { channel_id })
