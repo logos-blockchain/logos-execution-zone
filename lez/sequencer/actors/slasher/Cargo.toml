@@ -13,6 +13,7 @@ lee.workspace = true
 programs.workspace = true
 system_accounts.workspace = true
 sequencer_stake_core.workspace = true
+sequencer_actors_common.workspace = true
 sequencer_storage_actor.workspace = true
 
 logos-blockchain-zone-sdk.workspace = true

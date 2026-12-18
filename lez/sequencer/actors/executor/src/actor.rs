@@ -24,6 +24,7 @@ use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{ChannelEvent, ChannelEventKind, Ed25519Key},
 };
+use sequencer_bridge_actor::BridgeActorTrait;
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{
     StakeConfigUpdate,
@@ -68,17 +69,20 @@ mod tests;
 const MAX_PUBLICATIONS_PER_REQUEST: PageLimit = 256;
 
 /// What [`ExecutorActor`] starts from, on every start.
-pub struct Args<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
+pub struct Args<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait> {
     pub config: SequencerConfig,
     pub channel_signing_key: Ed25519Key,
     pub storage_ref: ActorRef<S>,
     pub bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
     pub stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
     pub slasher_ref: ActorRef<Sl>,
+    pub bridge_ref: ActorRef<Br>,
     pub channel_signer_ref: ActorRef<ChannelSigningActor>,
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Clone for Args<S, B, Sl> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait> Clone
+    for Args<S, B, Sl, Br>
+{
     fn clone(&self) -> Self {
         Self {
             config: self.config.clone(),
@@ -87,6 +91,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Clone for Args
             bedrock_pool_ref: self.bedrock_pool_ref.clone(),
             stake_config_pubsub_ref: self.stake_config_pubsub_ref.clone(),
             slasher_ref: self.slasher_ref.clone(),
+            bridge_ref: self.bridge_ref.clone(),
             channel_signer_ref: self.channel_signer_ref.clone(),
         }
     }
@@ -96,8 +101,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Clone for Args
 struct ChannelEventsResumed;
 
 /// Restarts along with the Bedrock actor of its channel, so it is meant to be supervised.
-pub struct ExecutorActor<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
-    state: State<S, B, Sl>,
+pub struct ExecutorActor<
+    S: CoreStorage,
+    B: BedrockActorTrait,
+    Sl: SlasherActorTrait,
+    Br: BridgeActorTrait,
+> {
+    state: State<S, B, Sl, Br>,
     channel_id: ChannelId,
     storage_ref: ActorRef<S>,
     /// Whether [`ChannelEventsResumed`] was handled. A restart keeps the mailbox, so the events
@@ -109,15 +119,15 @@ pub struct ExecutorActor<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorT
     failed_attempts: u32,
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> ExecutorActorTrait
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    ExecutorActorTrait for ExecutorActor<S, B, Sl, Br>
 {
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> kameo::Actor
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait> kameo::Actor
+    for ExecutorActor<S, B, Sl, Br>
 {
-    type Args = Args<S, B, Sl>;
+    type Args = Args<S, B, Sl, Br>;
     type Error = Error;
 
     async fn on_start(args: Self::Args, actor_ref: ActorRef<Self>) -> Result<Self> {
@@ -195,8 +205,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> kameo::Actor
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<ChannelEventsResumed>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<ChannelEventsResumed> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = ();
 
@@ -209,8 +219,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<ProduceBlock>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<ProduceBlock> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<()>;
 
@@ -274,8 +284,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Produc
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait>
-    Message<channel_signing_protocol::SubmitConfig> for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<channel_signing_protocol::SubmitConfig> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = ();
 
@@ -302,8 +312,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait>
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transaction>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<Transaction> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<()>;
 
@@ -355,8 +365,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlock>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetBlock> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<Block>>;
 
@@ -373,8 +383,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlo
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlockRange>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetBlockRange> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = DelegatedReply<Result<Vec<Block>>>;
 
@@ -413,8 +423,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlo
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetLastBlockId>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetLastBlockId> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<BlockId>>;
 
@@ -427,8 +437,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetLas
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetLastFinalizedBlockId>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetLastFinalizedBlockId> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<BlockId>>;
 
@@ -446,8 +456,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetLas
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountBalance>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetAccountBalance> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Balance>;
 
@@ -477,8 +487,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetFeeQuote>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetFeeQuote> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<FeeStateQuote>;
 
@@ -497,8 +507,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetFee
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetTransaction>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetTransaction> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<(LeeTransaction, BlockId)>>;
 
@@ -518,8 +528,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetTra
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetTransactionReceipt>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetTransactionReceipt> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<TransactionReceipt>>;
 
@@ -535,8 +545,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetTra
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountNonces>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetAccountNonces> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Vec<Nonce>>;
 
@@ -569,8 +579,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetProofsAndRoot>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetProofsAndRoot> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<GetProofsAndRootReply>;
 
@@ -609,8 +619,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPro
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccount>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetAccount> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<Account>>;
 
@@ -634,8 +644,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountView>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetAccountView> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<Account>>;
 
@@ -667,8 +677,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountSummary>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetAccountSummary> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<AccountSummary>>;
 
@@ -707,8 +717,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPublications>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetPublications> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<GetPublicationsReply>;
 
@@ -737,8 +747,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPub
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetMessagePath>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetMessagePath> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<MembershipProof>>;
 
@@ -756,8 +766,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetMes
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetRecoveryBinding>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetRecoveryBinding> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<EncryptedNote>>;
 
@@ -775,8 +785,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetRec
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetChannelId>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetChannelId> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Reply<ChannelId>;
 
@@ -789,8 +799,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetCha
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetZoneId>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetZoneId> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<[u8; 32]>;
 
@@ -808,8 +818,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetZon
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetStatus>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetStatus> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = ExecutorStatus;
 
@@ -837,8 +847,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSta
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSystemProposals>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetSystemProposals> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<GetSystemProposalsReply>;
 
@@ -864,8 +874,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSys
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<SubmitSystemApproval>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<SubmitSystemApproval> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<()>;
 
@@ -885,8 +895,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Submit
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlockByHash>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetBlockByHash> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<u64>>;
 
@@ -903,8 +913,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlo
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountTransactions>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<GetAccountTransactions> for ExecutorActor<S, B, Sl, Br>
 {
     type Reply = Result<Option<AccountTransactionsPage>>;
 
@@ -923,8 +933,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     }
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<ChannelEvent>
-    for ExecutorActor<S, B, Sl>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    Message<ChannelEvent> for ExecutorActor<S, B, Sl, Br>
 {
     /// An `Err` stops the Bedrock actor, and so this one, as they are linked.
     type Reply = std::result::Result<(), sequencer_bedrock_actor::protocol::ChannelEventFailed>;

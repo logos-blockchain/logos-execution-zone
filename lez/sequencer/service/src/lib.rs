@@ -13,6 +13,7 @@ use kameo_actors::{
     scheduler::{Scheduler, SetInterval},
 };
 use sequencer_bedrock_actor::{BasicAuthCredentials, Url, protocol::ChannelId};
+use sequencer_bridge_actor::BridgeActor;
 use sequencer_channel_signing_actor::{
     ChannelSigningActor,
     protocol::{SetPublisher, SetSubmitter, SubmitConfig},
@@ -64,8 +65,12 @@ pub type BedrockActor = sequencer_bedrock_actor::BedrockActor<StorageActor>;
 #[cfg(feature = "standalone")]
 pub type BedrockActor = sequencer_bedrock_actor::mock::MockBedrockActor;
 
-pub type ExecutorActor =
-    sequencer_executor_actor::ExecutorActor<StorageActor, BedrockActor, SlasherActor<StorageActor>>;
+pub type ExecutorActor = sequencer_executor_actor::ExecutorActor<
+    StorageActor,
+    BedrockActor,
+    SlasherActor<StorageActor>,
+    BridgeActor<StorageActor, BedrockActor>,
+>;
 
 /// The RPC server actor together with the address it ended up bound to.
 #[cfg(feature = "rpc")]
@@ -102,6 +107,7 @@ pub struct SequencerHandle {
     gossip: Option<Gossip>,
     executor_ref: ActorRef<ExecutorActor>,
     slasher: ActorHandle<SlasherActor<StorageActor>>,
+    bridge: ActorHandle<BridgeActor<StorageActor, BedrockActor>>,
     bedrock_pool: ActorHandle<ShardingPoolActor<BedrockActor, ChannelId>>,
     storage: ActorHandle<StorageActor>,
 }
@@ -126,6 +132,7 @@ impl SequencerHandle {
             supervisor,
             executor_ref: _,
             slasher,
+            bridge,
             bedrock_pool: bedrock,
             storage,
         } = self;
@@ -139,6 +146,7 @@ impl SequencerHandle {
         }
         supervisor.shutdown().await;
         slasher.shutdown().await;
+        bridge.shutdown().await;
         bedrock.shutdown().await;
         storage.shutdown().await;
     }
@@ -156,6 +164,7 @@ impl SequencerHandle {
         let Self {
             scheduler,
             slasher,
+            bridge,
             #[cfg(feature = "rpc")]
             rpc_server,
             supervisor,
@@ -185,6 +194,9 @@ impl SequencerHandle {
             Err(err) = slasher.failed() => {
                 Err(err)
             }
+            Err(err) = bridge.failed() => {
+                Err(err)
+            }
             Err(err) = bedrock.failed() => {
                 Err(err)
             }
@@ -206,6 +218,7 @@ impl SequencerHandle {
         let Self {
             scheduler,
             slasher,
+            bridge,
             #[cfg(feature = "rpc")]
             rpc_server,
             supervisor,
@@ -223,6 +236,7 @@ impl SequencerHandle {
         scheduler.is_healthy()
             && rpc_healthy
             && slasher.is_healthy()
+            && bridge.is_healthy()
             && supervisor.is_healthy()
             && bedrock.is_healthy()
             && storage.is_healthy()
@@ -362,12 +376,25 @@ pub fn run(
             ChannelSigningActor::new(
                 channel_signing_key.clone(),
                 bedrock_config.channel_id,
-                sequencer_core::inscribed_block_deposits,
+                sequencer_bridge::inscribed_block_deposits,
             ),
             kameo::mailbox::bounded(sequencer_channel_signing_actor::MAILBOX_CAPACITY),
         );
         actor_handle::record_mailbox_capacity(&channel_signer_ref);
         info!("Channel Signing Actor spawned");
+
+        let bridge_ref = BridgeActor::spawn(
+            BridgeActor::new(
+                bedrock_config.channel_id,
+                storage_ref.clone(),
+                bedrock_pool_ref.clone(),
+                channel_signer_ref.clone(),
+            )
+            .await
+            .context("Failed to load the bridge")?,
+        );
+        actor_handle::record_mailbox_capacity(&bridge_ref);
+        info!("Bridge Actor spawned");
 
         let supervisor = ActorHandle::new(SequencerSupervisor::spawn(SequencerSupervisor));
         let executor_ref = setup_executor(
@@ -379,6 +406,7 @@ pub fn run(
                 bedrock_pool_ref: bedrock_pool_ref.clone(),
                 stake_config_pubsub_ref,
                 slasher_ref: slasher_ref.clone(),
+                bridge_ref: bridge_ref.clone(),
                 channel_signer_ref: channel_signer_ref.clone(),
             },
         )
@@ -443,6 +471,7 @@ pub fn run(
             executor_ref,
             bedrock_pool: ActorHandle::new(bedrock_pool_ref),
             slasher: ActorHandle::new(slasher_ref),
+            bridge: ActorHandle::new(bridge_ref),
             storage: ActorHandle::new(storage_ref),
             gossip,
         })
@@ -624,6 +653,7 @@ async fn setup_executor(
         StorageActor,
         BedrockActor,
         SlasherActor<StorageActor>,
+        BridgeActor<StorageActor, BedrockActor>,
     >,
 ) -> Result<ActorRef<ExecutorActor>> {
     let executor_ref = ExecutorActor::supervise_with(supervisor_ref, move || args.clone())

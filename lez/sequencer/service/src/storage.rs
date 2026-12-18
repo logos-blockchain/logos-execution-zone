@@ -7,6 +7,7 @@ pub const SCHEMA: Schema = Schema::merge(&[
     sequencer_core::storage::SCHEMA,
     sequencer_bedrock_actor::storage::SCHEMA,
     sequencer_slasher_actor::storage::SCHEMA,
+    sequencer_bridge_actor::storage::SCHEMA,
 ]);
 
 /// Every migration since the first release, oldest first.

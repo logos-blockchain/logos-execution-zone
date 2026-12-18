@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
-use chain_state::{ChainState, ChannelEntry, Tip};
+use chain_state::{ChainState, ChannelEntry, L1Order, Tip};
 use common::{
     HashType,
     block::{Block, BlockMeta},
@@ -20,7 +20,8 @@ use sequencer_bedrock_actor::{
     mock::{CannedChannel, mock_msg_of},
     protocol::{Ed25519Key, Ed25519PublicKey, MsgId, Slot},
 };
-use sequencer_core::storage::{ZoneAnchorRecord, bridge::PendingDepositEventRecord};
+use sequencer_bridge_actor::storage::PendingDepositEventRecord;
+use sequencer_core::storage::ZoneAnchorRecord;
 use sequencer_slasher_actor::storage::SlashRecord;
 use sequencer_storage_actor::{
     encoding::SingletonKey,
@@ -32,7 +33,7 @@ use super::{
     Finalized, finalized_at, finalized_updates, junk_at, ready, sequencer_config,
     spawn_bedrock_pool, spawn_executor,
     stored_chain::{
-        block_at, finalized_genesis_store, genesis, store_final_snapshot, store_view,
+        applied, block_at, finalized_genesis_store, genesis, store_final_snapshot, store_view,
         stored_anchor, stored_blocks, stored_final_snapshot, stored_head_state,
         stored_pending_deposits, stored_tip, stored_view, with_finalized, with_head,
         with_pending_deposit,
@@ -110,7 +111,7 @@ async fn start_observing(
 }
 
 /// The mint a finalized L1 deposit event injects, as the sequencer builds it.
-fn deposit_tx(
+pub(super) fn deposit_tx(
     op_id: [u8; 32],
     recipient: AccountId,
     amount: bridge_core::BridgeAmount,
@@ -551,8 +552,8 @@ async fn reconstruction_replaces_a_conflicting_head_block_with_finalized_history
 }
 
 /// A deposit whose mint this node already holds final, re-recorded as its L1 event is read again
-/// below the stored anchor. The channel serving the minting block back must settle the record,
-/// as nothing later will ever mint it again.
+/// below the stored anchor. The final state holding its receipt must settle the record, as
+/// nothing later will ever mint it again.
 #[test]
 async fn a_verified_own_block_settles_its_deposit_records() -> Result<()> {
     let recipient = testnet_initial_state::initial_public_user_accounts()[0].account_id;
@@ -564,13 +565,22 @@ async fn a_verified_own_block_settles_its_deposit_records() -> Result<()> {
         Some(genesis.header.hash),
         vec![deposit_tx(deposit_op_id, recipient, 400)],
     );
+    let finalized = with_finalized(finalized_genesis_store(), block2.clone());
+    let (genesis_state, block2_meta) =
+        stored_final_snapshot(&finalized.values).expect("the final tier is stored");
+    store_final_snapshot(
+        &finalized.values,
+        applied(&genesis_state, &block2),
+        block2_meta,
+    );
     let store = with_pending_deposit(
-        with_finalized(finalized_genesis_store(), block2.clone()),
+        finalized,
         &PendingDepositEventRecord {
-            deposit_op_id: HashType(deposit_op_id),
+            deposit_op_id,
             source_tx_hash: HashType([0; 32]),
             amount: 400,
             metadata: Vec::new(),
+            at: L1Order { slot: 0, index: 0 },
         },
     )
     .share();
@@ -618,10 +628,11 @@ async fn reconstruction_reconciles_already_finished_deposit() -> Result<()> {
     let store = with_pending_deposit(
         finalized_genesis_store(),
         &PendingDepositEventRecord {
-            deposit_op_id: HashType(deposit_op_id),
+            deposit_op_id,
             source_tx_hash: HashType([0; 32]),
             amount: deposit_amount,
             metadata,
+            at: L1Order { slot: 0, index: 0 },
         },
     )
     .share();

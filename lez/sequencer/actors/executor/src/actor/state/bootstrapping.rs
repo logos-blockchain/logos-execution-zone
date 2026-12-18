@@ -1,14 +1,18 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState};
-use common::{HashType, block::Block, transaction::TxEvents};
+use common::{block::Block, transaction::TxEvents};
 use lee_core::BlockId;
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{
-        ChannelEntry, ChannelEventKind, ChannelUpdate, DepositInfo, Ed25519Key, Ed25519PublicKey,
-        FollowStart, L1Position, MsgId, Slot, ViewChange,
+        ChannelEntry, ChannelEventKind, ChannelUpdate, Ed25519Key, Ed25519PublicKey, FollowStart,
+        L1Position, MsgId, Slot, ViewChange,
     },
+};
+use sequencer_bridge_actor::{
+    BridgeActorTrait,
+    protocol::{ChainMoved, L1Events},
 };
 use sequencer_core::{
     config::SequencerConfig,
@@ -16,7 +20,6 @@ use sequencer_core::{
     storage::{
         CoreStorage, ReplayWrites, ZoneAnchorRecord,
         blocks::{BlockRecord, StoredChain, chain_writes},
-        bridge::{deposit_writes, withdrawal_writes},
     },
 };
 use sequencer_slasher_actor::{
@@ -38,7 +41,12 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-pub struct BootstrappingState<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
+pub struct BootstrappingState<
+    S: CoreStorage,
+    B: BedrockActorTrait,
+    Sl: SlasherActorTrait,
+    Br: BridgeActorTrait,
+> {
     pub(super) config: SequencerConfig,
     pub(super) chain: ChainState,
     pub(super) channel_signing_key: Ed25519Key,
@@ -51,19 +59,19 @@ pub struct BootstrappingState<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherA
     pub(super) replayed_up_to: Option<Slot>,
     /// Whether the finalized history is read up to the node's LIB.
     pub(super) ready: bool,
-    /// Deposits seen before finality, handed to the online node.
-    pub(super) observed_deposits: Vec<DepositInfo>,
-    pub(super) actors: ActorsBundle<S, B, Sl>,
+    pub(super) actors: ActorsBundle<S, B, Sl, Br>,
 }
 
-impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingState<S, B, Sl> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait, Br: BridgeActorTrait>
+    BootstrappingState<S, B, Sl, Br>
+{
     pub(super) const fn new(
         config: SequencerConfig,
         chain: ChainState,
         channel_signing_key: Ed25519Key,
         consistency_check: Option<AnchorConsistencyCheck>,
         follow_start: FollowStart,
-        actors: ActorsBundle<S, B, Sl>,
+        actors: ActorsBundle<S, B, Sl, Br>,
     ) -> Self {
         Self {
             config,
@@ -74,7 +82,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             bootstrap_to: follow_start.lib_slot,
             replayed_up_to: None,
             ready: false,
-            observed_deposits: Vec::new(),
             actors,
         }
     }
@@ -95,7 +102,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
     }
 
     /// Applies `event` to the chain, going online once caught up.
-    pub async fn on_channel_event(mut self, event: &ChannelEventKind) -> Result<State<S, B, Sl>> {
+    pub async fn on_channel_event(
+        mut self,
+        event: &ChannelEventKind,
+    ) -> Result<State<S, B, Sl, Br>> {
         match event {
             ChannelEventKind::Update(update) => self.on_channel_update(update).await?,
             ChannelEventKind::Ready => self.ready = true,
@@ -108,7 +118,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
 
     /// Goes online once the finalized history is read up to the node's LIB and the chain holds a
     /// block, finalized or not.
-    async fn go_online_if_caught_up(self) -> Result<State<S, B, Sl>> {
+    async fn go_online_if_caught_up(self) -> Result<State<S, B, Sl, Br>> {
         if !self.ready {
             return Ok(State::Bootstrapping(self));
         }
@@ -125,7 +135,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         ))
     }
 
-    /// Applies and persists `update`: finalized entries, view change, deposits and withdrawals.
+    /// Applies and persists `update`: finalized entries and view change, with its deposits and
+    /// withdrawals handed to the bridge.
     async fn on_channel_update(&mut self, update: &ChannelUpdate) -> Result<()> {
         let ChannelUpdate {
             lib_slot,
@@ -141,21 +152,16 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
 
         let stored = StoredChain::of(&self.chain);
 
-        sequencer_core::record_l1_deposits(&mut self.chain, deposits, pending_deposits);
-        for deposit in pending_deposits {
-            if self
-                .observed_deposits
-                .iter()
-                .all(|observed| observed.op_id != deposit.op_id)
-            {
-                self.observed_deposits.push(deposit.clone());
-            }
-        }
-        self.observed_deposits.retain(|observed| {
-            deposits
-                .iter()
-                .all(|(_, deposit)| deposit.op_id != observed.op_id)
-        });
+        let l1_deposits = self
+            .actors
+            .bridge_ref
+            .ask(L1Events {
+                final_deposits: deposits.clone(),
+                non_final_deposits: pending_deposits.clone(),
+                final_withdrawals: withdrawals.clone(),
+            })
+            .await?;
+        self.chain.merge_deposits(l1_deposits);
         // Finalized entries first, the view sits on top of them.
         let mut replayed = Replayed::default();
         for entry in finalized {
@@ -194,37 +200,24 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             finalized: finalized_blocks,
             events,
             anchor,
-            settled_deposits,
         } = replayed;
-        let storage_ref = &self.actors.storage_ref;
-        let (deposit_records_writes, recorded_deposits) = deposit_writes(
-            storage_ref,
-            deposits
-                .iter()
-                .map(|(_, deposit)| sequencer_core::pending_deposit_event_record(deposit))
-                .collect(),
-            &settled_deposits,
-        )
-        .await?;
-        let (withdrawal_records_writes, unmatched_withdrawals) = withdrawal_writes(
-            storage_ref,
-            &HashSet::new(),
-            &withdrawals
-                .iter()
-                .flat_map(sequencer_core::released_note_keys)
-                .collect(),
-        )
-        .await?;
-        storage_ref
+        self.actors
+            .storage_ref
             .ask(WriteBatch(ReplayWrites {
                 chain: chain_writes(&stored, &self.chain, &finalized_blocks, events),
                 anchor: anchor.map(Store::from_value),
-                deposits: deposit_records_writes,
-                withdrawals: withdrawal_records_writes,
             }))
             .await?;
-        sequencer_core::log_recorded_deposits(recorded_deposits);
-        sequencer_core::log_unmatched_withdrawals(&unmatched_withdrawals);
+
+        let kept = self
+            .actors
+            .bridge_ref
+            .ask(ChainMoved {
+                final_state: self.chain.final_state().clone(),
+                head_state: self.chain.head_state().clone(),
+            })
+            .await?;
+        self.chain.retain_not_final_deposits(kept);
 
         self.finalized_config = *finalized_config;
         self.replayed_up_to = Some(*lib_slot);
@@ -243,7 +236,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
     }
 
     /// Applies one finalized channel entry, signed as `signed` says, adding what it changes to
-    /// `replayed`. A block the store already holds only settles its deposits, a block that
+    /// `replayed`. A block the store already holds is only stored as final, a block that
     /// does not apply is skipped, like the online state does. Advances the persisted anchor to a
     /// block the store holds after this, and reports the offence the entry proves before that.
     async fn apply_finalized_entry(
@@ -324,18 +317,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             self.report_offence(offence).await?;
         }
 
-        // A reconstructed block is finalized, so any deposit it mints is
-        // permanently reflected in state (its receipt PDA); drop the
-        // pending record backfill may have re-delivered, so the drain
-        // stops re-minting.
-        let newly_final = self.chain.take_newly_final();
-        replayed.settled_deposits.extend(
-            newly_final
-                .iter()
-                .flat_map(|block| block.body.transactions.iter())
-                .filter_map(sequencer_core::extract_bridge_deposit_id),
-        );
-        replayed.finalized.extend(newly_final);
+        replayed.finalized.extend(self.chain.take_newly_final());
 
         if let Some(block) = entry_block {
             let block_id = block.header.block_id;
@@ -363,18 +345,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     replayed.events.extend(events);
                 }
                 // A block we already hold verbatim needs no replay, but the
-                // channel serving it is what makes it irreversible, so its
-                // deposits are settled and their records are owed nothing.
+                // channel serving it is what makes it irreversible.
                 Some(AcceptOutcome::AlreadyApplied | AcceptOutcome::Parked(_))
                     if let Some(stored) = held_final =>
                 {
-                    replayed.settled_deposits.extend(
-                        stored
-                            .body
-                            .transactions
-                            .iter()
-                            .filter_map(sequencer_core::extract_bridge_deposit_id),
-                    );
                     replayed.anchor = Some(record);
                     replayed.finalized.push(stored);
                 }
@@ -402,8 +376,6 @@ struct Replayed {
     events: Vec<(BlockId, Vec<TxEvents>)>,
     /// The last block read back from the channel that the store holds.
     anchor: Option<ZoneAnchorRecord>,
-    /// Deposits whose mint is final.
-    settled_deposits: HashSet<HashType>,
 }
 
 /// The key that signed a finalized entry, by what the entry carries.
