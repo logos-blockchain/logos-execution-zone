@@ -548,6 +548,7 @@ fn an_account_initializes_once_even_emptied_and_addressed_through_an_alias() {
             0,
         )
         .unwrap();
+    state.close_block();
     let written = Account {
         nonce: Nonce::default().private_account_nonce_increment(&keys.nsk()),
         ..Account::default().with_actor_state(scripted_id(), vec![7; 4].into())
@@ -766,6 +767,7 @@ fn two_private_pda_family_members_receive_and_spend() {
             0,
         )
         .unwrap();
+    state.close_block();
 
     let alice_commitment = Commitment::new(&alice_pda_id, &alice_pda_account);
     let bob_commitment = Commitment::new(&bob_pda_id, &bob_pda_account);
@@ -793,6 +795,7 @@ fn two_private_pda_family_members_receive_and_spend() {
             0,
         )
         .unwrap();
+    state.close_block();
 
     // Bob spends his into the same public recipient.
     let proven = spend(
@@ -810,6 +813,7 @@ fn two_private_pda_family_members_receive_and_spend() {
     state
         .transition_from_privacy_preserving_transaction(&private_tx(proven, vec![], &[]), 4, 0)
         .unwrap();
+    state.close_block();
 
     assert_eq!(
         state.get_account_by_id(recipient_id).data.native_balance(),
@@ -1122,6 +1126,7 @@ fn prove_undisclosed(
 fn private_claim_matching_a_real_commitment_passes_verification() {
     let mut state = V03State::new();
     let (header_account_id, program_header) = deploy_immutable_header(&mut state);
+    state.close_block();
 
     let membership_proof = state
         .get_proof_for_commitment(&immutable_mirror_commitment(

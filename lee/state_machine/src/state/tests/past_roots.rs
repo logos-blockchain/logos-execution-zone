@@ -1,18 +1,21 @@
 use super::*;
 
 #[test]
-fn past_roots_are_kept_in_order_and_once_each() {
+fn each_block_records_the_root_it_leaves() {
     let mut state = V03State::new();
     let mut expected = vec![state.commitment_root()];
-    for byte in 0..9 {
-        state
-            .private_state
-            .0
-            .extend(&[Commitment::from_byte_array([byte; 32])]);
+    for byte in 0..9_u8 {
+        // Two transactions in one block.
+        for commitment in [[byte; 32], [!byte; 32]] {
+            let commitments = [Commitment::from_byte_array(commitment)];
+            state.private_state.0.append(&commitments, &[]);
+        }
+        state.close_block();
         expected.push(state.commitment_root());
-        // A transaction that adds no leaves leaves the root as it was.
-        state.private_state.0.append(&[], &[]);
     }
+    // A block that adds no commitments records the same root again.
+    state.close_block();
+    expected.push(state.commitment_root());
 
     let loaded: V03State = borsh::from_slice(&borsh::to_vec(&state).unwrap()).unwrap();
     assert_eq!(loaded, state);

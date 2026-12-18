@@ -60,14 +60,15 @@ impl CommitmentSet {
             })
     }
 
-    /// Inserts a list of commitments to the `CommitmentSet`.
+    /// Inserts a list of commitments to the `CommitmentSet`, and records its new root.
     pub(crate) fn extend(&mut self, commitments: &[Commitment]) {
         self.append(commitments, &[]);
+        self.record_root();
     }
 
-    // One transaction's leaves under one recorded root. A message leaf is found by its position
-    // alone: one body may be published at several.
-    pub(crate) fn append(
+    // Returns the positions of the messages: a message leaf is found by its position alone, as one
+    // body may be published at several.
+    fn append(
         &mut self,
         commitments: &[Commitment],
         messages: &[Commitment],
@@ -76,17 +77,18 @@ impl CommitmentSet {
             let index = self.merkle_tree.insert(commitment.to_byte_array());
             self.commitments.insert_mut(commitment, index);
         }
-        let positions = messages
+        messages
             .iter()
             .map(|message| {
                 CommitmentPosition::try_from(self.merkle_tree.insert(message.to_byte_array()))
                     .expect("a leaf position fits in u64")
             })
-            .collect();
-        if !(commitments.is_empty() && messages.is_empty()) {
-            self.past_roots.push(self.digest());
-        }
-        positions
+            .collect()
+    }
+
+    /// Makes the current root one that proofs can anchor to.
+    fn record_root(&mut self) {
+        self.past_roots.push(self.digest());
     }
 
     fn get_proof_at(&self, position: CommitmentPosition) -> Option<MembershipProof> {
@@ -286,6 +288,12 @@ impl V03State {
             ValidatedStateDiff::from_privacy_preserving_transaction(tx, self, block_id, timestamp)?;
         self.apply_state_diff(diff)?;
         Ok(())
+    }
+
+    /// Ends a block, after its last transaction. Only then can proofs anchor to the commitments the
+    /// block added.
+    pub fn close_block(&mut self) {
+        self.private_state.0.record_root();
     }
 
     #[must_use]
@@ -540,6 +548,7 @@ impl V03State {
         let publications: Vec<Publication> = publications.into_iter().collect();
         let messages: Vec<Commitment> = publications.iter().map(Publication::commitment).collect();
         let positions = self.private_state.0.append(&[], &messages);
+        self.private_state.0.record_root();
         for (position, publication) in positions.into_iter().zip(publications) {
             self.publications.insert_mut(position, publication);
         }

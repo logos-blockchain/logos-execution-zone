@@ -5714,6 +5714,7 @@ fn prove_and_settle(
     state
         .transition_from_privacy_preserving_transaction(&tx, block_id, 0)
         .expect("the private transaction should settle");
+    state.close_block();
     tx
 }
 
@@ -5991,6 +5992,7 @@ fn a_private_withdrawal_to_a_private_destination_is_received_only_by_proof() {
     state
         .transition_from_public_transaction(&finalize, released_at, 0)
         .expect("the release should need no witness from the owner");
+    state.close_block();
     assert_eq!(
         balance_of(
             &state,
