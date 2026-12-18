@@ -82,7 +82,7 @@ impl V03State {
                 PROGRAM_LOADER_ACCOUNT_ID,
                 ActorState::from(segment.to_loader_actor_state()),
             );
-            self.public_state.insert_mut(*segment_account_id, segment);
+            self.public_state.insert(*segment_account_id, segment);
         }
 
         let program_header = ProgramHeader {
@@ -94,7 +94,7 @@ impl V03State {
             PROGRAM_LOADER_ACCOUNT_ID,
             ActorState::from(program_header.to_loader_actor_state()),
         );
-        self.public_state.insert_mut(header_account_id, header);
+        self.public_state.insert(header_account_id, header);
 
         if immutable {
             let commitment = immutable_mirror_commitment(header_account_id, &program_header);

@@ -16,6 +16,7 @@ use crate::{
     encoding::persistent::{serialize_map, serialize_ordered_map},
     ensure,
     error::LeeError,
+    merkle_map::MerkleMap,
     merkle_tree::MerkleTree,
     privacy_preserving_transaction::PrivacyPreservingTransaction,
     public_transaction::PublicTransaction,
@@ -23,6 +24,7 @@ use crate::{
 };
 
 mod genesis;
+mod merkle_entries;
 
 #[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]
@@ -157,11 +159,7 @@ impl BorshDeserialize for NullifierSet {
 #[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]
 pub struct V03State {
-    #[borsh(
-        serialize_with = "crate::encoding::persistent::serialize_map",
-        deserialize_with = "crate::encoding::persistent::deserialize_map"
-    )]
-    public_state: HashTrieMapSync<AccountId, Account>,
+    public_state: MerkleMap<AccountId, Account>,
     private_state: (CommitmentSet, NullifierSet),
     #[borsh(
         serialize_with = "crate::encoding::persistent::serialize_ordered_map",
@@ -191,7 +189,7 @@ impl Default for V03State {
         let private_state = (commitment_set, nullifier_set);
 
         Self {
-            public_state: HashTrieMapSync::new_sync(),
+            public_state: MerkleMap::new(),
             private_state,
             publications: RedBlackTreeMapSync::new_sync(),
             recovery_bindings: RedBlackTreeMapSync::new_sync(),
@@ -229,7 +227,7 @@ impl V03State {
         public_accounts: impl IntoIterator<Item = (AccountId, Account)>,
     ) -> Self {
         for (account_id, account) in public_accounts {
-            self.public_state.insert_mut(account_id, account);
+            self.public_state.insert(account_id, account);
         }
         self
     }
@@ -303,15 +301,16 @@ impl V03State {
             reason = "Iteration order doesn't matter here"
         )]
         for (account_id, account) in public_diff {
-            self.public_state.insert_mut(account_id, account);
+            self.public_state.insert(account_id, account);
         }
         // After `public_diff`, whose accounts carry their pre-transaction keys.
         for (account_id, next) in signers {
-            let account = self.get_account_by_id_mut(account_id);
+            let mut account = self.get_account_by_id(account_id);
             account.nonce.public_account_nonce_increment();
             account
                 .data
                 .set_actor_state(signature_program_id(), next.encode());
+            self.public_state.insert(account_id, account);
         }
         let messages: Vec<Commitment> = published.iter().map(Publication::commitment).collect();
         let positions = self.private_state.0.append(&new_commitments, &messages);
@@ -346,15 +345,6 @@ impl V03State {
             ValidatedStateDiff::from_privacy_preserving_transaction(tx, self, block_id, timestamp)?;
         self.apply_state_diff(diff)?;
         Ok(())
-    }
-
-    fn get_account_by_id_mut(&mut self, account_id: AccountId) -> &mut Account {
-        if !self.public_state.contains_key(&account_id) {
-            self.public_state.insert_mut(account_id, Account::default());
-        }
-        self.public_state
-            .get_mut(&account_id)
-            .expect("the account was just inserted")
     }
 
     #[must_use]
@@ -488,7 +478,7 @@ impl V03State {
             zone,
         } = self;
 
-        let mut accounts: Vec<(&AccountId, &Account)> = public_state.iter().collect();
+        let mut accounts = public_state.entries();
         accounts.sort_by(|a, b| a.0.as_ref().cmp(b.0.as_ref()));
         let account_count = u64::try_from(accounts.len()).expect("account count fits in u64");
 
@@ -630,7 +620,7 @@ impl V03State {
     }
 
     pub fn force_insert_account(&mut self, account_id: AccountId, account: Account) {
-        self.public_state.insert_mut(account_id, account);
+        self.public_state.insert(account_id, account);
     }
 
     #[must_use]
@@ -640,7 +630,7 @@ impl V03State {
     ) -> Self {
         for account_id in account_ids {
             if !self.public_state.contains_key(&account_id) {
-                self.public_state.insert_mut(account_id, Account::default());
+                self.public_state.insert(account_id, Account::default());
             }
         }
         self
