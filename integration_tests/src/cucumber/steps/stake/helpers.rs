@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use common::HashType;
 use futures::future::try_join_all;
-use lee::{Account, AccountId, test_utils::TestSigner};
+use lee::{Account, AccountId, program::Program, test_utils::TestSigner};
 use lee_core::{account::ActorState, program::MessageData};
 use sequencer_service_rpc::RpcClient as _;
 use sequencer_stake_core::{SequencerEntry, SequencerKey, SequencerStakeConfig, stake_funds_seed};
@@ -168,17 +168,47 @@ pub(super) async fn submit_and_record(
     message: MessageData,
     amount: u128,
 ) -> StepResult {
+    let payer = first_configured_public_account(world.lez()?).await?;
+    submit_and_record_paid_by(world, accounts, 0, message, Some(payer), amount).await
+}
+
+/// Like [`submit_and_record`], delivering `message` to the actor of
+/// `accounts[root]` (an actor state under a compiled-in program's account, or
+/// under the header account a runtime deployment claimed), with `payer`
+/// covering the fee if given: a separately funded account the wallet has the
+/// key for co-signs without joining the declared accounts.
+pub(super) async fn submit_and_record_paid_by(
+    world: &mut CucumberWorld,
+    accounts: Vec<AccountMention>,
+    root: usize,
+    message: MessageData,
+    payer: Option<AccountId>,
+    amount: u128,
+) -> StepResult {
     let snapshot = scenario_snapshot(world).await?;
     let context = world.lez()?;
-    let payer = first_configured_public_account(context).await?;
     let hash = context
-        .send_program_transaction(accounts, 0, message, Some(payer))
+        .send_program_transaction(accounts, root, message, payer)
         .await?;
 
     let scenario = world.stake_mut()?;
     scenario.set_snapshot(snapshot);
     scenario.record_submission(SubmissionRecord { hash, amount });
     Ok(())
+}
+
+/// Deploys `program` at runtime through `program_loader`, paid for by the
+/// first genesis supply account, and returns the header account the deployment
+/// claimed: the account the program is addressed by from then on. Test guests
+/// are not in the node's compiled-in program set, so scenarios that exercise
+/// one deploy it first. The wallet waits for every deployment transaction to
+/// land before returning.
+pub(super) async fn deploy_program(
+    context: &LezScenarioContext,
+    program: &Program,
+) -> Result<AccountId, StepError> {
+    let payer_id = first_configured_public_account(context).await?;
+    context.deploy_program(program.clone(), payer_id).await
 }
 
 /// Waits until `hash` appears in a block and returns that block's id, giving
