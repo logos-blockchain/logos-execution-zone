@@ -72,19 +72,19 @@ mod inner {
         Program::new_unchecked(SIGNATURE_ID, Cow::Borrowed(SIGNATURE_ELF))
     }
 
-    /// System programs every zone registers at genesis, by name.
+    /// System programs every zone registers at genesis as upgradable, by name.
     #[must_use]
-    pub fn builtin_core_programs() -> [(SystemProgramName, Program); 5] {
+    pub fn builtin_core_programs() -> [(SystemProgramName, Program); 4] {
         [
             (CLOCK_NAME, clock()),
             (FEE_NAME, fee()),
             (BRIDGE_NAME, bridge()),
             (SEQUENCER_STAKE_NAME, sequencer_stake()),
-            (SIGNATURE_PROGRAM_NAME, signature_program()),
         ]
     }
 
-    /// `system_upgrader`, then the system programs at their name-derived addresses.
+    /// `system_upgrader` and the signature program, then the upgradable system programs at their
+    /// name-derived addresses.
     ///
     /// The refusal list and the elf check derive from this, genesis from its parts. The fixed
     /// lengths are the enforcement: adding to either half fails to compile until every length
@@ -94,14 +94,14 @@ mod inner {
         let at_name = |(name, program): (SystemProgramName, Program)| {
             (AccountId::from_system_program_name(&name), program)
         };
-        let [clock, fee, bridge, stake, signature] = builtin_core_programs().map(at_name);
+        let [clock, fee, bridge, stake] = builtin_core_programs().map(at_name);
         [
             (system_upgrader_account_id(), system_upgrader()),
+            (signature_program_id(), signature_program()),
             clock,
             fee,
             bridge,
             stake,
-            signature,
         ]
     }
 
@@ -562,36 +562,26 @@ mod inner {
             }
 
             #[test]
-            fn the_signature_program_can_be_scheduled_and_applied() {
-                let (mut state, ids) = staged_registering(
-                    [(signature_program_id(), signature_program(), false)],
-                    [SIGNATURE_PROGRAM_NAME],
-                );
-                assert_eq!(
-                    state.get_program_image_id(signature_program_id()),
-                    Some(signature_program().id())
-                );
+            fn scheduling_the_signature_program_is_refused() {
+                // Seeded as genesis seeds it: immutable and not in the registry.
+                let (mut state, ids) =
+                    staged_registering([(signature_program_id(), signature_program(), true)], []);
 
-                state
+                let err = state
                     .transition_from_public_transaction(
                         &approved_schedule_tx(SIGNATURE_PROGRAM_NAME, ids[0]),
                         1,
                         0,
                     )
-                    .expect("scheduling succeeds");
-                state
-                    .transition_from_public_transaction(
-                        &apply_tx_for(SIGNATURE_PROGRAM_NAME, ACTIVATION_HEIGHT),
-                        ACTIVATION_HEIGHT,
-                        0,
-                    )
-                    .expect("the upgrade applies at its height");
-
+                    .expect_err("the signature program changes only by a protocol upgrade");
+                assert!(
+                    err.to_string().contains("system program is not registered"),
+                    "got: {err}"
+                );
                 assert_eq!(
                     state.get_program_image_id(signature_program_id()),
-                    Some(bridge().id())
+                    Some(signature_program().id())
                 );
-                assert!(!header(&state, signature_program_id()).immutable);
             }
 
             /// Settlement accepts a disclosed claim only for the image an account holds now, so
@@ -1586,11 +1576,11 @@ mod inner {
                 builtin_program_account_ids(),
                 [
                     system_upgrader_account_id(),
+                    signature_program_id(),
                     clock_account_id(),
                     fee_account_id(),
                     bridge_account_id(),
                     sequencer_stake_account_id(),
-                    signature_program_id(),
                 ]
             );
         }
