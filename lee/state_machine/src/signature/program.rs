@@ -1,5 +1,5 @@
-//! The native part of `signature_program`: writes an account's key state when the signature
-//! program's own guest sends `SetKey`.
+//! The native part of `signature_program`: writes an account's key state on a protocol rotation
+//! or when the signature program's own guest sends `SetKey`.
 
 use lee_core::{
     program::{ReceiveInput, Response, Transition},
@@ -9,8 +9,8 @@ use thiserror::Error;
 
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetKeyError {
-    #[error("only the signature program may send to a signature actor")]
-    ForeignSender,
+    #[error("only a protocol rotation or the signature program's guest may set a key")]
+    NotARotation,
     #[error("undecodable signature program message")]
     InvalidMessage,
     #[error("the next key's type may not be rotated to")]
@@ -25,17 +25,28 @@ pub enum SetKeyError {
 }
 
 /// Handles a message to an account's signature actor.
-pub fn handle_message(input: &ReceiveInput) -> Result<Transition, SetKeyError> {
+pub fn handle_message(input: &ReceiveInput, at_root: bool) -> Result<Transition, SetKeyError> {
     // The policy is a parameter so tests can refuse a type while every type is allowed.
-    handle_message_with(input, KeyType::is_allowed_rotation_target)
+    handle_message_with(input, at_root, KeyType::is_allowed_rotation_target)
+}
+
+// A protocol rotation is a root entry the actor sends itself under its own grant; a manual
+// rotation is a call from the signature program's guest.
+fn is_rotation(input: &ReceiveInput, at_root: bool) -> bool {
+    if at_root {
+        input.from == Some(input.receiver) && input.is_authorized()
+    } else {
+        input.from_own_program()
+    }
 }
 
 fn handle_message_with(
     input: &ReceiveInput,
+    at_root: bool,
     is_allowed: impl Fn(KeyType) -> bool,
 ) -> Result<Transition, SetKeyError> {
-    if !input.from_own_program() {
-        return Err(SetKeyError::ForeignSender);
+    if !is_rotation(input, at_root) {
+        return Err(SetKeyError::NotARotation);
     }
     let SignatureMessage::SetKey {
         rotation_count,
@@ -105,13 +116,28 @@ mod tests {
         .encode()
     }
 
+    fn receiver() -> Actor {
+        Actor::new(ACCOUNT, signature_program_id())
+    }
+
+    fn handle_message_call(input: &ReceiveInput) -> Result<Transition, SetKeyError> {
+        handle_message(input, false)
+    }
+
+    fn root_entry(from: Option<Actor>, grants: BTreeSet<Actor>) -> ReceiveInput {
+        ReceiveInput {
+            grants,
+            ..input(from, set_key(key(KeyType::Schnorr, 3)))
+        }
+    }
+
     fn input(from: Option<Actor>, message: Vec<u8>) -> ReceiveInput {
         input_over(stored(), from, message)
     }
 
     fn input_over(pre_state: ActorState, from: Option<Actor>, message: Vec<u8>) -> ReceiveInput {
         ReceiveInput {
-            receiver: Actor::new(ACCOUNT, signature_program_id()),
+            receiver: receiver(),
             from,
             grants: BTreeSet::new(),
             pre_state,
@@ -122,7 +148,8 @@ mod tests {
     #[test]
     fn set_key_from_the_signature_program_sets_next_at_its_count() {
         let next = key(KeyType::Schnorr, 3);
-        let transition = handle_message(&input(Some(signature_sender()), set_key(next))).unwrap();
+        let transition =
+            handle_message_call(&input(Some(signature_sender()), set_key(next))).unwrap();
 
         let expected = SignatureState {
             key: next,
@@ -138,7 +165,7 @@ mod tests {
     fn the_first_key_set_takes_count_one() {
         let next = key(KeyType::Schnorr, 3);
         let empty = ActorState::from(Vec::new());
-        let transition = handle_message(&input_over(
+        let transition = handle_message_call(&input_over(
             empty.clone(),
             Some(signature_sender()),
             set_key_at(RotationCount(1), next),
@@ -151,7 +178,7 @@ mod tests {
         assert_eq!(transition.response.post_state, Some(expected.encode()));
 
         assert_eq!(
-            handle_message(&input_over(
+            handle_message_call(&input_over(
                 empty,
                 Some(signature_sender()),
                 set_key_at(RotationCount(2), next)
@@ -172,7 +199,7 @@ mod tests {
             RotationCount(STORED_COUNT.0 + 2),
         ] {
             assert_eq!(
-                handle_message(&input(
+                handle_message_call(&input(
                     Some(signature_sender()),
                     set_key_at(sent, key(KeyType::Schnorr, 3))
                 ))
@@ -188,7 +215,7 @@ mod tests {
     #[test]
     fn an_undecodable_stored_state_is_refused() {
         assert_eq!(
-            handle_message(&input_over(
+            handle_message_call(&input_over(
                 ActorState::from(vec![0; 33]),
                 Some(signature_sender()),
                 set_key(key(KeyType::Schnorr, 3))
@@ -199,15 +226,40 @@ mod tests {
     }
 
     #[test]
-    fn a_foreign_sender_is_refused_whatever_it_sends() {
+    fn a_protocol_rotation_sets_next_at_its_count() {
+        let entry = root_entry(Some(receiver()), BTreeSet::from([receiver()]));
+        let transition = handle_message(&entry, true).unwrap();
+
+        let expected = SignatureState {
+            key: key(KeyType::Schnorr, 3),
+            rotation_count: RotationCount(5),
+        };
+        assert_eq!(transition.response.post_state, Some(expected.encode()));
+    }
+
+    #[test]
+    fn a_root_entry_other_than_a_protocol_rotation_is_refused() {
+        let own_grant = BTreeSet::from([receiver()]);
+        for entry in [
+            root_entry(Some(receiver()), BTreeSet::new()),
+            root_entry(Some(signature_sender()), own_grant.clone()),
+            root_entry(None, own_grant),
+        ] {
+            assert_eq!(
+                handle_message(&entry, true).err(),
+                Some(SetKeyError::NotARotation)
+            );
+        }
+    }
+
+    #[test]
+    fn a_call_from_another_program_is_refused_whatever_it_sends() {
         let another_program = Some(Actor::new(AccountId::new([9; 32]), AccountId::new([8; 32])));
-        for from in [None, another_program] {
-            for message in [set_key(key(KeyType::Schnorr, 3)), vec![0xFF; 5]] {
-                assert_eq!(
-                    handle_message(&input(from, message)).err(),
-                    Some(SetKeyError::ForeignSender)
-                );
-            }
+        for message in [set_key(key(KeyType::Schnorr, 3)), vec![0xFF; 5]] {
+            assert_eq!(
+                handle_message_call(&input(another_program, message)).err(),
+                Some(SetKeyError::NotARotation)
+            );
         }
     }
 
@@ -219,7 +271,7 @@ mod tests {
         unknown_type[17] = 1;
         for message in [vec![0xFF; 5], unknown_type, trailing] {
             assert_eq!(
-                handle_message(&input(Some(signature_sender()), message)).err(),
+                handle_message_call(&input(Some(signature_sender()), message)).err(),
                 Some(SetKeyError::InvalidMessage)
             );
         }
@@ -229,9 +281,11 @@ mod tests {
     fn a_disallowed_type_is_refused() {
         let message = set_key(key(KeyType::Schnorr, 3));
         assert_eq!(
-            handle_message_with(&input(Some(signature_sender()), message), |key_type| {
-                key_type != KeyType::Schnorr
-            })
+            handle_message_with(
+                &input(Some(signature_sender()), message),
+                false,
+                |key_type| { key_type != KeyType::Schnorr }
+            )
             .err(),
             Some(SetKeyError::DisallowedRotation)
         );

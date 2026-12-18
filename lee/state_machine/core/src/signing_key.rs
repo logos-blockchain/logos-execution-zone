@@ -4,8 +4,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::{
-    account::{AccountId, ActorState},
-    program::SystemProgramName,
+    account::{AccountId, Actor, ActorState},
+    program::{MessageData, SystemProgramName},
 };
 
 pub const SIGNATURE_PROGRAM_NAME: SystemProgramName = SystemProgramName::new(b"signature");
@@ -32,6 +32,30 @@ pub enum SignatureMessage {
         rotation_count: RotationCount,
         next: SigningKeyState,
     },
+}
+
+/// A transaction signer's key rotation, delivered as a `SetKey` its signature actor sends itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignatureRotation {
+    pub signer: AccountId,
+    pub rotation_count: RotationCount,
+    pub next: SigningKeyState,
+}
+
+impl SignatureRotation {
+    #[must_use]
+    pub fn actor(&self) -> Actor {
+        Actor::new(self.signer, signature_program_id())
+    }
+
+    #[must_use]
+    pub fn message(&self) -> MessageData {
+        borsh::to_vec(&SignatureMessage::SetKey {
+            rotation_count: self.rotation_count,
+            next: self.next,
+        })
+        .expect("a signature message serializes")
+    }
 }
 
 /// Append only.
