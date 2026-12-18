@@ -298,7 +298,11 @@ pub fn run(
             move |channel_id| {
                 bedrock_actor_args(
                     config_clone.bedrock_config.node_url.clone(),
-                    config_clone.bedrock_config.auth.clone().map(Into::into),
+                    config_clone
+                        .bedrock_config
+                        .auth
+                        .clone()
+                        .map(|auth| BasicAuthCredentials::new(auth.username, auth.password)),
                     channel_id,
                     storage_ref_clone.clone(),
                     config_clone.bedrock_config.backfill_batch_slots,

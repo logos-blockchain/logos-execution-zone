@@ -1746,7 +1746,6 @@ dependencies = [
  "hex",
  "lee",
  "lee_core",
- "logos-blockchain-zone-sdk",
  "programs",
  "sequencer_stake_core",
  "serde",

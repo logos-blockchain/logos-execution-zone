@@ -27,7 +27,6 @@ sha2.workspace = true
 tracing.workspace = true
 hex.workspace = true
 borsh.workspace = true
-logos-blockchain-zone-sdk.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
