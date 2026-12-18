@@ -2393,6 +2393,7 @@ dependencies = [
  "json-pretty-compact",
  "sequencer_core_metrics",
  "sequencer_executor_actor_metrics",
+ "sequencer_gossip_actor_metrics",
  "sequencer_rpc_server_actor_metrics",
  "sequencer_service_metrics",
  "serde",
@@ -11099,12 +11100,20 @@ dependencies = [
  "mempool",
  "sequencer_channel_signing_actor",
  "sequencer_core",
+ "sequencer_gossip_actor_metrics",
  "sequencer_slasher_actor",
  "sequencer_stake_core",
  "system_upgrader_core",
  "testnet_initial_state",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "sequencer_gossip_actor_metrics"
+version = "0.1.0"
+dependencies = [
+ "metrics",
 ]
 
 [[package]]
