@@ -204,6 +204,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                 .map(|(_, deposit)| sequencer_core::pending_deposit_event_record(deposit))
                 .collect(),
             &settled_deposits,
+            |record| sequencer_core::deposit_never_mints(self.chain.final_state(), record),
         )
         .await?;
         let (withdrawal_records_writes, unmatched_withdrawals) = withdrawal_writes(
@@ -291,6 +292,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
         let judgeable = !was_empty && self.chain.final_msg() != MsgId::root();
+        let final_before = self.chain.final_msg();
         let outcome = self.chain.apply_finalized_at(
             msg,
             entry.parent,
@@ -303,8 +305,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         // ours means a different chain, not an offence to step over.
         if was_empty
             && let Some(block) = entry_block
-            && let Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) =
-                &outcome
+            && let Some(AcceptOutcome::Parked(err)) = &outcome
         {
             return Err(Error::BlockReconstructionFailed {
                 block_id: block.header.block_id,
@@ -312,7 +313,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             });
         }
 
-        let next = judgeable && self.chain.final_msg() == msg;
+        let next = faults::became_next(judgeable, final_before, self.chain.final_msg(), msg);
         let offence = match (signed, &outcome) {
             (Some(Signed::NotABlock(signer)), _) => Some(faults::not_a_block(msg, signer)),
             (Some(Signed::Block(signer)), Some(outcome)) => {
@@ -379,7 +380,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     replayed.finalized.push(stored);
                 }
                 Some(AcceptOutcome::AlreadyApplied) | None => {}
-                Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) => {
+                Some(AcceptOutcome::Parked(err)) => {
                     let err = anyhow::anyhow!(err);
                     warn!(
                         block_id,

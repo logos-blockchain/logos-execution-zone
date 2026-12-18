@@ -311,30 +311,25 @@ fn final_through(block2: &Block, final_msg: Option<MsgId>, held: &[Block]) -> Sh
     store.share()
 }
 
-/// A view that does not decode leaves the chain on the final tier, so the stored blocks above it
-/// go, however many pages they take.
+/// An undecodable view means a missing migration: the node stops and leaves the store as it is.
 #[test]
-async fn an_undecodable_view_drops_the_stored_head() -> Result<()> {
+async fn an_undecodable_view_stops_the_node() -> Result<()> {
     let genesis = genesis();
     let mut store = finalized_genesis_store();
-    let final_state = stored_head_state(&store.values).expect("the store holds a chain");
-    let mut parent = genesis.header.hash;
-    for block_id in 2..=70 {
-        let block = block_at(block_id, parent, 0);
-        parent = block.header.hash;
-        store = with_head(store, block);
-    }
+    let block2 = block_at(2, genesis.header.hash, 0);
+    store = with_head(store, block2.clone());
     store_view(&store, b"not a view".to_vec());
     let store = store.share();
 
-    start(&store, vec![finalized_at(&genesis, 10)]).await?;
+    let err = start(&store, vec![finalized_at(&genesis, 10)])
+        .await
+        .expect_err("an undecodable view stops the node");
 
-    assert_eq!(stored_hashes(&store), vec![genesis.header.hash]);
-    assert!(
-        stored_head_state(&store.values()) == Some(final_state),
-        "the head state is the final state"
+    assert!(err.to_string().contains("does not decode"), "{err:#}");
+    assert_eq!(
+        stored_hashes(&store),
+        vec![genesis.header.hash, block2.header.hash]
     );
-    stored_lineage(&store)?;
     Ok(())
 }
 
@@ -352,6 +347,28 @@ async fn a_reread_block_that_does_not_apply_is_not_reported() -> Result<()> {
             finalized_at(&genesis, 10),
             signed_at(&skipping_an_id, 15),
             finalized_at(&block2, 20),
+        ],
+    )
+    .await?;
+
+    assert!(!slash_recorded(&store));
+    Ok(())
+}
+
+/// A warm start re-reading a final entry whose block did not apply reports nothing.
+#[test]
+async fn a_reread_final_entry_is_not_reported_again() -> Result<()> {
+    let [genesis, block2, _] = three_blocks();
+    let mut corrupted = block2.clone();
+    corrupted.header.timestamp = corrupted.header.timestamp.wrapping_add(1);
+    let store = final_through(&block2, Some(mock_msg_of(&corrupted)), &[]);
+
+    start(
+        &store,
+        vec![
+            finalized_at(&genesis, 10),
+            finalized_at(&block2, 15),
+            signed_at(&corrupted, 20),
         ],
     )
     .await?;

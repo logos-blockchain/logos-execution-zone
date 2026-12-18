@@ -1139,7 +1139,8 @@ typedef struct FfiAccountIdentity {
   enum FfiAccountIdentityKind kind;
   struct FfiBytes32 account_id;
   /**
-   * C-compatible string.
+   * NUL-terminated UTF-8, borrowed on input. When returned by `wallet_ffi_resolve_*` it is the
+   * wallet's, freed by `wallet_ffi_free_account_identity`.
    */
   char *key_path;
   struct FfiSigningKeyState initial_key;

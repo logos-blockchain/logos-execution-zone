@@ -493,25 +493,7 @@ pub async fn setup_gossip(
                     ));
                 }
             };
-            match reply {
-                Ok(()) => sequencer_gossip_actor::IngestVerdict::Admitted,
-                Err(kameo::error::SendError::HandlerError(err)) if err.is_already_seen() => {
-                    sequencer_gossip_actor::IngestVerdict::AlreadySeen(format!(
-                        "{:#}",
-                        anyhow::Error::from(err)
-                    ))
-                }
-                Err(kameo::error::SendError::HandlerError(err)) if err.is_definitive() => {
-                    sequencer_gossip_actor::IngestVerdict::Invalid(format!(
-                        "{:#}",
-                        anyhow::Error::from(err)
-                    ))
-                }
-                Err(err) => sequencer_gossip_actor::IngestVerdict::Refused(format!(
-                    "{:#}",
-                    anyhow::Error::from(err)
-                )),
-            }
+            ingest_verdict(reply)
         })
     });
 
@@ -777,4 +759,68 @@ fn bedrock_actor_args(
         .returning(move |msg, _ctx| Ok(outcome(msg.block.header.hash.0, msg.parent)));
 
     mock
+}
+
+/// How gossip treats a transaction the executor admitted or refused.
+fn ingest_verdict(
+    admitted: Result<
+        (),
+        kameo::error::SendError<
+            sequencer_executor_actor::protocol::Transaction,
+            sequencer_executor_actor::error::Error,
+        >,
+    >,
+) -> sequencer_gossip_actor::IngestVerdict {
+    use sequencer_gossip_actor::IngestVerdict;
+    match admitted {
+        Ok(()) => IngestVerdict::Admitted,
+        Err(kameo::error::SendError::HandlerError(err)) if err.is_refused_at_head() => {
+            IngestVerdict::RefusedAtHead(format!("{:#}", anyhow::Error::from(err)))
+        }
+        Err(kameo::error::SendError::HandlerError(err)) if err.is_definitive() => {
+            IngestVerdict::Invalid(format!("{:#}", anyhow::Error::from(err)))
+        }
+        Err(err) => IngestVerdict::Refused(format!("{:#}", anyhow::Error::from(err))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kameo::error::SendError;
+    use lee::error::LeeError;
+    use sequencer_executor_actor::error::Error;
+    use sequencer_gossip_actor::IngestVerdict;
+
+    fn verdict(err: Error) -> IngestVerdict {
+        super::ingest_verdict(Err(SendError::HandlerError(err)))
+    }
+
+    #[test]
+    fn executor_errors_map_to_their_verdicts() {
+        let cause = || LeeError::InvalidInput("bad signature".to_owned());
+        assert!(matches!(
+            verdict(Error::RefusedAtHead(cause())),
+            IngestVerdict::RefusedAtHead(_)
+        ));
+        assert!(matches!(
+            verdict(Error::InvalidTransaction(cause())),
+            IngestVerdict::Invalid(_)
+        ));
+        assert!(matches!(
+            verdict(Error::PendingAuthentication(cause())),
+            IngestVerdict::Refused(_)
+        ));
+        assert!(matches!(
+            verdict(Error::AlreadySeen(cause())),
+            IngestVerdict::RefusedAtHead(_)
+        ));
+        assert!(matches!(
+            super::ingest_verdict(Err(SendError::ActorStopped)),
+            IngestVerdict::Refused(_)
+        ));
+        assert!(matches!(
+            super::ingest_verdict(Ok(())),
+            IngestVerdict::Admitted
+        ));
+    }
 }
