@@ -25,6 +25,7 @@ test-utils = []
 [dependencies]
 chain_state.workspace = true
 common.workspace = true
+era_core.workspace = true
 sequencer_stake_core.workspace = true
 sequencer_actors_common.workspace = true
 sequencer_storage_actor.workspace = true

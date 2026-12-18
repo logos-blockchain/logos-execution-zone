@@ -7,6 +7,7 @@ use std::{
 use anyhow::{Context as _, anyhow};
 use chain_state::{L1Order, note_key, timeout_node::TimeoutNode};
 use common::block::Block;
+use era_core::{EraId, EraKind, era_kind};
 use logos_blockchain_zone_sdk::{
     adapter::Node as _,
     core::{
@@ -218,7 +219,7 @@ impl FollowedChannel {
                     finalized,
                     pending_deposits,
                     deliveries,
-                );
+                )?;
                 self.send_live_config(deliveries)
             }
             Event::TurnNotification { notification } => {
@@ -243,6 +244,9 @@ impl FollowedChannel {
     }
 
     /// Queues the channel update one processed L1 block carries.
+    ///
+    /// Fails on a finalized block of an era newer than this node's, which only a newer version of
+    /// the node can follow.
     fn on_blocks_processed(
         &self,
         checkpoint: SequencerCheckpoint,
@@ -250,13 +254,13 @@ impl FollowedChannel {
         finalized: Vec<FinalizedTx>,
         pending_deposits: Vec<DepositInfo>,
         deliveries: &mut Deliveries,
-    ) {
+    ) -> Result<()> {
         // An L1 block that carries nothing about this channel: it only advances the checkpoint.
         if matches!(&channel_update, SdkChannelUpdate::Extension { adopted } if adopted.is_empty())
             && finalized.is_empty()
             && pending_deposits.is_empty()
         {
-            return;
+            return Ok(());
         }
         let channel_id = self.channel_id;
         let entries = |txs: &mut dyn Iterator<Item = &ChannelUpdateTx>| {
@@ -292,6 +296,19 @@ impl FollowedChannel {
             last = Some(at);
             match op {
                 FinalizedOp::Inscription(inscription) => {
+                    // TODO: Once era switches are scheduled, judge an unscheduled era as not a
+                    // block: until then any staked sequencer can stop its peers this way.
+                    if let Some(era) = EraId::of_encoded_block(&inscription.payload) {
+                        match era_kind(era) {
+                            EraKind::Newer => {
+                                return Err(Error::NewerEraBlock {
+                                    era,
+                                    msg: inscription.this_msg,
+                                });
+                            }
+                            EraKind::Current | EraKind::Past(_) | EraKind::Unknown => {}
+                        }
+                    }
                     let entry = channel_entry(&inscription, Some(at), BTreeSet::new());
                     let signed = inscription
                         .signer
@@ -333,6 +350,7 @@ impl FollowedChannel {
             },
             checkpoint,
         );
+        Ok(())
     }
 
     /// Queues the channel config zone-sdk last read from the node.

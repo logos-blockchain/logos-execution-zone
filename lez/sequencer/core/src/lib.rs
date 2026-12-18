@@ -2564,7 +2564,7 @@ fn unfinalized_release_key(
 
 /// The deposits a block inscription mints, or `None` when it is not a block.
 pub fn inscribed_block_deposits(inscription: &[u8]) -> Option<Vec<[u8; 32]>> {
-    let block = borsh::from_slice::<Block>(inscription).ok()?;
+    let block = Block::from_inscription(inscription).ok()?;
 
     Some(
         block

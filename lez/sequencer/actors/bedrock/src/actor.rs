@@ -764,12 +764,16 @@ fn keep_newest_block_summaries(cache: &mut HashMap<HeaderId, BlockSummary>) {
     cache.retain(|_, block_summary| block_summary.slot >= cutoff);
 }
 
-/// Deserialize an inscription payload into `(this_msg, Block)`. Bad payloads are
+/// The block an inscription payload carries. Payloads that are not a block of this node's era are
 /// logged and skipped.
 fn block_from_inscription(inscription: &InscriptionInfo) -> Option<Block> {
-    borsh::from_slice::<Block>(&inscription.payload)
+    Block::from_inscription(&inscription.payload)
         .inspect_err(|err| {
-            warn!(error = ?err, "Failed to deserialize block from inscription");
+            warn!(
+                msg_id = %inscription.this_msg,
+                error = %err,
+                "Inscription carries no block of this node's era"
+            );
         })
         .ok()
 }

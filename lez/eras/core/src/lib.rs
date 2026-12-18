@@ -1,0 +1,109 @@
+//! LEZ eras: the era ids and the table of past eras this node can replay.
+//!
+//! Every era's block encoding starts with its [`EraId`] as 4 little-endian bytes, so any node can
+//! tell which era a block belongs to before it knows that era's block format.
+
+use std::fmt;
+
+/// The era this code runs natively.
+pub const CURRENT_ERA: EraId = EraId(0);
+
+/// Every past era, oldest first.
+pub const PAST_ERAS: &[PastEra] = &[];
+
+/// A LEZ era. Not Bedrock's era, which is a separate schedule of L1 parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EraId(pub u32);
+
+impl EraId {
+    /// Length of the era id at the start of an encoded block.
+    pub const ENCODED_LEN: usize = 4;
+
+    #[must_use]
+    pub const fn to_le_bytes(self) -> [u8; Self::ENCODED_LEN] {
+        self.0.to_le_bytes()
+    }
+
+    #[must_use]
+    pub const fn from_le_bytes(bytes: [u8; Self::ENCODED_LEN]) -> Self {
+        Self(u32::from_le_bytes(bytes))
+    }
+
+    /// The era an encoded block starts with, `None` when it is too short to hold one.
+    #[must_use]
+    pub fn of_encoded_block(bytes: &[u8]) -> Option<Self> {
+        let prefix = bytes.first_chunk::<{ Self::ENCODED_LEN }>()?;
+        Some(Self::from_le_bytes(*prefix))
+    }
+}
+
+impl fmt::Display for EraId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// An era before [`CURRENT_ERA`], replayed through a library built from its last commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PastEra {
+    pub id: EraId,
+    /// The full hash of the era's last commit, which its library is built from.
+    pub commit: &'static str,
+    /// The ABI the library built from `commit` exposes.
+    pub abi_version: u32,
+}
+
+/// How an era relates to this code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EraKind {
+    Current,
+    Past(&'static PastEra),
+    /// After [`CURRENT_ERA`]: only a newer version of this code can read it.
+    Newer,
+    /// Before [`CURRENT_ERA`] but missing from [`PAST_ERAS`].
+    Unknown,
+}
+
+#[must_use]
+pub fn era_kind(era: EraId) -> EraKind {
+    if era == CURRENT_ERA {
+        return EraKind::Current;
+    }
+    if era > CURRENT_ERA {
+        return EraKind::Newer;
+    }
+    PAST_ERAS
+        .iter()
+        .find(|past| past.id == era)
+        .map_or(EraKind::Unknown, EraKind::Past)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_era_round_trips_through_its_bytes() {
+        let era = EraId(0x0102_0304);
+        assert_eq!(era.to_le_bytes(), [4, 3, 2, 1]);
+        assert_eq!(EraId::from_le_bytes(era.to_le_bytes()), era);
+    }
+
+    #[test]
+    fn an_encoded_block_starts_with_its_era() {
+        assert_eq!(EraId::of_encoded_block(&[7, 0, 0, 0, 9, 9]), Some(EraId(7)));
+        assert_eq!(EraId::of_encoded_block(&[7, 0, 0]), None);
+    }
+
+    #[test]
+    fn eras_are_classified_against_the_current_one() {
+        assert_eq!(era_kind(CURRENT_ERA), EraKind::Current);
+        assert_eq!(era_kind(EraId(CURRENT_ERA.0 + 1)), EraKind::Newer);
+    }
+
+    #[test]
+    fn past_eras_are_ordered_and_before_the_current_one() {
+        assert!(PAST_ERAS.is_sorted_by(|older, newer| older.id < newer.id));
+        assert!(PAST_ERAS.iter().all(|past| past.id < CURRENT_ERA));
+    }
+}

@@ -1,0 +1,8 @@
+[package]
+name = "era_core"
+version = "0.1.0"
+edition = "2024"
+license = { workspace = true }
+
+[lints]
+workspace = true

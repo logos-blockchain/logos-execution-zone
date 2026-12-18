@@ -4,6 +4,7 @@ use common::{
     HashType,
     block::{Block, HashableBlockData},
 };
+use era_core::{CURRENT_ERA, EraId};
 use kameo::{
     Actor,
     actor::{ActorRef, Spawn as _},
@@ -150,7 +151,15 @@ impl Message<ChannelEvent> for PublishingFollower {
 
 /// A tx wrapping `block` in one inscribe op on `channel`.
 fn inscribing_tx(channel: ChannelId, block: &Block) -> SignedOps<Unverified, StandardMode> {
-    let inscription = Inscription::new_unchecked(borsh::to_vec(block).expect("serialize"));
+    inscribing_payload_tx(channel, borsh::to_vec(block).expect("serialize"))
+}
+
+/// A tx wrapping `payload` in one inscribe op on `channel`.
+fn inscribing_payload_tx(
+    channel: ChannelId,
+    payload: Vec<u8>,
+) -> SignedOps<Unverified, StandardMode> {
+    let inscription = Inscription::new_unchecked(payload);
     let signer = Ed25519Key::generate(&mut rand::rngs::OsRng);
     let op = Op::ChannelInscribe(InscriptionOp {
         channel_id: channel,
@@ -190,6 +199,26 @@ fn a_custom_tx_yields_its_block() {
         .expect("the entry carries a block");
     assert_eq!(carried.header.block_id, 7);
     assert_eq!(carried.header.hash, block.header.hash);
+}
+
+/// `block` encoded as if it were of `era`.
+fn encoded_as_era(block: &Block, era: EraId) -> Vec<u8> {
+    let mut bytes = borsh::to_vec(block).expect("serialize");
+    bytes[..EraId::ENCODED_LEN].copy_from_slice(&era.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_newer_era_inscription_carries_no_block() {
+    let channel = ChannelId::from([1; 32]);
+    let block = common::test_utils::produce_dummy_block(1, None, vec![]);
+    let payload = encoded_as_era(&block, EraId(CURRENT_ERA.0 + 1));
+
+    let custom = ChannelUpdateTx::Custom(inscribing_payload_tx(channel, payload));
+    let entries = channel_entries(&custom, channel);
+
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].block.is_none());
 }
 
 /// A distinct channel note id per `seed`.

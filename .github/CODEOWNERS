@@ -111,6 +111,9 @@
 /lez/system_accounts/                         @arjentix @schouhy @erhant
 /lez/testnet_initial_state/                   @agureev @Pravdyvy
 
+## Eras
+/lez/eras/                                    @arjentix
+
 ## Explorer
 /lez/explorer_service/                        @arjentix @schouhy @agureev
 

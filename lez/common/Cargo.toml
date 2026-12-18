@@ -8,6 +8,7 @@ license = { workspace = true }
 workspace = true
 
 [dependencies]
+era_core.workspace = true
 lee.workspace = true
 lee_core = { workspace = true, features = ["host"] }
 clock_core.workspace = true
