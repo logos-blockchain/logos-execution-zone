@@ -30,6 +30,7 @@ members = [
   "lez/sequencer/actors/executor",
   "lez/sequencer/actors/executor/metrics",
   "lez/sequencer/actors/gossip",
+  "lez/sequencer/actors/gossip/metrics",
   "lez/sequencer/actors/rpc_server",
   "lez/sequencer/actors/rpc_server/metrics",
   "lez/sequencer/actors/slasher",
@@ -94,6 +95,7 @@ sequencer_actors_common = { path = "lez/sequencer/actors/common" }
 sequencer_executor_actor = { path = "lez/sequencer/actors/executor" }
 sequencer_executor_actor_metrics = { path = "lez/sequencer/actors/executor/metrics" }
 sequencer_gossip_actor = { path = "lez/sequencer/actors/gossip" }
+sequencer_gossip_actor_metrics = { path = "lez/sequencer/actors/gossip/metrics" }
 sequencer_rpc_server_actor = { path = "lez/sequencer/actors/rpc_server" }
 sequencer_rpc_server_actor_metrics = { path = "lez/sequencer/actors/rpc_server/metrics" }
 sequencer_slasher_actor = { path = "lez/sequencer/actors/slasher" }
