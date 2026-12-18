@@ -1,16 +1,16 @@
 use std::collections::BTreeMap;
 
-use jsonrpsee::proc_macros::rpc;
 pub use jsonrpsee::types::ErrorObjectOwned;
 #[cfg(feature = "client")]
 pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
+use jsonrpsee::{core::SubscriptionResult, proc_macros::rpc};
 use sequencer_core::event_filter::EventRecord;
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
     Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    Finality, GetEventsFilter, HashType, LeeTransaction, MembershipProof, Nonce, PageLimit,
-    ProgramId, PublicationsPage, SequencerStatus, SubmittedTransaction, SystemProposalReport,
-    TransactionReceipt, ZoneId,
+    EventSubscriptionFilter, Finality, GetEventsFilter, HashType, LeeTransaction, MembershipProof,
+    Nonce, PageLimit, ProgramId, PublicationsPage, SequencerStatus, SubmittedTransaction,
+    SystemProposalReport, TransactionReceipt, TransactionSubscriptionFilter, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
 
@@ -232,5 +232,20 @@ pub trait Rpc {
         finality: Option<Finality>,
     ) -> Result<Vec<EventRecord>, ErrorObjectOwned>;
 
-    // TODO: Add method to query event stream.
+    #[subscription(name = "subscribeToBlocks", item = BlockId)]
+    async fn subscribe_to_blocks(&self, finality: Option<Finality>) -> SubscriptionResult;
+
+    #[subscription(name = "subscribeToTransactions", item = (LeeTransaction, BlockId))]
+    async fn subscribe_to_transactions(
+        &self,
+        filter: TransactionSubscriptionFilter,
+        finality: Option<Finality>,
+    ) -> SubscriptionResult;
+
+    #[subscription(name = "subscribeToEvents", item = EventRecord)]
+    async fn subscribe_to_events(
+        &self,
+        filter: EventSubscriptionFilter,
+        finality: Option<Finality>,
+    ) -> SubscriptionResult;
 }
