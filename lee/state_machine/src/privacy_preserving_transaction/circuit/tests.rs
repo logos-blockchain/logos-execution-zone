@@ -250,7 +250,7 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
         AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
     let balance_to_move: u128 = 37;
 
-    let mut commitment_set = CommitmentSet::with_capacity(2);
+    let mut commitment_set = CommitmentSet::default();
     commitment_set.extend(std::slice::from_ref(&commitment_sender));
     let expected_new_nullifiers = vec![
         (
@@ -357,7 +357,7 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
         Account::default().with_actor_state(scripted_id(), ActorState::from(vec![9_u8; 200]));
     let expected_post_state = account.data.clone();
     let commitment = Commitment::new(&account_id, &account);
-    let mut commitment_set = CommitmentSet::with_capacity(1);
+    let mut commitment_set = CommitmentSet::default();
     commitment_set.extend(std::slice::from_ref(&commitment));
 
     let (padded, proof) = prove_scripted(
@@ -514,7 +514,7 @@ fn seeded_regular_account(
     let account_id = keys.account_id();
     let account = Account::funded(1);
     let commitment = Commitment::new(&account_id, &account);
-    let mut commitment_set = CommitmentSet::with_capacity(1);
+    let mut commitment_set = CommitmentSet::default();
     commitment_set.extend(std::slice::from_ref(&commitment));
     let proof = commitment_set.get_proof_for(&commitment).unwrap();
     (account_id, account, proof)

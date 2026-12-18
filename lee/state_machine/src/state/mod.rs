@@ -26,7 +26,7 @@ use crate::{
 mod genesis;
 mod merkle_entries;
 
-#[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[derive(Clone, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(test, derive(Debug))]
 pub struct CommitmentSet {
     merkle_tree: MerkleTree,
@@ -98,17 +98,6 @@ impl CommitmentSet {
     fn contains(&self, commitment: &Commitment) -> bool {
         self.commitments.contains_key(commitment)
     }
-
-    /// Initializes an empty `CommitmentSet` with a given capacity.
-    /// If the capacity is not a `power_of_two`, then capacity is taken
-    /// to be the next `power_of_two`.
-    pub(crate) fn with_capacity(capacity: usize) -> Self {
-        Self {
-            merkle_tree: MerkleTree::with_capacity(capacity),
-            commitments: HashTrieMapSync::new_sync(),
-            root_history: HashTrieSetSync::new_sync(),
-        }
-    }
 }
 
 type NullifierSet = MerkleMap<Nullifier, ()>;
@@ -136,7 +125,7 @@ pub struct PublicationsPage {
 
 impl Default for V03State {
     fn default() -> Self {
-        let mut commitment_set = CommitmentSet::with_capacity(32);
+        let mut commitment_set = CommitmentSet::default();
         commitment_set.extend(&[DUMMY_COMMITMENT]);
         let nullifier_set = NullifierSet::new();
         let private_state = (commitment_set, nullifier_set);

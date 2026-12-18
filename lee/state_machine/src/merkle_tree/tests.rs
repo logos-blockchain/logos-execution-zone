@@ -2,72 +2,56 @@ use hex_literal::hex;
 
 use super::*;
 
-impl MerkleTree {
-    pub fn new(values: &[Value]) -> Self {
-        let mut this = Self::with_capacity(values.len());
-        for value in values.iter().copied() {
-            this.insert(value);
-        }
-        this
-    }
-}
-
 #[test]
 fn empty_merkle_tree() {
-    let tree = MerkleTree::with_capacity(4);
+    let tree = MerkleTree::default();
     let expected_root = hex!("0000000000000000000000000000000000000000000000000000000000000000");
     assert_eq!(tree.root(), expected_root);
-    assert_eq!(tree.capacity, 4);
     assert_eq!(tree.length, 0);
 }
 
 #[test]
 fn merkle_tree_0() {
     let values = [[0; 32]];
-    let tree = MerkleTree::new(&values);
-    assert_eq!(tree.root(), hash_value(&[0; 32]));
-    assert_eq!(tree.capacity, 1);
+    let tree = MerkleTree::from_iter(values);
+    assert_eq!(tree.root(), hash_leaf(&[0; 32]));
     assert_eq!(tree.length, 1);
 }
 
 #[test]
 fn merkle_tree_1() {
     let values = [[1; 32], [2; 32], [3; 32], [4; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_root = hex!("48c73f7821a58a8d2a703e5b39c571c0aa20cf14abcd0af8f2b955bc202998de");
     assert_eq!(tree.root(), expected_root);
-    assert_eq!(tree.capacity, 4);
     assert_eq!(tree.length, 4);
 }
 
 #[test]
 fn merkle_tree_2() {
     let values = [[1; 32], [2; 32], [3; 32], [0; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_root = hex!("c9bbb83096df85157a146e7d770455a98412dee0633187ee86fee6c8a45b831a");
     assert_eq!(tree.root(), expected_root);
-    assert_eq!(tree.capacity, 4);
     assert_eq!(tree.length, 4);
 }
 
 #[test]
 fn merkle_tree_3() {
     let values = [[1; 32], [2; 32], [3; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_root = hex!("c8d3d8d2b13f27ceeccdc699119871f9f32ea7ed86ff45d0ad11f77b28cd7568");
     assert_eq!(tree.root(), expected_root);
-    assert_eq!(tree.capacity, 4);
     assert_eq!(tree.length, 3);
 }
 
 #[test]
 fn merkle_tree_4() {
     let values = [[11; 32], [12; 32], [13; 32], [14; 32], [15; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_root = hex!("ef418aed5aa20702d4d94c92da79a4012f2e36f1008bfdb3cd1e38749dca2499");
 
     assert_eq!(tree.root(), expected_root);
-    assert_eq!(tree.capacity, 8);
     assert_eq!(tree.length, 5);
 }
 
@@ -77,57 +61,23 @@ fn merkle_tree_5() {
         [11; 32], [12; 32], [12; 32], [13; 32], [14; 32], [15; 32], [15; 32], [13; 32], [13; 32],
         [15; 32], [11; 32],
     ];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_root = hex!("3f72d2ff55921a86c48e5988ec3e19ee9d0d5aa3e23197842970a903508ed767");
     assert_eq!(tree.root(), expected_root);
-    assert_eq!(tree.capacity, 16);
     assert_eq!(tree.length, 11);
 }
 
 #[test]
 fn merkle_tree_6() {
     let values = [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_root = hex!("069cb8259a06fe6edb3fa7ff7933a6dd7dca6fca299314379794a688926c3792");
     assert_eq!(tree.root(), expected_root);
 }
 
 #[test]
-fn with_capacity_4() {
-    let tree = MerkleTree::with_capacity(4);
-
-    assert_eq!(tree.length, 0);
-    assert_eq!(tree.nodes.len(), 7);
-    for i in 3..7 {
-        assert_eq!(*tree.get_node(i), default_values::DEFAULT_VALUES[0], "{i}");
-    }
-    for i in 1..3 {
-        assert_eq!(*tree.get_node(i), default_values::DEFAULT_VALUES[1], "{i}");
-    }
-    assert_eq!(*tree.get_node(0), default_values::DEFAULT_VALUES[2]);
-}
-
-#[test]
-fn with_capacity_5() {
-    let tree = MerkleTree::with_capacity(5);
-
-    assert_eq!(tree.length, 0);
-    assert_eq!(tree.nodes.len(), 15);
-    for i in 7..15 {
-        assert_eq!(*tree.get_node(i), default_values::DEFAULT_VALUES[0]);
-    }
-    for i in 3..7 {
-        assert_eq!(*tree.get_node(i), default_values::DEFAULT_VALUES[1]);
-    }
-    for i in 1..3 {
-        assert_eq!(*tree.get_node(i), default_values::DEFAULT_VALUES[2]);
-    }
-    assert_eq!(*tree.get_node(0), default_values::DEFAULT_VALUES[3]);
-}
-
-#[test]
-fn with_capacity_6() {
-    let mut tree = MerkleTree::with_capacity(100);
+fn insert_into_an_empty_tree_1() {
+    let mut tree = MerkleTree::default();
 
     let values = [[1; 32], [2; 32], [3; 32], [4; 32]];
 
@@ -142,23 +92,8 @@ fn with_capacity_6() {
 }
 
 #[test]
-fn with_capacity_7() {
-    let mut tree = MerkleTree::with_capacity(599);
-
-    let values = [[1; 32], [2; 32], [3; 32]];
-
-    let expected_root = hex!("c8d3d8d2b13f27ceeccdc699119871f9f32ea7ed86ff45d0ad11f77b28cd7568");
-
-    assert_eq!(0, tree.insert(values[0]));
-    assert_eq!(1, tree.insert(values[1]));
-    assert_eq!(2, tree.insert(values[2]));
-
-    assert_eq!(tree.root(), expected_root);
-}
-
-#[test]
-fn with_capacity_8() {
-    let mut tree = MerkleTree::with_capacity(1);
+fn insert_into_an_empty_tree_2() {
+    let mut tree = MerkleTree::default();
 
     let values = [[1; 32], [2; 32], [3; 32]];
 
@@ -173,10 +108,10 @@ fn with_capacity_8() {
 
 #[test]
 fn insert_value_1() {
-    let mut tree = MerkleTree::with_capacity(1);
+    let mut tree = MerkleTree::default();
 
     let values = [[1; 32], [2; 32], [3; 32]];
-    let expected_tree = MerkleTree::new(&values);
+    let expected_tree = MerkleTree::from_iter(values);
 
     assert_eq!(0, tree.insert(values[0]));
     assert_eq!(1, tree.insert(values[1]));
@@ -187,10 +122,10 @@ fn insert_value_1() {
 
 #[test]
 fn insert_value_2() {
-    let mut tree = MerkleTree::with_capacity(1);
+    let mut tree = MerkleTree::default();
 
     let values = [[1; 32], [2; 32], [3; 32], [4; 32]];
-    let expected_tree = MerkleTree::new(&values);
+    let expected_tree = MerkleTree::from_iter(values);
 
     assert_eq!(0, tree.insert(values[0]));
     assert_eq!(1, tree.insert(values[1]));
@@ -202,10 +137,10 @@ fn insert_value_2() {
 
 #[test]
 fn insert_value_3() {
-    let mut tree = MerkleTree::with_capacity(1);
+    let mut tree = MerkleTree::default();
 
     let values = [[11; 32], [12; 32], [13; 32], [14; 32], [15; 32]];
-    let expected_tree = MerkleTree::new(&values);
+    let expected_tree = MerkleTree::from_iter(values);
 
     tree.insert(values[0]);
     tree.insert(values[1]);
@@ -217,15 +152,15 @@ fn insert_value_3() {
 }
 
 // Reference implementation
-fn verify_authentication_path(value: &Value, index: usize, path: &[Node], root: &Node) -> bool {
-    let mut result = hash_value(value);
+fn verify_authentication_path(value: &Value, index: usize, path: &[Digest], root: &Digest) -> bool {
+    let mut result = hash_leaf(value);
     let mut level_index = index;
     for node in path {
         let is_left_child = level_index & 1 == 0;
         if is_left_child {
-            result = hash_two(&result, node);
+            result = hash_branch(&result, node);
         } else {
-            result = hash_two(node, &result);
+            result = hash_branch(node, &result);
         }
         level_index >>= 1;
     }
@@ -235,7 +170,7 @@ fn verify_authentication_path(value: &Value, index: usize, path: &[Node], root: 
 #[test]
 fn authentication_path_1() {
     let values = [[1; 32], [2; 32], [3; 32], [4; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_authentication_path = vec![
         hex!("9f4fb68f3e1dac82202f9aa581ce0bbf1f765df0e9ac3c8c57e20f685abab8ed"),
         hex!("50a27d4746f357cb700cbe9d4883b77fb64f0128828a3489dc6a6f21ddbf2414"),
@@ -248,7 +183,7 @@ fn authentication_path_1() {
 #[test]
 fn authentication_path_2() {
     let values = [[1; 32], [2; 32], [3; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_authentication_path = vec![
         hex!("75877bb41d393b5fb8455ce60ecd8dda001d06316496b14dfa7f895656eeca4a"),
         hex!("a41b855d2db4de9052cd7be5ec67d6586629cb9f6e3246a4afa5ba313f07a9c5"),
@@ -261,7 +196,7 @@ fn authentication_path_2() {
 #[test]
 fn authentication_path_3() {
     let values = [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let expected_authentication_path = vec![
         hex!("0000000000000000000000000000000000000000000000000000000000000000"),
         hex!("f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b"),
@@ -275,14 +210,14 @@ fn authentication_path_3() {
 #[test]
 fn authentication_path_4() {
     let values = [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     assert!(tree.get_authentication_path_for(5).is_none());
 }
 
 #[test]
 fn authentication_path_5() {
     let values = [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
-    let tree = MerkleTree::new(&values);
+    let tree = MerkleTree::from_iter(values);
     let index = 4;
     let value = values[index];
     let path = tree.get_authentication_path_for(index).unwrap();
@@ -364,17 +299,106 @@ fn tree_with_63_insertions() {
 
     let expected_root = hex!("1cf9b214217d7823f9de51b8f6cb34d0a99436a3a1bb762f90b815672a6afcc0");
 
-    let mut tree_less_capacity = MerkleTree::with_capacity(1);
-    let mut tree_exact_capacity = MerkleTree::with_capacity(64);
-    let mut tree_more_capacity = MerkleTree::with_capacity(128);
-
-    for value in &values {
-        tree_less_capacity.insert(*value);
-        tree_exact_capacity.insert(*value);
-        tree_more_capacity.insert(*value);
+    let mut tree = MerkleTree::default();
+    for value in values {
+        tree.insert(value);
     }
 
-    assert_eq!(tree_more_capacity.root(), expected_root);
-    assert_eq!(tree_less_capacity.root(), expected_root);
-    assert_eq!(tree_exact_capacity.root(), expected_root);
+    assert_eq!(tree.root(), expected_root);
+    assert_eq!(MerkleTree::from_iter(values), tree);
+}
+
+fn value(index: usize) -> Value {
+    [u8::try_from(index).unwrap(); 32]
+}
+
+/// The expected roots were computed outside this crate.
+#[test]
+fn roots_around_powers_of_two() {
+    let expected_roots = [
+        (
+            8,
+            hex!("092ba268976d1fe77293911061427ac76bacf774d5cfd6a58bad9938538ed341"),
+        ),
+        (
+            9,
+            hex!("33f2c428e1026971b89415f61db16f00ac26b71a7674d36ba4b4ae9be7296576"),
+        ),
+        (
+            16,
+            hex!("08191eaec3c240cc2a448213262d2c0acbc90f26519ab47962cb49d5b4f04204"),
+        ),
+        (
+            17,
+            hex!("f24fd8ac404742c4f24c93653bc4a8cc1334fb34c8fb516d94a3c42364b1bc1a"),
+        ),
+        (
+            32,
+            hex!("1b0628ad187da4dd2e692455af1cf616462de15d7e1167921388f4fbbb8c4076"),
+        ),
+        (
+            33,
+            hex!("32776bfc67439723145a3e0682c7fd4b7fb384db621e947dd3e0a439c95bb8b0"),
+        ),
+        (
+            64,
+            hex!("fdfe39f04140416be4d4bc6e7df12c45e0e0460d1c69e0e56c78141efe4ef506"),
+        ),
+        (
+            65,
+            hex!("3f6a752fbf0ba3091014235dcfab34ca2884d54d325e1496c81e31561bc059ec"),
+        ),
+    ];
+
+    for (length, expected_root) in expected_roots {
+        let mut inserted = MerkleTree::default();
+        for index in 0..length {
+            inserted.insert(value(index));
+        }
+        let built: MerkleTree = (0..length).map(value).collect();
+
+        assert_eq!(inserted.root(), expected_root, "{length}");
+        assert_eq!(built.root(), expected_root, "{length}");
+    }
+}
+
+#[test]
+fn every_path_leads_to_the_root() {
+    let mut tree = MerkleTree::default();
+    for last in 0..65 {
+        tree.insert(value(last));
+
+        let root = tree.root();
+        for index in 0..=last {
+            let path = tree.get_authentication_path_for(index).unwrap();
+            assert!(
+                verify_authentication_path(&value(index), index, &path, &root),
+                "leaf {index} of {}",
+                tree.length
+            );
+        }
+        assert!(tree.get_authentication_path_for(tree.length).is_none());
+    }
+}
+
+#[test]
+fn a_clone_does_not_see_later_leaves() {
+    for length in 0..=17 {
+        let mut tree: MerkleTree = (0..length).map(value).collect();
+        let before = tree.clone();
+        tree.insert(value(length));
+
+        assert_eq!(before, (0..length).map(value).collect(), "{length}");
+        assert_eq!(tree, (0..=length).map(value).collect(), "{length}");
+    }
+}
+
+#[test]
+fn a_tree_is_stored_as_its_leaves() {
+    let tree: MerkleTree = (0..21).map(value).collect();
+    let leaves: Vec<Value> = (0..21).map(value).collect();
+
+    let stored = borsh::to_vec(&tree).unwrap();
+    assert_eq!(stored, borsh::to_vec(&leaves).unwrap());
+    assert_eq!(borsh::from_slice::<MerkleTree>(&stored).unwrap(), tree);
 }
