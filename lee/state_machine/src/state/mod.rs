@@ -95,10 +95,6 @@ impl CommitmentSet {
             .get_authentication_path_for(index)
             .map(|path| (position, path))
     }
-
-    fn contains(&self, commitment: &Commitment) -> bool {
-        self.commitments.contains_key(commitment)
-    }
 }
 
 type NullifierSet = MerkleMap<Nullifier, ()>;
@@ -449,20 +445,6 @@ impl V03State {
         let mut out = [0_u8; 32];
         out.copy_from_slice(&hasher.finalize());
         out
-    }
-
-    pub(crate) fn check_commitments_are_new(
-        &self,
-        new_commitments: &[Commitment],
-    ) -> Result<(), LeeError> {
-        for commitment in new_commitments {
-            if self.private_state.0.contains(commitment) {
-                return Err(LeeError::InvalidInput(format!(
-                    "Commitment {commitment:?} already seen"
-                )));
-            }
-        }
-        Ok(())
     }
 
     pub(crate) fn check_nullifiers_are_unspent(

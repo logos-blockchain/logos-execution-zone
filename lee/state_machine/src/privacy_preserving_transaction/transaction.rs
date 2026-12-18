@@ -58,11 +58,10 @@ impl PrivacyPreservingTransaction {
         acc_set.into_iter().collect()
     }
 
-    /// Checks its commitments, nullifiers and recovery bindings are new in `state`: the lookups a
-    /// replay fails, far cheaper than the proof. A root `state` does not know yet is not checked.
+    /// Checks its nullifiers and recovery bindings are new in `state`: the lookups a replay fails,
+    /// far cheaper than the proof. A root `state` does not know yet is not checked.
     pub fn check_unseen(&self, state: &crate::V03State) -> Result<(), crate::error::LeeError> {
         let execution = &self.message.execution;
-        state.check_commitments_are_new(&execution.commitments())?;
         state.check_nullifiers_are_unspent(&execution.nullifiers())?;
         state.check_recovery_bindings_are_unbound(&execution.recovery_bindings)
     }

@@ -494,6 +494,30 @@ fn a_clear_credit_to_an_unbound_alias_reverts_its_transaction_to_the_fee_fallbac
 }
 
 #[test]
+fn a_settled_or_reverted_private_transaction_is_refused_when_replayed() {
+    let unbound = funded_state();
+    let bound = unbound
+        .clone()
+        .with_recovery_bindings([recovery(5).bind_recovery()]);
+    let tx = clear_credit(&unbound);
+
+    // The payment settles when Bob's alias is bound, and reverts to its fee fallback otherwise.
+    for (mut state, published) in [(bound, 1), (unbound, 0)] {
+        state
+            .transition_from_privacy_preserving_transaction(&tx, 1, 0)
+            .unwrap();
+        assert_eq!(publications(&state).len(), published);
+
+        let before = state.clone();
+        assert!(matches!(
+            state.transition_from_privacy_preserving_transaction(&tx, 2, 0),
+            Err(LeeError::InvalidInput(message)) if message == "Nullifier already seen"
+        ));
+        assert_eq!(state, before);
+    }
+}
+
+#[test]
 fn a_proofs_public_root_publishing_to_an_unbound_address_is_charged_the_cycles_it_ran() {
     let budget = crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET;
     let mut unbound = funded_state()

@@ -98,7 +98,7 @@ fn genesis_immutable_program_lands_immutable_mirror_commitment() {
 
     let expected_commitment =
         lee_core::program::immutable_mirror_commitment(header_account_id, &program_header);
-    assert!(state.private_state.0.contains(&expected_commitment));
+    assert!(state.has_commitment(&expected_commitment));
 }
 
 #[test]
@@ -123,12 +123,7 @@ fn genesis_mutable_program_lands_no_immutable_mirror_commitment() {
 
     let commitment_if_it_were_immutable =
         lee_core::program::immutable_mirror_commitment(header_account_id, &program_header);
-    assert!(
-        !state
-            .private_state
-            .0
-            .contains(&commitment_if_it_were_immutable)
-    );
+    assert!(!state.has_commitment(&commitment_if_it_were_immutable));
 }
 
 #[test]

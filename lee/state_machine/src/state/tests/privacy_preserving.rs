@@ -137,7 +137,7 @@ fn transition_from_privacy_preserving_transaction_shielded() {
     };
 
     let [expected_new_commitment] = tx.message().execution.commitments().try_into().unwrap();
-    assert!(!state.private_state.0.contains(&expected_new_commitment));
+    assert!(!state.has_commitment(&expected_new_commitment));
 
     state
         .transition_from_privacy_preserving_transaction(&tx, 1, 0)
@@ -145,7 +145,7 @@ fn transition_from_privacy_preserving_transaction_shielded() {
 
     let sender_post = state.get_account_by_id(sender_keys.account_id());
     assert_eq!(sender_post, expected_sender_post);
-    assert!(state.private_state.0.contains(&expected_new_commitment));
+    assert!(state.has_commitment(&expected_new_commitment));
 
     assert_eq!(
         state
@@ -229,9 +229,9 @@ fn transition_from_privacy_preserving_transaction_private() {
     );
 
     let previous_public_state = state.public_state.clone();
-    assert!(state.private_state.0.contains(&sender_pre_commitment));
-    assert!(!state.private_state.0.contains(&expected_new_commitment_1));
-    assert!(!state.private_state.0.contains(&expected_new_commitment_2));
+    assert!(state.has_commitment(&sender_pre_commitment));
+    assert!(!state.has_commitment(&expected_new_commitment_1));
+    assert!(!state.has_commitment(&expected_new_commitment_2));
     assert!(!state.private_state.1.contains_key(&expected_new_nullifier));
 
     state
@@ -239,9 +239,9 @@ fn transition_from_privacy_preserving_transaction_private() {
         .unwrap();
 
     assert_eq!(state.public_state, previous_public_state);
-    assert!(state.private_state.0.contains(&sender_pre_commitment));
-    assert!(state.private_state.0.contains(&expected_new_commitment_1));
-    assert!(state.private_state.0.contains(&expected_new_commitment_2));
+    assert!(state.has_commitment(&sender_pre_commitment));
+    assert!(state.has_commitment(&expected_new_commitment_1));
+    assert!(state.has_commitment(&expected_new_commitment_2));
     assert!(state.private_state.1.contains_key(&expected_new_nullifier));
 }
 
@@ -474,8 +474,8 @@ fn transition_from_privacy_preserving_transaction_deshielded() {
     let expected_new_nullifier =
         Nullifier::for_account_update(&sender_pre_commitment, &sender_keys.nsk());
 
-    assert!(state.private_state.0.contains(&sender_pre_commitment));
-    assert!(!state.private_state.0.contains(&expected_new_commitment));
+    assert!(state.has_commitment(&sender_pre_commitment));
+    assert!(!state.has_commitment(&expected_new_commitment));
     assert!(!state.private_state.1.contains_key(&expected_new_nullifier));
 
     state
@@ -484,8 +484,8 @@ fn transition_from_privacy_preserving_transaction_deshielded() {
 
     let recipient_post = state.get_account_by_id(recipient_keys.account_id());
     assert_eq!(recipient_post, expected_recipient_post);
-    assert!(state.private_state.0.contains(&sender_pre_commitment));
-    assert!(state.private_state.0.contains(&expected_new_commitment));
+    assert!(state.has_commitment(&sender_pre_commitment));
+    assert!(state.has_commitment(&expected_new_commitment));
     assert!(state.private_state.1.contains_key(&expected_new_nullifier));
     assert_eq!(
         state

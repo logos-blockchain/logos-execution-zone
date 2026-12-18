@@ -1072,8 +1072,7 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
     assert!(second.received_privately(&state, &keys));
     assert!(!first.received_privately(&state, &keys));
 
-    // Account leaves stay fresh: recording the receiver's account again is refused before any
-    // nullifier is checked.
+    // Recording the receiver's account again spends its nullifier twice.
     let reinitialized = private_tx(
         prove_receipt(first.privately(&state), init_witness(&keys)).unwrap(),
         vec![],
@@ -1082,7 +1081,7 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
     let before = state.clone();
     assert!(matches!(
         state.transition_from_privacy_preserving_transaction(&reinitialized, 3, 0),
-        Err(LeeError::InvalidInput(message)) if message.ends_with("already seen")
+        Err(LeeError::InvalidInput(message)) if message == "Nullifier already seen"
     ));
     assert_eq!(state, before);
 

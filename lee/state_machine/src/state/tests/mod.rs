@@ -80,6 +80,10 @@ impl V03State {
         self.private_state.0.extend(&[commitment]);
         self
     }
+
+    fn has_commitment(&self, commitment: &Commitment) -> bool {
+        self.get_proof_for_commitment(commitment).is_some()
+    }
 }
 
 // ── Flash Swap types (mirrors of guest types for host-side serialisation) ──
