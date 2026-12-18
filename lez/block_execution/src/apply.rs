@@ -68,20 +68,6 @@ impl From<&Tip> for BlockMeta {
     }
 }
 
-/// Outcome of feeding a parsed L2 block to a validated tip.
-pub enum AcceptOutcome {
-    /// Chained and applied; the tip advances.
-    Applied(Vec<(BlockId, Vec<TxEvents>)>),
-    /// A duplicate re-delivery of an already-applied block. No state change.
-    AlreadyApplied,
-    /// Did not chain or failed to apply; the tip stays frozen.
-    Parked(BlockIngestError),
-    /// Chained but failed to apply, possibly transiently
-    /// ([`BlockIngestError::is_retryable`]); nothing recorded, tip and state
-    /// untouched. The caller retries and parks once it gives up.
-    RetryableFailure(BlockIngestError),
-}
-
 /// Validates `block` against `tip`, then applies it to `state`.
 ///
 /// Mutates `state` in place, so callers pass a scratch clone and commit on `Ok`.

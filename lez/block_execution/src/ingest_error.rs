@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Why an L2 block from the channel could not be applied.
 ///
-/// Persisted in `RocksDB` (as part of [`crate::StallReason`]), so every variant
+/// Persisted in `RocksDB` (as part of `chain_state::StallReason`), so every variant
 /// must be `Clone + Serialize + Deserialize`.
 #[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
 pub enum BlockIngestError {

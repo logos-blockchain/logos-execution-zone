@@ -14,7 +14,7 @@ The L1 runs Cryptarchia, a proof-of-stake consensus whose finality is probabilis
 
 The latest immutable block is computed from `security_param`: the engine walks from the current immutable block towards the tip and takes the first block the tip is no more than `security_param` ahead of, `lib_to_tip_blocks` (`logos-blockchain/logos-blockchain: consensus/cryptarchia-engine/src/lib.rs`).
 
-`k` is not a constant, nor one value per deployment: it is read from the era schedule at the block's own slot, so it can differ between eras of a chain. The starting values:
+`k` is not a constant, nor one value per deployment: it is read from the Bedrock era schedule at the block's own slot, so it can differ between Bedrock eras of a chain. The starting values:
 
 | Deployment | `security_param` |
 |---|---|
@@ -22,7 +22,7 @@ The latest immutable block is computed from `security_param`: the engine walks f
 | Local stack (`just run-bedrock`, the root compose file) | 3 |
 | Testnet deployment template | 120 |
 
-Sources: `logos-blockchain/logos-blockchain: nodes/node/era/schedule/0.yaml` (era 0 of `nodes/node/standalone-deployment-config.yaml`) and `deployment/ceremony/genesis/testnet/deployment-template.yaml`; for the local stack, `bedrock/deployment-settings.yaml` in this repository.
+Sources: `logos-blockchain/logos-blockchain: nodes/node/era/schedule/0.yaml` (Bedrock era 0 of `nodes/node/standalone-deployment-config.yaml`) and `deployment/ceremony/genesis/testnet/deployment-template.yaml`; for the local stack, `bedrock/deployment-settings.yaml` in this repository.
 
 The local stack has 4-second slots with a block expected in half of them (`slot_activation_coeff` 1/2), so a local block is final after about half a minute. This repository does not carry the testnet's slot timing.
 

@@ -1050,6 +1050,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "block_execution"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "borsh",
+ "bridge_core",
+ "clock_core",
+ "common",
+ "fee_core",
+ "hex",
+ "lee",
+ "lee_core",
+ "program_loader_core",
+ "programs",
+ "sequencer_stake_core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "system_accounts",
+ "system_upgrader_core",
+ "test_guest_core",
+ "test_methods",
+ "testnet_initial_state",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "blockchain-test-logos"
 version = "0.4.0"
 source = "git+https://github.com/logos-blockchain/logos-blockchain.git?rev=445493b010c45601f4f38fb99e4b124f0668aa1c#445493b010c45601f4f38fb99e4b124f0668aa1c"
@@ -1472,31 +1499,20 @@ dependencies = [
 name = "chain_state"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "async-trait",
+ "block_execution",
  "borsh",
  "bridge_core",
- "clock_core",
  "common",
- "fee_core",
  "futures",
- "hex",
  "lee",
  "lee_core",
  "logos-blockchain-zone-sdk",
- "program_loader_core",
  "programs",
  "sequencer_bridge",
  "sequencer_stake_core",
  "serde",
- "serde_json",
- "sha2 0.10.9",
- "system_accounts",
- "system_upgrader_core",
- "test_guest_core",
- "test_methods",
  "testnet_initial_state",
- "thiserror 2.0.18",
  "tokio",
  "tracing",
 ]

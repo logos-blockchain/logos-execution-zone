@@ -14,17 +14,32 @@ use common::{
     transaction::{TxEvents, injected_deposit_op_id},
 };
 use lee::V03State;
+use lee_core::BlockId;
 use logos_blockchain_zone_sdk::core::mantle::{NoteId, ops::channel::MsgId};
 use sequencer_stake_core::SequencerKey;
 use tracing::{error, warn};
 
 use crate::{
-    AcceptOutcome, BlockIngestError,
+    BlockIngestError,
     apply::{Tip, apply_judged_block_to_state, check_injected_deposits, validate_against_tip},
 };
 
 /// Attempts at a block whose failure may be transient before it counts as invalid.
 const APPLY_ATTEMPTS: usize = 3;
+
+/// Outcome of feeding a parsed L2 block to a validated tip.
+pub enum AcceptOutcome {
+    /// Chained and applied; the tip advances.
+    Applied(Vec<(BlockId, Vec<TxEvents>)>),
+    /// A duplicate re-delivery of an already-applied block. No state change.
+    AlreadyApplied,
+    /// Did not chain or failed to apply; the tip stays frozen.
+    Parked(BlockIngestError),
+    /// Chained but failed to apply, possibly transiently
+    /// ([`BlockIngestError::is_retryable`]); nothing recorded, tip and state
+    /// untouched. The caller retries and parks once it gives up.
+    RetryableFailure(BlockIngestError),
+}
 
 /// One inscription on the channel's message lineage.
 #[derive(Clone, Debug)]

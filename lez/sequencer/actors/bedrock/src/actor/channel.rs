@@ -827,9 +827,9 @@ const fn funding_config(funding_pk: ZkPublicKey, priority_fee_percent: u64) -> F
     }
 }
 
-/// `data` as an inscription, if it fits what an operation may carry in the era
-/// of the node's current slot, or the default deployment's smallest limit for a
-/// node that reports none.
+/// `data` as an inscription, if it fits what an operation may carry in the
+/// Bedrock era of the node's current slot, or the default deployment's smallest
+/// limit for a node that reports none.
 async fn checked_inscription(
     node: &TimeoutNode<NodeBackend>,
     data: Vec<u8>,
