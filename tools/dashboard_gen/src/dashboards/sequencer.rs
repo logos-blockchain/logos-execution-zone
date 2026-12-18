@@ -1,5 +1,5 @@
-//! The sequencer dashboard: chain progress, block timings, mempool and
-//! transaction outcomes of one sequencer, picked from a dropdown.
+//! The sequencer dashboard: chain progress, block timings, mempool, gossip
+//! admission and transaction outcomes of one sequencer, picked from a dropdown.
 
 #![expect(
     clippy::non_ascii_literal,
@@ -185,6 +185,60 @@ pub fn dashboard() -> Dashboard {
                             .color(Color::fixed("red")),
                     )
                     .with_override(FieldOverride::by_name("queued").color(Color::fixed("blue"))),
+            ],
+        )
+        .row(
+            8,
+            [
+                Panel::gauge("Gossip admission queue utilization")
+                    .description("Gossiped transactions awaiting this node's verdict, as a share of the limit; no data with gossip off.")
+                    .width(6)
+                    .unit(Unit::Percent)
+                    .decimals(1)
+                    .min(0.0)
+                    .max(100.0)
+                    .thresholds(
+                        Thresholds::base("green")
+                            .step(70.0, "orange")
+                            .step(90.0, "red"),
+                    )
+                    .target(
+                        Target::new(format!(
+                            "100 * {size} / {capacity}",
+                            size = seq(sequencer_gossip_actor_metrics::names::GOSSIP_ADMISSION_QUEUE_SIZE),
+                            capacity = seq(sequencer_gossip_actor_metrics::names::GOSSIP_ADMISSION_QUEUE_CAPACITY),
+                        ))
+                        .legend("utilization"),
+                    ),
+                Panel::timeseries("Gossip admission queue size vs capacity")
+                    .width(9)
+                    .unit(Unit::Short)
+                    .span_nulls()
+                    .min(0.0)
+                    .target(
+                        Target::new(seq(sequencer_gossip_actor_metrics::names::GOSSIP_ADMISSION_QUEUE_SIZE).to_string())
+                            .legend("awaiting"),
+                    )
+                    .target(
+                        Target::new(seq(sequencer_gossip_actor_metrics::names::GOSSIP_ADMISSION_QUEUE_CAPACITY).to_string())
+                            .legend("capacity"),
+                    )
+                    .with_override(
+                        FieldOverride::by_name("capacity")
+                            .dashed_line()
+                            .color(Color::fixed("red")),
+                    )
+                    .with_override(FieldOverride::by_name("awaiting").color(Color::fixed("blue"))),
+                Panel::timeseries("Gossiped transactions ignored, admission queue full (per minute)")
+                    .description("A gossiped transaction arriving at a full queue is ignored: neither checked nor forwarded.")
+                    .width(9)
+                    .unit(Unit::Short)
+                    .min(0.0)
+                    .target(rate_per_min(
+                        &seq(sequencer_gossip_actor_metrics::names::GOSSIP_ADMISSION_QUEUE_OVERFLOW_TOTAL),
+                        "ignored",
+                    ))
+                    .with_override(FieldOverride::by_name("ignored").color(Color::fixed("red"))),
             ],
         )
         .row(

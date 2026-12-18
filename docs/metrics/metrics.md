@@ -105,6 +105,8 @@ An unbounded mailbox exports infinity, which the exporter writes as Rust prints 
 
 Kameo only sees the mailbox: work an actor does inside its own `next()`, like the Bedrock actor's zone SDK events or the gossip actor's swarm events, is not in these counters.
 
+The gossiped transactions awaiting the node's verdict are counted by `sequencer_gossip_actor_metrics` instead: `gossip_admission_queue_size` against `gossip_admission_queue_capacity`, and `gossip_admission_queue_overflow_total` for those ignored at the limit, on the **Sequencer** dashboard.
+
 ### Handling time and lifecycle
 
 Kameo traces every actor through `tracing`: each message's handler runs in an `actor.handle_message` span, and each run of an actor emits an `actor started` event and, at its end, `actor stopped` with the stop `reason`. A supervised restart is a new run of the same actor, so it shows up the same way. `actor_metrics.rs` in `sequencer_service` installs a tracing subscriber whose `ActorMetrics` layer turns these into the last three metrics above, for every actor, kameo_actors' included, with nothing to add at spawn sites:
