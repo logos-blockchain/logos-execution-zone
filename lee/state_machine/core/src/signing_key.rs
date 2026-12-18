@@ -29,6 +29,14 @@ pub enum KeyType {
     Schnorr = 0,
 }
 
+impl KeyType {
+    /// Whether an account may rotate to this type. Every type, until a scheme is blocked.
+    #[must_use]
+    pub const fn is_allowed_rotation_target(self) -> bool {
+        true
+    }
+}
+
 /// 32-byte commitment to a signing key; its encoding/decoding depends on the `KeyType`.
 pub type KeyCommitment = [u8; 32];
 

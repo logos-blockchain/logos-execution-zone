@@ -126,12 +126,6 @@ pub fn is_well_formed(account_id: AccountId, auth_data: &[u8]) -> bool {
             .is_ok_and(|(initial, rest)| is_auth_data_of(initial.key_type, rest))
 }
 
-/// Key types an account may rotate to. Every type, until a scheme is blocked.
-#[must_use]
-pub const fn is_allowed_rotation_target(_key_type: KeyType) -> bool {
-    true
-}
-
 /// Authenticates one signer against its current key, dispatching on `current.key_type`
 /// (one `match` arm per `KeyScheme`); returns the signer's next key.
 pub fn authenticate(
@@ -146,7 +140,7 @@ pub fn authenticate(
         message_with_keys,
         auth_data,
         next,
-        is_allowed_rotation_target,
+        KeyType::is_allowed_rotation_target,
     )
 }
 
