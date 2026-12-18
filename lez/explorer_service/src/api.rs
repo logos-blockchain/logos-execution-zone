@@ -166,13 +166,21 @@ pub async fn get_blocks(before: Option<BlockId>, limit: u64) -> Result<Vec<Block
         return Ok(Vec::new());
     };
 
-    let mut blocks: Vec<Block> = client
-        .get_block_range(*range.start(), *range.end())
-        .await
-        .map_err(rpc_error)?
-        .into_iter()
-        .map(Into::into)
-        .collect();
+    // A response may hold fewer blocks than asked, so each request starts after the last received.
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut start = *range.start();
+    while start <= *range.end() {
+        let response = client
+            .get_block_range(start, *range.end())
+            .await
+            .map_err(rpc_error)?;
+        if response.is_empty() {
+            break;
+        }
+        start =
+            start.saturating_add(u64::try_from(response.len()).expect("usize should fit in u64"));
+        blocks.extend(response.into_iter().map(Into::into));
+    }
     blocks.reverse();
     Ok(blocks)
 }

@@ -23,6 +23,9 @@ use sequencer_service_protocol::{
 };
 use tracing::debug;
 
+/// Bytes of a response left for the JSON-RPC envelope around the blocks, request id included.
+const RESPONSE_ENVELOPE_ROOM: usize = 1024;
+
 pub struct Service<E: ExecutorActorTrait> {
     executor_ref: ActorRef<E>,
     gossip: Option<Recipient<Publish>>,
@@ -162,10 +165,13 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             )
         })?;
 
-        self.executor_ref
+        let blocks = self
+            .executor_ref
             .ask(sequencer_executor_actor::protocol::GetBlockRange { range })
             .await
-            .map_err(map_executor_error)
+            .map_err(map_executor_error)?;
+        blocks_fitting_response(blocks, sequencer_service_rpc::RESPONSE_BODY_MAX_SIZE)
+            .map_err(internal_error)
     }
 
     async fn get_last_block_id(&self) -> Result<Option<BlockId>, ErrorObjectOwned> {
@@ -589,6 +595,27 @@ fn internal_error(err: impl std::fmt::Display) -> ErrorObjectOwned {
     ErrorObjectOwned::owned(ErrorCode::InternalError.code(), err.to_string(), None::<()>)
 }
 
+/// The leading `blocks` whose JSON fits in a response of `response_limit` bytes beside
+/// [`RESPONSE_ENVELOPE_ROOM`], and at least the first block.
+fn blocks_fitting_response(
+    mut blocks: Vec<Block>,
+    response_limit: u32,
+) -> borsh::io::Result<Vec<Block>> {
+    let max_json_len = usize::try_from(response_limit)
+        .expect("u32 should fit in usize")
+        .saturating_sub(RESPONSE_ENVELOPE_ROOM);
+    let mut json_len = 0_usize;
+    for (fitting_count, block) in blocks.iter().enumerate() {
+        // Each block is followed by a comma or the closing bracket.
+        json_len = json_len.saturating_add(block.json_len()?).saturating_add(1);
+        if json_len > max_json_len {
+            blocks.truncate(fitting_count.max(1));
+            break;
+        }
+    }
+    Ok(blocks)
+}
+
 #[cfg(test)]
 mod tests {
     use kameo::actor::Spawn as _;
@@ -699,6 +726,36 @@ mod tests {
             .await
             .expect("the hash read must succeed");
         assert!(block.is_none());
+    }
+
+    fn block_ids(blocks: &[Block]) -> Vec<BlockId> {
+        blocks.iter().map(|block| block.header.block_id).collect()
+    }
+
+    #[test]
+    fn a_block_range_keeps_the_leading_blocks_whose_json_fits_in_one_response() {
+        let blocks: Vec<Block> = (1..=5)
+            .map(|id| common::test_utils::produce_dummy_block(id, None, Vec::new()))
+            .collect();
+        let three_blocks_json_len = serde_json::to_vec(&blocks[..3]).unwrap().len();
+        let three_blocks_limit =
+            u32::try_from(three_blocks_json_len.saturating_add(RESPONSE_ENVELOPE_ROOM)).unwrap();
+
+        let three = blocks_fitting_response(blocks.clone(), three_blocks_limit).unwrap();
+        assert_eq!(block_ids(&three), [1, 2, 3]);
+
+        let all = blocks_fitting_response(blocks, u32::MAX).unwrap();
+        assert_eq!(block_ids(&all), [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_block_range_keeps_its_first_block_even_past_the_response_limit() {
+        let blocks: Vec<Block> = (1..=2)
+            .map(|id| common::test_utils::produce_dummy_block(id, None, Vec::new()))
+            .collect();
+
+        let kept = blocks_fitting_response(blocks, 0).unwrap();
+        assert_eq!(block_ids(&kept), [1]);
     }
 
     #[test]

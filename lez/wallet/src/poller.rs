@@ -63,6 +63,7 @@ impl<C: WalletSequencerClient> TxPoller<C> {
         anyhow::bail!("Transaction not found in preconfigured amount of blocks");
     }
 
+    /// The blocks in `range` in order, up to the first one the sequencer does not have.
     pub fn poll_block_range(
         &self,
         range: std::ops::RangeInclusive<u64>,
@@ -70,18 +71,19 @@ impl<C: WalletSequencerClient> TxPoller<C> {
         async_stream::stream! {
             let mut chunk_start = *range.start();
 
-            loop {
+            while chunk_start <= *range.end() {
                 let chunk_end = std::cmp::min(chunk_start.saturating_add(self.block_poll_max_amount).saturating_sub(1), *range.end());
 
                 let blocks = self.client.get_block_range(chunk_start, chunk_end).await.map_err(anyhow::Error::from)?;
+                if blocks.is_empty() {
+                    break;
+                }
+                let received = u64::try_from(blocks.len()).expect("usize should fit in u64");
                 for block in blocks {
                     yield Ok(block);
                 }
 
-                chunk_start = chunk_end.saturating_add(1);
-                if chunk_start > *range.end() {
-                    break;
-                }
+                chunk_start = chunk_start.saturating_add(received);
             }
         }
     }

@@ -14,6 +14,13 @@ pub fn serialize<T: BorshSerialize, S: serde::Serializer>(
     Serialize::serialize(&base64_encoded, serializer)
 }
 
+/// The length of the JSON string [`serialize`] writes for `value`, without encoding it.
+pub fn json_len<T: BorshSerialize>(value: &T) -> borsh::io::Result<usize> {
+    // Padded base64 between two quotes: its alphabet needs no JSON escaping.
+    let base64_len = borsh::object_length(value)?.div_ceil(3).saturating_mul(4);
+    Ok(base64_len.saturating_add(2))
+}
+
 pub fn deserialize<'de, T: BorshDeserialize, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
@@ -35,4 +42,24 @@ pub fn decode<'de, D: serde::Deserializer<'de>>(
     STANDARD
         .decode(base64_encoded.as_bytes())
         .map_err(serde::de::Error::custom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{json_len, serialize};
+
+    #[test]
+    fn json_len_matches_the_serialized_json() {
+        // Borsh lengths 4 to 7 (a length prefix and 0 to 3 bytes) cover every base64 padding.
+        for payload_len in 0..4 {
+            let value = vec![0xff_u8; payload_len];
+            let mut json = Vec::new();
+            serialize(&value, &mut serde_json::Serializer::new(&mut json)).unwrap();
+            assert_eq!(
+                json_len(&value).unwrap(),
+                json.len(),
+                "{payload_len} payload bytes"
+            );
+        }
+    }
 }

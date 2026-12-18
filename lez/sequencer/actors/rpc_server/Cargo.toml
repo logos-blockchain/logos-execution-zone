@@ -27,5 +27,8 @@ system_upgrader_core.workspace = true
 bytesize.workspace = true
 
 [dev-dependencies]
+common = { workspace = true, features = ["test-utils"] }
 sequencer_executor_actor = { workspace = true, features = ["mock"] }
+sequencer_service_rpc = { workspace = true, features = ["client", "server"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+serde_json.workspace = true
