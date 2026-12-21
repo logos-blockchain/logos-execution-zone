@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 774 102" width="774" height="102" role="img" aria-label="Diagram legend">
+<title>Diagram legend</title>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="774" height="102" class="bg"/>
+<line x1="12" y1="25" x2="42" y2="25" class="s-pub" stroke-width="2"/>
+<polygon points="50,25 42,20 42,30" class="pub"/>
+<text x="60.0" y="29.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">signed public transaction</text>
+<line x1="262" y1="25" x2="292" y2="25" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="300,25 292,20 292,30" class="priv"/>
+<text x="310.0" y="29.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">private transaction (proof)</text>
+<line x1="512" y1="25" x2="542" y2="25" class="s-fg" stroke-width="2"/>
+<polygon points="550,25 542,20 542,30" class="fg"/>
+<text x="560.0" y="29.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">call inside a transaction</text>
+<line x1="12" y1="51" x2="42" y2="51" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="50,51 42,46 42,56" class="fg"/>
+<text x="60.0" y="55.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">AsyncMessage</text>
+<line x1="262" y1="51" x2="292" y2="51" class="s-pub" stroke-width="2" stroke-dasharray="2,3"/>
+<polygon points="300,51 292,46 292,56" class="pub"/>
+<text x="310.0" y="55.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">stored in the clear</text>
+<line x1="512" y1="51" x2="542" y2="51" class="s-priv" stroke-width="2" stroke-dasharray="2,3"/>
+<polygon points="550,51 542,46 542,56" class="priv"/>
+<text x="560.0" y="55.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">stored sealed</text>
+<line x1="12" y1="77" x2="42" y2="77" class="s-bad" stroke-width="2"/>
+<polygon points="50,77 42,72 42,82" class="bad"/>
+<text x="60.0" y="81.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">refused</text>
+<rect x="262" y="68" width="36" height="18" rx="5" class="bg s-muted" stroke-width="1.5"/>
+<text x="310.0" y="81.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">off chain, on one machine</text>
+<rect x="512" y="68" width="36" height="18" rx="5" class="bg s-fg" stroke-width="1.5"/>
+<text x="560.0" y="81.0" class="fg t" font-size="12" font-weight="normal" text-anchor="start">state change</text>
+</svg>

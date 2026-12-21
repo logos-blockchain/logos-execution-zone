@@ -6,9 +6,7 @@ use common::{
     transaction::LeeTransaction,
 };
 use fee_core::validity::FeeError;
-use futures::{
-    FutureExt as _, StreamExt as _, TryFutureExt as _, TryStreamExt as _, future::ready, stream,
-};
+use futures::FutureExt as _;
 use kameo::{
     actor::{ActorId, ActorRef, WeakActorRef},
     error::ActorStopReason,
@@ -27,9 +25,19 @@ use sequencer_bedrock_actor::{
     protocol::{ChannelEvent, ChannelEventKind, Ed25519Key},
 };
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
-use sequencer_core::{StakeConfigUpdate, config::SequencerConfig};
-use sequencer_slasher_actor::SlasherActor;
-use sequencer_storage_actor::StorageActorTrait;
+use sequencer_core::{
+    StakeConfigUpdate,
+    config::SequencerConfig,
+    storage::{
+        CoreStorage,
+        blocks::{BlockIdByHashRecord, BlockRecord},
+    },
+};
+use sequencer_slasher_actor::SlasherActorTrait;
+use sequencer_storage_actor::{
+    encoding::BigEndian,
+    protocol::{Get, GetRange},
+};
 use sharding_pool_actor::{
     ShardingPoolActor,
     protocol::{Link, Reset, Unlink},
@@ -41,9 +49,10 @@ use crate::{
     actor::state::State,
     error::Error,
     protocol::{
-        ChannelId, ExecutorStatus, FeeStateQuote, GetAccount, GetAccountBalance, GetAccountNonces,
-        GetAccountTransactions, GetAccountView, GetBlock, GetBlockByHash, GetBlockRange,
-        GetChannelId, GetFeeQuote, GetLastBlockId, GetMessagePath, GetProofsAndRoot,
+        AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
+        GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
+        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
         GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
         GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
         GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
@@ -51,26 +60,25 @@ use crate::{
 };
 
 mod conversions;
+mod queries;
 mod state;
 #[cfg(test)]
 mod tests;
 
-/// How many block lookups a single [`GetBlockRange`] keeps in flight.
-const BLOCK_RANGE_CONCURRENCY: usize = 16;
 const MAX_PUBLICATIONS_PER_REQUEST: PageLimit = 256;
 
 /// What [`ExecutorActor`] starts from, on every start.
-pub struct Args<S: StorageActorTrait, B: BedrockActorTrait> {
+pub struct Args<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
     pub config: SequencerConfig,
     pub channel_signing_key: Ed25519Key,
     pub storage_ref: ActorRef<S>,
     pub bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
     pub stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
-    pub slasher_ref: ActorRef<SlasherActor<S>>,
+    pub slasher_ref: ActorRef<Sl>,
     pub channel_signer_ref: ActorRef<ChannelSigningActor>,
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Clone for Args<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Clone for Args<S, B, Sl> {
     fn clone(&self) -> Self {
         Self {
             config: self.config.clone(),
@@ -88,8 +96,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Clone for Args<S, B> {
 struct ChannelEventsResumed;
 
 /// Restarts along with the Bedrock actor of its channel, so it is meant to be supervised.
-pub struct ExecutorActor<S: StorageActorTrait, B: BedrockActorTrait> {
-    state: State<S, B>,
+pub struct ExecutorActor<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
+    state: State<S, B, Sl>,
     channel_id: ChannelId,
     storage_ref: ActorRef<S>,
     /// Whether [`ChannelEventsResumed`] was handled. A restart keeps the mailbox, so the events
@@ -101,10 +109,15 @@ pub struct ExecutorActor<S: StorageActorTrait, B: BedrockActorTrait> {
     failed_attempts: u32,
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> ExecutorActorTrait for ExecutorActor<S, B> {}
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> ExecutorActorTrait
+    for ExecutorActor<S, B, Sl>
+{
+}
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> kameo::Actor for ExecutorActor<S, B> {
-    type Args = Args<S, B>;
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> kameo::Actor
+    for ExecutorActor<S, B, Sl>
+{
+    type Args = Args<S, B, Sl>;
     type Error = Error;
 
     async fn on_start(args: Self::Args, actor_ref: ActorRef<Self>) -> Result<Self> {
@@ -182,8 +195,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> kameo::Actor for ExecutorActor<
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<ChannelEventsResumed>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<ChannelEventsResumed>
+    for ExecutorActor<S, B, Sl>
 {
     type Reply = ();
 
@@ -196,7 +209,9 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<ChannelEventsResumed>
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<ProduceBlock> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<ProduceBlock>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<()>;
 
     async fn handle(
@@ -259,8 +274,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<ProduceBlock> for Execu
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<channel_signing_protocol::SubmitConfig>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait>
+    Message<channel_signing_protocol::SubmitConfig> for ExecutorActor<S, B, Sl>
 {
     type Reply = ();
 
@@ -287,7 +302,9 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<channel_signing_protoco
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<Transaction> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transaction>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<()>;
 
     async fn handle(
@@ -307,7 +324,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<Transaction> for Execut
         .expect("Transaction size should fit in u64");
         if let Some(max) = online
             .sequencer()
-            .with_state(sequencer_core::max_transaction_size)
+            .with_state(sequencer_core::max_transaction_size, None)
             .await
             && size > max
         {
@@ -338,7 +355,9 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<Transaction> for Execut
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlock> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlock>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<Option<Block>>;
 
     async fn handle(
@@ -346,14 +365,17 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlock> for ExecutorA
         GetBlock { block_id }: GetBlock,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.storage_ref
-            .ask(sequencer_storage_actor::protocol::GetBlock { block_id })
-            .await
-            .map_err(Into::into)
+        Ok(self
+            .storage_ref
+            .ask(Get::<BlockRecord>::new(BigEndian::new(&block_id)))
+            .await?
+            .map(|record| record.block))
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockRange> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlockRange>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = DelegatedReply<Result<Vec<Block>>>;
 
     async fn handle(
@@ -363,30 +385,38 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockRange> for Exec
     ) -> Self::Reply {
         let storage_ref = self.storage_ref.clone();
         // Not inside the handler's span, which would stay open, and timed,
-        // until the reads end.
-        let reads = tracing::info_span!(parent: None, "block_range_reads");
-        reads.follows_from(tracing::Span::current());
+        // until the read ends.
+        let read = tracing::info_span!(parent: None, "block_range_read");
+        read.follows_from(tracing::Span::current());
 
+        let ids = range.into_inner();
         ctx.spawn(async move {
-            stream::iter(range.into_inner())
-                .map(|block_id| {
-                    storage_ref
-                        .ask(sequencer_storage_actor::protocol::GetBlock { block_id })
-                        .into_future()
-                        .map_err(Into::into)
-                })
-                .buffered(BLOCK_RANGE_CONCURRENCY)
-                .try_take_while(|block_opt| ready(Ok(block_opt.is_some())))
-                .try_filter_map(|block_opt| ready(Ok(block_opt)))
-                .try_collect()
-                .instrument(reads)
-                .await
+            let records = storage_ref
+                .ask(GetRange::<BlockRecord>::new(
+                    Some(BigEndian::new(ids.start())),
+                    Some(BigEndian::new(ids.end())),
+                    // We're sure that range is not too big thanks to [`BoundedRangeInclusive`]
+                    usize::MAX,
+                ))
+                .into_future()
+                .instrument(read)
+                .await?;
+            // Up to the first missing block.
+            Ok(records
+                .into_iter()
+                .map(|(_block_id, record)| record.block)
+                .zip(ids)
+                .take_while(|(block, block_id)| block.header.block_id == *block_id)
+                .map(|(block, _)| block)
+                .collect())
         })
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastBlockId> for ExecutorActor<S, B> {
-    type Reply = Result<BlockId>;
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetLastBlockId>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,
@@ -397,32 +427,59 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetLastBlockId> for Exe
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountBalance>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetLastFinalizedBlockId>
+    for ExecutorActor<S, B, Sl>
 {
-    type Reply = Result<Balance>;
+    type Reply = Result<Option<BlockId>>;
 
     async fn handle(
         &mut self,
-        GetAccountBalance { account_id }: GetAccountBalance,
+        GetLastFinalizedBlockId: GetLastFinalizedBlockId,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                state
-                    .get_account_by_id_ref(account_id)
-                    .map_or(0, |account| {
-                        account.data.native_balance().unwrap_or_default()
-                    })
-            })
+            .chain_finalized_height()
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetFeeQuote> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountBalance>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = Result<Balance>;
+
+    async fn handle(
+        &mut self,
+        GetAccountBalance {
+            account_id,
+            finality,
+        }: GetAccountBalance,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .with_state(
+                |state| {
+                    state
+                        .get_account_by_id_ref(account_id)
+                        .map_or(0, |account| {
+                            account.data.native_balance().unwrap_or_default()
+                        })
+                },
+                finality,
+            )
+            .await)
+    }
+}
+
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetFeeQuote>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<FeeStateQuote>;
 
     async fn handle(
@@ -434,13 +491,15 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetFeeQuote> for Execut
             .state
             .online()?
             .sequencer()
-            .with_state(sequencer_core::fees::fee_quote)
+            .with_state(sequencer_core::fees::fee_quote, None)
             .map(Into::into)
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetTransaction> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetTransaction>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<Option<(LeeTransaction, BlockId)>>;
 
     async fn handle(
@@ -448,15 +507,19 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetTransaction> for Exe
         GetTransaction { tx_hash }: GetTransaction,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.storage_ref
-            .ask(sequencer_storage_actor::protocol::GetTransactionByHash { hash: tx_hash })
-            .await
-            .map_err(Into::into)
+        Ok(queries::block_with_transaction(&self.storage_ref, tx_hash)
+            .await?
+            .map(|(mut block, position)| {
+                (
+                    block.body.transactions.swap_remove(position),
+                    block.header.block_id,
+                )
+            }))
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetTransactionReceipt>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetTransactionReceipt>
+    for ExecutorActor<S, B, Sl>
 {
     type Reply = Result<Option<TransactionReceipt>>;
 
@@ -465,40 +528,50 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetTransactionReceipt>
         GetTransactionReceipt { tx_hash }: GetTransactionReceipt,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.storage_ref
-            .ask(sequencer_storage_actor::protocol::GetTransactionReceiptByHash { hash: tx_hash })
-            .await
-            .map_err(Into::into)
+        // `None` also for a block's trailing fee and clock transactions, which have no receipt.
+        Ok(queries::block_with_transaction(&self.storage_ref, tx_hash)
+            .await?
+            .and_then(|(block, position)| block.body.receipts.get(position).copied()))
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountNonces> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountNonces>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<Vec<Nonce>>;
 
     async fn handle(
         &mut self,
-        GetAccountNonces { account_ids }: GetAccountNonces,
+        GetAccountNonces {
+            account_ids,
+            finality,
+        }: GetAccountNonces,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                account_ids
-                    .into_iter()
-                    .map(|account_id| {
-                        state
-                            .get_account_by_id_ref(account_id)
-                            .map_or_else(Nonce::default, |account| account.nonce)
-                    })
-                    .collect()
-            })
+            .with_state(
+                |state| {
+                    account_ids
+                        .into_iter()
+                        .map(|account_id| {
+                            state
+                                .get_account_by_id_ref(account_id)
+                                .map_or_else(Nonce::default, |account| account.nonce)
+                        })
+                        .collect()
+                },
+                finality,
+            )
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetProofsAndRoot> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetProofsAndRoot>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<GetProofsAndRootReply>;
 
     async fn handle(
@@ -506,6 +579,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetProofsAndRoot> for E
         GetProofsAndRoot {
             commitments,
             message_positions,
+            finality,
         }: GetProofsAndRoot,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
@@ -513,43 +587,56 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetProofsAndRoot> for E
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                let proofs = commitments
-                    .iter()
-                    .map(|commitment| state.get_proof_for_commitment(commitment))
-                    .collect();
-                let message_paths = message_positions
-                    .iter()
-                    .map(|position| state.get_proof_for_position(*position))
-                    .collect();
-                GetProofsAndRootReply {
-                    proofs,
-                    message_paths,
-                    root: state.commitment_root(),
-                }
-            })
+            .with_state(
+                |state| {
+                    let proofs = commitments
+                        .iter()
+                        .map(|commitment| state.get_proof_for_commitment(commitment))
+                        .collect();
+                    let message_paths = message_positions
+                        .iter()
+                        .map(|position| state.get_proof_for_position(*position))
+                        .collect();
+                    GetProofsAndRootReply {
+                        proofs,
+                        message_paths,
+                        root: state.commitment_root(),
+                    }
+                },
+                finality,
+            )
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccount> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccount>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<Option<Account>>;
 
     async fn handle(
         &mut self,
-        GetAccount { account_id }: GetAccount,
+        GetAccount {
+            account_id,
+            finality,
+        }: GetAccount,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| state.get_account_by_id_ref(account_id).cloned())
+            .with_state(
+                |state| state.get_account_by_id_ref(account_id).cloned(),
+                finality,
+            )
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountView> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountView>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<Option<Account>>;
 
     async fn handle(
@@ -560,6 +647,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountView> for Exe
                     account_id,
                     program_account_id,
                 },
+            finality,
         }: GetAccountView,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
@@ -567,16 +655,61 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountView> for Exe
             .state
             .online()?
             .sequencer()
-            .with_state(|state| {
-                state
-                    .get_account_by_id_ref(account_id)
-                    .map(|account| account.project([program_account_id]))
-            })
+            .with_state(
+                |state| {
+                    state
+                        .get_account_by_id_ref(account_id)
+                        .map(|account| account.project([program_account_id]))
+                },
+                finality,
+            )
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetPublications> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountSummary>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = Result<Option<AccountSummary>>;
+
+    async fn handle(
+        &mut self,
+        GetAccountSummary {
+            account_id,
+            finality,
+        }: GetAccountSummary,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .state
+            .online()?
+            .sequencer()
+            .with_state(
+                |state| {
+                    state
+                        .get_account_by_id_ref(account_id)
+                        .map(|account| AccountSummary {
+                            nonce: account.nonce,
+                            balance: account.data.native_balance().ok(),
+                            actor_state_lens: account
+                                .data
+                                .actor_states
+                                .iter()
+                                .map(|(program, data)| {
+                                    (*program, u64::try_from(data.len()).unwrap_or(u64::MAX))
+                                })
+                                .collect(),
+                        })
+                },
+                finality,
+            )
+            .await)
+    }
+}
+
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPublications>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<GetPublicationsReply>;
 
     async fn handle(
@@ -584,6 +717,7 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetPublications> for Ex
         GetPublications {
             from_position,
             limit,
+            finality,
         }: GetPublications,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
@@ -594,49 +728,56 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetPublications> for Ex
                 .state
                 .online()?
                 .sequencer()
-                .with_state(|state| state.publications_page(from_position, limit))
+                .with_state(
+                    |state| state.publications_page(from_position, limit),
+                    finality,
+                )
                 .await,
         })
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetMessagePath> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetMessagePath>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<Option<MembershipProof>>;
 
     async fn handle(
         &mut self,
-        GetMessagePath { position }: GetMessagePath,
+        GetMessagePath { position, finality }: GetMessagePath,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| state.get_proof_for_position(position))
+            .with_state(|state| state.get_proof_for_position(position), finality)
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetRecoveryBinding>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetRecoveryBinding>
+    for ExecutorActor<S, B, Sl>
 {
     type Reply = Result<Option<EncryptedNote>>;
 
     async fn handle(
         &mut self,
-        GetRecoveryBinding { address }: GetRecoveryBinding,
+        GetRecoveryBinding { address, finality }: GetRecoveryBinding,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         Ok(self
             .state
             .online()?
             .sequencer()
-            .with_state(|state| state.recovery_binding(address).cloned())
+            .with_state(|state| state.recovery_binding(address).cloned(), finality)
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetChannelId> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetChannelId>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Reply<ChannelId>;
 
     async fn handle(
@@ -648,7 +789,9 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetChannelId> for Execu
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetZoneId> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetZoneId>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<[u8; 32]>;
 
     async fn handle(
@@ -660,12 +803,14 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetZoneId> for Executor
             .state
             .online()?
             .sequencer()
-            .with_state(lee::V03State::zone)
+            .with_state(lee::V03State::zone, None)
             .await)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetStatus> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetStatus>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = ExecutorStatus;
 
     async fn handle(
@@ -681,15 +826,19 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetStatus> for Executor
                 height: bootstrapping.chain().head_tip().map(|tip| tip.block_id),
             },
             State::Online(online) => ExecutorStatus::Online {
-                height: online.sequencer().chain_height().await,
+                height: online.sequencer().chain_height().await.unwrap_or_else(|| {
+                    panic!(
+                        "Actor has encountered an error state: chain height is None in Online state"
+                    )
+                }),
                 is_our_turn: online.is_our_turn(),
             },
         }
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetSystemProposals>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSystemProposals>
+    for ExecutorActor<S, B, Sl>
 {
     type Reply = Result<GetSystemProposalsReply>;
 
@@ -715,8 +864,8 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetSystemProposals>
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<SubmitSystemApproval>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<SubmitSystemApproval>
+    for ExecutorActor<S, B, Sl>
 {
     type Reply = Result<()>;
 
@@ -736,39 +885,47 @@ impl<S: StorageActorTrait, B: BedrockActorTrait> Message<SubmitSystemApproval>
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetBlockByHash> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlockByHash>
+    for ExecutorActor<S, B, Sl>
+{
     type Reply = Result<Option<u64>>;
 
     async fn handle(
         &mut self,
-        msg: GetBlockByHash,
+        GetBlockByHash { block_hash }: GetBlockByHash,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.storage_ref
-            .ask::<sequencer_storage_actor::protocol::GetBlockByHash>(msg.into())
-            .await
-            .map_err(Into::into)
+        Ok(self
+            .storage_ref
+            .ask(Get::<BlockIdByHashRecord>::new(block_hash))
+            .await?
+            .map(|record| record.block_id))
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<GetAccountTransactions>
-    for ExecutorActor<S, B>
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountTransactions>
+    for ExecutorActor<S, B, Sl>
 {
-    type Reply = Result<Option<Vec<LeeTransaction>>>;
+    type Reply = Result<Option<AccountTransactionsPage>>;
 
     async fn handle(
         &mut self,
-        msg: GetAccountTransactions,
+        GetAccountTransactions {
+            account_id,
+            cursor,
+            limit,
+            newest_first,
+        }: GetAccountTransactions,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.storage_ref
-            .ask::<sequencer_storage_actor::protocol::GetAccountTransactions>(msg.into())
+        queries::account_transactions(&self.storage_ref, account_id, cursor, limit, newest_first)
             .await
-            .map_err(Into::into)
     }
 }
 
-impl<S: StorageActorTrait, B: BedrockActorTrait> Message<ChannelEvent> for ExecutorActor<S, B> {
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<ChannelEvent>
+    for ExecutorActor<S, B, Sl>
+{
     /// An `Err` stops the Bedrock actor, and so this one, as they are linked.
     type Reply = std::result::Result<(), sequencer_bedrock_actor::protocol::ChannelEventFailed>;
 
@@ -848,6 +1005,7 @@ fn admission_error(err: sequencer_core::AdmissionError) -> Error {
             Error::PendingAuthentication(err)
         }
         sequencer_core::AdmissionError::Pending(refusal) => Error::PendingSlot(refusal.into()),
+        sequencer_core::AdmissionError::AlreadySeen(err) => Error::AlreadySeen(err),
         sequencer_core::AdmissionError::InvalidProof => {
             Error::InvalidTransaction(lee::error::LeeError::InvalidPrivacyPreservingProof)
         }

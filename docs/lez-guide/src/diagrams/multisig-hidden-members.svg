@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1224 590" width="1224" height="590" role="img" aria-label="Multisig: public vault, hidden member">
+<title>Multisig: public vault, hidden member</title>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="1224" height="590" class="bg"/>
+<text x="12.0" y="22.0" class="fg t" font-size="15" font-weight="bold" text-anchor="start">Multisig: public vault, hidden member</text>
+<text x="12.0" y="42.0" class="muted t" font-size="12" font-weight="normal" text-anchor="start">Carol&#x27;s seat approves from a blinded address. The vault counts seat #3.</text>
+<text x="87.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Alice&#x27;s wallet</text>
+<text x="87.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her machine</text>
+<text x="237.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(Alice, multisig)</text>
+<text x="237.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="237.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her seat</text>
+<text x="387.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Carol&#x27;s wallet</text>
+<text x="387.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her machine</text>
+<text x="537.0" y="66.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(Carol, multisig)</text>
+<text x="537.0" y="80.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="537.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">seat #3, a blinded address</text>
+<text x="687.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="687.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="837.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(vault, multisig)</text>
+<text x="837.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="837.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">threshold 2, seat list</text>
+<text x="987.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(vault, native)</text>
+<text x="987.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="987.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the funds, same account</text>
+<text x="1137.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(Dave, native)</text>
+<text x="1137.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="1137.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his balance</text>
+<line x1="87.0" y1="108" x2="87.0" y2="578" class="life"/>
+<line x1="237.0" y1="108" x2="237.0" y2="578" class="life"/>
+<line x1="387.0" y1="108" x2="387.0" y2="578" class="life"/>
+<line x1="537.0" y1="108" x2="537.0" y2="578" class="life"/>
+<line x1="687.0" y1="108" x2="687.0" y2="578" class="life"/>
+<line x1="837.0" y1="108" x2="837.0" y2="578" class="life"/>
+<line x1="987.0" y1="108" x2="987.0" y2="578" class="life"/>
+<line x1="1137.0" y1="108" x2="1137.0" y2="578" class="life"/>
+<rect x="12" y="116" width="114" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="129.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">ALICE APPROVES</text>
+<rect x="12.0" y="142" width="194.9" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="109.5" y="157.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">sign Approve{to: Dave, 100}</text>
+<line x1="87.0" y1="195" x2="679.0" y2="195" class="s-pub" stroke-width="2"/>
+<polygon points="687.0,195 679.0,190 679.0,200" class="pub"/>
+<rect x="319.7" y="175" width="134.6" height="15" rx="3" class="bg"/>
+<text x="387.0" y="186.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">signed transaction</text>
+<line x1="687.0" y1="229" x2="245.0" y2="229" class="s-fg" stroke-width="2"/>
+<polygon points="237.0,229 245.0,224 245.0,234" class="fg"/>
+<rect x="371.2" y="209" width="181.5" height="15" rx="3" class="bg"/>
+<text x="462.0" y="220.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Approve{vault, Dave, 100}</text>
+<line x1="237.0" y1="263" x2="829.0" y2="263" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="837.0,263 829.0,258 829.0,268" class="fg"/>
+<rect x="452.9" y="243" width="168.1" height="15" rx="3" class="bg"/>
+<text x="537.0" y="254.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Approved{to: Dave, 100}</text>
+<rect x="776.4" y="278" width="121.2" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="837.0" y="293.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">1 of 2 approvals</text>
+<rect x="12" y="314" width="114" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="327.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">CAROL APPROVES</text>
+<rect x="319.7" y="340" width="134.6" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="387.0" y="355.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run Approve, prove</text>
+<line x1="387.0" y1="393" x2="679.0" y2="393" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="687.0,393 679.0,388 679.0,398" class="priv"/>
+<rect x="466.4" y="373" width="141.3" height="15" rx="3" class="bg"/>
+<text x="537.0" y="384.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<rect x="639.8" y="408" width="94.4" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="687.0" y="423.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">verify proof</text>
+<line x1="537.0" y1="461" x2="829.0" y2="461" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="837.0,461 829.0,456 829.0,466" class="fg"/>
+<rect x="603.0" y="441" width="168.1" height="15" rx="3" class="bg"/>
+<text x="687.0" y="452.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Approved{to: Dave, 100}</text>
+<rect x="759.6" y="476" width="154.7" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="837.0" y="491.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">2 of 2: threshold met</text>
+<line x1="837.0" y1="529" x2="979.0" y2="529" class="s-fg" stroke-width="2"/>
+<polygon points="987.0,529 979.0,524 979.0,534" class="fg"/>
+<rect x="817.9" y="509" width="188.2" height="15" rx="3" class="bg"/>
+<text x="912.0" y="520.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{Dave, 100} + seed</text>
+<line x1="987.0" y1="563" x2="1129.0" y2="563" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="1137.0,563 1129.0,558 1129.0,568" class="fg"/>
+<rect x="1018.1" y="543" width="87.7" height="15" rx="3" class="bg"/>
+<text x="1062.0" y="554.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(100)</text>
+</svg>

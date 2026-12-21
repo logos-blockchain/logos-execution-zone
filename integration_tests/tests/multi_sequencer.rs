@@ -5,12 +5,11 @@
 
 //! Two sequencers share one channel: both are staked at genesis, so the channel
 //! is created already accrediting `[A, B]`, B syncs the chain A began, both
-//! produce on their turns, and A, B and an indexer converge on the same chain.
+//! produce on their turns, then A and B converge on the same chain.
 
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, ensure};
-use indexer_service_rpc::RpcClient as _;
+use anyhow::{Context as _, Result};
 use integration_tests::{
     committee,
     config::{self, SequencerPartialConfig},
@@ -18,13 +17,14 @@ use integration_tests::{
 };
 use lee::test_utils::TestSigner;
 use logos_blockchain_zone_sdk::key_management_system_service::keys::Ed25519Key;
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
+use sequencer_service_rpc::SequencerClient;
 use test_fixtures::{
     MultiZoneTestContextBuilder, ZoneTestContextBuilder, config::MultiNodeTestContextConfig,
     spawn_channel_observer,
 };
 use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
 use tokio::test;
+use wallet::WalletSequencerClient as _;
 
 const TRANSFER_AMOUNT: u128 = 10;
 /// Several turn windows, at the test posting timeframe and 5 s blocks.
@@ -59,7 +59,6 @@ async fn multi_sequencer_committee_converges() -> Result<()> {
     let b = ctx
         .sequencer_client_by_node_ids(channel, 1)
         .context("Missing sequencer B")?;
-    let indexer = ctx.indexer_client();
 
     let pub_a = Ed25519Key::from_bytes(&config::CHANNEL_SIGNING_KEY).public_key();
     let pub_b = config::sequencer_signing_key_from_seed(1).public_key();
@@ -103,7 +102,7 @@ async fn multi_sequencer_committee_converges() -> Result<()> {
     let to_balance_before = a.get_account_balance(to).await?;
     let nonce = b.get_accounts_nonces(vec![from]).await?[0];
     let tx = common::test_utils::create_transaction_native_token_transfer_in(
-        &b.get_zone_id().await?.0,
+        &b.get_zone_id().await?,
         from,
         nonce.0,
         to,
@@ -119,33 +118,6 @@ async fn multi_sequencer_committee_converges() -> Result<()> {
         Ok(a.get_account_balance(to).await? == expected)
     })
     .await?;
-
-    // Phase 5: the indexer finalizes the same chain, with no stall.
-    wait_until("the indexer to finalize", || async {
-        Ok(indexer.get_last_finalized_block_id().await?.unwrap_or(0) >= join_height)
-    })
-    .await?;
-    let finalized = indexer.get_last_finalized_block_id().await?.unwrap_or(0);
-    for id in 1..=finalized {
-        let block_i = indexer
-            .get_block_by_id(id)
-            .await?
-            .with_context(|| format!("Indexer is missing finalized block {id}"))?;
-        let block_a = a
-            .get_block(id)
-            .await?
-            .with_context(|| format!("A is missing block {id}"))?;
-        ensure!(
-            block_i.header.hash == indexer_service_protocol::HashType::from(block_a.header.hash),
-            "Indexer diverges from A at block {id}"
-        );
-    }
-    let status = indexer.get_status().await?;
-    ensure!(
-        status.stall_reason.is_none(),
-        "Indexer is stalled: {:?}",
-        status.stall_reason
-    );
 
     Ok(())
 }

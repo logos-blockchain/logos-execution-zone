@@ -25,11 +25,10 @@ use lee_core::{
     native_token,
     program::{PdaSeed, SyncMessage},
 };
-use sequencer_service_rpc::RpcClient as _;
 use test_guest_core::{LIVE_PAYOUT_SEED, PayoutRequest, Script};
 use tokio::test;
 use wallet::{
-    AccountIdentity,
+    AccountIdentity, WalletSequencerClient as _,
     program_facades::{
         CreditDelivery, native_token_transfer::NativeTokenTransfer, program_loader::ProgramLoader,
     },

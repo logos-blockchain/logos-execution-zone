@@ -7,7 +7,8 @@ use anyhow::{Context as _, Result};
 use clap::{CommandFactory as _, Parser as _};
 use wallet::{
     ExecutionFailureKind, FeeParams, WalletCore,
-    cli::{Args, execute_continuous_run, execute_subcommand},
+    cli::{Args, Command, execute_continuous_run, execute_subcommand},
+    config::WalletConfig,
     utils::{
         fetch_config_path, fetch_persistent_storage_path, read_new_password, read_password, warn,
     },
@@ -55,6 +56,16 @@ async fn main() -> Result<()> {
             // TODO: Maybe move to `WalletCore::from_env()` or similar?
 
             println!("Persistent storage not found, need to execute setup");
+
+            // Setup starts the sync cursor at the chain tip, so a first `change-network` must
+            // apply before it: another network's tip can lie past the end of this chain.
+            if let Command::ChangeNetwork { network } = &command {
+                let sequencer_addr = network
+                    .clone()
+                    .try_into()
+                    .context("Invalid sequencer URL")?;
+                WalletConfig::set_sequencer_at_path(&config_path, sequencer_addr)?;
+            }
 
             let password = read_new_password()?;
             let (mut wallet, mnemonic) =

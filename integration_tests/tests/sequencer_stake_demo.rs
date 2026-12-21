@@ -13,7 +13,9 @@ use common::{
     block::Block,
     transaction::{FeePayee, LeeTransaction, fee_invocation_payee},
 };
-use integration_tests::{account_balance, get_account, new_account, wait_for_same_chain};
+use integration_tests::{
+    STAKE_FEE_ALLOWANCE, account_balance, get_account, new_account, wait_for_same_chain,
+};
 use lee::{AccountId, program::Program, signature::PublicAccountSecret, test_utils::TestSigner};
 use logos_blockchain_zone_sdk::key_management_system_service::keys::{
     Ed25519Key, UnsecuredEd25519Key,
@@ -62,6 +64,8 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
     // `u64` because genesis funds it through the bridge's `Deposit`.
     let funding_balance = u64::try_from(2 * system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE)
         .expect("funding balance fits u64");
+    let supplied =
+        funding_balance + u64::try_from(STAKE_FEE_ALLOWANCE).expect("fee allowance fits u64");
 
     let mut ctx = MultiZoneTestContextBuilder::default()
         .with_zone(
@@ -69,7 +73,7 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
                 .with_sequencer_partial_config(fast_blocks())
                 .with_genesis(vec![GenesisAction::SupplyAccount {
                     recipient: DepositRecipient::Identified(funding_signer.evidence()),
-                    balance: funding_balance,
+                    balance: supplied,
                 }]),
         )
         .build()
@@ -84,7 +88,7 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
 
     info!("Waiting for the genesis supply to land on the funding account");
     poll_until("genesis supply to land", 60, || async {
-        Ok(account_balance(&ctx, funding_id).await? == u128::from(funding_balance))
+        Ok(account_balance(&ctx, funding_id).await? == u128::from(supplied))
     })
     .await?;
     info!(%funding_id, funding_balance, "Funded demo account");
@@ -183,10 +187,14 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
         .context("Failed to start the joining sequencer")?;
     let joiner_client = sequencer_client(joiner.addr())?;
 
-    let joined_at = ctx.sequencer_client().get_last_block_id().await?;
+    let joined_at = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
     poll_until("the joining sequencer to sync the existing chain", 120, {
         let joiner_client = &joiner_client;
-        move || async move { Ok(joiner_client.get_last_block_id().await? >= joined_at) }
+        move || async move { Ok(joiner_client.get_last_block_id().await?.unwrap_or(0) >= joined_at) }
     })
     .await?;
     tracing::info!(joined_at, "Joining sequencer synced to block");
@@ -196,7 +204,7 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
     poll_until("a block built by the joining sequencer to land", 180, {
         let leader_client = ctx.sequencer_client();
         move || async move {
-            let tip = leader_client.get_last_block_id().await?;
+            let tip = leader_client.get_last_block_id().await?.unwrap_or(0);
             for id in joined_at.saturating_add(1)..=tip {
                 let block = leader_client.get_block(id).await?;
                 if block.as_ref().and_then(producer_account) == Some(ownership_id) {
@@ -220,7 +228,6 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
     //
     // Unstake recipient is freely chosen during the request.
     let destination_id = funding_id;
-    let destination_balance = account_balance(&ctx, destination_id).await?;
 
     let unstake_request_message =
         Program::serialize_message(sequencer_stake_core::Message::UnstakeRequest {
@@ -229,14 +236,16 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
             destination: destination_id,
         })
         .context("Failed to serialize UnstakeRequest message")?;
+    // The fresh ownership account holds no balance of its own, so the funder pays.
     ctx.wallet()
-        .send_pub_tx(
+        .send_pub_tx_paid_by(
             vec![
                 AccountIdentity::Public(ownership_id).select_program_actor_state(stake_id),
                 AccountIdentity::PublicNoSign(config_id).select_program_actor_state(stake_id),
             ],
             0,
             unstake_request_message,
+            Some(funding_id),
         )
         .await
         .map_err(|err| anyhow::anyhow!("Failed to submit UnstakeRequest transaction: {err:?}"))?;
@@ -264,6 +273,8 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
     // The ownership account is the demo sequencer's reward target, so it holds the producer
     // payouts of the blocks it built while in the committee.
     let ownership_before_release = account_balance(&ctx, ownership_id).await?;
+    // Read once the request's fee is settled: the destination paid it.
+    let destination_balance = account_balance(&ctx, destination_id).await?;
 
     // Once removed, the sequencer injects FinalizeUnstake itself; this test
     // never submits one.

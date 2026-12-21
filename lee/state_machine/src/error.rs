@@ -36,6 +36,9 @@ pub enum LeeError {
     #[error("IO error: {0}")]
     Io(#[from] io::Error),
 
+    #[error("Boundary of {steps} steps exceeds the admitted {max}")]
+    BoundaryTooLong { steps: u32, max: usize },
+
     #[error("Invalid Public Key")]
     InvalidPublicKey(#[source] k256::schnorr::Error),
 

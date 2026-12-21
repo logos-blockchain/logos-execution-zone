@@ -16,10 +16,23 @@ async fn main() {
     #[derive(Parser, Debug)]
     #[command(version, about, long_about = None)]
     struct Args {
-        /// Indexer RPC URL.
-        #[arg(long, env = "INDEXER_RPC_URL", default_value = "http://localhost:8779")]
-        indexer_rpc_url: url::Url,
+        /// RPC URL of the sequencer to read from.
+        #[arg(
+            long,
+            env = "SEQUENCER_RPC_URL",
+            default_value = "http://localhost:3040"
+        )]
+        sequencer_rpc_url: String,
     }
+
+    /// Restores the saved theme, and has the `.theme-toggle` button flip and save it.
+    const THEME_SCRIPT: &str = "const root = document.documentElement; \
+        root.dataset.theme = localStorage.getItem('theme') || 'dark'; \
+        document.addEventListener('click', function (event) { \
+            if (!event.target.closest('.theme-toggle')) return; \
+            root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light'; \
+            localStorage.setItem('theme', root.dataset.theme); \
+        });";
 
     logging::init();
 
@@ -31,7 +44,9 @@ async fn main() {
     let routes = generate_route_list(App);
 
     // Create RPC client once
-    let rpc_client = explorer_service::api::create_indexer_rpc_client(&args.indexer_rpc_url)
+    tracing::info!(url = %args.sequencer_rpc_url, "Connecting to Sequencer RPC");
+    let rpc_client = sequencer_service_rpc::SequencerClientBuilder::default()
+        .build(&args.sequencer_rpc_url)
         .expect("Failed to create RPC client");
 
     // Build our application with routes
@@ -52,6 +67,8 @@ async fn main() {
                             <head>
                                 <meta charset="utf-8" />
                                 <meta name="viewport" content="width=device-width, initial-scale=1" />
+                                // Before the first paint, so a saved light theme does not flash dark.
+                                <script inner_html=THEME_SCRIPT></script>
                                 <AutoReload options=leptos_options.clone() />
                                 <HydrationScripts options=leptos_options.clone() />
                                 <MetaTags />

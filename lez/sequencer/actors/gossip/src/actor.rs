@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow};
-use common::{bounded_vec_deque::BoundedVecDeque, transaction::LeeTransaction};
+use common::{HashType, bounded_vec_deque::BoundedVecDeque, transaction::LeeTransaction};
 use futures::{StreamExt as _, future::BoxFuture};
 use kameo::{
     Actor,
@@ -35,7 +35,6 @@ use sequencer_core::{
 use sequencer_slasher_actor::protocol::Approval;
 use system_upgrader_core::SignedApproval;
 use tokio::select;
-use tracing::Instrument as _;
 
 use self::seen_cache::SeenCache;
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig, RetryBootstrap};
@@ -64,6 +63,9 @@ pub const BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 /// Local transactions whose publish failed (e.g. `InsufficientPeers` while
 /// the mesh is still forming), kept for republish once a peer subscribes.
 const PENDING_PUBLISH_CAPACITY: usize = 256;
+/// Gossiped transactions waiting for the node's verdict; one arriving when this many wait is
+/// ignored.
+const ADMISSION_QUEUE_CAPACITY: usize = 64;
 
 #[derive(NetworkBehaviour)]
 struct GossipBehaviour {
@@ -107,6 +109,8 @@ pub struct GossipActor {
     /// keep, since only it knows the candidate a signature belongs to.
     config_sink: Recipient<Wire>,
     seen: SeenCache,
+    /// Hashes of transactions waiting for the node's verdict.
+    admitting: HashSet<HashType>,
     /// The chain's `max_block_size` the follow path last read.
     max_block_size: u64,
     submit: IngestSubmit,
@@ -125,8 +129,8 @@ pub struct GossipActor {
     local_peer_id: PeerId,
 }
 
-/// Submits a gossiped transaction to the node's admission door (fee screen,
-/// authentication and mempool push, the executor actor in production).
+/// Queues a gossiped transaction at the node's admission door when called, so the node judges
+/// transactions in arrival order; the future resolves to the verdict.
 pub type IngestSubmit =
     Arc<dyn Fn(LeeTransaction) -> BoxFuture<'static, IngestVerdict> + Send + Sync>;
 
@@ -139,6 +143,9 @@ pub enum IngestVerdict {
     Refused(String),
     /// Can never be valid, whatever the head: not forwarded, and its sender is penalized.
     Invalid(String),
+    /// Already applied at the head, a replay: not forwarded, and its sender is not penalized
+    /// since the head may be reorged.
+    AlreadySeen(String),
 }
 
 impl IngestVerdict {
@@ -149,14 +156,23 @@ impl IngestVerdict {
             Self::Admitted => (gossipsub::MessageAcceptance::Accept, true),
             Self::Refused(_) => (gossipsub::MessageAcceptance::Accept, false),
             Self::Invalid(_) => (gossipsub::MessageAcceptance::Reject, true),
+            Self::AlreadySeen(_) => (gossipsub::MessageAcceptance::Ignore, false),
         }
     }
 }
 
-/// Hands a gossiped `system_upgrader` approval to the node's approval pool (the executor actor in
-/// production), which checks it against the head's committee.
+/// Queues a gossiped `system_upgrader` approval at the node's approval pool (the executor actor in
+/// production) when called; the future resolves to the pool's answer.
 pub type SystemApprovalSubmit =
     Arc<dyn Fn(SignedApproval) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+
+/// The node's verdict on a gossiped transaction, sent back to the gossip actor.
+pub struct AdmissionVerdict {
+    source: PeerId,
+    message_id: gossipsub::MessageId,
+    hash: HashType,
+    verdict: IngestVerdict,
+}
 
 /// Aborts the watchdog task when dropped, silencing the L1-only warning on
 /// node shutdown.
@@ -202,15 +218,7 @@ impl GossipActor {
             {
                 return default_message_id(msg);
             }
-            // Undecodable messages still need a message-id, but it must be a
-            // deterministic digest, not the attacker-controlled bytes
-            // themselves and not a process-local hash (`DefaultHasher`):
-            // every peer has to derive the same id from the same data.
-            let id = borsh::from_slice::<LeeTransaction>(&msg.data).map_or_else(
-                |_| common::block::OwnHasher::hash(&msg.data).0.to_vec(),
-                |tx| tx.hash().0.to_vec(),
-            );
-            gossipsub::MessageId::from(id)
+            transaction_message_id(&msg.data)
         };
         // A constant, so no node drops at the codec a frame its peers send, sized
         // for the largest L2 transaction or channel-signing draft (one Bedrock transaction).
@@ -337,6 +345,7 @@ impl GossipActor {
             config_topic,
             config_sink,
             seen: SeenCache::new(SEEN_CACHE_CAPACITY),
+            admitting: HashSet::new(),
             max_block_size: MAX_PUBLISHABLE_BLOCK_SIZE,
             submit,
             bootstrap,
@@ -419,7 +428,11 @@ impl GossipActor {
         clippy::wildcard_enum_match_arm,
         reason = "SwarmEvent is non_exhaustive; only connection and behaviour events are handled"
     )]
-    async fn on_swarm_event(&mut self, event: SwarmEvent<GossipBehaviourEvent>) {
+    fn on_swarm_event(
+        &mut self,
+        event: SwarmEvent<GossipBehaviourEvent>,
+        gossip: &WeakActorRef<Self>,
+    ) {
         match event {
             SwarmEvent::ConnectionEstablished { peer_id, .. } => {
                 self.connected.insert(peer_id);
@@ -433,7 +446,7 @@ impl GossipActor {
                 self.pubkeys.remove(&peer_id);
             }
             SwarmEvent::Behaviour(behaviour_event) => {
-                self.on_behaviour_event(behaviour_event).await;
+                self.on_behaviour_event(behaviour_event, gossip);
             }
             _ => {}
         }
@@ -442,7 +455,7 @@ impl GossipActor {
     // `GossipBehaviourEvent` is generated by `#[derive(NetworkBehaviour)]`;
     // clippy does not flag wildcard matches against macro-generated enums,
     // so no `#[expect(clippy::wildcard_enum_match_arm)]` is needed here.
-    async fn on_behaviour_event(&mut self, event: GossipBehaviourEvent) {
+    fn on_behaviour_event(&mut self, event: GossipBehaviourEvent, gossip: &WeakActorRef<Self>) {
         match event {
             GossipBehaviourEvent::Gossipsub(gossipsub::Event::Message {
                 propagation_source,
@@ -462,9 +475,13 @@ impl GossipActor {
                         self.on_approval_message(propagation_source, &message_id, &message.data);
                     });
                 } else if message.topic == self.system_approvals_topic.hash() {
-                    self.on_system_approval_message(propagation_source, &message_id, &message.data)
-                        .instrument(span("gossip.system_approval"))
-                        .await;
+                    span("gossip.system_approval").in_scope(|| {
+                        self.on_system_approval_message(
+                            propagation_source,
+                            &message_id,
+                            &message.data,
+                        );
+                    });
                 } else if message.topic == self.config_topic.hash() {
                     span("gossip.config").in_scope(|| {
                         self.on_config_message(
@@ -475,9 +492,14 @@ impl GossipActor {
                         );
                     });
                 } else {
-                    self.on_gossip_message(propagation_source, &message_id, &message.data)
-                        .instrument(span("gossip.transaction"))
-                        .await;
+                    span("gossip.transaction").in_scope(|| {
+                        self.on_gossip_message(
+                            propagation_source,
+                            &message_id,
+                            &message.data,
+                            gossip,
+                        );
+                    });
                 }
             }
             GossipBehaviourEvent::Gossipsub(gossipsub::Event::Subscribed { topic, .. })
@@ -529,13 +551,14 @@ impl GossipActor {
         }
     }
 
-    /// Validates an inbound gossiped transaction and reports the mesh
-    /// acceptance decision, admitting it to the mempool on first sight.
-    async fn on_gossip_message(
+    /// Validates an inbound gossiped transaction and queues it at the node on first sight; the
+    /// mesh acceptance is reported once the node's verdict comes back to `gossip`.
+    fn on_gossip_message(
         &mut self,
         source: PeerId,
         message_id: &gossipsub::MessageId,
         data: &[u8],
+        gossip: &WeakActorRef<Self>,
     ) {
         use self::validation::{TxEvaluation, evaluate_transaction};
 
@@ -544,36 +567,40 @@ impl GossipActor {
                 tracing::debug!(%source, %reason, "Rejecting gossiped tx");
                 gossipsub::MessageAcceptance::Reject
             }
+            TxEvaluation::Ignore(reason) => {
+                tracing::debug!(%source, %reason, "Ignoring gossiped tx");
+                gossipsub::MessageAcceptance::Ignore
+            }
             TxEvaluation::Accept(tx) => {
                 let hash = tx.hash();
-                if self.seen.contains(&hash) {
+                if self.seen.contains(&hash) || self.admitting.contains(&hash) {
+                    gossipsub::MessageAcceptance::Ignore
+                } else if self.admitting.len() >= ADMISSION_QUEUE_CAPACITY {
+                    tracing::debug!(tx_hash = %hash, "Ignoring gossiped tx: too many await the node");
+                    sequencer_gossip_actor_metrics::increment_admission_queue_overflow_total();
+                    // Not forwarded: the executor hasn't checked its signatures, and forwarding
+                    // every tx past the limit would forward any number of unchecked txs.
                     gossipsub::MessageAcceptance::Ignore
                 } else {
-                    // Through the admission door (fee screen, authentication,
-                    // mempool push). A refusal is advisory: the tx is forwarded,
-                    // and stays unseen so a rebroadcast can retry once e.g. its
-                    // payer is funded or the mempool has room. An invalid tx is
-                    // neither forwarded nor checked again.
-                    let verdict = (self.submit)(*tx).await;
-                    match &verdict {
-                        IngestVerdict::Admitted => {}
-                        IngestVerdict::Refused(reason) => {
-                            tracing::debug!(tx_hash = %hash, %reason, "Not admitting gossiped tx");
+                    self.admitting.insert(hash);
+                    sequencer_gossip_actor_metrics::record_admission_queue_size(
+                        self.admitting.len(),
+                    );
+                    let verdict = (self.submit)(*tx);
+                    let message_id = message_id.clone();
+                    let gossip = gossip.clone();
+                    tokio::spawn(async move {
+                        let verdict = AdmissionVerdict {
+                            source,
+                            message_id,
+                            hash,
+                            verdict: verdict.await,
+                        };
+                        if let Some(gossip) = gossip.upgrade() {
+                            _ = gossip.tell(verdict).send().await;
                         }
-                        IngestVerdict::Invalid(reason) => {
-                            tracing::debug!(
-                                tx_hash = %hash,
-                                %source,
-                                %reason,
-                                "Rejecting gossiped tx"
-                            );
-                        }
-                    }
-                    let (acceptance, seen) = verdict.mesh_handling();
-                    if seen {
-                        self.seen.insert(hash);
-                    }
-                    acceptance
+                    });
+                    return;
                 }
             }
         };
@@ -583,6 +610,39 @@ impl GossipActor {
             .behaviour_mut()
             .gossipsub
             .report_message_validation_result(message_id, &source, acceptance);
+    }
+
+    /// Reports the mesh acceptance for a transaction the node has judged. A refusal is advisory:
+    /// the tx is forwarded, and stays unseen so a rebroadcast can retry once e.g. its payer is
+    /// funded or the mempool has room. A replay is not forwarded. An invalid tx is neither
+    /// forwarded nor checked again.
+    fn on_admission_verdict(&mut self, verdict: AdmissionVerdict) {
+        let AdmissionVerdict {
+            source,
+            message_id,
+            hash,
+            verdict,
+        } = verdict;
+        self.admitting.remove(&hash);
+        sequencer_gossip_actor_metrics::record_admission_queue_size(self.admitting.len());
+        match &verdict {
+            IngestVerdict::Admitted => {}
+            IngestVerdict::Refused(reason) | IngestVerdict::AlreadySeen(reason) => {
+                tracing::debug!(tx_hash = %hash, %reason, "Not admitting gossiped tx");
+            }
+            IngestVerdict::Invalid(reason) => {
+                tracing::debug!(tx_hash = %hash, %source, %reason, "Rejecting gossiped tx");
+            }
+        }
+        let (acceptance, seen) = verdict.mesh_handling();
+        if seen {
+            self.seen.insert(hash);
+        }
+        _ = self
+            .swarm_mut()
+            .behaviour_mut()
+            .gossipsub
+            .report_message_validation_result(&message_id, &source, acceptance);
     }
 
     /// Verifies an inbound slash approval and hands it to the slasher.
@@ -651,7 +711,7 @@ impl GossipActor {
     }
 
     /// Verifies an inbound `system_upgrader` approval and hands it to the approval pool.
-    async fn on_system_approval_message(
+    fn on_system_approval_message(
         &mut self,
         source: PeerId,
         message_id: &gossipsub::MessageId,
@@ -675,13 +735,16 @@ impl GossipActor {
                 gossipsub::MessageAcceptance::Ignore
             }
             SystemApprovalEvaluation::Accept(signed) => {
-                // The pool's verdict (e.g. expired at this head) doesn't affect the mesh.
-                if let Err(err) = (self.submit_system_approval)(signed).await {
-                    tracing::debug!(
-                        error = format_args!("{err:#}"),
-                        "The approval pool refused a gossiped approval"
-                    );
-                }
+                let answer = (self.submit_system_approval)(signed);
+                // The pool's answer (e.g. expired at this head) doesn't affect the mesh.
+                tokio::spawn(async move {
+                    if let Err(err) = answer.await {
+                        tracing::debug!(
+                            error = format_args!("{err:#}"),
+                            "The approval pool refused a gossiped approval"
+                        );
+                    }
+                });
                 gossipsub::MessageAcceptance::Accept
             }
         };
@@ -849,6 +912,7 @@ impl Actor for GossipActor {
     type Error = Infallible;
 
     async fn on_start(args: Self::Args, _actor_ref: ActorRef<Self>) -> Result<Self, Infallible> {
+        sequencer_gossip_actor_metrics::init(ADMISSION_QUEUE_CAPACITY);
         Ok(args)
     }
 
@@ -860,13 +924,13 @@ impl Actor for GossipActor {
     )]
     async fn next(
         &mut self,
-        _actor_ref: WeakActorRef<Self>,
+        actor_ref: WeakActorRef<Self>,
         mailbox_rx: &mut MailboxReceiver<Self>,
     ) -> Result<Option<Signal<Self>>, Infallible> {
         loop {
             select! {
                 signal = mailbox_rx.recv() => return Ok(signal),
-                event = self.swarm_mut().select_next_some() => self.on_swarm_event(event).await,
+                event = self.swarm_mut().select_next_some() => self.on_swarm_event(event, &actor_ref),
             }
         }
     }
@@ -881,6 +945,18 @@ impl Actor for GossipActor {
         // be able to e.g. rebind the listen address immediately.
         drop(self.swarm.take());
         Ok(())
+    }
+}
+
+impl Message<AdmissionVerdict> for GossipActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        msg: AdmissionVerdict,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.on_admission_verdict(msg);
     }
 }
 
@@ -984,6 +1060,12 @@ fn is_unspecified(addr: &Multiaddr) -> bool {
         Protocol::Ip6(ip) => ip.is_unspecified(),
         _ => false,
     })
+}
+
+/// A digest of the whole payload, so no other payload, decodable or not, can take a transaction's
+/// id.
+fn transaction_message_id(data: &[u8]) -> gossipsub::MessageId {
+    gossipsub::MessageId::from(common::block::OwnHasher::hash(data).0.to_vec())
 }
 
 /// Gossipsub's own default id: publisher plus a fresh per-publish sequence number.

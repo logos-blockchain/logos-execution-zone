@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1224 578" width="1224" height="578" role="img" aria-label="RLN: registering from a private account">
+<title>RLN: registering from a private account</title>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="1224" height="578" class="bg"/>
+<text x="12.0" y="22.0" class="fg t" font-size="15" font-weight="bold" text-anchor="start">RLN: registering from a private account</text>
+<text x="12.0" y="42.0" class="muted t" font-size="12" font-weight="normal" text-anchor="start">The same handler. Nobody learns who became a member.</text>
+<text x="87.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Member&#x27;s wallet</text>
+<text x="87.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">their machine</text>
+<text x="237.0" y="66.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(member, rln)</text>
+<text x="237.0" y="80.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="237.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">a seat, holds nothing</text>
+<text x="387.0" y="66.0" class="priv t" font-size="12" font-weight="bold" text-anchor="middle">(member, native)</text>
+<text x="387.0" y="80.0" class="priv t" font-size="10" font-weight="normal" text-anchor="middle">private</text>
+<text x="387.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">pays the fee</text>
+<text x="537.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="537.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="687.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(registry, rln)</text>
+<text x="687.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="687.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">members, Merkle root</text>
+<text x="837.0" y="66.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(treasury, native)</text>
+<text x="837.0" y="80.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="837.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">receives fees</text>
+<text x="987.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Peers</text>
+<text x="987.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">the network, off chain</text>
+<text x="1137.0" y="66.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Anyone</text>
+<text x="1137.0" y="94.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">knows the secret</text>
+<line x1="87.0" y1="108" x2="87.0" y2="566" class="life"/>
+<line x1="237.0" y1="108" x2="237.0" y2="566" class="life"/>
+<line x1="387.0" y1="108" x2="387.0" y2="566" class="life"/>
+<line x1="537.0" y1="108" x2="537.0" y2="566" class="life"/>
+<line x1="687.0" y1="108" x2="687.0" y2="566" class="life"/>
+<line x1="837.0" y1="108" x2="837.0" y2="566" class="life"/>
+<line x1="987.0" y1="108" x2="987.0" y2="566" class="life"/>
+<line x1="1137.0" y1="108" x2="1137.0" y2="566" class="life"/>
+<rect x="12" y="116" width="177" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="129.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">ON THE MEMBER&#x27;S MACHINE</text>
+<rect x="16.3" y="142" width="141.3" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="87.0" y="157.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">run Register, prove</text>
+<rect x="12" y="178" width="191" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="191.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">REGISTER, ONE TRANSACTION</text>
+<line x1="87.0" y1="223" x2="529.0" y2="223" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,223 529.0,218 529.0,228" class="priv"/>
+<rect x="241.3" y="203" width="141.3" height="15" rx="3" class="bg"/>
+<text x="312.0" y="214.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">private transaction</text>
+<rect x="489.8" y="238" width="94.4" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="537.0" y="253.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">verify proof</text>
+<line x1="537.0" y1="291" x2="395.0" y2="291" class="s-priv" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="387.0,291 395.0,286 395.0,296" class="priv"/>
+<rect x="381.3" y="271" width="161.4" height="15" rx="3" class="bg"/>
+<text x="462.0" y="282.0" class="priv m" font-size="12" font-weight="normal" text-anchor="middle">nullifier + commitment</text>
+<line x1="387.0" y1="325" x2="829.0" y2="325" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="837.0,325 829.0,320 829.0,330" class="fg"/>
+<rect x="568.1" y="305" width="87.7" height="15" rx="3" class="bg"/>
+<text x="612.0" y="316.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(fee)</text>
+<line x1="237.0" y1="359" x2="679.0" y2="359" class="s-fg" stroke-width="2"/>
+<polygon points="687.0,359 679.0,354 679.0,364" class="fg"/>
+<rect x="361.2" y="339" width="201.6" height="15" rx="3" class="bg"/>
+<text x="462.0" y="350.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Enroll{commitment, fee, ...}</text>
+<rect x="12" y="376" width="170" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="389.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">OFF CHAIN, EVERY EPOCH</text>
+<rect x="12.0" y="402" width="174.8" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="99.4" y="417.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">send message + RLN proof</text>
+<rect x="903.0" y="436" width="168.1" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="987.0" y="451.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">verify against the root</text>
+<rect x="12" y="472" width="51" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="485.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">SLASH</text>
+<line x1="1137.0" y1="517" x2="545.0" y2="517" class="s-pub" stroke-width="2"/>
+<polygon points="537.0,517 545.0,512 545.0,522" class="pub"/>
+<rect x="756.3" y="497" width="161.4" height="15" rx="3" class="bg"/>
+<text x="837.0" y="508.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Slash{identity_secret}</text>
+<line x1="537.0" y1="551" x2="679.0" y2="551" class="s-fg" stroke-width="2"/>
+<polygon points="687.0,551 679.0,546 679.0,556" class="fg"/>
+<rect x="531.3" y="531" width="161.4" height="15" rx="3" class="bg"/>
+<text x="612.0" y="542.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Slash{identity_secret}</text>
+</svg>

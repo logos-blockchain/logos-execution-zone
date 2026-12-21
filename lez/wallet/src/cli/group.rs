@@ -1,9 +1,6 @@
 use anyhow::{Context as _, Result};
 use clap::Subcommand;
-use key_protocol::key_management::{
-    group_key_holder::{GroupKeyHolder, SealingPublicKey},
-    secret_holders::ViewingSecretKey,
-};
+use key_protocol::key_management::group_key_holder::{GroupKeyHolder, SealingPublicKey};
 
 use crate::{
     WalletCore, WalletSequencerClient,
@@ -112,7 +109,7 @@ impl GroupSubcommand {
         let recipient_key =
             key_protocol::key_management::group_key_holder::SealingPublicKey::from_bytes(key_bytes);
 
-        let sealed = holder.seal_for(&recipient_key);
+        let sealed = holder.seal_for(&recipient_key)?;
         println!("{}", hex::encode(&sealed));
         Ok(SubcommandReturnValue::Empty)
     }
@@ -161,15 +158,7 @@ impl GroupSubcommand {
             anyhow::bail!("Sealing key already exists. Each wallet has one sealing key.");
         }
 
-        let mut d = [0_u8; 32];
-        let mut r = [0_u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut d);
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut r);
-        let secret = ViewingSecretKey::new(d, r);
-        let ek_bytes = lee_core::encryption::ViewingPublicKey::from_seed(&d, &r)
-            .to_bytes()
-            .to_vec();
-        let public_key = SealingPublicKey::from_bytes(ek_bytes);
+        let (secret, public_key) = SealingPublicKey::generate_key();
 
         wallet_core.set_sealing_secret_key(secret);
         wallet_core.store_persistent_data()?;

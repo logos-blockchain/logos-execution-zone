@@ -1,15 +1,13 @@
-//! Storage-free chain-state core shared by the LEZ sequencer and indexer:
+//! Storage-free chain-state core used by the LEZ sequencer:
 //! the [`apply_block`] entry point plus [`BlockIngestError`], [`StallReason`],
 //! [`Tip`], and [`AcceptOutcome`]. See [`ChainState`] for the two-tier model.
 
 pub use apply::{
     AcceptOutcome, Tip, apply_block, apply_block_to_state, apply_judged_block_to_state,
-    validate_against_tip,
+    check_injected_deposits, validate_against_tip,
 };
-pub use chain::{ChainState, ChannelEntry, PublishRecord};
-pub use consistency::{
-    Anchor, AnchorConsistencyCheck, ChainConsistency, ChainMismatch, verify_chain_consistency,
-};
+pub use chain::{ChainState, ChannelEntry, L1DepositRecord, L1Order, PublishRecord, note_key};
+pub use consistency::{Anchor, AnchorConsistencyCheck, ChainConsistency, ChainMismatch};
 pub use ingest_error::BlockIngestError;
 pub use stall_reason::StallReason;
 
@@ -21,4 +19,3 @@ pub mod full_stake_releases;
 pub mod ingest_error;
 pub mod stall_reason;
 pub mod timeout_node;
-pub mod zone_indexer;

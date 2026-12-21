@@ -86,7 +86,7 @@ We have [`Justfile`](./Justfile) which contains some useful utilities which may 
 
 To list all of them run the command: `just`.
 
-Any change to our core crates may invalidate our RISC0 [`artifacts`](./artifacts/), in that case you're required to run `just build-artifacts` to update them.
+Any change to our core crates may invalidate our RISC0 [`artifacts`](./artifacts/), in that case you're required to run `just build-artifacts` to update them. A pull request may add only one version of each artifact, since a merge keeps every commit's version in history: CI fails otherwise, and `python3 .github/scripts/check_binary_versions.py --fix` rewrites your branch to keep only the last one.
 
 ## AI-assisted contributions
 

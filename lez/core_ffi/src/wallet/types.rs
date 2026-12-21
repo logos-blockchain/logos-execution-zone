@@ -442,7 +442,7 @@ impl From<AccountIdentity> for FfiAccountIdentity {
                 ..Default::default()
             },
             AccountIdentity::PrivateForeign { npk, vpk, kind } => {
-                let vpk_vec = vpk.to_bytes().to_vec();
+                let vpk_vec = vpk.to_bytes();
                 let vpk_len = vpk_vec.len();
                 let vpk_data = if vpk_len > 0 {
                     let vpk_data_boxed = vpk_vec.into_boxed_slice();
@@ -477,7 +477,7 @@ impl From<AccountIdentity> for FfiAccountIdentity {
                 }
             }
             AccountIdentity::PrivateShared { ask, vpk } => {
-                let vpk_vec = vpk.to_bytes().to_vec();
+                let vpk_vec = vpk.to_bytes();
                 let vpk_len = vpk_vec.len();
                 let vpk_data = if vpk_len > 0 {
                     let vpk_data_boxed = vpk_vec.into_boxed_slice();
@@ -506,7 +506,7 @@ impl From<AccountIdentity> for FfiAccountIdentity {
             } => {
                 let npk = NullifierPublicKey::from(&nsk);
                 let account_id = AccountId::for_private_pda(&authority, &seed, &npk, &vpk);
-                let vpk_vec = vpk.to_bytes().to_vec();
+                let vpk_vec = vpk.to_bytes();
                 let vpk_len = vpk_vec.len();
                 let vpk_data = if vpk_len > 0 {
                     let vpk_data_boxed = vpk_vec.into_boxed_slice();
@@ -578,7 +578,7 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                             value.viewing_public_key_len,
                         )
                     };
-                    Ok(MlKem768EncapsulationKey::from_bytes(slice.to_vec())
+                    Ok(MlKem768EncapsulationKey::from_bytes(slice)
                         .map_err(|_| FfiOperationError::InvalidKeyValue)?)
                 } else {
                     Err(FfiOperationError::InvalidKeyValue)
@@ -611,7 +611,7 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                             value.viewing_public_key_len,
                         )
                     };
-                    Ok(MlKem768EncapsulationKey::from_bytes(slice.to_vec())
+                    Ok(MlKem768EncapsulationKey::from_bytes(slice)
                         .map_err(|_| FfiOperationError::InvalidKeyValue)?)
                 } else {
                     Err(FfiOperationError::InvalidKeyValue)
@@ -635,7 +635,7 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                             value.viewing_public_key_len,
                         )
                     };
-                    Ok(MlKem768EncapsulationKey::from_bytes(slice.to_vec())
+                    Ok(MlKem768EncapsulationKey::from_bytes(slice)
                         .map_err(|_| FfiOperationError::InvalidKeyValue)?)
                 } else {
                     Err(FfiOperationError::InvalidKeyValue)

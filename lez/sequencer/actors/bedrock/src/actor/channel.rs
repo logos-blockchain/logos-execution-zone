@@ -5,10 +5,10 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow};
-use chain_state::timeout_node::TimeoutNode;
+use chain_state::{L1Order, note_key, timeout_node::TimeoutNode};
 use common::block::Block;
 use logos_blockchain_zone_sdk::{
-    adapter::{Node as _, NodeHttpClient},
+    adapter::Node as _,
     core::{
         mantle::{
             Note, Op, OpProof, OpRef, SignedOps,
@@ -39,6 +39,7 @@ use crate::{
         block_from_inscription,
         delivery::Deliveries,
         finality::{self, ConfigIndex},
+        node::NodeBackend,
         released_notes, verified_keys,
     },
     error::Error,
@@ -67,8 +68,8 @@ pub struct PublishConfig {
 
 /// The channel followed through zone-sdk under a throwaway key, which never holds a turn.
 pub struct FollowedChannel {
-    node: TimeoutNode<NodeHttpClient>,
-    sequencer: ZoneSequencer<TimeoutNode<NodeHttpClient>>,
+    node: TimeoutNode<NodeBackend>,
+    sequencer: ZoneSequencer<TimeoutNode<NodeBackend>>,
     channel_id: ChannelId,
     backfill_batch_slots: NonZero<u64>,
     /// Checkpoint of the last event zone-sdk reported, which [`Self::into_publishing`] restarts
@@ -107,7 +108,7 @@ impl FollowedChannel {
     /// Starts following the channel from `initial_checkpoint`.
     pub async fn follow(
         channel_id: ChannelId,
-        node: TimeoutNode<NodeHttpClient>,
+        node: TimeoutNode<NodeBackend>,
         backfill_batch_slots: NonZero<u64>,
         initial_checkpoint: Option<SequencerCheckpoint>,
     ) -> Result<Self> {
@@ -276,13 +277,22 @@ impl FollowedChannel {
         let mut withdrawals = Vec::new();
         let mut undecodable = Vec::new();
         let mut finalized_signers = Vec::new();
+        let mut last: Option<L1Order> = None;
         for (slot, op) in finalized
             .into_iter()
             .flat_map(|item| item.ops.into_iter().map(move |op| (item.l1_slot, op)))
         {
+            let slot = slot.into_inner();
+            let at = L1Order {
+                slot,
+                index: last
+                    .filter(|last| last.slot == slot)
+                    .map_or(0, |last| last.index.saturating_add(1)),
+            };
+            last = Some(at);
             match op {
                 FinalizedOp::Inscription(inscription) => {
-                    let entry = channel_entry(&inscription, Some(slot.into_inner()));
+                    let entry = channel_entry(&inscription, Some(at), BTreeSet::new());
                     let signed = inscription
                         .signer
                         .and_then(|signer| Ed25519PublicKey::try_from(signer).ok())
@@ -299,7 +309,7 @@ impl FollowedChannel {
                     }
                     finalized_entries.push(entry);
                 }
-                FinalizedOp::Deposit(deposit) => deposits.push(deposit),
+                FinalizedOp::Deposit(deposit) => deposits.push((at, deposit)),
                 FinalizedOp::Withdraw(withdraw) => {
                     withdrawals.push(withdraw);
                 }
@@ -473,6 +483,7 @@ impl PublishingChannel {
                     this_msg: result.tx.inscription().this_msg,
                     parent: result.tx.inscription().parent_msg,
                     released_notes: released_notes(&result.tx),
+                    pinned_notes: Vec::new(),
                 },
                 checkpoint,
             })
@@ -606,6 +617,7 @@ impl PublishingChannel {
             .iter()
             .flat_map(|(_, tx)| {
                 let released_notes = withdrawn_notes(tx);
+                let pinned_notes = pinned_notes(tx, self.followed.channel_id);
                 channel_inscriptions(tx, self.followed.channel_id)
                     .into_iter()
                     .filter_map(move |inscription| {
@@ -615,6 +627,7 @@ impl PublishingChannel {
                                 this_msg: inscription.this_msg,
                                 parent: inscription.parent_msg,
                                 released_notes: released_notes.clone(),
+                                pinned_notes: pinned_notes.clone(),
                             },
                         })
                     })
@@ -647,6 +660,7 @@ impl PublishingChannel {
                 this_msg: result.tx.inscription().this_msg,
                 parent: result.tx.inscription().parent_msg,
                 released_notes: released_notes(&result.tx),
+                pinned_notes: Vec::new(),
             },
             checkpoint,
         })
@@ -661,6 +675,7 @@ impl PublishingChannel {
         msg_id: MsgId,
         parent: MsgId,
     ) -> Result<Published> {
+        let pinned_notes = pinned_notes(&tx, self.followed.channel_id);
         let (result, checkpoint) = self
             .followed
             .sequencer
@@ -673,6 +688,7 @@ impl PublishingChannel {
                 this_msg: result.tx.inscription().this_msg,
                 parent,
                 released_notes: released_notes(&result.tx),
+                pinned_notes,
             },
             checkpoint,
         })
@@ -812,18 +828,24 @@ const fn funding_config(funding_pk: ZkPublicKey, priority_fee_percent: u64) -> F
 }
 
 /// `data` as an inscription, if it fits what an operation may carry in the era
-/// of the node's current slot.
+/// of the node's current slot, or the default deployment's smallest limit for a
+/// node that reports none.
 async fn checked_inscription(
-    node: &TimeoutNode<NodeHttpClient>,
+    node: &TimeoutNode<NodeBackend>,
     data: Vec<u8>,
 ) -> Result<Inscription> {
-    let max_op_data_size = node
-        .limits()
-        .await
-        .context("Failed to fetch the node's limits")
-        .map_err(Error::NodeRequestFailed)?
-        .max_op_data_size;
-    if u32::try_from(data.len()).map_or(true, |len| len > max_op_data_size) {
+    let max_op_data_size = if node.inner().reports_limits() {
+        u64::from(
+            node.limits()
+                .await
+                .context("Failed to fetch the node's limits")
+                .map_err(Error::NodeRequestFailed)?
+                .max_op_data_size,
+        )
+    } else {
+        sequencer_stake_core::MAX_MAX_BLOCK_SIZE
+    };
+    if u64::try_from(data.len()).map_or(true, |len| len > max_op_data_size) {
         return Err(Error::InscriptionTooLarge);
     }
     Ok(Inscription::new_unchecked(data))
@@ -843,11 +865,37 @@ fn withdrawn_notes(tx: &SignedOps<Unverified, StandardMode>) -> Vec<NoteId> {
         .collect()
 }
 
+/// The channel notes `tx` spends to pin deposits, empty unless zone-sdk classifies it as a pin
+/// bundle: one inscribe and one channel transfer on our channel, at most one transfer, nothing
+/// else.
+pub(super) fn pinned_notes(
+    tx: &SignedOps<Unverified, StandardMode>,
+    channel_id: ChannelId,
+) -> Vec<NoteId> {
+    let (mut inscribes, mut transfers, mut channel_transfers) = (0_usize, 0_usize, Vec::new());
+    for op in tx.op_refs_iter() {
+        if let OpRef::ChannelInscribe(inscribe) = op
+            && inscribe.channel_id == channel_id
+        {
+            inscribes = inscribes.saturating_add(1);
+        } else if let OpRef::ChannelTransfer(transfer) = op
+            && transfer.channel_id == channel_id
+        {
+            channel_transfers.push(transfer);
+        } else if matches!(op, OpRef::Transfer(_)) {
+            transfers = transfers.saturating_add(1);
+        } else {
+            return Vec::new();
+        }
+    }
+    match channel_transfers.as_slice() {
+        [transfer] if inscribes == 1 && transfers <= 1 => transfer.inputs.iter().copied().collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// `block` as the bytes of an inscription.
-async fn block_inscription(
-    node: &TimeoutNode<NodeHttpClient>,
-    block: &Block,
-) -> Result<Inscription> {
+async fn block_inscription(node: &TimeoutNode<NodeBackend>, block: &Block) -> Result<Inscription> {
     let data = borsh::to_vec(block).map_err(Error::BlockEncodingFailed)?;
     checked_inscription(node, data).await
 }
@@ -867,9 +915,13 @@ fn has_channel_activity(checkpoint: &SequencerCheckpoint) -> bool {
     checkpoint.last_msg_id != MsgId::root() || !checkpoint.pending_txs.is_empty()
 }
 
-/// A message-lineage entry, with its block when the payload decodes to one, in the final block at
-/// `final_slot` or in the view when `None`.
-fn channel_entry(inscription: &InscriptionInfo, final_slot: Option<u64>) -> ChannelEntry {
+/// A message-lineage entry, with its block when the payload decodes to one, final at `final_at` or
+/// in the view when `None`.
+fn channel_entry(
+    inscription: &InscriptionInfo,
+    final_at: Option<L1Order>,
+    pinned_notes: BTreeSet<[u8; 32]>,
+) -> ChannelEntry {
     let block = if <Inscription as AsRef<[u8]>>::as_ref(&inscription.payload).is_empty() {
         None
     } else {
@@ -880,8 +932,19 @@ fn channel_entry(inscription: &InscriptionInfo, final_slot: Option<u64>) -> Chan
         parent: inscription.parent_msg,
         block,
         finally_absent_keys: BTreeSet::new(),
-        final_slot,
+        final_slot: final_at.map(|at| at.slot),
+        final_index: final_at.map(|at| at.index),
+        pinned_notes,
     }
+}
+
+/// The entry of a pin bundle, which spends `consumed_notes` in the same L1 tx.
+pub(super) fn pin_entry(inscription: &InscriptionInfo, consumed_notes: &Inputs) -> ChannelEntry {
+    channel_entry(
+        inscription,
+        None,
+        consumed_notes.iter().map(note_key).collect(),
+    )
 }
 
 /// Every message-lineage entry a channel tx carries, in op order.
@@ -889,14 +952,18 @@ fn channel_entry(inscription: &InscriptionInfo, final_slot: Option<u64>) -> Chan
 /// A config op is on the config lineage, not this one, so it is skipped.
 pub(super) fn channel_entries(tx: &ChannelUpdateTx, channel_id: ChannelId) -> Vec<ChannelEntry> {
     match tx {
-        ChannelUpdateTx::Inscription(info) => vec![channel_entry(info, None)],
-        ChannelUpdateTx::AtomicWithdraw(bundle) => vec![channel_entry(&bundle.inscription, None)],
-        ChannelUpdateTx::PinDeposit(bundle) => vec![channel_entry(&bundle.inscription, None)],
+        ChannelUpdateTx::Inscription(info) => vec![channel_entry(info, None, BTreeSet::new())],
+        ChannelUpdateTx::AtomicWithdraw(bundle) => {
+            vec![channel_entry(&bundle.inscription, None, BTreeSet::new())]
+        }
+        ChannelUpdateTx::PinDeposit(bundle) => {
+            vec![pin_entry(&bundle.inscription, &bundle.consumed_notes)]
+        }
         ChannelUpdateTx::Config(_) => Vec::new(),
         ChannelUpdateTx::Custom(signed_tx) => {
             logos_blockchain_zone_sdk::sequencer::channel_inscriptions(signed_tx, channel_id)
                 .iter()
-                .map(|info| channel_entry(info, None))
+                .map(|info| channel_entry(info, None, BTreeSet::new()))
                 .collect()
         }
     }

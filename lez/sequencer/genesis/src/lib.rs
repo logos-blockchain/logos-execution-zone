@@ -17,7 +17,6 @@ use lee::{
     },
 };
 use lee_core::{account::Nonce, signing_key::SigningKeyState};
-use sequencer_bridge::Credited;
 use sequencer_stake_core::{ChannelParams, SequencerKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -80,12 +79,6 @@ pub enum GenesisAction {
         recipient: DepositRecipient,
         balance: BridgeAmount,
     },
-    /// Credits a private address with a pending native credit, published under the recovery
-    /// binding the initial state pins for it; its owner receives it.
-    SupplyPrivateAccount {
-        address: AccountId,
-        balance: BridgeAmount,
-    },
     /// Stakes `sequencer_key` at genesis.
     StakeSequencer {
         sequencer_key: SequencerKey,
@@ -127,7 +120,7 @@ pub fn build_initial_state(channel_id: [u8; 32]) -> lee::V03State {
     let base = testnet_initial_state::initial_state().with_zone(channel_id);
 
     // Stamped on fresh genesis and restore-replay: compare against the
-    // indexer's on divergence.
+    // sequencer's finalized state on divergence.
     tracing::info!(
         fingerprint = %hex::encode(base.genesis_fingerprint()),
         "Genesis fingerprint"
@@ -183,14 +176,6 @@ fn apply_genesis_transactions(
                         genesis_deposit_op_id(&spec.salt, index),
                     ))
                 }
-                GenesisAction::SupplyPrivateAccount { address, balance } => Some(
-                    sequencer_bridge::deposit_tx(
-                        genesis_deposit_op_id(&spec.salt, index),
-                        &Credited::Private(*address),
-                        *balance,
-                    )
-                    .expect("Failed to serialize genesis deposit instruction"),
-                ),
                 // Stakes are built below.
                 GenesisAction::StakeSequencer { .. } => None,
             }
@@ -506,13 +491,12 @@ fn build_supply_account_genesis_transaction(
     amount: BridgeAmount,
     op_id: [u8; 32],
 ) -> PublicTransaction {
-    sequencer_bridge::deposit_tx(op_id, &Credited::Public(recipient.evidence()), amount)
+    sequencer_bridge::deposit_tx(op_id, recipient.evidence(), amount)
         .expect("Failed to serialize genesis deposit instruction")
 }
 
 /// Sets the channel posting params in the `sequencer_stake` config account.
-/// Unsigned and replayable, so an indexer reconstructs it from the genesis
-/// block rather than needing the sequencer's config.
+/// Unsigned and replayable.
 fn build_init_channel_params_transaction(
     channel_params: ChannelParams,
     channel_id: [u8; 32],
@@ -557,9 +541,24 @@ fn founding_stakes(genesis: &[GenesisAction]) -> Vec<FoundingStake> {
                     entry: stake_entry.clone(),
                 })
             }
-            GenesisAction::SupplyAccount { .. } | GenesisAction::SupplyPrivateAccount { .. } => {
-                None
-            }
+            GenesisAction::SupplyAccount { .. } => None,
+        })
+        .collect()
+}
+
+/// `SupplyAccount` actions funding `testnet_initial_state`'s test accounts.
+#[cfg(any(test, feature = "test-utils"))]
+#[must_use]
+pub fn test_account_supplies() -> Vec<GenesisAction> {
+    testnet_initial_state::initial_pub_accounts_private_keys()
+        .iter()
+        .zip(testnet_initial_state::initial_public_user_accounts())
+        .map(|(keys, funded)| GenesisAction::SupplyAccount {
+            recipient: DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key(
+                &keys.secret,
+            ))),
+            balance: BridgeAmount::try_from(funded.balance)
+                .expect("a test balance is in the bridge's range"),
         })
         .collect()
 }
@@ -584,12 +583,14 @@ mod tests {
                 max_block_size: system_accounts::DEFAULT_MAX_BLOCK_SIZE,
                 finality_depth: system_accounts::DEFAULT_FINALITY_DEPTH,
             },
-            actions: vec![GenesisAction::SupplyAccount {
+            actions: std::iter::once(GenesisAction::SupplyAccount {
                 recipient: DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key(
                     &PublicAccountSecret::new([3; 32]),
                 ))),
                 balance: BridgeAmount::try_from(10_u128).unwrap(),
-            }],
+            })
+            .chain(test_account_supplies())
+            .collect(),
         }
     }
 

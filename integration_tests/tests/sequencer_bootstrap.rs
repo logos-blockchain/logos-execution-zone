@@ -11,15 +11,13 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{Context as _, Result, bail};
-use indexer_service_rpc::RpcClient as _;
 use lee::{AccountId, signature::PublicAccountSecret, test_utils::TestSigner};
 use sequencer_core::config::{DepositRecipient, GenesisAction};
 use sequencer_service_rpc::{RpcClient as _, SequencerClient};
 use test_fixtures::{
-    config::{SequencerPartialConfig, UrlProtocol, addr_to_url},
-    indexer_client::IndexerClient,
+    config::SequencerPartialConfig,
     init_logger,
-    setup::{SequencerSetup, sequencer_client, setup_bedrock_node, setup_indexer},
+    setup::{SequencerSetup, sequencer_client, setup_bedrock_node},
 };
 use tokio::test;
 
@@ -44,21 +42,21 @@ fn slow_blocks() -> SequencerPartialConfig {
     }
 }
 
-/// Polls the indexer's last finalized block id until it reaches `target`. The
-/// indexer reads finalized channel history, so this is our oracle for "block
+/// Polls the sequencer's last finalized block id until it reaches `target`. The
+/// sequencer observes finalizations through channel updates, so this is our oracle for "block
 /// `target` is finalized on Bedrock" — exactly what a reconstructing sequencer
 /// can read back.
 async fn wait_for_finalized(
-    indexer: &IndexerClient,
+    sequencer: &SequencerClient,
     target: u64,
     timeout: Duration,
 ) -> Result<u64> {
     let poll = async {
         loop {
-            let finalized = indexer
-                .get_last_finalized_block_id()
+            let finalized = sequencer
+                .get_last_final_block_id()
                 .await
-                .context("Failed to read indexer last finalized block id")?
+                .context("Failed to read sequencer last finalized block id")?
                 .unwrap_or(0);
             if finalized >= target {
                 return Ok::<_, anyhow::Error>(finalized);
@@ -68,7 +66,7 @@ async fn wait_for_finalized(
     };
     tokio::time::timeout(timeout, poll)
         .await
-        .with_context(|| format!("Timed out waiting for indexer to finalize block {target}"))?
+        .with_context(|| format!("Timed out waiting for sequencer to finalize block {target}"))?
 }
 
 /// Polls the sequencer's last block id until it reaches `target` or `timeout` elapses.
@@ -82,7 +80,8 @@ async fn wait_for_block_id(
             let id = client
                 .get_last_block_id()
                 .await
-                .context("Failed to read sequencer last block id")?;
+                .context("Failed to read sequencer last block id")?
+                .unwrap_or(0);
             if id >= target {
                 return Ok::<_, anyhow::Error>(id);
             }
@@ -158,7 +157,7 @@ async fn empty_local_and_empty_bedrock_bootstraps_from_genesis() -> Result<()> {
     // Fresh store + empty channel: startup bootstrapped genesis state directly.
     assert_eq!(
         client
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         12_345,
@@ -190,15 +189,6 @@ async fn empty_local_reconstructs_from_populated_bedrock() -> Result<()> {
     let (_bedrock, bedrock_addr) = setup_bedrock_node()
         .await
         .context("Failed to setup Bedrock")?;
-    let (indexer_handle, _indexer_dir) =
-        setup_indexer(bedrock_addr, test_fixtures::config::bedrock_channel_id())
-            .await
-            .context("Failed to setup indexer")?;
-    let indexer_url = addr_to_url(UrlProtocol::Ws, indexer_handle.addr())
-        .context("Failed to build indexer URL")?;
-    let indexer = IndexerClient::new(&indexer_url)
-        .await
-        .context("Failed to build indexer client")?;
 
     let (supplied_id, supply) = supplied_account(7_777);
     let genesis = vec![supply];
@@ -215,7 +205,7 @@ async fn empty_local_reconstructs_from_populated_bedrock() -> Result<()> {
 
     // Wait until those blocks are finalized on Bedrock — reconstruction only
     // reads finalized history. A stays alive so its publish task keeps flushing.
-    let finalized = wait_for_finalized(&indexer, PRODUCED_TARGET, FINALIZE_TIMEOUT).await?;
+    let finalized = wait_for_finalized(&client_a, PRODUCED_TARGET, FINALIZE_TIMEOUT).await?;
 
     // Stop A, then wipe just its L2 store (keeping the channel signing key) so it
     // restarts from an empty store on the same channel/identity — a sequencer that
@@ -241,7 +231,8 @@ async fn empty_local_reconstructs_from_populated_bedrock() -> Result<()> {
     let tip_b = client_b
         .get_last_block_id()
         .await
-        .context("Failed to read the restarted sequencer's last block id")?;
+        .context("Failed to read the restarted sequencer's last block id")?
+        .unwrap_or(0);
     assert!(
         tip_b >= finalized,
         "B should reconstruct at least the finalized blocks; tip_b={tip_b}, finalized={finalized}"
@@ -254,7 +245,7 @@ async fn empty_local_reconstructs_from_populated_bedrock() -> Result<()> {
     // Genesis state was rebuilt as part of the reconstruction.
     assert_eq!(
         client_b
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         7_777,
@@ -355,15 +346,6 @@ async fn local_ahead_of_channel_resumes() -> Result<()> {
     let (_bedrock, bedrock_addr) = setup_bedrock_node()
         .await
         .context("Failed to setup Bedrock")?;
-    let (indexer_handle, _indexer_dir) =
-        setup_indexer(bedrock_addr, test_fixtures::config::bedrock_channel_id())
-            .await
-            .context("Failed to setup indexer")?;
-    let indexer_url = addr_to_url(UrlProtocol::Ws, indexer_handle.addr())
-        .context("Failed to build indexer URL")?;
-    let indexer = IndexerClient::new(&indexer_url)
-        .await
-        .context("Failed to build indexer client")?;
 
     let (supplied_id, supply) = supplied_account(4_242);
     let genesis = vec![supply];
@@ -377,11 +359,12 @@ async fn local_ahead_of_channel_resumes() -> Result<()> {
         .await
         .context("Failed to start sequencer A")?;
     let client_a = sequencer_client(handle_a.addr())?;
-    let finalized = wait_for_finalized(&indexer, FINALIZED_TARGET, FINALIZE_TIMEOUT).await?;
+    let finalized = wait_for_finalized(&client_a, FINALIZED_TARGET, FINALIZE_TIMEOUT).await?;
     let tip_before = client_a
         .get_last_block_id()
         .await
-        .context("Failed to read sequencer A's last block id")?;
+        .context("Failed to read sequencer A's last block id")?
+        .unwrap_or(0);
     assert!(
         tip_before > finalized,
         "local tip {tip_before} should lead the finalized tip {finalized}"
@@ -401,14 +384,15 @@ async fn local_ahead_of_channel_resumes() -> Result<()> {
     let tip_b = client_b
         .get_last_block_id()
         .await
-        .context("Failed to read the restarted sequencer's last block id")?;
+        .context("Failed to read the restarted sequencer's last block id")?
+        .unwrap_or(0);
     assert!(
         tip_b >= tip_before,
         "restart must not lose locally-produced blocks; tip_b={tip_b}, before={tip_before}"
     );
     assert_eq!(
         client_b
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         4_242,
@@ -440,15 +424,6 @@ async fn local_behind_channel_reconstructs_forward() -> Result<()> {
     let (_bedrock, bedrock_addr) = setup_bedrock_node()
         .await
         .context("Failed to setup Bedrock")?;
-    let (indexer_handle, _indexer_dir) =
-        setup_indexer(bedrock_addr, test_fixtures::config::bedrock_channel_id())
-            .await
-            .context("Failed to setup indexer")?;
-    let indexer_url = addr_to_url(UrlProtocol::Ws, indexer_handle.addr())
-        .context("Failed to build indexer URL")?;
-    let indexer = IndexerClient::new(&indexer_url)
-        .await
-        .context("Failed to build indexer client")?;
 
     let (supplied_id, supply) = supplied_account(5_005);
     let genesis = vec![supply];
@@ -488,7 +463,8 @@ async fn local_behind_channel_reconstructs_forward() -> Result<()> {
             .setup_at(home.path())
             .await
             .context("Failed to resume sequencer")?;
-        let finalized = wait_for_finalized(&indexer, FINALIZED_TARGET, FINALIZE_TIMEOUT).await?;
+        let client = sequencer_client(handle.addr())?;
+        let finalized = wait_for_finalized(&client, FINALIZED_TARGET, FINALIZE_TIMEOUT).await?;
         drop(handle);
         tokio::time::sleep(Duration::from_secs(2)).await;
         finalized
@@ -508,7 +484,8 @@ async fn local_behind_channel_reconstructs_forward() -> Result<()> {
     let tip = client
         .get_last_block_id()
         .await
-        .context("Failed to read the restarted sequencer's last block id")?;
+        .context("Failed to read the restarted sequencer's last block id")?
+        .unwrap_or(0);
     assert!(
         tip >= finalized,
         "lagging store must reconstruct forward to the finalized tip; tip={tip}, finalized={finalized}"
@@ -519,7 +496,7 @@ async fn local_behind_channel_reconstructs_forward() -> Result<()> {
     );
     assert_eq!(
         client
-            .get_account_balance(supplied_id)
+            .get_account_balance(supplied_id, None)
             .await
             .context("Failed to read the supplied account's balance")?,
         5_005,

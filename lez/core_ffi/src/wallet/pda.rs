@@ -55,7 +55,7 @@ pub unsafe extern "C" fn wallet_ffi_account_id_for_private_pda(
         return FfiOperationError::NullPointer;
     }
     let viewing_public_key =
-        unsafe { std::slice::from_raw_parts(viewing_public_key, viewing_public_key_len) }.to_vec();
+        unsafe { std::slice::from_raw_parts(viewing_public_key, viewing_public_key_len) };
 
     let std_npk = npk.into();
 
@@ -107,12 +107,12 @@ mod tests {
     fn private_pda_consistent_derivation() {
         let program_account_id = AccountId::new([100; 32]);
         let pda_seed = PdaSeed::new([42; 32]);
-        let vpk = ViewingPublicKey::from_bytes(vec![43; 1184]).unwrap();
+        let vpk = ViewingPublicKey::from_bytes(&[43; 1184]).unwrap();
         let npk = NullifierPublicKey([44; 32]);
 
         let pda_id = AccountId::for_private_pda(&program_account_id, &pda_seed, &npk, &vpk);
 
-        let ffi_vpk: FfiVecU8 = vpk.to_bytes().to_vec().into();
+        let ffi_vpk: FfiVecU8 = vpk.to_bytes().into();
 
         let mut ffi_pda_id_base = FfiBytes32 { data: [0; 32] };
         let ffi_pda_id = &raw mut ffi_pda_id_base;

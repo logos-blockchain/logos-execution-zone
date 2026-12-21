@@ -1,8 +1,7 @@
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
 use anyhow::{Context as _, Result};
-use indexer_service::{ChannelId, ClientConfig, EventFilterConfig, IndexerConfig};
-use key_protocol::key_management::{KeyChain, secret_holders::SeedHolder};
+use key_protocol::key_management::KeyChain;
 use lee::{
     AccountId, PublicAccountEvidence,
     signature::{PublicAccountSecret, initial_key, public_account_id},
@@ -11,6 +10,7 @@ use logos_blockchain_zone_sdk::key_management_system_service::keys::{
     UnsecuredEd25519Key, ZkPublicKey,
 };
 use num_bigint::BigUint;
+use sequencer_bedrock_actor::protocol::ChannelId;
 use sequencer_core::config::{
     BedrockConfig, ChannelParams, DepositRecipient, GenesisAction, GenesisConfig, GossipConfig,
     SequencerConfig,
@@ -60,8 +60,7 @@ pub const CHANNEL_SIGNING_KEY: [u8; 32] = [77; 32];
 pub const GENESIS_SALT: [u8; 32] = [0x5a; 32];
 
 // Fixed entropy seeds for the default accounts: deterministic so one prebuilt database is reusable,
-// and distinct from the `testnet_initial_state` accounts to avoid depending on / double-funding
-// them.
+// and distinct from the `testnet_initial_state` test accounts, which every test genesis funds.
 const DEFAULT_PUBLIC_ACCOUNT_SEEDS: [[u8; 32]; 2] = [[0x11; 32], [0x22; 32]];
 const DEFAULT_PRIVATE_ACCOUNT_SEEDS: [[u8; 32]; 2] = [[0x33; 32], [0x44; 32]];
 
@@ -172,8 +171,12 @@ pub fn sequencer_config(
         retry_pending_blocks_timeout: Duration::from_secs(5),
         genesis: Some(GenesisConfig {
             channel_params,
-            salt: GENESIS_SALT,
-            actions: genesis_transactions,
+            salt: Some(GENESIS_SALT),
+            // Last, so the given actions keep their genesis indices.
+            actions: genesis_transactions
+                .into_iter()
+                .chain(sequencer_genesis::test_account_supplies())
+                .collect(),
         }),
         bedrock_config: BedrockConfig {
             channel_id,
@@ -228,23 +231,12 @@ pub fn default_private_accounts_for_wallet() -> Vec<InitialPrivateAccountForWall
         .collect()
 }
 
-/// Deterministic [`KeyChain`] from fixed entropy (mirrors `KeyChain::new_os_random`, seeded).
+/// Deterministic [`KeyChain`] from fixed entropy.
 fn deterministic_private_key_chain(entropy: [u8; 32]) -> KeyChain {
     let mnemonic =
         bip39::Mnemonic::from_entropy(&entropy).expect("32 bytes of entropy is valid for bip39");
-    let seed_holder = SeedHolder::from_mnemonic(&mnemonic, "");
 
-    let secret_spending_key = seed_holder.produce_top_secret_key_holder();
-    let private_key_holder = secret_spending_key.produce_private_key_holder(None);
-    let nullifier_public_key = private_key_holder.generate_nullifier_public_key();
-    let viewing_public_key = private_key_holder.generate_viewing_public_key();
-
-    KeyChain {
-        secret_spending_key,
-        private_key_holder,
-        nullifier_public_key,
-        viewing_public_key,
-    }
+    KeyChain::from_mnemonic(&mnemonic, "")
 }
 
 /// The total value for the shielded pool at genesis.
@@ -337,21 +329,6 @@ pub fn wallet_config(sequencer_addr: &SocketAddr) -> Result<WalletConfig> {
         // Test chains never leave the floor base fees, so an exact reserve needs no refund and
         // the balance assertions need no refund accounting.
         fee_headroom_blocks: 0,
-    })
-}
-
-pub fn indexer_config(bedrock_addr: SocketAddr, channel_id: ChannelId) -> Result<IndexerConfig> {
-    Ok(IndexerConfig {
-        consensus_info_polling_interval: Duration::from_secs(1),
-        bedrock_config: ClientConfig {
-            addr: addr_to_url(UrlProtocol::Http, bedrock_addr)
-                .context("Failed to convert bedrock addr to URL")?,
-            auth: None,
-        },
-        channel_id,
-        backfill_batch_slots: indexer_service::default_backfill_batch_slots(),
-        allow_chain_reset: false,
-        event_filter: EventFilterConfig::Archival,
     })
 }
 
@@ -510,9 +487,7 @@ mod tests {
                 {
                     Some(*balance)
                 }
-                GenesisAction::SupplyAccount { .. }
-                | GenesisAction::SupplyPrivateAccount { .. }
-                | GenesisAction::StakeSequencer { .. } => None,
+                GenesisAction::SupplyAccount { .. } | GenesisAction::StakeSequencer { .. } => None,
             })
         };
 

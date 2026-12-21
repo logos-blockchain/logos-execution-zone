@@ -1,9 +1,9 @@
 //! Signs a committee member's approval of a `system_upgrader` change, offline.
 //!
 //! Reads `<home>/channel_signing_key` (the node's sequencer key) and the zone's channel id from the
-//! given sequencer config, takes the zone's genesis salt from `--salt` or else the config's
-//! genesis, and prints the signed approval as hex-encoded borsh, ready to submit to
-//! the nodes, and the proposal's hash on stderr, for committee members to compare. Never touches
+//! given sequencer config, takes the zone's genesis salt from `--salt`, else the config's genesis,
+//! else `<home>/genesis_salt`, and prints the signed approval as hex-encoded borsh, ready to submit
+//! to the nodes, and the proposal's hash on stderr, for committee members to compare. Never touches
 //! the network, and never creates a key.
 //!
 //! A `Schedule` must land before its activation height, so its height must lead the chain's tip
@@ -11,9 +11,9 @@
 //! height. An approval of a `Schedule` or `Cancel` is useless from that height on, so
 //! `--valid-until` defaults to the block before it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use clap::{Parser, Subcommand};
 use lee::{AccountId, ProgramId};
 use lee_core::BlockId;
@@ -41,7 +41,8 @@ struct Args {
     #[clap(long, default_value_t = DEFAULT_MIN_LEAD)]
     min_lead: BlockId,
     /// The zone's genesis salt as 64 hex digits, as the `sequencer_stake` config records it.
-    /// Defaults to the config's `genesis.salt`, which only the node that created the channel has.
+    /// Defaults to the config's `genesis.salt`, else `<home>/genesis_salt`, which only the node
+    /// that created the channel has.
     #[clap(long, value_parser = parse_salt)]
     salt: Option<[u8; 32]>,
     #[clap(subcommand)]
@@ -156,6 +157,33 @@ fn parse_salt(hex: &str) -> Result<[u8; 32]> {
         .map_err(|_bytes| anyhow!("a salt is 32 bytes"))
 }
 
+/// The salt to sign with: `--salt`, else the config's, else the one the creating node drew into
+/// its home.
+fn genesis_salt(
+    flag: Option<[u8; 32]>,
+    genesis: Option<&sequencer_core::config::GenesisConfig>,
+    home: &Path,
+) -> Result<[u8; 32]> {
+    match (flag, genesis) {
+        (Some(salt), _) => Ok(salt),
+        (None, Some(genesis)) => genesis.salt.map_or_else(|| read_genesis_salt(home), Ok),
+        (None, None) => bail!("the config has no genesis, so --salt is required"),
+    }
+}
+
+fn read_genesis_salt(home: &Path) -> Result<[u8; 32]> {
+    let path = home.join(sequencer_core::GENESIS_SALT_FILE);
+    std::fs::read(&path)
+        .map_err(|err| {
+            anyhow!(
+                "no salt in the config and none at {}, so --salt is required: {err}",
+                path.display()
+            )
+        })?
+        .try_into()
+        .map_err(|_bytes| anyhow!("{} does not hold a 32-byte salt", path.display()))
+}
+
 /// The `valid_until` to sign, refusing one that is useless or a `Schedule` that can't land in
 /// time.
 fn valid_until(
@@ -223,9 +251,7 @@ fn main() -> Result<()> {
     let key =
         sequencer_core::load_signing_key(&home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE))?;
     let channel_id: [u8; 32] = config.bedrock_config.channel_id.into();
-    let salt = salt
-        .or_else(|| config.genesis.as_ref().map(|genesis| genesis.salt))
-        .ok_or_else(|| anyhow!("the config has no genesis, so --salt is required"))?;
+    let salt = genesis_salt(salt, config.genesis.as_ref(), &home)?;
 
     let message = system_upgrader_core::approval_message(channel_id, salt, &proposal, valid_until);
     let signed = SignedApproval {
@@ -246,6 +272,49 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn genesis(salt: Option<[u8; 32]>) -> sequencer_core::config::GenesisConfig {
+        sequencer_core::config::GenesisConfig {
+            channel_params: sequencer_core::config::default_channel_params(),
+            salt,
+            actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_salt_is_the_flag_then_the_config_then_the_home_file() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(sequencer_core::GENESIS_SALT_FILE), [3; 32]).unwrap();
+        let unsalted = genesis(None);
+        let salted = genesis(Some([2; 32]));
+
+        assert_eq!(
+            genesis_salt(Some([1; 32]), Some(&salted), home.path()).unwrap(),
+            [1; 32]
+        );
+        assert_eq!(
+            genesis_salt(None, Some(&salted), home.path()).unwrap(),
+            [2; 32]
+        );
+        assert_eq!(
+            genesis_salt(None, Some(&unsalted), home.path()).unwrap(),
+            [3; 32]
+        );
+        assert!(
+            genesis_salt(None, None, home.path()).is_err(),
+            "a joiner's config has no genesis, so a home file is not trusted"
+        );
+    }
+
+    #[test]
+    fn a_missing_or_short_salt_file_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let unsalted = genesis(None);
+        assert!(genesis_salt(None, Some(&unsalted), home.path()).is_err());
+
+        std::fs::write(home.path().join(sequencer_core::GENESIS_SALT_FILE), [3; 31]).unwrap();
+        assert!(genesis_salt(None, Some(&unsalted), home.path()).is_err());
+    }
 
     fn schedule(activation_height: BlockId) -> Proposal {
         Proposal::Schedule {

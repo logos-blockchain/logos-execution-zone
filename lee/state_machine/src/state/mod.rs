@@ -469,9 +469,9 @@ impl V03State {
     /// (which includes deployed programs' storage accounts), the commitment-set digest, the
     /// commitments, the nullifiers, the publications and the recovery bindings.
     ///
-    /// The sequencer and the indexer build the directly-seeded part of genesis
-    /// (base builtins plus any directly-seeded accounts) separately from their own
-    /// configs, so a divergence there would otherwise go unnoticed. Both nodes log
+    /// The sequencer builds the directly-seeded part of genesis
+    /// (base builtins plus any directly-seeded accounts) separately from its own
+    /// config, so a divergence there would otherwise go unnoticed. Both nodes log
     /// this at startup; equal values mean the two genesis states agree. Entries are
     /// sorted by id before hashing, so the value does not depend on iteration order.
     #[must_use]
@@ -530,14 +530,25 @@ impl V03State {
         Ok(())
     }
 
+    pub(crate) fn check_nullifiers_are_unspent(
+        &self,
+        new_nullifiers: &[(Nullifier, CommitmentSetDigest)],
+    ) -> Result<(), LeeError> {
+        if new_nullifiers
+            .iter()
+            .any(|(nullifier, _)| self.private_state.1.contains(nullifier))
+        {
+            return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_nullifiers_are_valid(
         &self,
         new_nullifiers: &[(Nullifier, CommitmentSetDigest)],
     ) -> Result<(), LeeError> {
-        for (nullifier, digest) in new_nullifiers {
-            if self.private_state.1.contains(nullifier) {
-                return Err(LeeError::InvalidInput("Nullifier already seen".to_owned()));
-            }
+        self.check_nullifiers_are_unspent(new_nullifiers)?;
+        for (_, digest) in new_nullifiers {
             if !self.is_known_commitment_root(digest) {
                 return Err(LeeError::InvalidInput(
                     "Unrecognized commitment set digest".to_owned(),
@@ -550,6 +561,22 @@ impl V03State {
     /// Whether `digest` is a root the commitment tree has actually had at some point.
     pub(crate) fn is_known_commitment_root(&self, digest: &CommitmentSetDigest) -> bool {
         self.private_state.0.root_history.contains(digest)
+    }
+
+    pub(crate) fn check_recovery_bindings_are_unbound(
+        &self,
+        bindings: &[RecoveryBinding],
+    ) -> Result<(), LeeError> {
+        for binding in bindings {
+            ensure!(
+                !self.recovery_bindings.contains_key(&binding.address),
+                LeeError::InvalidInput(format!(
+                    "A recovery binding for {} already exists",
+                    binding.address
+                ))
+            );
+        }
+        Ok(())
     }
 
     pub(crate) fn check_recovery_bindings_are_new(
@@ -585,6 +612,21 @@ impl V03State {
                 .into_iter()
                 .map(|(account_id, balance)| (account_id, Account::funded(balance))),
         )
+    }
+
+    /// Initializes state with given publications, as a transaction publishing them would.
+    #[must_use]
+    pub fn with_publications(
+        mut self,
+        publications: impl IntoIterator<Item = Publication>,
+    ) -> Self {
+        let publications: Vec<Publication> = publications.into_iter().collect();
+        let messages: Vec<Commitment> = publications.iter().map(Publication::commitment).collect();
+        let positions = self.private_state.0.append(&[], &messages);
+        for (position, publication) in positions.into_iter().zip(publications) {
+            self.publications.insert_mut(position, publication);
+        }
+        self
     }
 
     pub fn force_insert_account(&mut self, account_id: AccountId, account: Account) {

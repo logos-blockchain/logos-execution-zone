@@ -15,7 +15,7 @@ pub fn SearchResultsView(results: SearchResults) -> impl IntoView {
 
     view! {
         <div class="search-results">
-            <h2>"Search Results"</h2>
+            <h1>"Search Results"</h1>
             {if has_results {
                 view! {
                     <div class="results-container">

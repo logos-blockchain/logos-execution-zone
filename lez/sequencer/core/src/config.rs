@@ -115,7 +115,7 @@ pub struct SequencerConfig {
 pub struct BedrockConfig {
     /// Bedrock channel ID.
     pub channel_id: ChannelId,
-    /// Bedrock Url.
+    /// Bedrock Url, or `logos-module://<module>` to go through that Logos module.
     pub node_url: Url,
     /// Bedrock auth.
     pub auth: Option<BasicAuth>,
@@ -135,9 +135,11 @@ pub struct GenesisConfig {
     /// The chain's initial params; every other node reads them from the chain.
     pub channel_params: ChannelParams,
     /// Gives this genesis its own zone; a chain created again on a channel needs a new salt, or
-    /// the old chain's signatures replay on it.
-    #[serde_as(as = "Hex")]
-    pub salt: [u8; 32],
+    /// the old chain's signatures replay on it. Without one, the salt in `<home>/genesis_salt`,
+    /// drawn on first use; recreating a chain from a kept home means deleting that file.
+    #[serde_as(as = "Option<Hex>")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<[u8; 32]>,
     #[serde(default)]
     pub actions: Vec<GenesisAction>,
 }
@@ -185,7 +187,11 @@ impl SequencerConfig {
         };
 
         spec.channel_params = genesis.channel_params;
-        spec.salt = genesis.salt;
+        spec.salt = match genesis.salt {
+            Some(salt) => salt,
+            None => crate::load_or_create_genesis_salt(&self.home.join(crate::GENESIS_SALT_FILE))
+                .context("Failed to load or create the genesis salt")?,
+        };
         spec.actions.clone_from(&genesis.actions);
         if let Some(sequencer_key) = bootstrap_sequencer_key
             && !sequencer_genesis::stakes_any_sequencer(&spec.actions)
@@ -204,8 +210,8 @@ impl SequencerConfig {
         Ok(spec)
     }
 
-    /// Where this sequencer's database lives, suffixed with the channel id like
-    /// the indexer's, so several sequencers can share a home directory. Only the
+    /// Where this sequencer's database lives, suffixed with the channel id
+    /// , so several sequencers can share a home directory. Only the
     /// database is per-channel; `channel_signing_key` stays unsuffixed, so
     /// sequencers sharing a home share one channel signing key.
     #[must_use]
@@ -296,9 +302,11 @@ pub const fn default_stale_refund_slots() -> u64 {
     300
 }
 
+/// Slots of finalized history each read covers by default. Bedrock slots follow the wall clock,
+/// so history is mostly empty slots that wide batches cross in few requests.
 #[must_use]
 pub const fn default_backfill_batch_slots() -> NonZero<u64> {
-    chain_state::zone_indexer::DEFAULT_BACKFILL_BATCH_SLOTS
+    NonZero::new(10_000).expect("nonzero")
 }
 
 /// Production defaults for the values genesis sets.

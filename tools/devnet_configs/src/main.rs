@@ -62,8 +62,8 @@ fn main() -> Result<()> {
         .as_mut()
         .context("The template config has no genesis")?;
     genesis.channel_params.posting_timeframe = POSTING_TIMEFRAME;
-    // A regenerated devnet is a new chain, so it must not share a zone with the last one.
-    genesis.salt = random_key();
+    // Drawn by the creating node, so no two devnets share a zone.
+    genesis.salt = None;
     config.gossip = Some(GossipConfig {
         listen_addr: GOSSIP_LISTEN_ADDR
             .parse()
@@ -203,9 +203,7 @@ mod tests {
                 ownership_id,
                 stake_entry,
             } => Some((sequencer_key, *ownership_id, stake_entry)),
-            GenesisAction::SupplyAccount { .. } | GenesisAction::SupplyPrivateAccount { .. } => {
-                None
-            }
+            GenesisAction::SupplyAccount { .. } => None,
         });
         for (index, (sequencer_key, ownership_id, stake_entry)) in stakes.enumerate() {
             let message = genesis_stake_message(index, *sequencer_key, ownership_id, minimum_stake);

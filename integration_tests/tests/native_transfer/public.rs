@@ -13,6 +13,7 @@ use integration_tests::{
 };
 use lee::{
     AccountId,
+    program::Program,
     signature::{PublicAccountSecret, initial_key},
     test_utils::TestSigner,
 };
@@ -146,7 +147,7 @@ async fn a_foreign_recipient_named_by_its_initial_key_receives_its_first_credit(
     let recipient = TestSigner::from(&recipient_secret).account_id();
     assert!(
         ctx.sequencer_client()
-            .get_account(recipient)
+            .get_account(recipient, None)
             .await?
             .is_none()
     );
@@ -318,7 +319,7 @@ async fn two_consecutive_successful_transfers() -> Result<()> {
 }
 
 /// A fresh account holds nothing, so it cannot pay the fee for its own transaction: the wallet
-/// designates the transaction's only signer as its fee payer, and admission refuses the
+/// finds no funded signer to pay, and named as the payer anyway, admission refuses the
 /// submission (`PayerCannotFund`). A new account is bootstrapped by a credit from a funded
 /// account instead.
 #[test]
@@ -339,6 +340,24 @@ async fn fresh_account_cannot_pay_for_its_own_transaction() -> Result<()> {
         0,
     )
     .await;
+    let err = refused.expect_err("the wallet must find no payer for an unfunded signer");
+    assert!(
+        err.to_string().contains("no funded signing account"),
+        "expected the wallet to find no fee payer, got: {err}",
+    );
+
+    let refused = ctx
+        .wallet()
+        .send_pub_tx_paid_by(
+            vec![AccountIdentity::Public(account_id).balance()],
+            0,
+            Program::serialize_message(lee_core::native_token::Message::Transfer {
+                to: foreign_recipient,
+                amount: 0,
+            })?,
+            Some(account_id),
+        )
+        .await;
     let err =
         refused.expect_err("an unfunded account must not be able to pay for its own transaction");
     // Pin the specific rejection: a bare `is_err()` would pass equally on a
@@ -353,7 +372,7 @@ async fn fresh_account_cannot_pay_for_its_own_transaction() -> Result<()> {
     tracing::info!("Checking the account was never touched");
     assert!(
         ctx.sequencer_client()
-            .get_account(account_id)
+            .get_account(account_id, None)
             .await?
             .is_none()
     );

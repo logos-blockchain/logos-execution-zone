@@ -90,6 +90,11 @@ pub enum Error {
     #[error("Refused against the head state")]
     RefusedAtHead(#[source] lee::error::LeeError),
 
+    /// A private transaction's commitment, nullifier or recovery binding is already in this
+    /// node's head: checked first, before its fee and proof.
+    #[error("Already seen at the head state")]
+    AlreadySeen(#[source] lee::error::LeeError),
+
     /// A signer ahead of its account's nonce has no pending transaction before it in this node's
     /// mempool, or fails against the key that transaction commits it to.
     #[error("Not authenticated against a pending transaction")]
@@ -124,6 +129,12 @@ impl Error {
     #[must_use]
     pub const fn is_definitive(&self) -> bool {
         matches!(self, Self::InvalidTransaction(_))
+    }
+
+    /// Whether a peer should neither forward nor be penalized for it.
+    #[must_use]
+    pub const fn is_already_seen(&self) -> bool {
+        matches!(self, Self::AlreadySeen(_))
     }
 }
 

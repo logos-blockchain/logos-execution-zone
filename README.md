@@ -2,6 +2,16 @@
 
 Logos Execution Zone (LEZ) is a programmable blockchain that cleanly separates public and private state while keeping them fully interoperable. Developers can build apps that operate across transparent and privacy-preserving accounts without changing their logic. Privacy is enforced by the protocol itself through zero-knowledge proofs (ZKPs), so it is always available and automatic.
 
+## Documentation
+
+[The LEZ guide](docs/lez-guide/src/introduction.md), built with [mdbook](https://rust-lang.github.io/mdBook/), is the place to start. It runs from what LEZ is, through using it with a wallet, writing programs for it, and integrating a client with it, to a reference and the engine internals. It describes the `v0.4.x` releases.
+
+```bash
+mdbook build docs/lez-guide
+```
+
+[The testnet tutorials](docs/LEZ%20testnet%20v0.1%20tutorials/) cover wallet setup, a token transfer and Keycard against the public testnet.
+
 ## Background
 
 These features are provided by the Logos Execution Environment (LEE). Traditional public blockchains expose a fully transparent state: the mapping from account IDs to account values is entirely visible. LEE introduces a parallel _private state_ that coexists with the public one. Together, public and private accounts form a partition of the account ID space: public IDs are visible on-chain, while private accounts are accessible only to holders of the corresponding viewing keys. Consistency across both states is enforced by ZKPs.
@@ -92,21 +102,31 @@ lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git
   Ubuntu / Debian
 
 ```sh
-apt install build-essential clang libclang-dev libssl-dev pkg-config
+apt install build-essential clang libclang-dev libssl-dev pkg-config git-lfs
 ```
 
 - On Fedora
 
 ```sh
-sudo dnf install clang clang-devel openssl-devel pkgconf
+sudo dnf install clang clang-devel openssl-devel pkgconf git-lfs
 ```
 
 - On Mac
 
 ```sh
 xcode-select --install
-brew install pkg-config openssl
+brew install pkg-config openssl git-lfs
 ```
+
+### Set up Git LFS
+
+The test fixture dump is stored in Git LFS. Run once per machine, before cloning:
+
+```sh
+git lfs install
+```
+
+In a clone made without it, run `git lfs pull` to fetch the dump. Without it, tests that use the prebuilt fixture fail.
 
 ### Install Rust
 
@@ -156,13 +176,10 @@ The sequencer and logos blockchain node can be run locally:
 1.  On one terminal, from the LEZ repository, resolve and run the Cargo-authoritative Bedrock node:
     - `just run-bedrock`
 
-2.  On another terminal go to the `logos-blockchain/logos-execution-zone` repo and run indexer service:
-    - `RUST_LOG=info cargo run -p indexer_service lez/indexer/service/configs/debug/indexer_config.json`
-
-3.  On another terminal go to the `logos-blockchain/logos-execution-zone` repo and run the sequencer:
+2.  On another terminal go to the `logos-blockchain/logos-execution-zone` repo and run the sequencer:
     - `cargo run -p sequencer_service -- setup lez/sequencer/service/sequencer_home --config lez/sequencer/service/networks/local.json --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26 --create-channel` (once; the key is the local Bedrock node's funded key)
     - `RUST_LOG=info cargo run -p sequencer_service -- start lez/sequencer/service/sequencer_home`
-4.  (To run the explorer): on another terminal go to `logos-blockchain/logos-execution-zone/lez/explorer_service` and run the following:
+3.  (To run the explorer): on another terminal go to `logos-blockchain/logos-execution-zone/lez/explorer_service` and run the following:
     - `cargo install cargo-leptos`
     - `cargo leptos build --release`
     - `cargo leptos serve --release`
@@ -173,7 +190,6 @@ After stopping services above you need to remove 3 folders to start cleanly:
 
 1.  In the `logos-blockchain/logos-blockchain` folder `state` (not needed in case of docker setup)
 2.  In the `logos-execution-zone` folder `lez/sequencer/service/sequencer_home`
-3.  In the `logos-execution-zone` folder `lez/indexer/service/rocksdb-<channel id>`
 
 ### Normal mode (`just` commands)
 
@@ -188,22 +204,16 @@ just run-bedrock
 #### 2'nd Terminal
 
 ```bash
-just run-indexer
+just run-sequencer
 ```
 
 #### 3'rd Terminal
 
 ```bash
-just run-sequencer
-```
-
-#### 4'th Terminal
-
-```bash
 just run-explorer
 ```
 
-#### 5'th Terminal
+#### 4'th Terminal
 
 You can run any command our wallet support by passing it as an argument for `just run-wallet`, for example:
 
@@ -228,15 +238,14 @@ just run-sequencer-standalone
 
 ## Running with Docker
 
-The root `docker-compose.yml` runs the whole local stack: a dev Bedrock node, a four-sequencer devnet, the indexer and the explorer. The Bedrock image is built from the Cargo-authoritative node, so resolve it first:
+The root `docker-compose.yml` runs the whole local stack: a dev Bedrock node, a four-sequencer devnet and the explorer. The Bedrock image is built from the Cargo-authoritative node, so resolve it first:
 
 ```bash
 just resolve-bedrock-node
 docker compose up                          # add --profile monitoring for Prometheus, Loki + Grafana
-docker compose up indexer_service          # or just a service and what it depends on
 ```
 
-Bedrock, sequencer and indexer state persist in volumes, so `docker compose stop`/`start` and
+Bedrock and sequencer states persist in volumes, so `docker compose stop`/`start` and
 rebuilds resume where they left off. To start over from a fresh chain:
 
 ```bash
@@ -254,4 +263,4 @@ With that you can send transactions from local wallet to the Sequencer running i
 >
 > If you're going to build sequencer image locally you should better adjust default docker settings and set `defaultKeepStorage` at least `25GB` so that it can keep layers properly cached.
 >
-> `docker compose up` builds the sequencer and indexer images in parallel, which needs more memory than Docker's default. Give Docker around 14GB, otherwise the build fails with `cannot allocate memory`.
+> `docker compose up` builds the sequencer image, which needs more memory than Docker's default. Give Docker around 14GB, otherwise the build fails with `cannot allocate memory`.

@@ -1,0 +1,103 @@
+/* Interactive sequence diagrams, see sequence.js. Everything is scoped to .lez-seq and takes
+   its neutrals from mdBook's theme variables, so it follows all five themes. */
+.lez-seq {
+  --sq-bg: var(--bg, #fff); --sq-fg: var(--fg, #1d2330); --sq-line: var(--table-border-color, #d5dae2);
+  --sq-sunken: var(--table-alternate-bg, #eef1f5); --sq-muted: var(--icons, #5d6676);
+  --sq-pub: #c47410; --sq-pub-soft: rgba(217, 145, 43, .15); --sq-priv: #3b74c4; --sq-priv-soft: rgba(79, 134, 198, .15);
+  --sq-ok: #2f7d4f; --sq-bad: #b4413a;
+  --sq-mono: var(--mono-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  margin: 1.4em 0; padding: 12px; border: 1px solid var(--sq-line); border-radius: 8px; background: var(--sq-bg);
+  color: var(--sq-fg); font-size: 14px; line-height: 1.45;
+}
+.coal .lez-seq, .navy .lez-seq, .ayu .lez-seq { --sq-pub: #e3a04a; --sq-priv: #78a6e8; --sq-ok: #6cc392; --sq-bad: #e67f77; }
+.lez-seq:focus-visible { outline: 2px solid var(--sq-priv); outline-offset: 2px; }
+.lez-seq button { font-family: inherit; font-size: 13px; font-weight: 500; color: var(--sq-fg); background: var(--sq-bg); border: 1px solid var(--sq-line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.lez-seq button:hover { border-color: var(--sq-muted); }
+.lez-seq button:disabled { opacity: .45; cursor: default; }
+.lez-seq button:focus-visible { outline: 2px solid var(--sq-priv); outline-offset: 1px; }
+.lez-seq code { font-family: var(--sq-mono); font-size: .9em; }
+
+.lez-seq-head b { display: block; font-size: 15px; }
+.lez-seq-head span { display: block; color: var(--sq-muted); font-size: 13px; }
+.lez-seq-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 8px; }
+.lez-seq-scen { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; }
+.lez-seq-scen button[aria-pressed="true"] { background: var(--sq-fg); color: var(--sq-bg); border-color: var(--sq-fg); }
+.lez-seq-obs { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sq-muted); cursor: pointer; user-select: none; }
+
+/* Scroll shadows: an edge darkens only while there is more diagram beyond it. */
+.lez-seq-dia {
+  overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--sq-bg) 30%, transparent) left / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--sq-bg) 30%, transparent) right / 40px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, .22), transparent) left / 14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, .22), transparent) right / 14px 100% no-repeat scroll;
+}
+.lez-seq-lanes { display: grid; border-bottom: 1px solid var(--sq-line); padding-bottom: 8px; }
+.lez-seq .lane { text-align: center; padding: 0 3px; min-width: 0; }
+.lez-seq .lane b { display: block; font-size: 13px; }
+.lez-seq .lane span { display: block; font-size: 11px; color: var(--sq-muted); }
+.lez-seq .lane i { display: block; font-size: 11px; font-style: normal; }
+.lez-seq .lane.priv i { color: var(--sq-priv); }
+.lez-seq .lane.pub i { color: var(--sq-pub); }
+.lez-seq .lane.priv b { color: var(--sq-priv); }
+.lez-seq .lane.pub b { color: var(--sq-pub); }
+.lez-seq .lane em { display: inline-block; margin-top: 4px; font: 600 12px var(--sq-mono); font-style: normal; padding: 0 8px; border-radius: 999px; background: var(--sq-sunken); font-variant-numeric: tabular-nums; }
+.lez-seq .lane em.up { color: var(--sq-ok); }
+.lez-seq .lane em.down { color: var(--sq-bad); }
+.lez-seq .lane em.veil { color: var(--sq-priv); background: var(--sq-priv-soft); }
+
+.lez-seq-rows { position: relative; padding: 2px 0 6px; }
+.lez-seq .life { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--sq-line); }
+.lez-seq .phase { position: relative; display: inline-block; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--sq-muted); background: var(--sq-sunken); border-radius: 4px; padding: 2px 8px; margin: 10px 0 2px; }
+.lez-seq button.msg { position: relative; display: block; width: 100%; height: 42px; background: none; border: 0; border-radius: 5px; padding: 0; }
+.lez-seq button.msg:hover, .lez-seq button.msg.sel { background: var(--sq-sunken); }
+.lez-seq button.msg.later { opacity: .28; }
+.lez-seq .n { position: absolute; left: 3px; top: 2px; font: 600 10px var(--sq-mono); color: var(--sq-muted); }
+.lez-seq .arrow { position: absolute; top: 25px; height: 0; border-top: 2px var(--s, solid) var(--k); }
+.lez-seq .arrow::after { content: ""; position: absolute; top: -6px; border: 5px solid transparent; }
+.lez-seq .arrow.r::after { right: -2px; border-left: 8px solid var(--k); border-right: 0; }
+.lez-seq .arrow.l::after { left: -2px; border-right: 8px solid var(--k); border-left: 0; }
+.lez-seq .lbl { position: absolute; bottom: 7px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 500 12px var(--sq-mono); color: var(--k); background: var(--sq-bg); padding: 0 5px; border-radius: 3px; }
+.lez-seq button.msg:hover .lbl, .lez-seq button.msg.sel .lbl { background: var(--sq-sunken); }
+.lez-seq .self { position: absolute; top: 9px; transform: translateX(-50%); white-space: nowrap; font: 500 12px var(--sq-mono); border: 1.5px solid var(--k); color: var(--k); border-radius: 6px; padding: 2px 8px; background: var(--sq-bg); }
+.lez-seq button.msg.dark .lbl, .lez-seq button.msg.dark .self { color: var(--sq-muted); border-color: var(--sq-line); font-style: italic; }
+.lez-seq button.msg.dark .arrow { --k: var(--sq-line); }
+
+.lez-seq .k-public { --k: var(--sq-pub); }
+.lez-seq .k-private { --k: var(--sq-priv); --s: dashed; }
+.lez-seq .k-call { --k: var(--sq-fg); }
+.lez-seq .k-async { --k: var(--sq-fg); --s: dashed; }
+.lez-seq .k-store { --k: var(--sq-pub); --s: dotted; }
+.lez-seq .k-sealed { --k: var(--sq-priv); --s: dotted; }
+.lez-seq .k-refused { --k: var(--sq-bad); }
+.lez-seq .k-local { --k: var(--sq-muted); }
+.lez-seq .k-exec { --k: var(--sq-fg); }
+
+.lez-seq-step { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.lez-seq-count { margin-left: auto; font: 600 12px var(--sq-mono); color: var(--sq-muted); font-variant-numeric: tabular-nums; }
+.lez-seq-detail { margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: var(--sq-sunken); }
+.lez-seq-detail p { margin: 0 0 8px; }
+.lez-seq-detail .route { font-weight: 600; margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.lez-seq-detail .route .to { color: var(--sq-muted); font-weight: 400; }
+.lez-seq-detail .kind { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--k); border: 1px solid var(--k); border-radius: 4px; padding: 0 6px; }
+.lez-seq-detail .lbl-h { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--sq-muted); margin-bottom: 2px; }
+.lez-seq-detail .sees { background: var(--sq-pub-soft); border-radius: 5px; padding: 6px 9px; }
+.lez-seq-detail .sees.none { background: var(--sq-priv-soft); }
+.lez-seq-detail .src { font-size: 12.5px; color: var(--sq-muted); margin: 0; }
+.lez-seq-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--sq-muted); margin-top: 10px; }
+.lez-seq-legend span::before { content: ""; display: inline-block; width: 20px; border-top: 2px var(--s, solid) var(--k); margin-right: 6px; vertical-align: middle; }
+.lez-seq-legend span.box::before { width: 14px; height: 9px; border: 1.5px solid var(--k); border-radius: 3px; }
+@media (prefers-reduced-motion: no-preference) { .lez-seq button.msg { transition: opacity .15s; } }
+
+/* The legend on the catalog's first page: the key alone, without the diagram frame. */
+.lez-seq.lez-seq-key { padding: 8px 12px; }
+.lez-seq.lez-seq-key .lez-seq-legend { margin-top: 0; font-size: 13px; }
+
+/* On paper the controls do nothing: print every message and the key. */
+@media print {
+  .lez-seq-bar, .lez-seq-step, .lez-seq-detail { display: none; }
+  .lez-seq-dia { overflow: visible; background: none; }
+  .lez-seq button.msg.later { opacity: 1; }
+  .lez-seq button.msg.sel { background: none; box-shadow: none; }
+}

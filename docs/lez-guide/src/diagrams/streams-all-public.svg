@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1074 856" width="1074" height="856" role="img" aria-label="A stream: all public">
+<title>A stream: all public</title>
+<style>
+.t{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+svg{--fg:#1d2330;--muted:#5d6676;--line:#c9cfd8;--bg:#ffffff;--sunken:#eef1f5;--pub:#c47410;--priv:#3b74c4;--bad:#b4413a}
+@media (prefers-color-scheme:dark){svg{--fg:#e6e9ef;--muted:#9aa3b2;--line:#3d4552;--bg:#0d1117;--sunken:#1f2630;--pub:#e3a04a;--priv:#78a6e8;--bad:#e67f77}}
+.fg{fill:var(--fg)}.muted{fill:var(--muted)}.pub{fill:var(--pub)}.priv{fill:var(--priv)}.bad{fill:var(--bad)}
+.s-fg{stroke:var(--fg)}.s-muted{stroke:var(--muted)}.s-pub{stroke:var(--pub)}.s-priv{stroke:var(--priv)}.s-bad{stroke:var(--bad)}
+.bg{fill:var(--bg)}.sunken{fill:var(--sunken)}.life{stroke:var(--line);stroke-dasharray:3,4}
+</style>
+<rect width="1074" height="856" class="bg"/>
+<text x="12.0" y="22.0" class="fg t" font-size="15" font-weight="bold" text-anchor="start">A stream: all public</text>
+<text x="12.0" y="42.0" class="muted t" font-size="12" font-weight="normal" text-anchor="start">The credit lands in the same transaction as the release.</text>
+<text x="12.0" y="70.0" class="fg t" font-size="13" font-weight="bold" text-anchor="start">Open, fund, release</text>
+<text x="87.0" y="96.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Alice&#x27;s wallet</text>
+<text x="87.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her machine</text>
+<text x="237.0" y="96.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(Alice, native)</text>
+<text x="237.0" y="110.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="237.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">her balance</text>
+<text x="387.0" y="96.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(stream, streams)</text>
+<text x="387.0" y="110.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="387.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">settings, released so far</text>
+<text x="537.0" y="96.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(stream, native)</text>
+<text x="537.0" y="110.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="537.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">money not yet released</text>
+<text x="687.0" y="96.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">A keeper&#x27;s wallet</text>
+<text x="687.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">their machine</text>
+<text x="837.0" y="96.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="837.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="987.0" y="96.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(Bob, native)</text>
+<text x="987.0" y="110.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="987.0" y="124.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">his balance</text>
+<line x1="87.0" y1="138" x2="87.0" y2="636" class="life"/>
+<line x1="237.0" y1="138" x2="237.0" y2="636" class="life"/>
+<line x1="387.0" y1="138" x2="387.0" y2="636" class="life"/>
+<line x1="537.0" y1="138" x2="537.0" y2="636" class="life"/>
+<line x1="687.0" y1="138" x2="687.0" y2="636" class="life"/>
+<line x1="837.0" y1="138" x2="837.0" y2="636" class="life"/>
+<line x1="987.0" y1="138" x2="987.0" y2="636" class="life"/>
+<rect x="12" y="146" width="170" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="159.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">ALICE OPENS THE STREAM</text>
+<rect x="12.0" y="172" width="241.8" height="22" rx="6" class="bg s-muted" stroke-width="1.5"/>
+<text x="132.9" y="187.0" class="muted m" font-size="12" font-weight="normal" text-anchor="middle">build Open{Bob, rate, start, seed}</text>
+<line x1="87.0" y1="225" x2="829.0" y2="225" class="s-pub" stroke-width="2"/>
+<polygon points="837.0,225 829.0,220 829.0,230" class="pub"/>
+<rect x="394.7" y="205" width="134.6" height="15" rx="3" class="bg"/>
+<text x="462.0" y="216.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">signed transaction</text>
+<line x1="837.0" y1="259" x2="395.0" y2="259" class="s-fg" stroke-width="2"/>
+<polygon points="387.0,259 395.0,254 395.0,264" class="fg"/>
+<rect x="511.2" y="239" width="201.6" height="15" rx="3" class="bg"/>
+<text x="612.0" y="250.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Open{recipient, rate, start}</text>
+<rect x="12" y="276" width="114" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="289.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">ALICE FUNDS IT</text>
+<line x1="87.0" y1="321" x2="829.0" y2="321" class="s-pub" stroke-width="2"/>
+<polygon points="837.0,321 829.0,316 829.0,326" class="pub"/>
+<rect x="371.2" y="301" width="181.5" height="15" rx="3" class="bg"/>
+<text x="462.0" y="312.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: stream, 100}</text>
+<line x1="837.0" y1="355" x2="245.0" y2="355" class="s-fg" stroke-width="2"/>
+<polygon points="237.0,355 245.0,350 245.0,360" class="fg"/>
+<rect x="446.2" y="335" width="181.5" height="15" rx="3" class="bg"/>
+<text x="537.0" y="346.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: stream, 100}</text>
+<line x1="237.0" y1="389" x2="529.0" y2="389" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="537.0,389 529.0,384 529.0,394" class="fg"/>
+<rect x="343.1" y="369" width="87.7" height="15" rx="3" class="bg"/>
+<text x="387.0" y="380.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(100)</text>
+<rect x="12" y="406" width="170" height="18" rx="4" class="sunken"/>
+<text x="20.0" y="419.0" class="muted t" font-size="10" font-weight="bold" text-anchor="start">ANYONE RELEASES, LATER</text>
+<line x1="687.0" y1="451" x2="829.0" y2="451" class="s-pub" stroke-width="2"/>
+<polygon points="837.0,451 829.0,446 829.0,456" class="pub"/>
+<rect x="704.8" y="431" width="114.5" height="15" rx="3" class="bg"/>
+<text x="762.0" y="442.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Release{now: t}</text>
+<line x1="837.0" y1="485" x2="395.0" y2="485" class="s-fg" stroke-width="2"/>
+<polygon points="387.0,485 395.0,480 395.0,490" class="fg"/>
+<rect x="554.8" y="465" width="114.5" height="15" rx="3" class="bg"/>
+<text x="612.0" y="476.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Release{now: t}</text>
+<line x1="387.0" y1="519" x2="529.0" y2="519" class="s-fg" stroke-width="2"/>
+<polygon points="537.0,519 529.0,514 529.0,524" class="fg"/>
+<rect x="361.2" y="499" width="201.6" height="15" rx="3" class="bg"/>
+<text x="462.0" y="510.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Transfer{to: Bob, 30} + seed</text>
+<line x1="537.0" y1="553" x2="979.0" y2="553" class="s-fg" stroke-width="2" stroke-dasharray="6,4"/>
+<polygon points="987.0,553 979.0,548 979.0,558" class="fg"/>
+<rect x="721.5" y="533" width="81.0" height="15" rx="3" class="bg"/>
+<text x="762.0" y="544.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Credit(30)</text>
+<rect x="933.1" y="568" width="107.8" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="987.0" y="583.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">balance 0 → 30</text>
+<rect x="753.0" y="602" width="168.1" height="22" rx="6" class="bg s-fg" stroke-width="1.5"/>
+<text x="837.0" y="617.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">check: block time ≥ now</text>
+<text x="12.0" y="668.0" class="fg t" font-size="13" font-weight="bold" text-anchor="start">A release that claims the future</text>
+<text x="187.0" y="694.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">A keeper&#x27;s wallet</text>
+<text x="187.0" y="722.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">their machine</text>
+<text x="537.0" y="694.0" class="fg t" font-size="12" font-weight="bold" text-anchor="middle">Sequencer</text>
+<text x="537.0" y="722.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">runs code, checks proofs</text>
+<text x="887.0" y="694.0" class="pub t" font-size="12" font-weight="bold" text-anchor="middle">(stream, streams)</text>
+<text x="887.0" y="708.0" class="pub t" font-size="10" font-weight="normal" text-anchor="middle">public</text>
+<text x="887.0" y="722.0" class="muted t" font-size="10" font-weight="normal" text-anchor="middle">settings, released so far</text>
+<line x1="187.0" y1="736" x2="187.0" y2="844" class="life"/>
+<line x1="537.0" y1="736" x2="537.0" y2="844" class="life"/>
+<line x1="887.0" y1="736" x2="887.0" y2="844" class="life"/>
+<line x1="187.0" y1="761" x2="529.0" y2="761" class="s-pub" stroke-width="2"/>
+<polygon points="537.0,761 529.0,756 529.0,766" class="pub"/>
+<rect x="274.6" y="741" width="174.8" height="15" rx="3" class="bg"/>
+<text x="362.0" y="752.0" class="pub m" font-size="12" font-weight="normal" text-anchor="middle">Release{now: t + 1 hour}</text>
+<line x1="537.0" y1="795" x2="879.0" y2="795" class="s-fg" stroke-width="2"/>
+<polygon points="887.0,795 879.0,790 879.0,800" class="fg"/>
+<rect x="624.6" y="775" width="174.8" height="15" rx="3" class="bg"/>
+<text x="712.0" y="786.0" class="fg m" font-size="12" font-weight="normal" text-anchor="middle">Release{now: t + 1 hour}</text>
+<line x1="537.0" y1="829" x2="195.0" y2="829" class="s-bad" stroke-width="2"/>
+<polygon points="187.0,829 195.0,824 195.0,834" class="bad"/>
+<rect x="291.4" y="809" width="141.3" height="15" rx="3" class="bg"/>
+<text x="362.0" y="820.0" class="bad m" font-size="12" font-weight="normal" text-anchor="middle">OutOfValidityWindow</text>
+</svg>

@@ -13,6 +13,7 @@ actor = [
   "dep:sequencer_core",
   "dep:sequencer_slasher_actor",
   "dep:sequencer_channel_signing_actor",
+  "dep:sequencer_gossip_actor_metrics",
 
   "dep:logos-blockchain-zone-sdk",
 
@@ -38,6 +39,9 @@ sequencer_channel_signing_actor = { workspace = true, optional = true }
 # TODO: Remove dependency from sequencer_core
 sequencer_core = { workspace = true, optional = true }
 sequencer_slasher_actor = { workspace = true, optional = true }
+sequencer_gossip_actor_metrics = { workspace = true, features = [
+  "record",
+], optional = true }
 
 logos-blockchain-zone-sdk = { workspace = true, optional = true }
 
@@ -57,6 +61,7 @@ libp2p = { workspace = true, optional = true }
 [dev-dependencies]
 common = { workspace = true, features = ["test-utils"] }
 lee = { workspace = true, features = ["test-utils"] }
+lee_core.workspace = true
 mempool.workspace = true
 sequencer_stake_core.workspace = true
 system_upgrader_core.workspace = true

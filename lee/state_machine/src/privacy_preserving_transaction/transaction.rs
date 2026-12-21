@@ -58,6 +58,21 @@ impl PrivacyPreservingTransaction {
         acc_set.into_iter().collect()
     }
 
+    /// Checks its commitments, nullifiers and recovery bindings are new in `state`: the lookups a
+    /// replay fails, far cheaper than the proof. A root `state` does not know yet is not checked.
+    pub fn check_unseen(&self, state: &crate::V03State) -> Result<(), crate::error::LeeError> {
+        let execution = &self.message.execution;
+        state.check_commitments_are_new(&execution.commitments())?;
+        state.check_nullifiers_are_unspent(&execution.nullifiers())?;
+        state.check_recovery_bindings_are_unbound(&execution.recovery_bindings)
+    }
+
+    /// [`Self::check_unseen`], and every nullifier's commitment root is known.
+    pub fn check_unspent(&self, state: &crate::V03State) -> Result<(), crate::error::LeeError> {
+        self.check_unseen(state)?;
+        state.check_nullifiers_are_valid(&self.message.execution.nullifiers())
+    }
+
     /// Whether the proof verifies against the message: the part of its check that no head state
     /// changes.
     #[must_use]
@@ -75,6 +90,16 @@ impl SignedTransaction for PrivacyPreservingTransaction {
             return Err(InvalidTransaction::Nonces);
         }
         self.message.check_signers()?;
+        let mut addresses = std::collections::BTreeSet::new();
+        if !self
+            .message
+            .execution
+            .recovery_bindings
+            .iter()
+            .all(|binding| addresses.insert(binding.address))
+        {
+            return Err(InvalidTransaction::DuplicateRecoveryBinding);
+        }
         crate::transaction_message::check_auth_data(&signers, self.witness_set.entries())?;
         Ok(signers)
     }

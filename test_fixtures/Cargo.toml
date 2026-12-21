@@ -10,21 +10,17 @@ workspace = true
 
 [dependencies]
 common.workspace = true
-indexer_service.workspace = true
-key_protocol.workspace = true
+key_protocol = { workspace = true, features = ["test_utils"] }
 lee.workspace = true
 lee_core = { workspace = true, features = ["host"] }
 sequencer_core.workspace = true
-sequencer_genesis.workspace = true
+sequencer_genesis = { workspace = true, features = ["test-utils"] }
 sequencer_service = { workspace = true, features = ["rpc"] }
 sequencer_stake_core.workspace = true
 sequencer_service_protocol.workspace = true
 sequencer_service_rpc = { workspace = true, features = ["client"] }
 sequencer_bedrock_actor = { workspace = true, features = ["actor"] }
-sequencer_storage_actor = { workspace = true, features = [
-  "mock",
-  "test-utils",
-] }
+sequencer_storage_actor = { workspace = true, features = ["mock"] }
 wallet.workspace = true
 programs.workspace = true
 fee_core.workspace = true
@@ -34,7 +30,6 @@ bip39.workspace = true
 logging.workspace = true
 futures.workspace = true
 hex.workspace = true
-jsonrpsee = { workspace = true, features = ["ws-client"] }
 kameo.workspace = true
 tracing.workspace = true
 num-bigint.workspace = true
@@ -43,7 +38,6 @@ serde_json.workspace = true
 tempfile.workspace = true
 testcontainers = { version = "0.28", features = ["docker-compose"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-tokio-util.workspace = true
 url.workspace = true
 time.workspace = true
 

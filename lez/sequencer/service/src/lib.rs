@@ -12,7 +12,6 @@ use kameo_actors::{
     pubsub::PubSub,
     scheduler::{Scheduler, SetInterval},
 };
-#[cfg(feature = "rpc")]
 use sequencer_bedrock_actor::{BasicAuthCredentials, Url, protocol::ChannelId};
 use sequencer_channel_signing_actor::{
     ChannelSigningActor,
@@ -24,6 +23,7 @@ use sequencer_gossip_actor::{
     GossipActor,
     protocol::{Publish, PublishConfig},
 };
+#[cfg(feature = "rpc")]
 use sequencer_rpc_server_actor::RpcServerActor;
 use sequencer_slasher_actor::SlasherActor;
 use sequencer_storage_actor::StorageActor;
@@ -31,11 +31,17 @@ use sharding_pool_actor::ShardingPoolActor;
 use tokio::select;
 use tracing::info;
 
-use crate::{actor_handle::ActorHandle, supervisor::SequencerSupervisor};
+use crate::{
+    actor_handle::ActorHandle,
+    storage::{MIGRATIONS, SCHEMA},
+    supervisor::SequencerSupervisor,
+};
 pub use crate::{
     setup::{SetUp, SetupArgs, setup},
     start::{CONFIG_FILE, DEFAULT_RPC_LISTEN_ADDRESS, StartArgs, channel_public_key},
 };
+
+pub mod storage;
 
 mod actor_handle;
 pub mod ops;
@@ -58,7 +64,8 @@ pub type BedrockActor = sequencer_bedrock_actor::BedrockActor<StorageActor>;
 #[cfg(feature = "standalone")]
 pub type BedrockActor = sequencer_bedrock_actor::mock::MockBedrockActor;
 
-pub type ExecutorActor = sequencer_executor_actor::ExecutorActor<StorageActor, BedrockActor>;
+pub type ExecutorActor =
+    sequencer_executor_actor::ExecutorActor<StorageActor, BedrockActor, SlasherActor<StorageActor>>;
 
 /// The RPC server actor together with the address it ended up bound to.
 #[cfg(feature = "rpc")]
@@ -273,8 +280,8 @@ pub fn run(
         let bedrock_config = config.bedrock_config.clone();
         let channel_signing_key_path = config.channel_signing_key_path();
 
-        let storage =
-            StorageActor::new(&config.db_path()).context("Failed to set up Storage Actor")?;
+        let storage = StorageActor::new(&config.db_path(), SCHEMA, MIGRATIONS)
+            .context("Failed to set up Storage Actor")?;
         let storage_ref = StorageActor::spawn(storage);
         info!("Storage Actor spawned");
 
@@ -469,15 +476,31 @@ pub async fn setup_gossip(
     // gossip never touches the mempool directly.
     let submit_ref = executor_ref.clone();
     let submit: sequencer_gossip_actor::IngestSubmit = std::sync::Arc::new(move |transaction| {
-        let executor_submit_ref = submit_ref.clone();
+        use sequencer_executor_actor::protocol::{Transaction, TransactionOrigin};
+        let message = Transaction {
+            transaction,
+            origin: TransactionOrigin::Gossip,
+        };
+        // Queued now, not when the future is first polled, so the executor keeps arrival order.
+        let pending = submit_ref.ask(message).try_enqueue();
         Box::pin(async move {
-            use sequencer_executor_actor::protocol::{Transaction, TransactionOrigin};
-            let message = Transaction {
-                transaction,
-                origin: TransactionOrigin::Gossip,
+            let reply = match pending {
+                Ok(pending) => pending.await,
+                Err(err) => {
+                    return sequencer_gossip_actor::IngestVerdict::Refused(format!(
+                        "{:#}",
+                        anyhow::Error::from(err)
+                    ));
+                }
             };
-            match executor_submit_ref.ask(message).await {
+            match reply {
                 Ok(()) => sequencer_gossip_actor::IngestVerdict::Admitted,
+                Err(kameo::error::SendError::HandlerError(err)) if err.is_already_seen() => {
+                    sequencer_gossip_actor::IngestVerdict::AlreadySeen(format!(
+                        "{:#}",
+                        anyhow::Error::from(err)
+                    ))
+                }
                 Err(kameo::error::SendError::HandlerError(err)) if err.is_definitive() => {
                     sequencer_gossip_actor::IngestVerdict::Invalid(format!(
                         "{:#}",
@@ -496,13 +519,10 @@ pub async fn setup_gossip(
     let approval_ref = executor_ref.clone();
     let submit_system_approval: sequencer_gossip_actor::SystemApprovalSubmit =
         std::sync::Arc::new(move |approval| {
-            let approval_executor_ref = approval_ref.clone();
-            Box::pin(async move {
-                approval_executor_ref
-                    .ask(sequencer_executor_actor::protocol::SubmitSystemApproval { approval })
-                    .await
-                    .map_err(Into::into)
-            })
+            let pending = approval_ref
+                .ask(sequencer_executor_actor::protocol::SubmitSystemApproval { approval })
+                .try_enqueue();
+            Box::pin(async move { Ok(pending?.await?) })
         });
 
     // note on `Box::pin` here: the swarm construction makes this awaited future large,
@@ -600,7 +620,11 @@ pub async fn setup_gossip(
 /// won't fix.
 async fn setup_executor(
     supervisor_ref: &ActorRef<SequencerSupervisor>,
-    args: sequencer_executor_actor::actor::Args<StorageActor, BedrockActor>,
+    args: sequencer_executor_actor::actor::Args<
+        StorageActor,
+        BedrockActor,
+        SlasherActor<StorageActor>,
+    >,
 ) -> Result<ActorRef<ExecutorActor>> {
     let executor_ref = ExecutorActor::supervise_with(supervisor_ref, move || args.clone())
         .restart_policy(RestartPolicy::Permanent)
@@ -700,7 +724,9 @@ fn bedrock_actor_args(
             let stored_tip = tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(async {
                     storage_ref
-                        .ask(sequencer_storage_actor::protocol::GetLatestBlockMeta)
+                        .ask(sequencer_storage_actor::protocol::GetLast::<
+                            sequencer_core::storage::blocks::BlockRecord,
+                        >::new())
                         .await
                 })
             })?;
@@ -736,6 +762,7 @@ fn bedrock_actor_args(
             this_msg: msg_id,
             parent,
             released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
         }
     };
     let create_outcome = outcome.clone();
