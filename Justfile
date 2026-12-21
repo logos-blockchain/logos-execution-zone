@@ -34,12 +34,14 @@ build-artifact methods_path features="":
     @mkdir -p "{{ARTIFACTS}}/{{methods_path}}"
     @cp target/{{methods_path}}/riscv32im-risc0-zkvm-elf/docker/*.bin "{{ARTIFACTS}}/{{methods_path}}"
 
-# Build a guest binary for the checked-programs target and inspect the linked file. Needs the std
-# source of the risc0 toolchain's Rust version: `rustup component add rust-src --toolchain 1.97.1`,
-# or point RISC0_RUST_SRC at a `library` directory.
-build-checked-guest package bin:
+# Build a guest binary for the checked-programs target and rewrite it into `out`; pass `--pad` to
+# put a nop before every instruction. Needs the std source of the risc0 toolchain's Rust version:
+# `rustup component add rust-src --toolchain 1.97.1`, or point RISC0_RUST_SRC at a `library`
+# directory.
+build-checked-guest package bin out pad="" features="":
     #!/usr/bin/env bash
     set -euo pipefail
+    features="{{features}}"
     target=target/checked/riscv32im-lez-checked-elf.json
     mkdir -p target/checked
     # risc0's own target with s7, s8 and s10 reserved.
@@ -54,8 +56,16 @@ build-checked-guest package bin:
     CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")" \
     CARGO_TARGET_DIR=target/checked \
         cargo +risc0 build --release -p {{package}} --bin {{bin}} --target "$target" -Z json-target-spec \
-        -Z build-std=alloc,core,proc_macro,panic_abort,std -Z build-std-features=compiler-builtins-mem
-    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}}
+        -Z build-std=alloc,core,proc_macro,panic_abort,std -Z build-std-features=compiler-builtins-mem \
+        ${features:+--no-default-features --features "$features"}
+    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}} {{out}} {{pad}}
+
+# Replace the system program artifacts with rewritten checked-target builds, to run the existing
+# tests against the rewriter. Local builds: do not commit the result.
+build-checked-artifacts pad="":
+    @for bin in bridge clock fee sequencer_stake system_upgrader; do \
+        just build-checked-guest programs $bin {{ARTIFACTS}}/lez/programs/$bin.bin "{{pad}}" programs; \
+    done
 
 # Format codebase.
 fmt:
