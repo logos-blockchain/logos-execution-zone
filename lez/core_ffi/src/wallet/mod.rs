@@ -54,6 +54,7 @@ pub mod lifecycle;
 pub mod pda;
 pub mod pending;
 pub mod program_deployment;
+pub mod signing;
 pub mod sync;
 pub mod transfer;
 pub mod types;
