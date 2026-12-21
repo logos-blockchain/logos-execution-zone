@@ -4,8 +4,7 @@
 )]
 
 use anyhow::{Context as _, Result};
-use common::Finality;
-use integration_tests::{TestContext, new_account, wait_for_inclusion};
+use integration_tests::{TestContext, new_account, wait_for_finalization};
 use lee::{AccountId, privacy_preserving_transaction::circuit::ProgramCatalog, program::Program};
 use sequencer_service_protocol::GetEventsFilter;
 use sequencer_service_rpc::RpcClient as _;
@@ -55,16 +54,13 @@ async fn get_events_at_genesis() -> Result<()> {
 
     let events = ctx
         .sequencer_client()
-        .get_events(
-            GetEventsFilter {
-                from_block: Some(1),
-                to_block: Some(1),
-                tx_hash: None,
-                program_account_id: None,
-                selector: None,
-            },
-            None,
-        )
+        .get_events(GetEventsFilter {
+            from_block: Some(1),
+            to_block: Some(1),
+            tx_hash: None,
+            program_account_id: None,
+            selector: None,
+        })
         .await;
 
     // Request must pass.
@@ -89,7 +85,7 @@ async fn get_events_from_events_poster() -> Result<()> {
     let hash = call_event_posting_program(&ctx, program, user, 1)
         .await
         .context("the transfer the user authorizes should be sent")?;
-    wait_for_inclusion(&ctx, hash).await?;
+    wait_for_finalization(&ctx, hash).await?;
 
     let (_, tx_block_id) = ctx
         .sequencer_client()
@@ -99,41 +95,36 @@ async fn get_events_from_events_poster() -> Result<()> {
 
     tracing::info!("transaction with events included");
 
-    // Wait so finality option is available.
-    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-
     let events_at_hash = ctx
         .sequencer_client()
-        .get_events(
-            GetEventsFilter {
-                from_block: None,
-                to_block: None,
-                tx_hash: Some(hash),
-                program_account_id: None,
-                selector: None,
-            },
-            None,
-        )
+        .get_events(GetEventsFilter {
+            from_block: None,
+            to_block: None,
+            tx_hash: Some(hash),
+            program_account_id: None,
+            selector: None,
+        })
         .await?;
 
     assert_eq!(events_at_hash.len(), 1);
     assert_eq!(
-        events_at_hash.first().expect("There must be only one").data,
+        events_at_hash
+            .first()
+            .expect("There must be only one")
+            .data
+            .0,
         vec![1]
     );
 
     let events_at_block = ctx
         .sequencer_client()
-        .get_events(
-            GetEventsFilter {
-                from_block: Some(tx_block_id),
-                to_block: None,
-                tx_hash: None,
-                program_account_id: None,
-                selector: None,
-            },
-            Some(Finality::Final),
-        )
+        .get_events(GetEventsFilter {
+            from_block: Some(tx_block_id),
+            to_block: None,
+            tx_hash: None,
+            program_account_id: None,
+            selector: None,
+        })
         .await?;
 
     assert_eq!(events_at_block.len(), 1);
@@ -141,7 +132,8 @@ async fn get_events_from_events_poster() -> Result<()> {
         events_at_block
             .first()
             .expect("There must be only one")
-            .data,
+            .data
+            .0,
         vec![1]
     );
 

@@ -21,7 +21,7 @@ system_upgrader_core.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
-serde_with.workspace = true
+serde_with = { workspace = true, features = ["hex", "base64"] }
 base64.workspace = true
 sha2.workspace = true
 tracing.workspace = true

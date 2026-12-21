@@ -9,7 +9,6 @@ workspace = true
 
 [dependencies]
 common.workspace = true
-sequencer_core.workspace = true
 lee.workspace = true
 lee_core.workspace = true
 

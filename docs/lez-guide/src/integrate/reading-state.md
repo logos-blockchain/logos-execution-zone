@@ -35,6 +35,7 @@ The sequencer can answer clients about both the latest and finalized state, and 
 | `getZoneId()` | the zone a signature must be for |
 | `getSequencerStatus()` | whether the sequencer is still bootstrapping from the channel or online |
 | `getSystemProposals()`, `submitSystemApproval(..)` | the system upgrade queue and a committee approval |
+| `getEvents(filter)` | program events filtered by `filter` |
 
 A submission can be refused before it reaches the mempool:
 

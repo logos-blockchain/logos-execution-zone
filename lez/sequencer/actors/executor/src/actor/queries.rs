@@ -6,10 +6,7 @@ use lee::AccountId;
 use lee_core::BlockId;
 use sequencer_core::storage::{
     CoreStorage,
-    blocks::{
-        AccountBlockKey, AccountBlockRecord, BlockEventsRecord, BlockIdByTransactionRecord,
-        BlockRecord,
-    },
+    blocks::{AccountBlockKey, AccountBlockRecord, BlockIdByTransactionRecord, BlockRecord},
 };
 use sequencer_storage_actor::{encoding::BigEndian, protocol::Get, utils::Pages};
 
@@ -153,18 +150,6 @@ async fn stored_block<S: CoreStorage>(
 ) -> Result<BlockRecord> {
     storage_ref
         .ask(Get::<BlockRecord>::new(BigEndian::new(&block_id)))
-        .await?
-        .ok_or_else(|| {
-            Error::StorageInconsistency(format!("Index points to the absent block {block_id}"))
-        })
-}
-
-pub async fn events_at_block<S: CoreStorage>(
-    storage_ref: &ActorRef<S>,
-    block_id: u64,
-) -> Result<BlockEventsRecord> {
-    storage_ref
-        .ask(Get::<BlockEventsRecord>::new(BigEndian::new(&block_id)))
         .await?
         .ok_or_else(|| {
             Error::StorageInconsistency(format!("Index points to the absent block {block_id}"))

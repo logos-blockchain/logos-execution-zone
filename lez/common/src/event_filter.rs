@@ -2,13 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use common::{HashType, transaction::TxEvents};
 use lee_core::{BlockId, account::AccountId, program::TransactionEvent};
 use serde::{Deserialize, Serialize};
+use serde_with::{base64::Base64, serde_as};
+
+use crate::{HashType, transaction::TxEvents};
 
 // Largest block span a single events range query may cover. Lives here so every surface
 // that serves the query (RPC service, FFI) enforces the identical bound.
-pub const MAX_EVENT_QUERY_BLOCK_SPAN: u64 = 1000;
+pub const MAX_EVENT_QUERY_BLOCK_SPAN: usize = 1000;
 // Bounds the bytes one getEvents response can carry, measured as serialized:
 // base64 inflates `data` by 4/3 and the fixed fields cost a flat allowance. Kept
 // under the transport's response cap so this limit is the one that binds.
@@ -85,8 +87,13 @@ impl EventFilter {
     }
 }
 
+#[serde_as]
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Selector(pub [u8; 8]);
+pub struct Selector(#[serde_as(as = "Base64")] pub [u8; 8]);
+
+#[serde_as]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventData(#[serde_as(as = "Base64")] pub Vec<u8>);
 
 impl From<[u8; 8]> for Selector {
     fn from(value: [u8; 8]) -> Self {
@@ -101,7 +108,7 @@ pub struct EventRecord {
     pub tx_hash: HashType,
     pub program_account_id: AccountId,
     pub selector: Selector,
-    pub data: Vec<u8>,
+    pub data: EventData,
 }
 
 impl EventRecord {
@@ -124,8 +131,8 @@ impl EventRecord {
 impl EventRecord {
     // Not `From`: the orphan rule forbids implementing a foreign trait for `Vec<EventRecord>`.
     #[must_use]
-    pub fn from_tx_events(block_id: BlockId, group: common::transaction::TxEvents) -> Vec<Self> {
-        let common::transaction::TxEvents {
+    pub fn from_tx_events(block_id: BlockId, group: TxEvents) -> Vec<Self> {
+        let TxEvents {
             tx_index,
             tx_hash,
             events,
@@ -138,7 +145,7 @@ impl EventRecord {
                 tx_hash,
                 program_account_id: event.account_id,
                 selector: event.event.selector.into(),
-                data: event.event.data,
+                data: EventData(event.event.data),
             })
             .collect()
     }
@@ -210,7 +217,7 @@ pub fn resolve_event_block_range(
     }
 
     let span = to_block.saturating_sub(from_block).saturating_add(1);
-    if span > MAX_EVENT_QUERY_BLOCK_SPAN {
+    if span > u64::try_from(MAX_EVENT_QUERY_RESPONSE_BYTES).expect("Fits u64") {
         return Err(EventRangeError::SpanExceeded { span });
     }
 
@@ -230,31 +237,13 @@ pub const fn record_charge(record: &EventRecord) -> usize {
         selector: _,
         data,
     } = record;
-    EVENT_RECORD_BASE_BYTES.saturating_add(data.len().div_ceil(3).saturating_mul(4))
-}
-
-pub fn collect_up_to_a_limit(
-    ev_seq: impl IntoIterator<Item = EventRecord>,
-) -> (Option<Vec<EventRecord>>, usize) {
-    let mut spent = 0_usize;
-    let bounded_seq = ev_seq
-        .into_iter()
-        .take_while(|ev_record| {
-            spent = spent.saturating_add(record_charge(ev_record));
-            spent <= MAX_EVENT_QUERY_RESPONSE_BYTES
-        })
-        .collect();
-    (
-        (spent <= MAX_EVENT_QUERY_RESPONSE_BYTES).then_some(bounded_seq),
-        spent,
-    )
+    EVENT_RECORD_BASE_BYTES.saturating_add(data.0.len().div_ceil(3).saturating_mul(4))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use common::HashType;
     use lee_core::program::ProgramEvent;
 
     use super::*;

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use common::{
     Finality,
+    event_filter::EventRecord,
     transaction::{LeeTransaction, SubmittedTransaction},
 };
 use jsonrpsee::{
@@ -12,10 +13,10 @@ use kameo::{
     actor::{ActorRef, Recipient},
     error::{Infallible, SendError},
 };
-use sequencer_core::event_filter::{
-    EventRecord, MAX_EVENT_QUERY_RESPONSE_BYTES, collect_up_to_a_limit,
+use sequencer_executor_actor::{
+    ExecutorActorTrait,
+    protocol::{GetEventsAtBlock, GetEventsRange},
 };
-use sequencer_executor_actor::{ExecutorActorTrait, protocol::GetEventsAtBlock};
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
@@ -502,16 +503,11 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_events(
         &self,
         filter: GetEventsFilter,
-        finality: Option<Finality>,
     ) -> Result<Vec<EventRecord>, ErrorObjectOwned> {
-        let tip = match finality.unwrap_or(Finality::Head) {
-            Finality::Final => self.get_last_final_block_id().await?,
-            Finality::Head => self.get_last_block_id().await?,
-        }
-        .ok_or_else(|| {
+        let tip = self.get_last_final_block_id().await?.ok_or_else(|| {
             ErrorObjectOwned::owned(
                 ErrorCode::InternalError.code(),
-                "head or final block not found".to_owned(),
+                "final block not found".to_owned(),
                 None::<()>,
             )
         })?;
@@ -546,58 +542,37 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                 self.executor_ref
                     .ask(GetEventsAtBlock {
                         block_id: tx_block_id,
+                        program_account_id,
+                        selector,
                     })
                     .await
                     .map_err(map_executor_error)?
-                    .events
                     .into_iter()
-                    .filter(|tx_events| tx_events.tx_hash == tx_hash)
-                    .flat_map(|tx_events| EventRecord::from_tx_events(tx_block_id, tx_events))
-                    .filter(|event_record| {
-                        event_record.matches_fields(program_account_id, selector)
-                    })
+                    .filter(|ev_rec| ev_rec.tx_hash == tx_hash)
                     .collect()
             }
             EventFilterKinds::BlockRange {
                 from_block,
                 to_block,
             } => {
-                let mut events = vec![];
-                let mut spent = 0_usize;
+                let range = (from_block..=to_block).try_into().map_err(|err| {
+                    ErrorObjectOwned::owned(
+                        ErrorCode::InvalidParams.code(),
+                        format!("Invalid block range: {err:#}"),
+                        None::<()>,
+                    )
+                })?;
 
-                for block_id in from_block..=to_block {
-                    let (block_events, spent_bytes) = collect_up_to_a_limit(
-                        self.executor_ref
-                            .ask(GetEventsAtBlock { block_id })
-                            .await
-                            .map_err(map_executor_error)?
-                            .events
-                            .into_iter()
-                            .flat_map(|tx_events| EventRecord::from_tx_events(block_id, tx_events))
-                            .filter(|event_record| {
-                                event_record.matches_fields(program_account_id, selector)
-                            }),
-                    );
-
-                    spent = spent.saturating_add(spent_bytes);
-
-                    if spent > MAX_EVENT_QUERY_RESPONSE_BYTES {
-                        return Err(
-                            ErrorObjectOwned::owned(
-                                ErrorCode::InvalidParams.code(),
-                                format!(
-                                    "Exceeded max response size for events for blocks {from_block}-{block_id}, 
-                                    allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached {spent}"
-                                ),
-                                None::<()>,
-                            )
-                        );
-                    }
-
-                    events.extend(block_events.expect("Must be Some after previous check"));
-                }
-
-                events
+                self.executor_ref
+                    .ask(GetEventsRange {
+                        range,
+                        program_account_id,
+                        selector,
+                    })
+                    .await
+                    .map_err(map_executor_error)?
+                    .into_iter()
+                    .collect()
             }
         };
 
@@ -654,6 +629,18 @@ fn map_executor_error<M>(
                 let message = std::error::Error::source(&invalid).map_or_else(
                     || invalid.to_string(),
                     |cause| format!("{invalid}: {cause:#}"),
+                );
+                ErrorObjectOwned::owned(ErrorCode::InvalidParams.code(), message, None::<()>)
+            }
+            exceeded @ sequencer_executor_actor::error::Error::MaxEventQuotaExceeded {
+                allowed: _,
+                spent: _,
+                stopped_at: _,
+            } => {
+                // With its cause, which the sender is shown.
+                let message = std::error::Error::source(&exceeded).map_or_else(
+                    || exceeded.to_string(),
+                    |cause| format!("{exceeded}: {cause:#}"),
                 );
                 ErrorObjectOwned::owned(ErrorCode::InvalidParams.code(), message, None::<()>)
             }
@@ -728,10 +715,8 @@ fn map_plan_error(err: &PlanError) -> ErrorObjectOwned {
 
 #[cfg(test)]
 mod tests {
-    use common::transaction::TxEvents;
+    use common::event_filter::{EventData, MAX_EVENT_QUERY_RESPONSE_BYTES, Selector};
     use kameo::actor::Spawn as _;
-    use lee_core::program::{ProgramEvent, TransactionEvent};
-    use sequencer_core::storage::blocks::BlockEventsRecord;
     use sequencer_executor_actor::mock::MockExecutorActor;
     use sequencer_service_rpc::RpcServer as _;
 
@@ -871,16 +856,13 @@ mod tests {
         let service = Service::new(MockExecutorActor::spawn(executor), None);
 
         let event_records_vec = service
-            .get_events(
-                GetEventsFilter {
-                    from_block: None,
-                    to_block: None,
-                    tx_hash: Some(HashType([42; 32])),
-                    program_account_id: None,
-                    selector: None,
-                },
-                Some(Finality::Final),
-            )
+            .get_events(GetEventsFilter {
+                from_block: None,
+                to_block: None,
+                tx_hash: Some(HashType([42; 32])),
+                program_account_id: None,
+                selector: None,
+            })
             .await;
         let ev_records_error = event_records_vec.expect_err("Must error");
         assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
@@ -891,46 +873,38 @@ mod tests {
     async fn get_events_fails_on_singular_block_size_overflow() {
         let mut executor = MockExecutorActor::new();
         executor
-            .expect_handle_get_last_block_id()
+            .expect_handle_get_last_finalized_block_id()
             .returning(|_, _| Ok(Some(10)));
         executor
             .expect_handle_get_events_at_block()
             .returning(|_, _| {
-                Ok(BlockEventsRecord {
-                    events: vec![TxEvents {
-                        tx_index: 0,
-                        tx_hash: HashType([42; 32]),
-                        events: vec![TransactionEvent {
-                            account_id: AccountId::new([43; 32]),
-                            event: ProgramEvent {
-                                selector: [1; 8],
-                                data: vec![0; 10_000_000],
-                            },
-                        }],
-                    }],
-                })
+                Ok(vec![EventRecord {
+                    block_id: 10,
+                    tx_index: 0,
+                    tx_hash: HashType([42; 32]),
+                    program_account_id: AccountId::new([43; 32]),
+                    selector: Selector([1; 8]),
+                    data: EventData(vec![0; 10_000_000]),
+                }])
             });
         let service = Service::new(MockExecutorActor::spawn(executor), None);
 
         let event_records_vec = service
-            .get_events(
-                GetEventsFilter {
-                    from_block: Some(5),
-                    to_block: Some(5),
-                    tx_hash: None,
-                    program_account_id: None,
-                    selector: None,
-                },
-                None,
-            )
+            .get_events(GetEventsFilter {
+                from_block: Some(5),
+                to_block: Some(5),
+                tx_hash: None,
+                program_account_id: None,
+                selector: None,
+            })
             .await;
         let ev_records_error = event_records_vec.expect_err("Must error");
         assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
         assert_eq!(
             ev_records_error.message(),
             format!(
-                "Exceeded max response size for events for blocks 5-5, 
-                                    allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached 13333592"
+                "Exceeded max response size for events for blocks 5-5, \
+                allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached 13333592"
             )
             .as_str()
         );

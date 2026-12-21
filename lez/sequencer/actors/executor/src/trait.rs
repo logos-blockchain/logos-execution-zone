@@ -1,5 +1,6 @@
 use common::{
     block::{Block, TransactionReceipt},
+    event_filter::EventRecord,
     transaction::LeeTransaction,
 };
 use kameo::{Actor, message::Message, reply::DelegatedReply};
@@ -9,7 +10,6 @@ use lee_core::{
     account::{Balance, Nonce},
 };
 use sequencer_actors_common::Reply;
-use sequencer_core::storage::blocks::BlockEventsRecord;
 
 use crate::{
     Result,
@@ -18,9 +18,9 @@ use crate::{
         AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
         GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
         GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetEventsAtBlock,
-        GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
-        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
-        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
+        GetEventsRange, GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath,
+        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
+        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
         GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
     },
 };
@@ -52,6 +52,7 @@ pub trait ExecutorActorTrait:
     + Message<GetFeeQuote, Reply = Result<FeeStateQuote>>
     + Message<GetSystemProposals, Reply = Result<GetSystemProposalsReply>>
     + Message<SubmitSystemApproval, Reply = Result<()>>
-    + Message<GetEventsAtBlock, Reply = Result<BlockEventsRecord>>
+    + Message<GetEventsAtBlock, Reply = Result<Vec<EventRecord>>>
+    + Message<GetEventsRange, Reply = DelegatedReply<Result<Vec<EventRecord>>>>
 {
 }

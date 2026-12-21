@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, fmt::Display, str::FromStr};
 
+use common::event_filter::{EventRangeError, Selector, resolve_event_block_range};
 pub use common::{
     Finality, HashType, PageLimit,
     block::{Block, TransactionReceipt},
@@ -14,7 +15,6 @@ pub use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, MembershipProof, Nullifier,
     account::Nonce,
 };
-use sequencer_core::event_filter::{EventRangeError, Selector, resolve_event_block_range};
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay, hex::Hex, serde_as};
 
@@ -134,7 +134,7 @@ pub struct EventFilterPlan {
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum PlanError {
-    #[error("Event range check failed")]
+    #[error("Event range check failed: {0}")]
     RangeError(#[from] EventRangeError),
     #[error("Failed to resolve request type")]
     UnresolvableRequest,
