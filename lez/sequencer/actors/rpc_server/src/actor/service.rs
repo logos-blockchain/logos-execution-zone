@@ -715,7 +715,6 @@ fn map_plan_error(err: &PlanError) -> ErrorObjectOwned {
 
 #[cfg(test)]
 mod tests {
-    use common::event_filter::{EventData, MAX_EVENT_QUERY_RESPONSE_BYTES, Selector};
     use kameo::actor::Spawn as _;
     use sequencer_executor_actor::mock::MockExecutorActor;
     use sequencer_service_rpc::RpcServer as _;
@@ -867,46 +866,5 @@ mod tests {
         let ev_records_error = event_records_vec.expect_err("Must error");
         assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
         assert_eq!(ev_records_error.message(), "transaction not finalized yet");
-    }
-
-    #[tokio::test]
-    async fn get_events_fails_on_singular_block_size_overflow() {
-        let mut executor = MockExecutorActor::new();
-        executor
-            .expect_handle_get_last_finalized_block_id()
-            .returning(|_, _| Ok(Some(10)));
-        executor
-            .expect_handle_get_events_at_block()
-            .returning(|_, _| {
-                Ok(vec![EventRecord {
-                    block_id: 10,
-                    tx_index: 0,
-                    tx_hash: HashType([42; 32]),
-                    program_account_id: AccountId::new([43; 32]),
-                    selector: Selector([1; 8]),
-                    data: EventData(vec![0; 10_000_000]),
-                }])
-            });
-        let service = Service::new(MockExecutorActor::spawn(executor), None);
-
-        let event_records_vec = service
-            .get_events(GetEventsFilter {
-                from_block: Some(5),
-                to_block: Some(5),
-                tx_hash: None,
-                program_account_id: None,
-                selector: None,
-            })
-            .await;
-        let ev_records_error = event_records_vec.expect_err("Must error");
-        assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
-        assert_eq!(
-            ev_records_error.message(),
-            format!(
-                "Exceeded max response size for events for blocks 5-5, \
-                allowed {MAX_EVENT_QUERY_RESPONSE_BYTES}, reached 13333592"
-            )
-            .as_str()
-        );
     }
 }

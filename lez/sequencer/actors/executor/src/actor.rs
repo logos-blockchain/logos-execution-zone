@@ -1024,9 +1024,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetEve
                             });
                         }
 
-                        if ev_record.matches_fields(program_account_id, selector) {
-                            record_range.push(ev_record);
-                        }
+                        record_range.push(ev_record);
                         Ok(())
                     })?;
             }
