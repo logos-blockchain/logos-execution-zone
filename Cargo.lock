@@ -1502,6 +1502,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "checked_build"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "elf",
+]
+
+[[package]]
 name = "chkstk_stub"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

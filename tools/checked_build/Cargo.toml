@@ -1,0 +1,13 @@
+[package]
+name = "checked_build"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+elf.workspace = true

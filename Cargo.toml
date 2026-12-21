@@ -70,6 +70,7 @@ members = [
   "tools/integration_bench",
   "tools/dashboard_gen",
   "tools/devnet_configs",
+  "tools/checked_build",
 ]
 exclude = ["lez/keycard_wallet"]
 
@@ -138,6 +139,7 @@ risc0-zkos-v1compat = "=2.2.3"
 kameo = "0.22.2"
 kameo_actors = "0.8.1"
 anyhow = "1.0.98"
+elf = "0.7.4"
 cucumber = { default-features = false, version = "=0.22.0" }
 derive_more = "2.1.1"
 num_cpus = "1.13.1"

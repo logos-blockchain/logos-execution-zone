@@ -34,6 +34,29 @@ build-artifact methods_path features="":
     @mkdir -p "{{ARTIFACTS}}/{{methods_path}}"
     @cp target/{{methods_path}}/riscv32im-risc0-zkvm-elf/docker/*.bin "{{ARTIFACTS}}/{{methods_path}}"
 
+# Build a guest binary for the checked-programs target and inspect the linked file. Needs the std
+# source of the risc0 toolchain's Rust version: `rustup component add rust-src --toolchain 1.97.1`,
+# or point RISC0_RUST_SRC at a `library` directory.
+build-checked-guest package bin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=target/checked/riscv32im-lez-checked-elf.json
+    mkdir -p target/checked
+    # risc0's own target with s7, s8 and s10 reserved.
+    rustc +risc0 -Z unstable-options --print target-spec-json --target riscv32im-risc0-zkvm-elf \
+        | sed 's/"features": "+m"/"features": "+m,+reserve-x23,+reserve-x24,+reserve-x26"/' > "$target"
+    grep -q reserve-x26 "$target"
+    # risc0-build's guest flags, plus the two link arguments the build tool needs.
+    flags=(-C passes=lower-atomic -C link-arg=-Ttext=0x00200800 -C link-arg=--fatal-warnings
+        -C panic=abort --cfg 'getrandom_backend="custom"'
+        -C link-arg=--emit-relocs -C link-arg=--no-relax)
+    __CARGO_TESTS_ONLY_SRC_ROOT="${RISC0_RUST_SRC:-$(rustc +1.97.1 --print sysroot)/lib/rustlib/src/rust/library}" \
+    CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")" \
+    CARGO_TARGET_DIR=target/checked \
+        cargo +risc0 build --release -p {{package}} --bin {{bin}} --target "$target" -Z json-target-spec \
+        -Z build-std=alloc,core,proc_macro,panic_abort,std -Z build-std-features=compiler-builtins-mem
+    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}}
+
 # Format codebase.
 fmt:
     @echo "🎨 Formatting codebase"
