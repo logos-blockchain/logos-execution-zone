@@ -17,6 +17,8 @@ use crate::layout::{CODE, GLOBALS, RUN_STARTS};
 
 mod check;
 mod guards;
+#[cfg(test)]
+mod interpreter;
 mod layout;
 mod rewrite;
 mod riscv;
