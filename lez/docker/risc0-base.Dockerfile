@@ -33,14 +33,14 @@ RUN ARCH=$(uname -m); \
         export PATH="/root/.cargo/bin:/root/.risc0/bin:${PATH}"; \
         rzup install rust 1.94.1 && \
         rzup install cpp 2024.1.5 && \
-        rzup install r0vm 3.1.0 && \
-        rzup install cargo-risczero 3.1.0; \
+        rzup install r0vm 3.2.0 && \
+        rzup install cargo-risczero 3.2.0; \
     else \
         echo "Using manual build for $ARCH"; \
         git clone --depth 1 --branch risc0-1.94.1 https://github.com/risc0/rust.git; \
         cargo install --locked rzup --version 0.6.0; \
         rzup build --path /rust rust --verbose; \
-        cargo install --locked cargo-risczero --version 3.1.0; \
+        cargo install --locked cargo-risczero --version 3.2.0; \
     fi
 ENV PATH="/root/.cargo/bin:/root/.risc0/bin:${PATH}"
 RUN cp "$(which r0vm)" /usr/local/bin/r0vm

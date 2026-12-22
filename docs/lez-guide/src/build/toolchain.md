@@ -31,6 +31,8 @@ risc0-zkvm = { version = "3.1.0", default-features = false, features = ["std"] }
 
 The same three lines serve the guest build and host unit tests. For a node built from a checkout, replace `tag` with `rev = "<commit>"`, the node's commit.
 
+Copy that release's or commit's `[patch.crates-io]` section into your workspace's root `Cargo.toml` too. Cargo applies patches only from the root of the workspace it builds, so pinning `lee_core` does not carry them, and the node patches RISC Zero: without them the guest builds against upstream RISC Zero, and a guest that uses the Keccak accelerator then cannot be proven in a private transaction.
+
 Put the message types in a separate `core` crate, as the shipped programs do (`lez/programs/clock/core`, or `logos-blockchain/lez-programs: programs/token/core`). Wallets, tests and other programs need the types without the guest code.
 
 ## Building

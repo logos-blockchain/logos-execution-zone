@@ -25,6 +25,12 @@ mod tests;
 /// `gas_limit` instead.
 pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
 
+/// Every executor metering a public execution flushes its Keccak batches at this height: the
+/// executor decides when a batch is full, the guest pays the cycles of each flush, and executors'
+/// defaults differ. `RISC0_KECCAK_PO2` would override it, so a sequencer refuses to run with that
+/// set.
+const PUBLIC_KECCAK_PO2: u32 = 18;
+
 /// What `execute_session` needs off a no-proof run: the committed journal and the user-cycle
 /// count. Narrower than `risc0_zkvm::SessionInfo`, which is `#[non_exhaustive]` and so cannot be
 /// built outside risc0.
@@ -109,13 +115,22 @@ impl Program {
         write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
         cycle_budget: Cycles,
     ) -> Result<(Vec<u8>, Cycles), LeeError> {
-        let mut env_builder = ExecutorEnv::builder();
-        env_builder.session_limit(Some(cycle_budget));
+        let mut env_builder = Self::public_env(cycle_budget);
         write(&mut env_builder)?;
         let env = env_builder.build().unwrap();
 
         let session = Self::execute_session(env, self.elf(), cycle_budget)?;
         Ok((session.journal, session.cycles))
+    }
+
+    /// The environment of a public execution, before its inputs.
+    pub(crate) fn public_env<'env>(cycle_budget: Cycles) -> ExecutorEnvBuilder<'env> {
+        let mut env_builder = ExecutorEnv::builder();
+        env_builder.session_limit(Some(cycle_budget));
+        env_builder
+            .keccak_max_po2(PUBLIC_KECCAK_PO2)
+            .expect("the height is in the Keccak circuit's range");
+        env_builder
     }
 
     /// Runs the session, translating the executor's session-limit bail into the

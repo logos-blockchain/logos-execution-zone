@@ -1,6 +1,6 @@
 use std::{future::Future, net::SocketAddr, num::NonZero, path::Path, time::Duration};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use futures::never::Never;
 use kameo::{
     actor::{ActorRef, PreparedActor, Recipient, Spawn as _},
@@ -274,6 +274,12 @@ pub fn run(
     listen_addr: SocketAddr,
 ) -> impl Future<Output = Result<SequencerHandle>> + Send + 'static {
     Box::pin(async move {
+        ensure!(
+            std::env::var_os("RISC0_KECCAK_PO2").is_none(),
+            "RISC0_KECCAK_PO2 must be unset: it overrides the Keccak batch height every sequencer \
+             meters public programs at, so this one would charge different fees"
+        );
+
         let block_timeout = config.block_create_timeout;
 
         let gossip_config = config.gossip.clone();

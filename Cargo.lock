@@ -10056,8 +10056,7 @@ checksum = "3df6368f71f205ff9c33c076d170dd56ebf68e8161c733c0caa07a7a5509ed53"
 [[package]]
 name = "risc0-binfmt"
 version = "3.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b93e36f8e78ea163b0f69c84a2f858ba1c1be27676c2f8c44fda463cac353d1"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "borsh",
@@ -10077,9 +10076,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-build"
-version = "3.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d273f3c964b1f350b880ec22bf279a1a48e8d40aa8135c3ad15db714bc0ea84"
+version = "3.0.8"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -10102,8 +10100,7 @@ dependencies = [
 [[package]]
 name = "risc0-build-kernel"
 version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eaaa3e04c71e4244354dd9e3f8b89378cfecfbb03f9c72de4e2e7e0482b30c9a"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "cc",
  "directories",
@@ -10115,9 +10112,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-keccak"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b7eacd7699646e47b0f4563304feb13ac5e4ea7ba9e48cf5f950328ded10035"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -10137,9 +10133,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-keccak-sys"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32f0b69c8a3a54643e848da1e9838056531ee6b3b2db006e37b909964bc78ca3"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "cc",
  "derive_more",
@@ -10151,9 +10146,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-recursion"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7669f85fd71e871d4de56bdd5964e951132b4e0be39846982fd8517ee66678a9"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -10177,9 +10171,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-recursion-control-zkrs"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc7f8b264ea4dea2909c2dea39fd1952b835d4688a45ac7b0eed07c642df1667"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "liblzma",
  "phf 0.13.1",
@@ -10188,9 +10181,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-recursion-sys"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77af839ca6a70e21558e13c4944570b9752bd788fccd09618683fc231f449d80"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "glob",
  "risc0-build-kernel",
@@ -10200,9 +10192,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-recursion-zkrs"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "667665b4fafafeb5b589aaf2cc825ec688bdb2b6cddad5ce9d28001d5366fb5d"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "liblzma",
  "phf 0.13.1",
@@ -10211,9 +10202,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-rv32im"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22ba1052a54888200a31d104e1c560ef6d95965ab8eb801cfa3a3e534b90dca7"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "bit-vec",
@@ -10245,9 +10235,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-rv32im-sys"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd5f63778e20992647b631ee33839c0f6ece244d6480df45c6eb1f20e85017fc"
+version = "4.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "cc",
  "derive_more",
@@ -10260,8 +10249,7 @@ dependencies = [
 [[package]]
 name = "risc0-core"
 version = "3.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6eb2d2b2c6cac0e43cbb2202daacee1a2f24d0dfa03fd08887a11dc6defdcc1"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "bytemuck",
  "nvtx",
@@ -10271,9 +10259,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-groth16"
-version = "3.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "386b24397b788d034a4c77d8be2f53eb897e663848437ed13e23c43b8a3c8370"
+version = "3.0.7"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "ark-bn254",
@@ -10299,8 +10286,7 @@ dependencies = [
 [[package]]
 name = "risc0-sys"
 version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5adc13370a09ba9432afcbe69719975eb52029bf2e4b45242b7a7fceffd1f0f4"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "risc0-build-kernel",
@@ -10309,8 +10295,7 @@ dependencies = [
 [[package]]
 name = "risc0-zkos-v1compat"
 version = "2.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8b0b598ba7946354b10ca5c56e382de801e6c7fce9fccad0396ec436bc5072b"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "include_bytes_aligned",
  "no_std_strings",
@@ -10320,8 +10305,7 @@ dependencies = [
 [[package]]
 name = "risc0-zkp"
 version = "3.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34b077406ce8fcf21a28052958936aa8c8653cd7b00df59a62574811e39bd3ce"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "anyhow",
  "blake2",
@@ -10350,9 +10334,8 @@ dependencies = [
 
 [[package]]
 name = "risc0-zkvm"
-version = "3.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e204f853cb4e40174b1c1fb697cbc79fbd443595311e2d68c33a6a7be7ba6351"
+version = "3.2.0"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "addr2line 0.24.2",
  "anyhow",
@@ -10400,8 +10383,7 @@ dependencies = [
 [[package]]
 name = "risc0-zkvm-platform"
 version = "2.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2eb37a97ff7e8e4ee1b2a1c43ec143b4887759883c343507af9e4787a57914cd"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "bytemuck",
  "cfg-if",
@@ -10731,9 +10713,8 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "rzup"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96909a7ea8fdf7e18da727d7facbc43eea8a4f77635e7ec75a69794dede16fb6"
+version = "0.6.1"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
 dependencies = [
  "hex",
  "rsa",
