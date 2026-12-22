@@ -1,0 +1,12 @@
+[package]
+name = "era_host"
+version = "0.1.0"
+edition = "2024"
+license = { workspace = true }
+
+[lints]
+workspace = true
+
+[build-dependencies]
+era_builder.workspace = true
+era_core.workspace = true

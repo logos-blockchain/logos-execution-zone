@@ -38,6 +38,12 @@ impl EraId {
         let prefix = bytes.first_chunk::<{ Self::ENCODED_LEN }>()?;
         Some(Self::from_le_bytes(*prefix))
     }
+
+    /// The start of the file names of this era's libraries, one per commit, on this platform.
+    #[must_use]
+    pub fn library_file_prefix(self) -> String {
+        format!("{}era_{}-", std::env::consts::DLL_PREFIX, self.0)
+    }
 }
 
 impl fmt::Display for EraId {
@@ -54,6 +60,20 @@ pub struct PastEra {
     pub commit: &'static str,
     /// The ABI the library built from `commit` exposes.
     pub abi_version: u32,
+}
+
+impl PastEra {
+    /// The file name of this era's library on this platform, which names the commit it is built
+    /// from.
+    #[must_use]
+    pub fn library_file_name(&self) -> String {
+        format!(
+            "{}{}{}",
+            self.id.library_file_prefix(),
+            self.commit,
+            std::env::consts::DLL_SUFFIX
+        )
+    }
 }
 
 /// How an era relates to this code.
@@ -96,6 +116,23 @@ mod tests {
     fn an_encoded_block_starts_with_its_era() {
         assert_eq!(EraId::of_encoded_block(&[7, 0, 0, 0, 9, 9]), Some(EraId(7)));
         assert_eq!(EraId::of_encoded_block(&[7, 0, 0]), None);
+    }
+
+    #[test]
+    fn an_era_library_is_named_after_its_era_and_commit() {
+        let era = PastEra {
+            id: EraId(3),
+            commit: "abc",
+            abi_version: 1,
+        };
+        let name = era.library_file_name();
+        assert!(name.starts_with(&EraId(3).library_file_prefix()), "{name}");
+        assert!(name.contains("era_3-abc"), "{name}");
+        assert!(name.ends_with(std::env::consts::DLL_SUFFIX), "{name}");
+        assert!(
+            !name.starts_with(&EraId(33).library_file_prefix()),
+            "{name}"
+        );
     }
 
     #[test]

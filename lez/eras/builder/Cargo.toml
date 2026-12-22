@@ -1,0 +1,16 @@
+[package]
+name = "era_builder"
+version = "0.1.0"
+edition = "2024"
+license = { workspace = true }
+repository = { workspace = true }
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+era_core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
