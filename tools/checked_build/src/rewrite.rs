@@ -1,25 +1,47 @@
 //! Rewriter core: lifts linked RV32IM code, lays it out again at a new base and re-encodes every
 //! code address in it.
+//!
+//! Opcodes and instruction formats follow the RISC-V unprivileged ISA manual, chapter "RV32/64G
+//! Instruction Set Listings". An opcode constant is the low 7 bits of an instruction; the other
+//! bits hold registers (`rd` is written, `rs1` and `rs2` are read), the exact operation and an
+//! immediate.
 
 use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use anyhow::{Context as _, Result};
 
+/// "Add upper immediate to pc": `rd = pc + (imm << 12)`. The instruction after it adds the low 12
+/// bits, so the pair reaches any address relative to itself.
 const AUIPC: u32 = 0x17;
+/// Conditional branches: `beq`, `bne`, `blt`, `bge`, `bltu` and `bgeu`. Bits 12 to 14 tell them
+/// apart, and flipping bit 12 gives the opposite condition.
 const BRANCH: u32 = 0x63;
-/// A branch reaches this far backwards, and two bytes less forwards.
+/// A branch holds a signed 13-bit byte offset: 4 KB backwards, two bytes less forwards.
 const BRANCH_REACH: u32 = 0x1000;
+/// "Jump and link": jumps to `pc + offset` and puts the return address in `rd`. With `rd = x0` it
+/// is a plain jump.
 const JAL: u32 = 0x6f;
+/// "Jump and link register": like [`JAL`], but jumps to `rs1 + imm`. Used for returns, calls
+/// through pointers, and calls through an [`AUIPC`] pair.
 const JALR: u32 = 0x67;
+/// A `jal` holds a signed 21-bit byte offset: 1 MB backwards, two bytes less forwards.
 const JAL_REACH: u32 = 0x0010_0000;
+/// Loads from `rs1 + imm`: `lb`, `lh`, `lw`, `lbu` and `lhu`.
 const LOAD: u32 = 0x03;
+/// "Load upper immediate": `rd = imm << 12`. A later instruction adds the low 12 bits to complete
+/// an absolute address.
 const LUI: u32 = 0x37;
-/// `addi x0, x0, 0`.
+/// The whole instruction `addi x0, x0, 0`, the standard `nop`. Every field but the opcode is zero,
+/// so it equals [`OP_IMM`].
 const NOP: u32 = 0x13;
+/// The low 7 bits of an instruction are its opcode.
 const OPCODE_MASK: u32 = 0x7f;
+/// Arithmetic on a register and a 12-bit immediate: `addi`, `andi`, `slli` and so on.
 const OP_IMM: u32 = 0x13;
-/// `s7`, `s8` and `s10`.
+/// Registers the compiler leaves for the guards: `s7`, `s8` and `s10`, which are `x23`, `x24` and
+/// `x26`.
 const RESERVED: [u32; 3] = [23, 24, 26];
+/// Stores to `rs1 + imm`: `sb`, `sh` and `sw`.
 const STORE: u32 = 0x23;
 
 /// Code as the linker left it.
