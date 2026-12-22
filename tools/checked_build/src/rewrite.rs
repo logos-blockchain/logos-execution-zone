@@ -1,56 +1,41 @@
-//! Rewriter core: lifts linked RV32IM code, lays it out again at a new base and re-encodes every
-//! code address in it.
-//!
-//! Opcodes and instruction formats follow the RISC-V unprivileged ISA manual, chapter "RV32/64G
-//! Instruction Set Listings". An opcode constant is the low 7 bits of an instruction; the other
-//! bits hold registers (`rd` is written, `rs1` and `rs2` are read), the exact operation and an
-//! immediate.
+//! Rewriter core: lifts linked RV32IM code, lays it out again at a new base, re-encodes every
+//! address in it and finds the run starts.
 
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+};
 
 use anyhow::{Context as _, Result};
 
-/// "Add upper immediate to pc": `rd = pc + (imm << 12)`. The instruction after it adds the low 12
-/// bits, so the pair reaches any address relative to itself.
-const AUIPC: u32 = 0x17;
-/// Conditional branches: `beq`, `bne`, `blt`, `bge`, `bltu` and `bgeu`. Bits 12 to 14 tell them
-/// apart, and flipping bit 12 gives the opposite condition.
-const BRANCH: u32 = 0x63;
-/// A branch holds a signed 13-bit byte offset: 4 KB backwards, two bytes less forwards.
-const BRANCH_REACH: u32 = 0x1000;
-/// "Jump and link": jumps to `pc + offset` and puts the return address in `rd`. With `rd = x0` it
-/// is a plain jump.
-const JAL: u32 = 0x6f;
-/// "Jump and link register": like [`JAL`], but jumps to `rs1 + imm`. Used for returns, calls
-/// through pointers, and calls through an [`AUIPC`] pair.
-const JALR: u32 = 0x67;
-/// A `jal` holds a signed 21-bit byte offset: 1 MB backwards, two bytes less forwards.
-const JAL_REACH: u32 = 0x0010_0000;
-/// Loads from `rs1 + imm`: `lb`, `lh`, `lw`, `lbu` and `lhu`.
-const LOAD: u32 = 0x03;
-/// "Load upper immediate": `rd = imm << 12`. A later instruction adds the low 12 bits to complete
-/// an absolute address.
-const LUI: u32 = 0x37;
-/// The whole instruction `addi x0, x0, 0`, the standard `nop`. Every field but the opcode is zero,
-/// so it equals [`OP_IMM`].
-const NOP: u32 = 0x13;
-/// The low 7 bits of an instruction are its opcode.
-const OPCODE_MASK: u32 = 0x7f;
-/// Arithmetic on a register and a 12-bit immediate: `addi`, `andi`, `slli` and so on.
-const OP_IMM: u32 = 0x13;
+use crate::{
+    check::{TRAP, exit_code},
+    layout::STACK_TOP,
+    riscv::{
+        AUIPC, BRANCH, BRANCH_REACH, JAL, JAL_REACH, JALR, LOAD, LUI, NOP, OP, OP_IMM, OPCODE_MASK,
+        STORE, UNIMP, fits, imm_b, imm_i, imm_j, imm_u, is_allowed, rd, rs1, rs2, set_b, set_i,
+        set_j, set_s, set_u,
+    },
+};
+
+/// `lui sp, STACK_TOP`. Stands in for our kernel, which will set `sp` before the program starts.
+const LOAD_STACK_TOP: u32 = set_u(LUI | (2 << 7_u32), STACK_TOP);
 /// Registers the compiler leaves for the guards: `s7`, `s8` and `s10`, which are `x23`, `x24` and
 /// `x26`.
 const RESERVED: [u32; 3] = [23, 24, 26];
-/// Stores to `rs1 + imm`: `sb`, `sh` and `sw`.
-const STORE: u32 = 0x23;
 
 /// Code as the linker left it.
 pub struct Code {
     /// Address of the first instruction.
     pub base: u32,
     pub words: Vec<u32>,
+    pub entry: u32,
     /// Values of the absolute relocations (`HI20`, `LO12_I`, `LO12_S`), by instruction address.
     pub absolute: BTreeMap<u32, u32>,
+    /// Old addresses of the data. The end is included, because the heap starts there.
+    pub data: RangeInclusive<u32>,
+    /// How far the data moves. A multiple of 4 KB keeps the halves of an address consistent.
+    pub data_shift: u32,
 }
 
 /// The address an instruction refers to, before the rewrite.
@@ -59,8 +44,8 @@ enum Fixup {
     None,
     Branch(u32),
     Jal(u32),
-    /// On an `auipc` and on the instruction after it, which adds the low part.
-    Pcrel(u32),
+    /// A `jal` to the trap exit.
+    Trap,
     Absolute(u32),
 }
 
@@ -73,220 +58,209 @@ struct Item {
     long: bool,
 }
 
-/// Where the old code went.
+/// Where the old code and data went.
 pub struct Labels {
     /// The end is included so that an address one past the code is an error, not data.
-    old: RangeInclusive<u32>,
+    code: RangeInclusive<u32>,
     new: BTreeMap<u32, u32>,
+    data: RangeInclusive<u32>,
+    data_shift: u32,
+    run_starts: BTreeSet<u32>,
 }
 
 impl Labels {
-    /// New address of an old instruction.
-    pub fn code(&self, addr: u32) -> Result<u32> {
-        self.new
-            .get(&addr)
-            .copied()
-            .with_context(|| format!("{addr:#x} is not an instruction"))
+    /// New address of an old instruction something jumps to, which makes it a run start.
+    pub fn target(&mut self, addr: u32) -> Result<u32> {
+        let new = lookup(&self.new, addr)?;
+        self.run_starts.insert(new);
+        Ok(new)
     }
 
-    /// New value of an old address: code moves, everything else stays.
-    pub fn moved(&self, addr: u32) -> Result<u32> {
-        if self.old.contains(&addr) {
-            self.code(addr)
-        } else {
-            Ok(addr)
+    /// New value of an address the program stores. Code it points to can be jumped to.
+    pub fn moved(&mut self, addr: u32) -> Result<u32> {
+        if self.code.contains(&addr) {
+            return self.target(addr);
         }
+        anyhow::ensure!(
+            self.data.contains(&addr),
+            "{addr:#x} is neither code nor data"
+        );
+        Ok(addr.wrapping_add(self.data_shift))
+    }
+
+    /// New addresses of the run starts found so far.
+    pub const fn run_starts(&self) -> &BTreeSet<u32> {
+        &self.run_starts
     }
 }
 
 pub struct Rewritten {
     pub words: Vec<u32>,
+    pub entry: u32,
     pub labels: Labels,
 }
 
-const fn fits(offset: u32, reach: u32) -> bool {
-    offset.wrapping_add(reach) < reach.wrapping_mul(2)
+fn lookup(new: &BTreeMap<u32, u32>, addr: u32) -> Result<u32> {
+    new.get(&addr)
+        .copied()
+        .with_context(|| format!("{addr:#x} is not an instruction"))
 }
 
-const fn imm_b(word: u32) -> u32 {
-    ((word.cast_signed() >> 31_u32) << 12_u32).cast_unsigned()
-        | (((word >> 7_u32) & 1) << 11_u32)
-        | (((word >> 25_u32) & 0x3f) << 5_u32)
-        | (((word >> 8_u32) & 0xf) << 1_u32)
+/// Registers an instruction names, as `[rd, rs1, rs2]`.
+const fn registers(word: u32) -> [Option<u32>; 3] {
+    match word & OPCODE_MASK {
+        LUI | AUIPC | JAL => [Some(rd(word)), None, None],
+        JALR | LOAD | OP_IMM => [Some(rd(word)), Some(rs1(word)), None],
+        BRANCH | STORE => [None, Some(rs1(word)), Some(rs2(word))],
+        OP => [Some(rd(word)), Some(rs1(word)), Some(rs2(word))],
+        _ => [None; 3],
+    }
 }
 
-const fn imm_i(word: u32) -> u32 {
-    (word.cast_signed() >> 20_u32).cast_unsigned()
+/// risc0's `_start` up to its call: `la gp, __global_pointer$`, `la sp, STACK_TOP` and
+/// `lw sp, 0(sp)`.
+fn is_start_up(words: &[u32]) -> bool {
+    matches!(words, [la_gp, add_gp, la_sp, add_sp, 0x0001_2103, ..]
+        if la_gp & 0xfff == 0x197
+            && add_gp & 0x000f_ffff == 0x0001_8193
+            && la_sp & 0xfff == 0x117
+            && add_sp & 0x000f_ffff == 0x0001_0113)
 }
 
-const fn imm_j(word: u32) -> u32 {
-    ((word.cast_signed() >> 31_u32) << 20_u32).cast_unsigned()
-        | (word & 0x000f_f000)
-        | (((word >> 20_u32) & 1) << 11_u32)
-        | (((word >> 21_u32) & 0x3ff) << 1_u32)
-}
-
-const fn imm_s(word: u32) -> u32 {
-    ((word.cast_signed() >> 25_u32) << 5_u32).cast_unsigned() | ((word >> 7_u32) & 0x1f)
-}
-
-const fn imm_u(word: u32) -> u32 {
-    word & 0xffff_f000
-}
-
-const fn set_b(word: u32, offset: u32) -> u32 {
-    (word & 0x01ff_f07f)
-        | (((offset >> 12_u32) & 1) << 31_u32)
-        | (((offset >> 5_u32) & 0x3f) << 25_u32)
-        | (((offset >> 1_u32) & 0xf) << 8_u32)
-        | (((offset >> 11_u32) & 1) << 7_u32)
-}
-
-/// Sets the low 12 bits of `value`.
-const fn set_i(word: u32, value: u32) -> u32 {
-    (word & 0x000f_ffff) | ((value & 0xfff) << 20_u32)
-}
-
-const fn set_j(word: u32, offset: u32) -> u32 {
-    (word & 0xfff)
-        | (((offset >> 20_u32) & 1) << 31_u32)
-        | (((offset >> 1_u32) & 0x3ff) << 21_u32)
-        | (((offset >> 11_u32) & 1) << 20_u32)
-        | (offset & 0x000f_f000)
-}
-
-/// Sets the low 12 bits of `value`.
-const fn set_s(word: u32, value: u32) -> u32 {
-    (word & 0x01ff_f07f) | (((value >> 5_u32) & 0x7f) << 25_u32) | ((value & 0x1f) << 7_u32)
-}
-
-/// Sets the high 20 bits of `value`, rounded so that a sign-extended low part completes it.
-const fn set_u(word: u32, value: u32) -> u32 {
-    (word & 0xfff) | (value.wrapping_add(0x800) & 0xffff_f000)
-}
-
-/// Registers an RV32IM instruction names, as `[rd, rs1, rs2]`. `None` for an unknown instruction.
-const fn registers(word: u32) -> Option<[Option<u32>; 3]> {
-    let rd = Some((word >> 7_u32) & 0x1f);
-    let rs1 = Some((word >> 15_u32) & 0x1f);
-    let rs2 = Some((word >> 20_u32) & 0x1f);
-    Some(match word & OPCODE_MASK {
-        LUI | AUIPC | JAL => [rd, None, None],
-        JALR | LOAD | OP_IMM => [rd, rs1, None],
-        BRANCH | STORE => [None, rs1, rs2],
-        // register-register, with M
-        0x33 => [rd, rs1, rs2],
-        // ecall, ebreak, unimp
-        0x73 if matches!(word, 0x0000_0073 | 0x0010_0073 | 0xc000_1073) => [None; 3],
-        _ => return None,
-    })
-}
-
-/// The address an `auipc` and the instruction after it compute together.
-fn pcrel_target(addr: u32, auipc: u32, next: u32) -> Result<u32> {
-    let low = match next & OPCODE_MASK {
-        JALR | LOAD | OP_IMM => imm_i(next),
-        STORE => imm_s(next),
-        _ => anyhow::bail!("auipc at {addr:#x} is not followed by its use"),
-    };
-    anyhow::ensure!(
-        (next >> 15_u32) & 0x1f == (auipc >> 7_u32) & 0x1f,
-        "auipc at {addr:#x} is not followed by its use"
-    );
-    Ok(addr.wrapping_add(imm_u(auipc)).wrapping_add(low))
-}
-
-/// Turns the code into items. With `pad`, a `nop` goes before every instruction and takes its
-/// label, except inside an `auipc` pair.
+/// Turns the code into items: replaces the start-up code, makes every `auipc` and `jalr` call a
+/// `jal`, and every `unimp` a jump to the trap exit. With `pad`, a `nop` goes before every item
+/// and takes its label.
 fn lift(code: &Code, pad: bool) -> Result<Vec<Item>> {
-    let mut items = Vec::new();
-    let mut previous = None::<(u32, u32)>;
-    let following = code.words.iter().skip(1).copied().map(Some).chain([None]);
-    for ((addr, &word), next) in (code.base..).step_by(4).zip(&code.words).zip(following) {
-        let regs = registers(word)
-            .with_context(|| format!("unknown instruction {word:#010x} at {addr:#x}"))?;
-        if let Some(reg) = regs.into_iter().flatten().find(|reg| RESERVED.contains(reg)) {
+    for (addr, &word) in (code.base..).step_by(4).zip(&code.words) {
+        anyhow::ensure!(
+            is_allowed(word) || word == UNIMP,
+            "unsupported instruction {word:#010x} at {addr:#x}"
+        );
+        if let Some(reg) = registers(word)
+            .into_iter()
+            .flatten()
+            .find(|reg| RESERVED.contains(reg))
+        {
             anyhow::bail!("reserved register x{reg} is used at {addr:#x}");
         }
+    }
 
+    let mut items = Vec::new();
+    let mut addr = code.base;
+    let mut rest = code.words.as_slice();
+    while let Some((&word, after)) = rest.split_first() {
         let opcode = word & OPCODE_MASK;
-        let auipc_before = previous.filter(|&(_, before)| before & OPCODE_MASK == AUIPC);
-        let fixup = if let Some((auipc_addr, auipc)) = auipc_before {
-            Fixup::Pcrel(pcrel_target(auipc_addr, auipc, word)?)
+        let mut taken = 1_u32;
+        let (new_word, fixup) = if addr == code.entry {
+            anyhow::ensure!(
+                is_start_up(rest),
+                "the entry point {addr:#x} is not risc0's start-up code"
+            );
+            taken = 5;
+            (LOAD_STACK_TOP, Fixup::None)
         } else if opcode == AUIPC {
-            let next = next.with_context(|| format!("auipc at {addr:#x} ends the code"))?;
-            Fixup::Pcrel(pcrel_target(addr, word, next)?)
+            let jalr = after
+                .first()
+                .copied()
+                .filter(|&next| next & OPCODE_MASK == JALR && rs1(next) == rd(word))
+                .with_context(|| format!("auipc at {addr:#x} is not part of a call"))?;
+            taken = 2;
+            let target = addr.wrapping_add(imm_u(word)).wrapping_add(imm_i(jalr));
+            (JAL | (rd(jalr) << 7_u32), Fixup::Jal(target))
+        } else if word == UNIMP {
+            (JAL, Fixup::Trap)
         } else if let Some(&value) = code.absolute.get(&addr) {
-            Fixup::Absolute(value)
+            (word, Fixup::Absolute(value))
         } else {
-            match opcode {
+            let fixup = match opcode {
                 BRANCH => Fixup::Branch(addr.wrapping_add(imm_b(word))),
                 JAL => Fixup::Jal(addr.wrapping_add(imm_j(word))),
                 _ => Fixup::None,
-            }
+            };
+            (word, fixup)
         };
 
         let mut label = Some(addr);
-        if pad && auipc_before.is_none() {
-            items.push(Item { word: NOP, fixup: Fixup::None, label: label.take(), long: false });
+        if pad {
+            items.push(Item {
+                word: NOP,
+                fixup: Fixup::None,
+                label: label.take(),
+                long: false,
+            });
         }
-        items.push(Item { word, fixup, label, long: false });
-        previous = Some((addr, word));
+        items.push(Item {
+            word: new_word,
+            fixup,
+            label,
+            long: false,
+        });
+        addr = addr.wrapping_add(taken.wrapping_mul(4));
+        rest = rest
+            .get(usize::try_from(taken)?..)
+            .context("the code ends inside a replaced sequence")?;
     }
     Ok(items)
 }
 
+/// Address of every item, then the end of the code.
 fn addresses(items: &[Item], base: u32) -> Vec<u32> {
-    items
-        .iter()
-        .scan(base, |next, item| {
-            let addr = *next;
-            *next = addr.wrapping_add(if item.long { 8 } else { 4 });
-            Some(addr)
-        })
-        .collect()
+    let mut next = base;
+    let mut addrs = vec![base];
+    for item in items {
+        next = next.wrapping_add(if item.long { 8 } else { 4 });
+        addrs.push(next);
+    }
+    addrs
 }
 
-/// Lays the code out at `base` and re-encodes every address in it.
+/// Lays the code out at `base`, followed by the trap exit, and re-encodes every address in it.
 pub fn rewrite(code: &Code, base: u32, pad: bool) -> Result<Rewritten> {
     let mut items = lift(code, pad)?;
-    let old_end = code
-        .base
-        .wrapping_add(u32::try_from(code.words.len())?.wrapping_mul(4));
 
     // Widening a branch moves everything after it, which can put other branches out of reach.
-    let (addrs, labels) = loop {
+    let (addrs, new) = loop {
         let addrs = addresses(&items, base);
-        let labels = Labels {
-            old: code.base..=old_end,
-            new: items
-                .iter()
-                .zip(&addrs)
-                .filter_map(|(item, &addr)| Some((item.label?, addr)))
-                .collect(),
-        };
+        let new: BTreeMap<_, _> = items
+            .iter()
+            .zip(&addrs)
+            .filter_map(|(item, &addr)| Some((item.label?, addr)))
+            .collect();
         let mut widened = false;
         for (item, &addr) in items.iter_mut().zip(&addrs) {
             if let Fixup::Branch(target) = item.fixup
                 && !item.long
-                && !fits(labels.code(target)?.wrapping_sub(addr), BRANCH_REACH)
+                && !fits(lookup(&new, target)?.wrapping_sub(addr), BRANCH_REACH)
             {
                 item.long = true;
                 widened = true;
             }
         }
         if !widened {
-            break (addrs, labels);
+            break (addrs, new);
         }
     };
+    let trap = addrs.last().copied().context("no code")?;
+
+    let old_end = code
+        .base
+        .wrapping_add(u32::try_from(code.words.len())?.wrapping_mul(4));
+    let mut labels = Labels {
+        code: code.base..=old_end,
+        new,
+        data: code.data.clone(),
+        data_shift: code.data_shift,
+        run_starts: BTreeSet::new(),
+    };
+    let entry = labels.target(code.entry)?;
 
     let mut words = Vec::new();
-    for (item, &addr) in items.iter().zip(&addrs) {
+    for ((item, &addr), &next) in items.iter().zip(&addrs).zip(addrs.iter().skip(1)) {
         let opcode = item.word & OPCODE_MASK;
         match item.fixup {
             Fixup::None => words.push(item.word),
             Fixup::Branch(target) => {
-                let target = labels.code(target)?;
+                let target = labels.target(target)?;
                 if item.long {
                     let jal_addr = addr.wrapping_add(4);
                     let offset = target.wrapping_sub(jal_addr);
@@ -294,113 +268,165 @@ pub fn rewrite(code: &Code, base: u32, pad: bool) -> Result<Rewritten> {
                     anyhow::ensure!(fits(offset, JAL_REACH), "branch at {addr:#x} is too far");
                     words.push(set_b(item.word ^ 0x1000, 8));
                     words.push(set_j(JAL, offset));
+                    labels.run_starts.insert(jal_addr);
                 } else {
                     words.push(set_b(item.word, target.wrapping_sub(addr)));
                 }
             }
-            Fixup::Jal(target) => {
-                let offset = labels.code(target)?.wrapping_sub(addr);
+            Fixup::Jal(_) | Fixup::Trap => {
+                let target = if let Fixup::Jal(target) = item.fixup {
+                    labels.target(target)?
+                } else {
+                    trap
+                };
+                let offset = target.wrapping_sub(addr);
                 anyhow::ensure!(fits(offset, JAL_REACH), "jal at {addr:#x} is too far");
                 words.push(set_j(item.word, offset));
-            }
-            Fixup::Pcrel(target) => {
-                let target = labels.moved(target)?;
-                words.push(match opcode {
-                    AUIPC => set_u(item.word, target.wrapping_sub(addr)),
-                    STORE => set_s(item.word, target.wrapping_sub(addr.wrapping_sub(4))),
-                    _ => set_i(item.word, target.wrapping_sub(addr.wrapping_sub(4))),
-                });
             }
             Fixup::Absolute(value) => {
                 let value = labels.moved(value)?;
                 words.push(match opcode {
                     LUI => set_u(item.word, value),
-                    JALR | LOAD | OP_IMM => set_i(item.word, value),
+                    LOAD | OP_IMM => set_i(item.word, value),
                     STORE => set_s(item.word, value),
                     _ => anyhow::bail!("relocation on an unexpected instruction at {addr:#x}"),
                 });
             }
         }
+        // A run ends at every branch and jump, so the next one starts right after.
+        if matches!(opcode, BRANCH | JAL | JALR) && next != trap {
+            labels.run_starts.insert(next);
+        }
     }
-    Ok(Rewritten { words, labels })
+    words.extend(exit_code(TRAP));
+    Ok(Rewritten {
+        words,
+        entry,
+        labels,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        check::check_code,
+        layout::{CODE, GLOBALS},
+    };
 
+    const NEW: u32 = CODE.start;
     const OLD: u32 = 0x0020_0800;
-    const NEW: u32 = 0x2000_0000;
+    const OLD_DATA: u32 = 0x0021_d000;
+    /// `jalr x0, 0(ra)`.
+    const RET: u32 = 0x8067;
+    const START_UP: [u32; 5] = [0x197, 0x0001_8193, 0x117, 0x0001_0113, 0x0001_2103];
 
-    /// A branch, a `jal`, a call through an `auipc` pair and a `lui` pair holding a code address.
+    fn code(body: &[u32], absolute: &[(u32, u32)]) -> Code {
+        Code {
+            base: OLD,
+            words: START_UP.iter().chain(body).copied().collect(),
+            entry: OLD,
+            absolute: absolute
+                .iter()
+                .map(|&(offset, value)| (OLD.wrapping_add(offset), value))
+                .collect(),
+            data: OLD_DATA..=OLD_DATA.wrapping_add(0x100),
+            data_shift: GLOBALS.wrapping_sub(OLD_DATA),
+        }
+    }
+
+    /// Start-up code, a call, `unimp`, and a function that loads a data and a code address.
     fn sample() -> Code {
-        let words = vec![
-            // beq x0, x0, +8
-            set_b(BRANCH, 8),
-            // jal x0, -4
-            set_j(JAL, 0_u32.wrapping_sub(4)),
-            // auipc ra, 0; jalr ra, -8(ra)
-            0x97,
-            set_i(0x0000_80e7, 0_u32.wrapping_sub(8)),
-            // lui a0, hi; addi a0, a0, lo
-            set_u(0x537, OLD.wrapping_add(4)),
-            set_i(0x0005_0513, OLD.wrapping_add(4)),
-        ];
-        let absolute = [16, 20]
-            .into_iter()
-            .map(|offset| (OLD.wrapping_add(offset), OLD.wrapping_add(4)))
+        let data = OLD_DATA.wrapping_add(4);
+        let function = OLD.wrapping_add(32);
+        code(
+            &[
+                // +20: auipc ra, 0; jalr ra, 12(ra)
+                0x97,
+                set_i(0x0000_80e7, 12),
+                UNIMP,
+                // +32: lui a0, hi; addi a0, a0, lo
+                set_u(0x537, data),
+                set_i(0x0005_0513, data),
+                // +40: beq x0, x0, -8
+                set_b(BRANCH, 0_u32.wrapping_sub(8)),
+                // +44: lui a1, hi; addi a1, a1, lo
+                set_u(0x5b7, function),
+                set_i(0x0005_8593, function),
+                RET,
+            ],
+            &[(32, data), (36, data), (44, function), (48, function)],
+        )
+    }
+
+    /// The checker's verdict on rewritten code.
+    fn accepted(rewritten: &Rewritten) -> bool {
+        let table: Vec<_> = (NEW..)
+            .step_by(4)
+            .zip(&rewritten.words)
+            .map(|(addr, _)| u8::from(rewritten.labels.run_starts().contains(&addr)))
             .collect();
-        Code { base: OLD, words, absolute }
+        check_code(&rewritten.words, &table, rewritten.entry).is_ok()
     }
 
     #[test]
-    fn same_base_without_padding_changes_nothing() {
-        let code = sample();
-        assert_eq!(rewrite(&code, OLD, false).unwrap().words, code.words);
+    fn rewrites_calls_unimp_and_addresses() {
+        let rewritten = rewrite(&sample(), NEW, false).unwrap();
+        let function = NEW.wrapping_add(12);
+        let data = GLOBALS.wrapping_add(4);
+        let mut expected = vec![
+            LOAD_STACK_TOP,
+            // +4: jal ra, function
+            set_j(0xef, 8),
+            // +8: jal x0, trap
+            set_j(JAL, 28),
+            // +12: the function
+            set_u(0x537, data),
+            set_i(0x0005_0513, data),
+            set_b(BRANCH, 0_u32.wrapping_sub(8)),
+            set_u(0x5b7, function),
+            set_i(0x0005_8593, function),
+            RET,
+        ];
+        expected.extend(exit_code(TRAP));
+        assert_eq!(rewritten.words, expected);
+        assert_eq!(rewritten.entry, NEW);
+        let run_starts = [0, 8, 12, 24].map(|offset| NEW.wrapping_add(offset));
+        assert_eq!(*rewritten.labels.run_starts(), BTreeSet::from(run_starts));
     }
 
     #[test]
-    fn padded_code_at_a_new_base_keeps_its_targets() {
-        let words = rewrite(&sample(), NEW, true).unwrap().words;
-        // A nop before each instruction, none inside the auipc pair.
-        assert_eq!(words.len(), 11);
-        // beq at +4 to the nop of old +8, now at +16.
-        assert_eq!(imm_b(words[1]), 12);
-        // jal at +12 to the nop of old +0.
-        assert_eq!(imm_j(words[3]), 0_u32.wrapping_sub(12));
-        // auipc at +20 calls the nop of old +0.
-        assert_eq!(
-            imm_u(words[5]).wrapping_add(imm_i(words[6])),
-            0_u32.wrapping_sub(20)
-        );
-        // lui pair holds the nop of old +4, now at +8.
-        assert_eq!(
-            imm_u(words[8]).wrapping_add(imm_i(words[10])),
-            NEW.wrapping_add(8)
-        );
+    fn checker_accepts_rewritten_code() {
+        assert!(accepted(&rewrite(&sample(), NEW, false).unwrap()));
+        assert!(accepted(&rewrite(&sample(), NEW, true).unwrap()));
     }
 
     #[test]
     fn branch_out_of_reach_becomes_opposite_branch_over_jal() {
-        let mut words = vec![NOP; 514];
+        let mut body = vec![NOP; 514];
         // beq x0, x0 to the last instruction
-        words[0] = set_b(BRANCH, 0x804);
-        let code = Code { base: OLD, words, absolute: BTreeMap::new() };
-        let words = rewrite(&code, NEW, true).unwrap().words;
-        // bne x0, x0, +8
-        assert_eq!(words[1], set_b(BRANCH ^ 0x1000, 8));
-        // jal at +8 to the nop of the last instruction, at +4108.
-        assert_eq!(words[2] & OPCODE_MASK, JAL);
-        assert_eq!(imm_j(words[2]), 0x1004);
+        body[0] = set_b(BRANCH, 0x804);
+        body[513] = RET;
+        let rewritten = rewrite(&code(&body, &[]), NEW, true).unwrap();
+        // bne x0, x0, +8, at +12
+        assert_eq!(rewritten.words[3], set_b(BRANCH ^ 0x1000, 8));
+        // jal at +16 to the nop of the last instruction, at +4116.
+        assert_eq!(rewritten.words[4], set_j(JAL, 0x1004));
+        assert!(accepted(&rewritten));
     }
 
     #[test]
-    fn registers_of_known_instructions() {
-        // and s7, s0, s10
-        assert_eq!(registers(0x01a4_7bb3), Some([Some(23), Some(8), Some(26)]));
-        // unimp
-        assert_eq!(registers(0xc000_1073), Some([None; 3]));
-        // csrrw s7, cycle, s8
-        assert_eq!(registers(0xc00c_1bf3), None);
+    fn rejects_code_it_cannot_rewrite() {
+        // An address that is neither code nor data.
+        let stray = code(&[0x537, RET], &[(20, 0x1000)]);
+        assert!(rewrite(&stray, NEW, false).is_err());
+        // An auipc that is not a call, and a reserved register: and s7, s0, s10.
+        for word in [0x517, 0x01a4_7bb3] {
+            assert!(rewrite(&code(&[word, RET], &[]), NEW, false).is_err());
+        }
+        // Different start-up code.
+        let mut other = code(&[RET], &[]);
+        other.words[4] = NOP;
+        assert!(rewrite(&other, NEW, false).is_err());
     }
 }
