@@ -3521,7 +3521,10 @@ mod tests {
     use lee::{
         AccountId, BoundaryStep, PublicationsPage,
         error::{InvalidProgramBehaviorError, LeeError},
-        privacy_preserving_transaction::circuit::ProgramCatalog,
+        privacy_preserving_transaction::{
+            Message, PrivacyPreservingTransaction, WitnessSet,
+            circuit::{ProgramCatalog, Proof},
+        },
         program::Program,
     };
     use lee_core::{
@@ -4990,6 +4993,40 @@ mod tests {
         );
         assert_eq!(wallet.storage.last_synced_block(), 1);
         assert_eq!(wallet.spent_nullifiers.covered(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_sync_halves_a_block_range_whose_response_is_too_large() {
+        // 15 blocks holding this exceed the server's 10 MiB limit, 7 do not.
+        let tx = LeeTransaction::PrivacyPreserving(PrivacyPreservingTransaction::new(
+            Message::default(),
+            WitnessSet::from_raw_parts(Vec::new(), Proof::from_inner(vec![0; 600_000])),
+        ));
+        let requested: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let mut sequencer = RpcModule::new(Arc::clone(&requested));
+        sequencer
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(15_u64))
+            })
+            .unwrap();
+        sequencer
+            .register_method("getBlockRange", move |params, requested, _| {
+                let (start, end) = params.parse::<(u64, u64)>()?;
+                requested.lock().unwrap().push((start, end));
+                Ok::<_, ErrorObjectOwned>(
+                    (start..=end)
+                        .map(|id| produce_dummy_block(id, None, vec![tx.clone()]))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap();
+        let (mut wallet, _home, _sequencer) = served_wallet(sequencer).await;
+
+        assert_eq!(wallet.sync_to_latest_block().await.unwrap(), 15);
+        assert_eq!(
+            *requested.lock().unwrap(),
+            [(1, 15), (1, 7), (8, 14), (15, 15)]
+        );
     }
 
     #[tokio::test]
