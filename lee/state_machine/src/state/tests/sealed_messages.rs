@@ -254,3 +254,67 @@ fn a_refused_publication_stops_the_proof_even_of_no_durable_async_message() {
         }
     }
 }
+
+#[test]
+fn a_sealed_message_to_a_shared_account_is_received_by_a_shared_witness_only() {
+    let keys = test_private_account_keys_2();
+    let shared = Recipient {
+        kind: PrivateAccountKind::Shared,
+        ..recipient()
+    };
+    let destination = Actor::new(shared.address(), scripted_id());
+    assert_eq!(destination.account_id, keys.clone().shared().account_id());
+    let mut state = V03State::new().with_test_programs();
+    let proven = proven_script(
+        &Script::default().send_async(destination, &Script::write(b"received".to_vec())),
+        false,
+        sealed_to(shared.clone()),
+    )
+    .unwrap();
+    state
+        .transition_from_privacy_preserving_transaction(&private_tx(proven, vec![], &[]), 1, 0)
+        .unwrap();
+
+    let [(position, Publication::Sealed(sealed))] =
+        <[_; 1]>::try_from(state.publications_from(0).collect::<Vec<_>>()).unwrap()
+    else {
+        panic!("the async message to a private account is sealed");
+    };
+    let (body, opened, rho) = keys.open(&sealed).unwrap();
+    assert_eq!((body.to, opened), (destination, shared));
+
+    let membership_proof = state.get_proof_for_position(position).unwrap();
+    let receive = |witness: PrivateWitness| {
+        execute_and_prove(
+            ProvingInput {
+                private_witnesses: vec![witness],
+                ..proving_input(TransactionEntry::Async(MessageWitness {
+                    body: body.clone(),
+                    rho: Some(rho),
+                    membership_proof: membership_proof.clone(),
+                    filler: DummyOutput::default(),
+                }))
+            },
+            &Simulation::default(),
+            &scripted_programs(),
+            |_| SenderPresentation::Canonical,
+            |_, _| false,
+            no_seal,
+        )
+    };
+
+    assert!(matches!(
+        execution_error(receive(keys.init_witness())),
+        ExecutionError::UndeclaredActor { actor } if actor == destination
+    ));
+    let proven =
+        receive(keys.clone().shared().init_witness()).expect("a shared witness receives it");
+    state
+        .transition_from_privacy_preserving_transaction(&private_tx(proven, vec![], &[]), 2, 0)
+        .unwrap();
+    assert!(state.is_spent(&Nullifier::for_message(
+        &keys.nsk(),
+        &sealed.commitment,
+        position
+    )));
+}

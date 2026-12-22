@@ -211,6 +211,7 @@ typedef enum FfiAccountIdentityKind {
   FfiAccountIdentityKind_PrivatePdaShared = 8,
   FfiAccountIdentityKind_PublicPda = 9,
   FfiAccountIdentityKind_PublicForeign = 10,
+  FfiAccountIdentityKind_PrivateSharedForeign = 11,
 } FfiAccountIdentityKind;
 
 /**

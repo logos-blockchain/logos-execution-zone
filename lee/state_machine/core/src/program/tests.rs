@@ -196,6 +196,28 @@ fn for_private_pda_matches_pinned_value() {
     assert_eq!(actual, expected);
 }
 
+/// Pins the shared account ID: changing its prefix, input ordering or hash breaks this test.
+#[test]
+fn for_shared_private_account_matches_pinned_value() {
+    let npk = NullifierPublicKey([3; 32]);
+    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let expected = AccountId::new([
+        37, 190, 68, 90, 212, 221, 134, 181, 187, 76, 113, 69, 144, 170, 183, 234, 230, 135, 147,
+        186, 183, 203, 249, 91, 160, 157, 220, 195, 19, 57, 192, 112,
+    ]);
+    assert_eq!(AccountId::for_shared_private_account(&npk, &vpk), expected);
+}
+
+#[test]
+fn a_shared_account_id_differs_from_the_regular_one_under_the_same_keys() {
+    let npk = NullifierPublicKey([3; 32]);
+    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    assert_ne!(
+        AccountId::for_shared_private_account(&npk, &vpk),
+        AccountId::for_regular_private_account(&npk, &vpk),
+    );
+}
+
 /// Two groups with different viewing keys at the same (program, seed) get different addresses.
 #[test]
 fn for_private_pda_differs_for_different_npk() {
@@ -288,19 +310,20 @@ fn for_immutable_mirror_differs_for_different_header() {
 #[cfg(feature = "host")]
 #[test]
 fn private_account_kind_header_round_trips() {
-    let regular = PrivateAccountKind::Regular;
-    let pda = PrivateAccountKind::Pda {
-        account_id: AccountId::new([1; 32]),
-        seed: PdaSeed::new([2_u8; 32]),
-    };
-    assert_eq!(
-        PrivateAccountKind::from_header_bytes(&regular.to_header_bytes()),
-        Some(regular)
-    );
-    assert_eq!(
-        PrivateAccountKind::from_header_bytes(&pda.to_header_bytes()),
-        Some(pda)
-    );
+    let kinds = [
+        PrivateAccountKind::Regular,
+        PrivateAccountKind::Pda {
+            account_id: AccountId::new([1; 32]),
+            seed: PdaSeed::new([2_u8; 32]),
+        },
+        PrivateAccountKind::Shared,
+    ];
+    for kind in kinds {
+        assert_eq!(
+            PrivateAccountKind::from_header_bytes(&kind.to_header_bytes()),
+            Some(kind)
+        );
+    }
 }
 
 #[cfg(feature = "host")]
@@ -308,6 +331,14 @@ fn private_account_kind_header_round_trips() {
 fn private_account_kind_unknown_discriminant_returns_none() {
     let mut bytes = [0_u8; PrivateAccountKind::HEADER_LEN];
     bytes[0] = 0xFF;
+    assert_eq!(PrivateAccountKind::from_header_bytes(&bytes), None);
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_header_with_the_first_unused_discriminant_is_refused() {
+    let mut bytes = [0_u8; PrivateAccountKind::HEADER_LEN];
+    bytes[0] = 3;
     assert_eq!(PrivateAccountKind::from_header_bytes(&bytes), None);
 }
 
@@ -319,7 +350,11 @@ fn a_private_account_kind_header_has_a_pinned_layout() {
     pda[33..].fill(2);
 
     assert_eq!(PrivateAccountKind::HEADER_LEN, 65);
+    let mut shared = [0; PrivateAccountKind::HEADER_LEN];
+    shared[0] = 2;
+
     assert_eq!(PrivateAccountKind::Regular.to_header_bytes(), [0; 65]);
+    assert_eq!(PrivateAccountKind::Shared.to_header_bytes(), shared);
     assert_eq!(
         PrivateAccountKind::Pda {
             account_id: AccountId::new([1; 32]),
@@ -351,6 +386,10 @@ fn for_private_account_dispatches_correctly() {
             }
         ),
         AccountId::for_private_pda(&program_id, &seed, &npk, &vpk),
+    );
+    assert_eq!(
+        AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Shared),
+        AccountId::for_shared_private_account(&npk, &vpk),
     );
 }
 

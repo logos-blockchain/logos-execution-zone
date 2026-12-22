@@ -937,10 +937,12 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 nsk: keys.private_key_holder.nullifier_secret_key(),
                 vpk,
             },
-            lee_core::PrivateAccountKind::Regular => AccountIdentity::PrivateShared {
+            lee_core::PrivateAccountKind::Shared => AccountIdentity::PrivateShared {
                 ask: keys.private_key_holder.authorization_secret_key,
                 vpk,
             },
+            // Sent to the group's keys as a regular account: spent like an owned one.
+            lee_core::PrivateAccountKind::Regular => AccountIdentity::PrivateOwned(account_id),
         })
     }
 

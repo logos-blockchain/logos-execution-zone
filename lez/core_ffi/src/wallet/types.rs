@@ -240,6 +240,7 @@ pub enum FfiAccountIdentityKind {
     PrivatePdaShared = 8,
     PublicPda = 9,
     PublicForeign = 10,
+    PrivateSharedForeign = 11,
 }
 
 /// An account identity used by `AccountManager`.
@@ -463,6 +464,11 @@ impl From<AccountIdentity> for FfiAccountIdentity {
                         kind: FfiAccountIdentityKind::PrivateForeign,
                         ..identity
                     },
+                    PrivateAccountKind::Shared => Self {
+                        kind: FfiAccountIdentityKind::PrivateSharedForeign,
+                        account_id: AccountId::for_private_account(&npk, &vpk, &kind).into(),
+                        ..identity
+                    },
                     PrivateAccountKind::Pda {
                         account_id: authority,
                         seed,
@@ -570,7 +576,9 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
             FfiAccountIdentityKind::PrivateOwned | FfiAccountIdentityKind::PrivatePdaOwned => {
                 Ok(Self::PrivateOwned(value.account_id.into()))
             }
-            FfiAccountIdentityKind::PrivateForeign | FfiAccountIdentityKind::PrivatePdaForeign => {
+            FfiAccountIdentityKind::PrivateForeign
+            | FfiAccountIdentityKind::PrivatePdaForeign
+            | FfiAccountIdentityKind::PrivateSharedForeign => {
                 let vpk = if value.viewing_public_key_len == 1184 {
                     let slice = unsafe {
                         slice::from_raw_parts(
@@ -590,11 +598,13 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                         account_id: value.authority.into(),
                         seed: value.seed.into(),
                     }
+                } else if matches!(value.kind, FfiAccountIdentityKind::PrivateSharedForeign) {
+                    PrivateAccountKind::Shared
                 } else {
                     PrivateAccountKind::Regular
                 };
 
-                if matches!(kind, PrivateAccountKind::Pda { .. })
+                if !matches!(kind, PrivateAccountKind::Regular)
                     && AccountId::from(value.account_id)
                         != AccountId::for_private_account(&npk, &vpk, &kind)
                 {
@@ -852,6 +862,29 @@ mod tests {
             AccountIdentity::PrivateForeign { npk, vpk, kind }.into();
         contradictory.account_id.data[0] ^= 1;
 
+        assert_eq!(
+            AccountIdentity::try_from(&contradictory).unwrap_err(),
+            FfiOperationError::InvalidAccountId
+        );
+    }
+
+    #[test]
+    fn a_foreign_shared_address_is_filled_on_export_and_checked_on_import() {
+        let keys = keys().shared();
+        let identity = AccountIdentity::PrivateForeign {
+            npk: keys.npk(),
+            vpk: keys.vpk(),
+            kind: keys.kind().clone(),
+        };
+
+        let exported: FfiAccountIdentity = identity.clone().into();
+
+        assert_eq!(exported.kind, FfiAccountIdentityKind::PrivateSharedForeign);
+        assert_eq!(AccountId::from(exported.account_id), keys.account_id());
+        assert_eq!(AccountIdentity::try_from(&exported).unwrap(), identity);
+
+        let mut contradictory: FfiAccountIdentity = identity.into();
+        contradictory.account_id.data[0] ^= 1;
         assert_eq!(
             AccountIdentity::try_from(&contradictory).unwrap_err(),
             FfiOperationError::InvalidAccountId

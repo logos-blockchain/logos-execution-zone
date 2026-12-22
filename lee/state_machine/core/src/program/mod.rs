@@ -159,6 +159,8 @@ pub enum PrivateAccountKind {
         account_id: AccountId,
         seed: PdaSeed,
     },
+    /// A regular private account shared by a group.
+    Shared,
 }
 
 impl PrivateAccountKind {
@@ -167,10 +169,11 @@ impl PrivateAccountKind {
     /// ```text
     /// Regular:                  0x00 || [0u8; 64]
     /// Pda { account_id, seed }: 0x01 || account_id (32) || seed (32)
+    /// Shared:                   0x02 || [0u8; 64]
     /// ```
     ///
-    /// Both variants are zero-padded to the same length so all ciphertexts are the same size,
-    /// preventing observers from distinguishing `Regular` from `Pda` via ciphertext length.
+    /// All variants are zero-padded to the same length so all ciphertexts are the same size,
+    /// preventing observers from distinguishing the kinds via ciphertext length.
     /// `HEADER_LEN` equals the borsh size of the largest variant (`Pda`): 1 + 32 + 32 = 65.
     pub const HEADER_LEN: usize = 65;
 
@@ -285,6 +288,7 @@ impl AccountId {
             PrivateAccountKind::Pda { account_id, seed } => {
                 Self::for_private_pda(account_id, seed, npk, vpk)
             }
+            PrivateAccountKind::Shared => Self::for_shared_private_account(npk, vpk),
         }
     }
 

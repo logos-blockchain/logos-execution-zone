@@ -887,25 +887,8 @@ impl AccountManager {
             .private_states()
             .find(|pre| pre.pre_state.account_id == payer)
             .ok_or(ExecutionFailureKind::KeyNotFoundError)?;
-        let (npk, kind) = match &pre.kind {
-            WitnessKind::Regular(RegularKey::Authorized(ask) | RegularKey::FeeOnly(ask)) => (
-                NullifierPublicKey::from(&NullifierSecretKey::from(ask)),
-                PrivateAccountKind::Regular,
-            ),
-            WitnessKind::Regular(RegularKey::Nullifying(nsk)) => {
-                (NullifierPublicKey::from(nsk), PrivateAccountKind::Regular)
-            }
-            WitnessKind::Pda {
-                nsk,
-                binding: (account_id, seed),
-            } => (
-                NullifierPublicKey::from(nsk),
-                PrivateAccountKind::Pda {
-                    account_id: *account_id,
-                    seed: *seed,
-                },
-            ),
-        };
+        let npk = NullifierPublicKey::from(&pre.kind.nsk());
+        let kind = pre.kind.account_kind();
         Ok(RecipientEncryption {
             recipient: Recipient {
                 npk,
@@ -1034,6 +1017,7 @@ fn note_esk(pre: &AccountPreparedData) -> EphemeralSecretKey {
 fn witness_kind(kind: &PrivateAccountKind, key: RegularKey) -> WitnessKind {
     match kind {
         PrivateAccountKind::Regular => WitnessKind::Regular(key),
+        PrivateAccountKind::Shared => WitnessKind::Shared(key),
         PrivateAccountKind::Pda {
             account_id, seed, ..
         } => WitnessKind::Pda {

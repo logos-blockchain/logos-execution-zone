@@ -163,18 +163,21 @@ mod tests {
     const NPK: NullifierPublicKey = NullifierPublicKey([2; 32]);
     const ESK: EphemeralSecretKey = EphemeralSecretKey([3; 32]);
 
-    // A regular and a PDA recipient, each at its canonical address and at an alias.
-    fn recipients() -> [Recipient; 4] {
+    // A regular, a PDA and a shared recipient, each at its canonical address and at an alias.
+    fn recipients() -> [Recipient; 6] {
         let regular = PrivateAccountKind::Regular;
         let pda = PrivateAccountKind::Pda {
             account_id: AccountId::new([5; 32]),
             seed: PdaSeed::new([6; 32]),
         };
+        let shared = PrivateAccountKind::Shared;
         [
             (regular.clone(), None),
             (regular, Some([7; 32])),
             (pda.clone(), None),
             (pda, Some([7; 32])),
+            (shared.clone(), None),
+            (shared, Some([7; 32])),
         ]
         .map(|(kind, opening)| Recipient {
             npk: NPK,

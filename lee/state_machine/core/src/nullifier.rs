@@ -9,6 +9,7 @@ use crate::{
 };
 
 const PRIVATE_ACCOUNT_ID_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/Private/\x00\x00\x00\x00";
+const SHARED_ACCOUNT_ID_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/Shared/\x00\x00\x00\x00\x00";
 
 #[derive(
     Debug,
@@ -31,8 +32,23 @@ impl AccountId {
     /// viewing public keys.
     #[must_use]
     pub fn for_regular_private_account(npk: &NullifierPublicKey, vpk: &ViewingPublicKey) -> Self {
+        Self::private_account_id(PRIVATE_ACCOUNT_ID_PREFIX, npk, vpk)
+    }
+
+    /// Derives an [`AccountId`] for a shared regular private account from the nullifier and
+    /// viewing public keys.
+    #[must_use]
+    pub fn for_shared_private_account(npk: &NullifierPublicKey, vpk: &ViewingPublicKey) -> Self {
+        Self::private_account_id(SHARED_ACCOUNT_ID_PREFIX, npk, vpk)
+    }
+
+    fn private_account_id(
+        prefix: &[u8; 32],
+        npk: &NullifierPublicKey,
+        vpk: &ViewingPublicKey,
+    ) -> Self {
         let mut bytes = [0_u8; 32 + 32 + ViewingPublicKey::LEN];
-        bytes[0..32].copy_from_slice(PRIVATE_ACCOUNT_ID_PREFIX);
+        bytes[0..32].copy_from_slice(prefix);
         bytes[32..64].copy_from_slice(&npk.0);
         bytes[64..].copy_from_slice(&vpk.to_bytes());
 

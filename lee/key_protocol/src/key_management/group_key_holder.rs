@@ -426,6 +426,25 @@ mod tests {
         );
     }
 
+    /// Pins a group's shared regular account ID end to end, from the GMS through the shared
+    /// account ID formula.
+    #[test]
+    fn pinned_shared_account_id_end_to_end() {
+        let keys = GroupKeyHolder::from_gms([0; 32]).derive_regular_shared_account_keys(&[1; 32]);
+        let account_id = lee_core::account::AccountId::for_shared_private_account(
+            &keys.nullifier_public_key,
+            &keys.viewing.public_key,
+        );
+
+        assert_eq!(
+            account_id,
+            lee_core::account::AccountId::new([
+                131, 18, 195, 171, 38, 188, 226, 123, 37, 118, 4, 53, 132, 134, 150, 46, 144, 137,
+                227, 7, 80, 96, 111, 85, 33, 215, 129, 223, 154, 146, 146, 233,
+            ])
+        );
+    }
+
     /// Wallets persist `GroupKeyHolder` to disk and reload it on startup. This test pins
     /// the serde round-trip: serialize, deserialize, and assert the derived keys for a
     /// sample seed match on both sides. A silent encoding drift would corrupt every
