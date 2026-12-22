@@ -10,7 +10,7 @@ ARG LOGOSCTL_VERSION=0.3.2
 # The release archives' SHA-256, checked before install. Bump together with LOGOSCTL_VERSION.
 ARG LOGOSCTL_SHA256_X86_64=294fbcc6409a8851b7471582bdad2dbfaf681b5d1c67dfffec38ada925dc6762
 ARG LOGOSCTL_SHA256_AARCH64=e77ccd9c1a7e673c1a5533f2bcda03f84fd04e80f415ac414c378a897e5135fe
-ARG LEZ_CORE_VERSION=0.7.1
+ARG LEZ_CORE_VERSION=0.8.2
 
 # Empty unless overridden: `--build-context lez_core_lgx=<dir>` installs the .lgx in <dir> (e.g. a
 # release run's build artifact) instead of downloading LEZ_CORE_VERSION from the catalog.
