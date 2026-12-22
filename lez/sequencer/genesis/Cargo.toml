@@ -8,7 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-chain_state.workspace = true
+block_execution.workspace = true
 lee.workspace = true
 lee_core.workspace = true
 common.workspace = true

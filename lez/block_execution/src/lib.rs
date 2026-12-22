@@ -5,8 +5,10 @@ pub use apply::{
     validate_against_tip,
 };
 pub use ingest_error::BlockIngestError;
+pub use migration::{MigrationError, state_from_previous_era};
 
 pub mod apply;
 pub mod classify;
 pub mod full_stake_releases;
 pub mod ingest_error;
+pub mod migration;

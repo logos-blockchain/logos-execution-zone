@@ -1,9 +1,12 @@
-//! LEZ eras: the era ids and the table of past eras this node can replay.
+//! LEZ eras: the era ids, the table of past eras this node can replay, and the ABI of the
+//! libraries that replay them.
 //!
 //! Every era's block encoding starts with its [`EraId`] as 4 little-endian bytes, so any node can
 //! tell which era a block belongs to before it knows that era's block format.
 
 use std::fmt;
+
+pub mod abi;
 
 /// The era this code runs natively.
 pub const CURRENT_ERA: EraId = EraId(0);
@@ -99,6 +102,26 @@ mod tests {
     fn eras_are_classified_against_the_current_one() {
         assert_eq!(era_kind(CURRENT_ERA), EraKind::Current);
         assert_eq!(era_kind(EraId(CURRENT_ERA.0 + 1)), EraKind::Newer);
+    }
+
+    #[test]
+    fn a_buf_holds_its_bytes_until_dropped() {
+        let buf = abi::stable::Buf::from_vec(vec![1, 2, 3]);
+        assert_eq!(buf.as_slice(), &[1, 2, 3]);
+        drop(buf);
+
+        assert!(abi::stable::Buf::EMPTY.as_slice().is_empty());
+        assert!(abi::stable::Buf::from_vec(Vec::new()).as_slice().is_empty());
+    }
+
+    #[test]
+    fn a_slice_lends_the_bytes_it_was_made_from() {
+        let bytes = vec![1, 2, 3];
+        assert_eq!(
+            abi::stable::Slice::from(bytes.as_slice()).as_slice(),
+            &[1, 2, 3]
+        );
+        assert!(abi::stable::Slice::from(&[][..]).as_slice().is_empty());
     }
 
     #[test]

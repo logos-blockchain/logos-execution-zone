@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 common.workspace = true
+era_core.workspace = true
 fee_core.workspace = true
 lee.workspace = true
 lee_core = { workspace = true, features = ["host"] }

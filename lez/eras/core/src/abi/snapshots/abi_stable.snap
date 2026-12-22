@@ -1,0 +1,16 @@
+---
+source: lez/eras/core/src/abi/stable/tests.rs
+---
+era_info: unsafe extern "C" fn() -> era_core::abi::stable::EraInfo
+FreeBufFn: unsafe extern "C" fn(*mut u8, usize, usize)
+EraInfo: size 8, align 4
+  abi_version: offset 0
+  era_id: offset 4
+Slice: size 16, align 8
+  ptr: offset 0
+  len: offset 8
+Buf: size 32, align 8
+  ptr: offset 0
+  len: offset 8
+  cap: offset 16
+  free: offset 24

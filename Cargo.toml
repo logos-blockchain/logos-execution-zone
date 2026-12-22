@@ -18,6 +18,7 @@ members = [
   "lez/system_accounts",
   "lez/block_execution",
   "lez/eras/core",
+  "lez/eras/lib",
   "lez/chain_state",
   "lez/sequencer/core",
   "lez/sequencer/core/metrics",

@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+pub use chain_state::full_stake_releases::finality_depth;
 use chain_state::{ChainState, ChannelEntry, full_stake_releases};
 use common::block::Block;
 use kameo::actor::ActorRef;
@@ -27,12 +28,6 @@ pub struct JudgedUpdate {
     /// The `finally_absent_keys` of every held entry the chain may finalize with this update, by
     /// message.
     pub held_finally_absent_keys: Vec<(MsgId, BTreeSet<SequencerKey>)>,
-}
-
-/// The removal finality depth genesis set in `state`, `None` before genesis.
-#[must_use]
-pub fn finality_depth(state: &lee::V03State) -> Option<u64> {
-    crate::committee_discovery::channel_params(state).map(|params| params.finality_depth)
 }
 
 /// The keys `block`, landed at `at`, may release in full, read again until a read succeeds.

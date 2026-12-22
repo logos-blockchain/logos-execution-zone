@@ -132,7 +132,7 @@ pub fn build_initial_state(channel_id: [u8; 32]) -> lee::V03State {
 }
 
 /// The genesis block `spec` describes and the state it leaves, in the zone
-/// [`chain_state::apply::genesis_zone`] derives from it.
+/// [`block_execution::apply::genesis_zone`] derives from it.
 #[must_use]
 pub fn genesis_block_and_state(spec: &GenesisSpec) -> (Block, lee::V03State, Vec<TxEvents>) {
     let (genesis_state, genesis_txs, genesis_events) = apply_genesis_transactions(spec);
@@ -146,7 +146,7 @@ pub fn genesis_block_and_state(spec: &GenesisSpec) -> (Block, lee::V03State, Vec
         timestamp: 0,
     }
     .into_pending_block();
-    let zone = chain_state::apply::genesis_zone(&spec.channel_id, &genesis_block.header.hash);
+    let zone = block_execution::apply::genesis_zone(&spec.channel_id, &genesis_block.header.hash);
 
     (genesis_block, genesis_state.with_zone(zone), genesis_events)
 }
@@ -163,7 +163,7 @@ fn apply_genesis_transactions(
     spec: &GenesisSpec,
 ) -> (lee::V03State, Vec<LeeTransaction>, Vec<TxEvents>) {
     let mut state = build_initial_state(spec.channel_id);
-    let genesis_opening = chain_state::apply::opening_fee_state(&state);
+    let genesis_opening = block_execution::apply::opening_fee_state(&state);
 
     let supply_txs = spec
         .actions
@@ -203,7 +203,7 @@ fn apply_genesis_transactions(
         .first()
         .map_or_else(AccountId::default, |stake| stake.owner);
     let genesis_summary = fee_core::BlockFeeSummary::default();
-    let genesis_payout = chain_state::apply::block_payout(&genesis_opening, &genesis_summary);
+    let genesis_payout = block_execution::apply::block_payout(&genesis_opening, &genesis_summary);
 
     let genesis_txs: Vec<_> = std::iter::once(build_init_channel_params_transaction(
         spec.channel_params,
@@ -653,7 +653,7 @@ mod tests {
     fn a_follower_replaying_genesis_enters_the_founders_zone() {
         let (block, founder, _) = genesis_block_and_state(&spec([1; 32]));
         let mut follower = build_initial_state(CHANNEL_ID);
-        chain_state::apply_block(None, &block, &mut follower).expect("genesis applies");
+        block_execution::apply_block(None, &block, &mut follower).expect("genesis applies");
 
         assert_ne!(follower.zone(), CHANNEL_ID);
         assert_eq!(follower.zone(), founder.zone());

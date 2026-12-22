@@ -1058,6 +1058,7 @@ dependencies = [
  "bridge_core",
  "clock_core",
  "common",
+ "era_core",
  "fee_core",
  "hex",
  "lee",
@@ -2971,6 +2972,29 @@ checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 [[package]]
 name = "era_core"
 version = "0.1.0"
+dependencies = [
+ "borsh",
+ "hex",
+ "insta",
+]
+
+[[package]]
+name = "era_lib"
+version = "0.1.0"
+dependencies = [
+ "block_execution",
+ "borsh",
+ "bridge_core",
+ "common",
+ "era_core",
+ "lee",
+ "programs",
+ "sequencer_bridge",
+ "sequencer_genesis",
+ "sequencer_stake_core",
+ "system_accounts",
+ "testnet_initial_state",
+]
 
 [[package]]
 name = "erased"
@@ -11091,9 +11115,9 @@ dependencies = [
 name = "sequencer_genesis"
 version = "0.1.0"
 dependencies = [
+ "block_execution",
  "borsh",
  "bridge_core",
- "chain_state",
  "common",
  "fee_core",
  "hex",

@@ -6,3 +6,10 @@ license = { workspace = true }
 
 [lints]
 workspace = true
+
+[dependencies]
+borsh = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+hex.workspace = true
+insta.workspace = true

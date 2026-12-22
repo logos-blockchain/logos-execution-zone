@@ -9,17 +9,17 @@ use sequencer_stake_core::{Message, SequencerEntry, SequencerKey, SequencerStake
 /// The stake entries the config account holds in `state`, empty when it does not decode.
 #[must_use]
 pub fn stake_entries(state: &V03State) -> BTreeMap<SequencerKey, SequencerEntry> {
-    state
-        .get_account_by_id_ref(system_accounts::sequencer_stake_config_account_id())
-        .and_then(|account| {
-            SequencerStakeConfig::from_bytes(
-                account
-                    .data
-                    .actor_state(programs::sequencer_stake_account_id()),
-            )
-        })
+    stake_config(state)
         .map(|config| config.entries)
         .unwrap_or_default()
+}
+
+/// The removal finality depth genesis set in `state`, `None` before genesis.
+#[must_use]
+pub fn finality_depth(state: &V03State) -> Option<u64> {
+    stake_config(state)?
+        .channel_params
+        .map(|params| params.finality_depth)
 }
 
 /// Whether `tx` releases no stake: it is a public `Slash`, or it does not name the stake config
@@ -75,6 +75,16 @@ pub fn fully_pending_keys(
         .filter(|(_, entry)| is_fully_pending(entry))
         .map(|(key, _)| *key)
         .collect()
+}
+
+fn stake_config(state: &V03State) -> Option<SequencerStakeConfig> {
+    let account =
+        state.get_account_by_id_ref(system_accounts::sequencer_stake_config_account_id())?;
+    SequencerStakeConfig::from_bytes(
+        account
+            .data
+            .actor_state(programs::sequencer_stake_account_id()),
+    )
 }
 
 fn is_fully_pending(entry: &SequencerEntry) -> bool {
