@@ -338,6 +338,10 @@ impl<P: Presenter> Presenter for RecordingPresenter<P> {
 pub trait WalletSequencerClient: Clone {
     type Error: std::error::Error + Into<ExecutionFailureKind> + Send + Sync + 'static;
 
+    /// Whether the request failed because its response is too large to send, so one for less may
+    /// succeed.
+    fn is_oversized_response(error: &Self::Error) -> bool;
+
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error>;
 
     /// The zone of the sequencer's head state, which every signature is bound to.
@@ -411,6 +415,14 @@ pub trait WalletSequencerClient: Clone {
 
 impl WalletSequencerClient for SequencerClient {
     type Error = sequencer_service_rpc::ClientError;
+
+    fn is_oversized_response(error: &Self::Error) -> bool {
+        matches!(
+            error,
+            sequencer_service_rpc::ClientError::Call(err_obj)
+                if err_obj.code() == sequencer_service_rpc::OVERSIZED_RESPONSE_CODE
+        )
+    }
 
     async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
         RpcClient::get_zone_id(self).await.map(|id| id.0)

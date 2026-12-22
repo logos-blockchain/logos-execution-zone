@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use jsonrpsee::proc_macros::rpc;
-pub use jsonrpsee::types::ErrorObjectOwned;
+pub use jsonrpsee::types::{ErrorObjectOwned, error::OVERSIZED_RESPONSE_CODE};
 #[cfg(feature = "client")]
 pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
 use sequencer_service_protocol::{

@@ -75,6 +75,10 @@ impl From<FfiSequencerClientError> for ExecutionFailureKind {
 impl WalletSequencerClient for SequencerServiceFFIWrapper {
     type Error = FfiSequencerClientError;
 
+    fn is_oversized_response(_error: &Self::Error) -> bool {
+        false // An actor's reply has no size limit.
+    }
+
     async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
         Ok(self
             .0
