@@ -51,6 +51,7 @@ jobs:
           tags: |
             type=raw,value=lez-core-${{ steps.versions.outputs.lez_core }}
             type=ref,event=tag
+            type=ref,event=branch
             type=sha,prefix=sha-
 
       - name: Build and push Docker image
