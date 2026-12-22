@@ -1,9 +1,9 @@
 //! Build tool for checked programs.
 //!
 //! Takes a guest linked by `just build-checked-guest`, moves its code and data to where checked
-//! programs keep them, adds the run-start table, runs the checker and writes a risc0 program
-//! binary. Counters and guards are not inserted yet. With `--pad`, a `nop` goes before every
-//! instruction.
+//! programs keep them, adds the guards, their exits and the run-start table, runs the checker and
+//! writes a risc0 program binary. Gas counters are not inserted yet. With `--pad`, a `nop` goes
+//! before every instruction.
 
 #![expect(clippy::print_stdout, reason = "It's normal in this small cli")]
 
@@ -17,6 +17,7 @@ use risc0_zkos_v1compat::V1COMPAT_ELF;
 use crate::layout::{CODE, GLOBALS, RUN_STARTS};
 
 mod check;
+mod guards;
 mod layout;
 mod rewrite;
 mod riscv;

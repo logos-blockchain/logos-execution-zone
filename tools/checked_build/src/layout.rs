@@ -7,7 +7,9 @@ pub const CODE: Range<u32> = 0x2000_0000..0x2040_0000;
 pub const RUN_STARTS: Range<u32> = 0x3000_0000..0x3010_0000;
 /// The data window: stack, globals, read-only data and heap.
 pub const DATA: Range<u32> = 0x4000_0000..0x8000_0000;
-/// Where `sp` starts. The stack grows down from here.
+/// The lowest value `sp` may have. One page below it is spare, for offsets below `sp`.
+pub const STACK_BOTTOM: u32 = 0x4000_1000;
+/// Where `sp` starts, and its highest value. The stack grows down from here.
 pub const STACK_TOP: u32 = 0x4010_0000;
 /// Where the build tool puts globals and read-only data. The heap follows them.
 pub const GLOBALS: u32 = 0x4010_1000;
