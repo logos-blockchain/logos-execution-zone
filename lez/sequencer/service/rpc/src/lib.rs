@@ -239,7 +239,7 @@ pub trait Rpc {
     ) -> Result<Vec<EventRecord>, ErrorObjectOwned>;
 
     #[subscription(name = "subscribeToBlocks", item = BlockId)]
-    async fn subscribe_to_blocks(&self, finality: Option<Finality>) -> SubscriptionResult;
+    async fn subscribe_to_blocks(&self) -> SubscriptionResult;
 
     #[subscription(name = "subscribeToTransactions", item = (LeeTransaction, BlockId))]
     async fn subscribe_to_transactions(

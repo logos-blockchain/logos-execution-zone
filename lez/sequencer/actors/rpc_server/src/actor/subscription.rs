@@ -1,25 +1,16 @@
 use std::collections::HashMap;
 
 use anyhow::{Context as _, Error, Result};
-use kameo::actor::Spawn;
-use futures::stream::BoxStream;
+use futures::{StreamExt as _, stream::BoxStream};
 use jsonrpsee::{SubscriptionSink, core::Serialize};
 use kameo::{
     Actor,
-    actor::{ActorId, ActorRef, WeakActorRef},
+    actor::{ActorId, ActorRef, Recipient, Spawn as _, WeakActorRef},
     error::ActorStopReason,
     mailbox::{MailboxReceiver, Signal},
     message::{Context, Message},
 };
-use common::event_filter::EventRecord;
-use sequencer_service_protocol::{Block, LeeTransaction};
 use tokio::select;
-
-pub trait SubscriptionSinkFilter {
-    type Item;
-
-    fn filter(item: &Self::Item) -> bool;
-}
 
 pub struct SubscriptionSinkTyped<T: Serialize> {
     sink: SubscriptionSink,
@@ -27,7 +18,7 @@ pub struct SubscriptionSinkTyped<T: Serialize> {
 }
 
 impl<T: Serialize> SubscriptionSinkTyped<T> {
-    const fn new(sink: SubscriptionSink) -> Self {
+    pub const fn new(sink: SubscriptionSink) -> Self {
         Self {
             sink,
             _phantom: std::marker::PhantomData,
@@ -44,7 +35,7 @@ impl<T: Serialize> SubscriptionSinkTyped<T> {
 
 pub struct SubscriptionSinkActor<T: Serialize, F: Fn(&T) -> bool> {
     sink: SubscriptionSinkTyped<T>,
-    pub filter: F,
+    filter: F,
 }
 
 impl<T: Serialize, F: Fn(&T) -> bool> SubscriptionSinkActor<T, F> {
@@ -81,7 +72,7 @@ impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Actor
                 Ok(signal)
             }
             () = self.sink.sink.closed() => {
-                Err(anyhow::anyhow!("Unexpected stop"))
+                Ok(Some(Signal::Stop))
             }
         }
     }
@@ -109,19 +100,19 @@ impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Message<
     }
 }
 
-pub struct SinkHolder<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> {
-    sinks: HashMap<ActorId, ActorRef<SubscriptionSinkActor<T, F>>>,
+pub struct SinkHolderActor<T: Serialize + Send + 'static> {
+    sinks: HashMap<ActorId, Recipient<SendToSink<T>>>,
 }
 
-impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> SinkHolder<T, F> {
-    fn new() -> Self {
+impl<T: Serialize + Send + 'static> SinkHolderActor<T> {
+    pub fn new() -> Self {
         Self {
             sinks: HashMap::new(),
         }
     }
 }
 
-impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Actor for SinkHolder<T, F> {
+impl<T: Serialize + Send + 'static> Actor for SinkHolderActor<T> {
     type Args = Self;
     type Error = Error;
 
@@ -134,20 +125,27 @@ impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Actor fo
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<()> {
-        for actor_ref in self.sinks.values() {
-            actor_ref.stop_gracefully().await?;
+        for recipient in self.sinks.values() {
+            recipient.stop_gracefully().await?;
         }
 
         Ok(())
     }
+
+    async fn on_link_died(
+        &mut self,
+        _actor_ref: WeakActorRef<Self>,
+        id: ActorId,
+        _reason: ActorStopReason,
+    ) -> std::prelude::v1::Result<std::ops::ControlFlow<ActorStopReason>, Self::Error> {
+        self.sinks.remove(&id);
+        Ok(std::ops::ControlFlow::Continue(()))
+    }
 }
 
 pub struct AddSink<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> {
-    pub sink: ActorRef<SubscriptionSinkActor<T, F>>,
-}
-
-pub struct RemoveSink {
-    pub sink_actor_id: ActorId,
+    pub sink: SubscriptionSinkTyped<T>,
+    pub filter: F,
 }
 
 pub struct DistributeMessage<T> {
@@ -155,36 +153,28 @@ pub struct DistributeMessage<T> {
 }
 
 impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Message<AddSink<T, F>>
-    for SinkHolder<T, F>
+    for SinkHolderActor<T>
 {
-    type Reply = ();
+    type Reply = ActorId;
 
     async fn handle(
         &mut self,
-        AddSink { sink }: AddSink<T, F>,
-        _ctx: &mut Context<Self, Self::Reply>,
+        AddSink { sink, filter }: AddSink<T, F>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.sinks.insert(sink.id(), sink);
+        let sink_ref = SubscriptionSinkActor::spawn(SubscriptionSinkActor::new(sink, filter));
+
+        ctx.actor_ref().link(&sink_ref).await;
+
+        let sink_recipient = sink_ref.recipient();
+
+        let id = sink_recipient.id();
+        self.sinks.insert(id, sink_recipient);
+        id
     }
 }
 
-impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Message<RemoveSink>
-    for SinkHolder<T, F>
-{
-    type Reply = ();
-
-    async fn handle(
-        &mut self,
-        RemoveSink { sink_actor_id }: RemoveSink,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.sinks.remove(&sink_actor_id);
-    }
-}
-
-impl<T: Clone + Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static>
-    Message<DistributeMessage<T>> for SinkHolder<T, F>
-{
+impl<T: Clone + Serialize + Send + 'static> Message<DistributeMessage<T>> for SinkHolderActor<T> {
     type Reply = ();
 
     async fn handle(
@@ -193,56 +183,26 @@ impl<T: Clone + Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static>
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         for sink in self.sinks.values() {
-            // INTERTODO: Figure out if this is bad.
             let _ = sink.tell(SendToSink { item: item.clone() }).await;
         }
     }
 }
 
-pub struct SubscriptionActor<
-    F1: Fn(&Block) -> bool + Send + 'static,
-    F2: Fn(&LeeTransaction) -> bool + Send + 'static,
-    F3: Fn(&EventRecord) -> bool + Send + 'static,
-> {
-    pub block_stream_sink_holder: ActorRef<SinkHolder<Block, F1>>,
-    pub tx_stream_sink_holder: ActorRef<SinkHolder<LeeTransaction, F2>>,
-    pub event_stream_sink_holder: ActorRef<SinkHolder<EventRecord, F3>>,
-    block_stream: BoxStream<'static, Block>,
-    tx_stream: BoxStream<'static, LeeTransaction>,
-    event_stream: BoxStream<'static, EventRecord>,
+pub struct StreamerActor<T: Serialize + Send + 'static> {
+    sink_holder: ActorRef<SinkHolderActor<T>>,
+    t_stream: BoxStream<'static, T>,
 }
 
-impl<
-    F1: Fn(&Block) -> bool + Send + 'static,
-    F2: Fn(&LeeTransaction) -> bool + Send + 'static,
-    F3: Fn(&EventRecord) -> bool + Send + 'static,
-> SubscriptionActor<F1, F2, F3>
-{
-    pub fn new(
-        block_stream_sink_holder: ActorRef<SinkHolder<Block, F1>>,
-        tx_stream_sink_holder: ActorRef<SinkHolder<LeeTransaction, F2>>,
-        event_stream_sink_holder: ActorRef<SinkHolder<EventRecord, F3>>,
-        block_stream: BoxStream<'static, Block>,
-        tx_stream: BoxStream<'static, LeeTransaction>,
-        event_stream: BoxStream<'static, EventRecord>,
-    ) -> Self {
+impl<T: Clone + Serialize + Send + 'static> StreamerActor<T> {
+    pub fn new(sink_holder: ActorRef<SinkHolderActor<T>>, t_stream: BoxStream<'static, T>) -> Self {
         Self {
-            block_stream_sink_holder,
-            tx_stream_sink_holder,
-            event_stream_sink_holder,
-            block_stream,
-            tx_stream,
-            event_stream,
+            sink_holder,
+            t_stream,
         }
     }
 }
 
-impl<
-    F1: Fn(&Block) -> bool + Send + 'static,
-    F2: Fn(&LeeTransaction) -> bool + Send + 'static,
-    F3: Fn(&EventRecord) -> bool + Send + 'static,
-> Actor for SubscriptionActor<F1, F2, F3>
-{
+impl<T: Clone + Serialize + Send + 'static> Actor for StreamerActor<T> {
     type Args = Self;
     type Error = Error;
 
@@ -250,66 +210,88 @@ impl<
         Ok(args)
     }
 
-    async fn on_stop(
+    #[expect(
+        clippy::integer_division_remainder_used,
+        reason = "Generated by select! macro, can't be easily rewritten to avoid this lint"
+    )]
+    async fn next(
         &mut self,
         _actor_ref: WeakActorRef<Self>,
-        _reason: ActorStopReason,
-    ) -> Result<()> {
-        self.block_stream_sink_holder.stop_gracefully().await?;
-        self.tx_stream_sink_holder.stop_gracefully().await?;
-        self.event_stream_sink_holder.stop_gracefully().await?;
+        mailbox_rx: &mut MailboxReceiver<Self>,
+    ) -> Result<Option<Signal<Self>>> {
+        loop {
+            select! {
+                signal = mailbox_rx.recv() => return Ok(signal),
 
-        Ok(())
-    }
-}
+                () = self.sink_holder.wait_for_shutdown() => return Ok(Some(Signal::Stop)),
 
-pub enum NewSubscription {
-    BlockSubscription {
-        from: Option<u64>,
-        sink: SubscriptionSink,
-    },
-    // INTERTODO: Add fields.
-    TxSubscription {
-        sink: SubscriptionSink,
-    },
-    EventSubscription{
-        sink: SubscriptionSink,
-    },
-}
-
-impl<
-    F1: Fn(&Block) -> bool + Send + 'static,
-    F2: Fn(&LeeTransaction) -> bool + Send + 'static,
-    F3: Fn(&EventRecord) -> bool + Send + 'static,
->
-    Message<NewSubscription> for SubscriptionActor<F1, F2, F3>
-{
-    type Reply = ();
-
-    async fn handle(
-        &mut self,
-        subscription_kind: NewSubscription,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        match subscription_kind {
-            NewSubscription::BlockSubscription { from, sink } => {
-                let block_sink_actor = 
-                SubscriptionSinkActor::<Block, _>::new(SubscriptionSinkTyped::new(sink), |block| 
-            match from {
-                Some(from) => block.header.block_id > from,
-                None => true
-            });
-
-                let handle = SubscriptionSinkActor::spawn(block_sink_actor);
-
-                self.block_stream_sink_holder.ask(AddSink {
-                    sink: handle
-                }).await.unwrap();
-            },
-            _ => todo!(),
-
+                item = self.t_stream.next() => match item {
+                    Some(item) => {
+                        let _ = self.sink_holder
+                            .tell(DistributeMessage { item })
+                            .await;
+                    }
+                    None => return Ok(Some(Signal::Stop)),
+                },
+            }
         }
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use jsonrpsee::{RpcModule, SubscriptionSink, core::server::Subscription, rpc_params};
+    use tokio::sync::mpsc;
 
+    use super::*;
+
+    async fn make_sink() -> (SubscriptionSink, Subscription) {
+        let (tx, mut rx) = mpsc::unbounded_channel::<SubscriptionSink>();
+
+        let mut module = RpcModule::new(tx);
+        module
+            .register_subscription(
+                "subscribe",
+                "notify",
+                "unsubscribe",
+                |_params, pending, ctx, _ext| async move {
+                    let sink = pending.accept().await?;
+                    let _ = ctx.send(sink); // hand the sink to the test
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        // Client side of the subscription, fully in-process
+        let sub = module
+            .subscribe_unbounded("subscribe", rpc_params![])
+            .await
+            .unwrap();
+
+        let sink = rx.recv().await.unwrap();
+        (sink, sub)
+    }
+
+    #[tokio::test]
+    async fn sink_test_1() {
+        let (sink, mut sub) = make_sink().await;
+        let sink = SubscriptionSinkTyped::<u32>::new(sink);
+
+        let holder = SinkHolderActor::spawn(SinkHolderActor::new());
+        holder
+            .tell(AddSink {
+                sink,
+                filter: |x: &u32| x % 2 == 0,
+            })
+            .await
+            .unwrap();
+
+        for i in 0..4 {
+            holder.tell(DistributeMessage { item: i }).await.unwrap();
+        }
+
+        let (a, _) = sub.next::<u32>().await.unwrap().unwrap();
+        let (b, _) = sub.next::<u32>().await.unwrap().unwrap();
+        assert_eq!((a, b), (0, 2));
+    }
+}

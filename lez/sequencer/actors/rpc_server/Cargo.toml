@@ -34,3 +34,4 @@ anyhow.workspace = true
 sequencer_executor_actor = { workspace = true, features = ["mock"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 lee_core.workspace = true
+jsonrpsee = { workspace = true, features = ["client"] }
