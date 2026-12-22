@@ -365,7 +365,7 @@ fn test_wallet_ffi_send_to_shared_account_by_identity() -> Result<()> {
         node: _,
         ownership_id: _,
         sequencer_ffi: sequencer_ffi_res,
-        sequencer_home: _,
+        sequencer_home: _sequencer_home,
     } = sequencer_ffi_helpers::joining_setup(true)?;
 
     let home = tempfile::tempdir()?;
