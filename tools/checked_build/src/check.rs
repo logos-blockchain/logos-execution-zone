@@ -201,7 +201,7 @@ pub fn check_code(words: &[u32], run_starts: &[u8], entry: u32) -> Result<()> {
     // What the open run's counter charges, and its counted instructions so far.
     let mut charged = None;
     let mut counted = 0_u32;
-    let mut falls_through = true;
+    let mut falls_through = false;
     let mut addr = CODE.start;
     let mut rest = words;
     while let Some(&word) = rest.first() {
@@ -214,7 +214,7 @@ pub fn check_code(words: &[u32], run_starts: &[u8], entry: u32) -> Result<()> {
         } else {
             0
         };
-        let guarded = code.guarded(addr).filter(|_| is_plain);
+        let guarded = is_plain.then(|| code.guarded(addr)).flatten();
         let len = if is_exit {
             3
         } else if starts {
@@ -239,6 +239,11 @@ pub fn check_code(words: &[u32], run_starts: &[u8], entry: u32) -> Result<()> {
             );
         }
 
+        // Only a branch or a jump reaches an exit, so its status is a fact.
+        anyhow::ensure!(
+            !is_exit || !falls_through,
+            "execution can run into the exit at {addr:#x}"
+        );
         // A run ends before an exit and before the next run start.
         if !is_plain {
             close(charged.take(), counted, addr)?;
@@ -460,6 +465,8 @@ mod tests {
         // Slots: counter, nop, counter, jal, and the exits from slot 6.
         let (words, table) = program(&[(1, &[NOP]), LOOP]);
         assert!(verdict(&words, &table));
+        // Without the jump, the run would fall into the first exit.
+        assert!(!accepts(&[(1, &[NOP])]));
         // A longer table is fine if the rest is zero.
         let mut longer = table.clone();
         longer.push(0);

@@ -20,7 +20,8 @@ const REACH: u32 = 0x800;
 pub enum End {
     /// The `lez_end` call of an exit, with its status.
     Exit(u32),
-    /// Any other kernel call. Our kernel serves it or ends the run.
+    /// Any other kernel call. Our kernel serves it or ends the run, and keeps every pointer it is
+    /// given inside the data window.
     KernelCall,
     /// Something risc0 cannot prove, or that a checked program never does.
     Fault(String),

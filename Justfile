@@ -5,6 +5,8 @@ default:
 
 # ---- Configuration ----
 ARTIFACTS := "artifacts"
+# Upstream Rust whose std source checked guests are built from; follows the risc0 toolchain.
+CHECKED_STD_TOOLCHAIN := "1.97.1"
 # Funded key of the local Bedrock node, `funding_pk` in bedrock/node-config.yaml.
 BEDROCK_FUNDING_PUBLIC_KEY := "2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26"
 
@@ -36,8 +38,8 @@ build-artifact methods_path features="":
 
 # Build a guest binary for the checked-programs target and rewrite it into `out`; pass `--pad` to
 # put a nop before every instruction. Needs the std source of the risc0 toolchain's Rust version:
-# `rustup component add rust-src --toolchain 1.97.1`, or point RISC0_RUST_SRC at a `library`
-# directory.
+# `rustup component add rust-src --toolchain <CHECKED_STD_TOOLCHAIN>`, or point RISC0_RUST_SRC at a
+# `library` directory.
 build-checked-guest package bin out pad="" features="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -52,7 +54,7 @@ build-checked-guest package bin out pad="" features="":
     flags=(-C passes=lower-atomic -C link-arg=-Ttext=0x00200800 -C link-arg=--fatal-warnings
         -C panic=abort --cfg 'getrandom_backend="custom"'
         -C link-arg=--emit-relocs -C link-arg=--no-relax)
-    __CARGO_TESTS_ONLY_SRC_ROOT="${RISC0_RUST_SRC:-$(rustc +1.97.1 --print sysroot)/lib/rustlib/src/rust/library}" \
+    __CARGO_TESTS_ONLY_SRC_ROOT="${RISC0_RUST_SRC:-$(rustc +{{CHECKED_STD_TOOLCHAIN}} --print sysroot)/lib/rustlib/src/rust/library}" \
     CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")" \
     CARGO_TARGET_DIR=target/checked \
         cargo +risc0 build --release -p {{package}} --bin {{bin}} --target "$target" -Z json-target-spec \

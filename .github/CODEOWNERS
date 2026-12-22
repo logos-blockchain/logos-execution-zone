@@ -127,6 +127,9 @@
 ## Examples
 /examples/                                    @agureev @schouhy
 
+## Checked programs
+/tools/checked_build/                         @erhant
+
 ## Benchmarks
 /tools/cycle_bench/                           @moudyellaz @agureev
 /tools/crypto_primitives_bench/               @moudyellaz @agureev
