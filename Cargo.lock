@@ -12331,6 +12331,7 @@ name = "test_methods_guests"
 version = "0.1.0"
 dependencies = [
  "borsh",
+ "keccak 0.2.0",
  "lee_core",
  "risc0-zkvm",
  "test_guest_core",

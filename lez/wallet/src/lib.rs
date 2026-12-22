@@ -5008,6 +5008,20 @@ mod tests {
         );
     }
 
+    // A block holding one then leaves the storage base fee where it was.
+    #[tokio::test]
+    async fn a_private_transaction_stays_under_the_storage_gas_target() {
+        let (mut wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
+        let pending = wallet.find_pending_message(1).await.unwrap().unwrap();
+
+        wallet.receive_pending_message(pending).await.unwrap();
+
+        let receipt = served.lock().unwrap().submitted.pop().unwrap();
+        assert!(matches!(receipt, LeeTransaction::PrivacyPreserving(_)));
+        let bytes = receipt.charged_bytes().unwrap();
+        assert!(bytes < fee_core::market::TARGET_GAS_STOR, "{bytes}");
+    }
+
     #[tokio::test]
     async fn a_received_message_is_executed_with_its_subcall_to_the_declared_listener() {
         let (mut wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;

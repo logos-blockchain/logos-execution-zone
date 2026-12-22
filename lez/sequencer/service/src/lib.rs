@@ -784,3 +784,29 @@ fn bedrock_actor_args(
 
     mock
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_overridden_keccak_batch_height_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let config = SequencerConfig {
+            home: home.path().to_owned(),
+            ..SequencerConfig::from_json(include_str!("../networks/local.json")).unwrap()
+        };
+        // SAFETY: nextest gives each test its own process, where nothing else is running.
+        unsafe {
+            std::env::set_var("RISC0_KECCAK_PO2", "18");
+        }
+
+        let Err(error) = run(config, DEFAULT_RPC_LISTEN_ADDRESS).await else {
+            panic!("the sequencer started");
+        };
+        assert!(
+            error.to_string().starts_with("RISC0_KECCAK_PO2 "),
+            "{error:#}"
+        );
+    }
+}

@@ -205,6 +205,7 @@ light-poseidon = "0.3.0"
 ark-bn254 = "0.5.0"
 ark-ff = "0.5.0"
 tiny-keccak = { version = "2.0.2", features = ["keccak"] }
+keccak = "0.2.0"
 base64 = "0.22.1"
 bip39 = "2.2.0"
 hmac-sha512 = "1.1.7"
