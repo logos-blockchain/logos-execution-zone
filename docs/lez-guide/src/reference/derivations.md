@@ -9,6 +9,7 @@ All ids are 32 bytes. Each derived account id is the SHA-256 of an input that st
 | Public, key-owned | the commitment to the account's nonce-0 key, double hashed with a per-key-type prefix | `/LEE/v0.3/AccountId/Public/` | `AccountId::for_initial_key`. The key can change at every nonce; the id commits only to the first. See [Keys, nonces and rotation](../build/keys-and-rotation.md) |
 | Public PDA | program account id, seed | `/LEE/v0.2/AccountId/PDA/` | `AccountId::for_public_pda` |
 | Private, regular | nullifier public key, viewing public key | `/LEE/v0.3/AccountId/Private/` | `lee/state_machine/core/src/nullifier.rs` |
+| Private, shared | nullifier public key, viewing public key | `/LEE/v0.3/AccountId/Shared/` | `AccountId::for_shared_private_account`, `lee/state_machine/core/src/nullifier.rs` |
 | Private PDA | program account id, seed, nullifier public key, viewing public key | `/LEE/v0.3/AccountId/PrivatePDA/` | `AccountId::for_private_pda` |
 | Blinded address | account id, 32-byte factor | `/LEE/v0.3/AccountId/Blinded/` | `AccountId::blinded` |
 | System program | a public PDA of `system_upgrader`, whose seed hashes the name, padded to 32 bytes, after `/LEE/SystemUpgrader/v1/Name` | `/LEE/v0.2/AccountId/PDA/` | `AccountId::from_system_program_name`, `PdaSeed::for_system_program` |

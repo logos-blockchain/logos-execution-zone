@@ -65,7 +65,7 @@ Seventy functions, in groups mostly matching the CLI:
 
 `wallet_ffi_create_new` starts a fresh wallet at the chain tip, as the CLI does, falling back to genesis when the node is unreachable. On a first run nothing before the tip is scanned unless you call `wallet_ffi_rescan_private_accounts`, which rediscovers private accounts from genesis.
 
-The six transfer shapes cover the public and private combinations, which take different arguments: an account id for a recipient you can name, key material for one you cannot. The `_owned` pair is for a private recipient this wallet owns, credited in the transaction instead of waiting in the mailbox.
+The eight transfer shapes cover the public and private combinations, which take different arguments: an account id for a recipient you can name, key material for one you cannot. Key material alone names a regular account. The `_owned` pair is for a private recipient this wallet owns, credited in the transaction instead of waiting in the mailbox. The `_to` pair, `wallet_ffi_transfer_shielded_to` and `wallet_ffi_transfer_private_to`, takes the recipient as an `FfiAccountIdentity` of kind `PrivateOwned`, `PrivateForeign` or `PrivateSharedForeign`, and refuses others with `InvalidArgument`; `PrivateSharedForeign` names a group's shared account by its keys, with its `account_id` checked against them.
 
 With `set_dry_run` on, a send simulates and reports its cost instead of going out; this is how a non-Rust client prices a transaction. [Accounts and transfers](../use/accounts-and-transfers.md) explains the numbers.
 

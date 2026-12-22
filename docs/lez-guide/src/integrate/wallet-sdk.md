@@ -69,8 +69,8 @@ An account is named by an `AccountIdentity`, with nine variants:
 | `PublicPda { .. }` | a public program-derived account |
 | `PublicKeycard { .. }` | a public account signed by a Keycard; refused in every build, because a Keycard key cannot rotate (`lez/wallet/src/keycard_support.rs`) |
 | `PrivateOwned(id)` | a private account whose keys and kind the wallet holds |
-| `PrivateForeign { .. }` | a private account known only by its public keys: a destination you can send async messages to but cannot witness |
-| `PrivateShared { .. }` | a shared regular private account with externally supplied keys, as from a group key |
+| `PrivateForeign { .. }` | a private account known only by its public keys and kind (regular, PDA or shared): a destination you can send async messages to but cannot witness |
+| `PrivateShared { .. }` | a group's shared account, of the shared kind, with externally supplied keys, as from a group key |
 | `PrivatePdaShared { .. }` | a shared private PDA, likewise |
 
 The distinction that catches people: `PrivateForeign` is send-only. You can address an async message to it but cannot produce a witness for it, because a witness needs the account's nullifier secret key (or the authorization secret key it derives from), which only the holder has. That asymmetry is why the mailbox exists ([Private accounts](../build/private-accounts.md)).
