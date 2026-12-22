@@ -270,6 +270,7 @@ fn shared_balance(ctx: &TestContext, account_id: AccountId) -> Result<u128> {
 /// A member spends the shared account under its shared witness, paying the amount and the fee.
 #[test]
 async fn a_member_spends_the_shared_account() -> Result<()> {
+    const FUNDED: u128 = 1_000_000_000;
     let mut ctx = TestContext::new().await?;
     let shared_id = new_shared_account(&mut ctx, "spend-group").await?;
     let funder = ctx.existing_public_accounts()[0];
@@ -279,12 +280,12 @@ async fn a_member_spends_the_shared_account() -> Result<()> {
         &mut ctx,
         public_mention(funder),
         private_mention(shared_id),
-        100,
+        FUNDED,
     )
     .await?;
     tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
     sync_private(&mut ctx).await?;
-    assert_eq!(shared_balance(&ctx, shared_id)?, 100);
+    assert_eq!(shared_balance(&ctx, shared_id)?, FUNDED);
 
     let recipient_before = account_balance(&ctx, recipient).await?;
     let sent = send(
@@ -299,7 +300,7 @@ async fn a_member_spends_the_shared_account() -> Result<()> {
 
     assert_eq!(
         shared_balance(&ctx, shared_id)?,
-        100 - 40 - private_fee(charged_bytes(&ctx, sent).await)
+        FUNDED - 40 - private_fee(charged_bytes(&ctx, sent).await)
     );
     assert_eq!(
         account_balance(&ctx, recipient).await?,

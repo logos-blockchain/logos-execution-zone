@@ -676,17 +676,22 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 .native_balance()
                 .is_ok_and(|balance| balance >= reserve)
         };
-        let owned_regular = |account_id: AccountId| {
+        let owned_with_ask = |account_id: AccountId| {
             self.storage
                 .key_chain()
                 .managed_private_account(account_id)
-                .filter(|managed| *managed.kind == PrivateAccountKind::Regular)
+                .filter(|managed| {
+                    matches!(
+                        *managed.kind,
+                        PrivateAccountKind::Regular | PrivateAccountKind::Shared
+                    )
+                })
         };
         let mentioned_candidate = mentions.iter().any(|mention| {
             mention.authorizes
                 && match &mention.identity {
                     AccountIdentity::PrivateOwned(account_id) => {
-                        owned_regular(*account_id).is_some_and(|managed| holds(managed.account))
+                        owned_with_ask(*account_id).is_some_and(|managed| holds(managed.account))
                     }
                     AccountIdentity::PrivateShared { .. } => true,
                     AccountIdentity::Public(_)
@@ -715,7 +720,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .or_else(|| {
                 mentions.iter().find_map(|mention| match mention.identity {
                     AccountIdentity::PrivateOwned(account_id) => {
-                        owned_regular(account_id).map(|_| account_id)
+                        owned_with_ask(account_id).map(|_| account_id)
                     }
                     AccountIdentity::Public(_)
                     | AccountIdentity::PublicNoSign(_)
