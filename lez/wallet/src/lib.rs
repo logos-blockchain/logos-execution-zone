@@ -1059,7 +1059,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let keys = holder.derive_regular_shared_account_keys(&derivation_id);
         let npk = keys.nullifier_public_key;
         let vpk = keys.viewing.public_key.clone();
-        let account_id = AccountId::from((&npk, &vpk));
+        let account_id = AccountId::for_shared_private_account(&npk, &vpk);
 
         let joined = !self
             .storage
@@ -1068,7 +1068,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let entry = SharedAccountEntry {
             group_label: group_name,
             derivation: SharedAccountDerivation::Regular { derivation_id },
-            kind: lee_core::PrivateAccountKind::Regular,
+            kind: lee_core::PrivateAccountKind::Shared,
             account: Account::default(),
         };
         if joined {
@@ -5172,6 +5172,58 @@ mod tests {
         assert_eq!(
             positions(wallet.owned_pending_messages().await.unwrap()),
             [1]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_created_shared_regular_account_is_of_shared_kind_under_the_shared_id() {
+        use key_protocol::key_management::group_key_holder::GroupKeyHolder;
+
+        let (mut wallet, _home, _sequencer, _served) = wallet_with_a_received_message().await;
+        let group = Label::new("group");
+        let holder = GroupKeyHolder::from_gms([0; 32]);
+        let keys = holder.derive_regular_shared_account_keys(&[1; 32]);
+        let (npk, vpk) = (keys.nullifier_public_key, keys.viewing.public_key);
+        wallet.insert_group_key_holder(group.clone(), holder, true);
+
+        let info = wallet
+            .create_shared_regular_account(group, [1; 32])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            info.account_id,
+            AccountId::for_shared_private_account(&npk, &vpk)
+        );
+        let entry = wallet
+            .storage
+            .key_chain()
+            .shared_private_account(info.account_id)
+            .unwrap()
+            .clone();
+        assert_eq!(entry.kind, PrivateAccountKind::Shared);
+        let identity = wallet.resolve_private_account(info.account_id).unwrap();
+        assert!(matches!(identity, AccountIdentity::PrivateShared { .. }));
+        assert_eq!(identity.account_id(), info.account_id);
+        let recipient = crate::account_manager::recipient(&wallet, &identity).unwrap();
+        assert_eq!(recipient.kind, PrivateAccountKind::Shared);
+        assert_eq!(recipient.account_id(), info.account_id);
+
+        // Sent to the group's keys as a regular account, the account is spent as an owned one.
+        let regular_id = AccountId::from((&npk, &vpk));
+        wallet
+            .storage
+            .key_chain_mut()
+            .insert_shared_private_account(
+                regular_id,
+                crate::storage::key_chain::SharedAccountEntry {
+                    kind: PrivateAccountKind::Regular,
+                    ..entry
+                },
+            );
+        assert_eq!(
+            wallet.resolve_private_account(regular_id),
+            Some(AccountIdentity::PrivateOwned(regular_id))
         );
     }
 

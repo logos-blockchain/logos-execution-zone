@@ -60,6 +60,7 @@ async fn successful_transfer_to_existing_account() -> Result<()> {
         to_vpk: None,
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
     let result = wallet::cli::execute_subcommand(ctx.wallet_mut(), command).await?;
@@ -159,6 +160,7 @@ async fn a_foreign_recipient_named_by_its_initial_key_receives_its_first_credit(
         to_vpk: None,
         to_keys: None,
         to_initial_key: Some(recipient_key),
+        to_shared: false,
         amount: 100,
     });
     wallet::cli::execute_subcommand(ctx.wallet_mut(), command).await?;

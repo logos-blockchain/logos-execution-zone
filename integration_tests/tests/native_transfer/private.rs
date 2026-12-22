@@ -71,6 +71,7 @@ async fn private_transfer_to_foreign_account() -> Result<()> {
         to_vpk: Some(hex::encode(to_vpk.to_bytes())),
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
 
@@ -253,6 +254,7 @@ async fn deshielded_transfer_does_not_sign_with_recipient_key() -> Result<()> {
         to_vpk: None,
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
 
@@ -301,6 +303,7 @@ async fn private_transfer_to_owned_account_over_foreign_keys() -> Result<()> {
         to_vpk: Some(hex::encode(to.key_chain.viewing.public_key.to_bytes())),
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
 
@@ -393,6 +396,7 @@ async fn shielded_transfer_to_foreign_account() -> Result<()> {
         to_vpk: Some(hex::encode(to_vpk.to_bytes())),
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
 
@@ -451,6 +455,7 @@ async fn private_transfer_to_owned_account_continuous_run_path() -> Result<()> {
         to_vpk: Some(hex::encode(to.key_chain.viewing.public_key.to_bytes())),
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
 

@@ -39,6 +39,10 @@ pub enum AuthTransferSubcommand {
         /// account that has not been used yet.
         #[arg(long, conflicts_with_all = ["to", "to_npk", "to_vpk", "to_keys"])]
         to_initial_key: Option<SigningKeyState>,
+        /// The keys given by `--to-npk` and `--to-vpk` or `--to-keys` are a group's shared
+        /// account, not a single owner's.
+        #[arg(long, conflicts_with_all = ["to", "to_initial_key"])]
+        to_shared: bool,
         /// amount - amount of balance to move.
         #[arg(long)]
         amount: u128,
@@ -58,12 +62,21 @@ impl WalletSubcommand for AuthTransferSubcommand {
                 to_vpk,
                 to_keys,
                 to_initial_key,
+                to_shared,
                 amount,
             } => {
                 let storage = wallet_core.storage();
                 let named = to.is_some();
                 let sender = from.signer(storage)?;
-                let recipient = destination(storage, to, to_npk, to_vpk, to_keys, to_initial_key)?;
+                let recipient = destination(
+                    storage,
+                    to,
+                    to_npk,
+                    to_vpk,
+                    to_keys,
+                    to_initial_key,
+                    to_shared,
+                )?;
                 let privacy_id = |identity: &AccountIdentity| {
                     if identity.is_private() {
                         AccountIdWithPrivacy::Private(identity.account_id())

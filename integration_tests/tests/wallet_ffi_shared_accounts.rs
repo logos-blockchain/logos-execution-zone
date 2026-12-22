@@ -16,7 +16,10 @@ use anyhow::Result;
 use core_ffi::{
     error,
     primitives::types::{FfiBytes32, FfiPrivateAccountKeys, account::FfiAccount},
-    wallet::{FfiTransferResult, lifecycle::FfiCreateWalletOutput},
+    wallet::{
+        FfiAccountIdentity, FfiAccountIdentityKind, FfiTransferResult,
+        lifecycle::FfiCreateWalletOutput,
+    },
 };
 use integration_tests::{
     TIME_TO_WAIT_FOR_BLOCK_SECONDS,
@@ -297,10 +300,10 @@ fn test_wallet_ffi_fund_shared_account_from_public() -> Result<()> {
     let from_before = ffi_balance(wallet_ffi_handle, &from, true);
     let mut transfer_result = FfiTransferResult::default();
     unsafe {
-        wallet_ffi_transfer_shielded(
+        wallet_ffi_transfer_shielded_owned(
             wallet_ffi_handle,
             &raw const from,
-            &raw const out_keys_1,
+            &raw const out_account_id_1,
             &raw const amount,
             std::ptr::null(),
             &raw mut transfer_result,
@@ -317,8 +320,9 @@ fn test_wallet_ffi_fund_shared_account_from_public() -> Result<()> {
         wallet_ffi_get_current_block_height(wallet_ffi_handle, &raw mut current_height).unwrap();
         wallet_ffi_sync_to_block(wallet_ffi_handle, current_height).unwrap();
     };
-    // Sent by keys, the credit is pending until the owner receives it.
-    receive_pending(wallet_ffi_handle);
+    // The keys alone name a regular account: a wallet holding the shared account sends to it by
+    // its id. Nothing is left pending.
+    assert_eq!(receive_pending(wallet_ffi_handle), 0);
 
     let from_balance = ffi_balance(wallet_ffi_handle, &from, true);
 
@@ -352,4 +356,93 @@ fn test_wallet_ffi_fund_shared_account_from_public() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[test]
+fn test_wallet_ffi_send_to_shared_account_by_identity() -> Result<()> {
+    let sequencer_ffi_helpers::JoiningSetup {
+        ctx,
+        node: _,
+        ownership_id: _,
+        sequencer_ffi: sequencer_ffi_res,
+        sequencer_home: _,
+    } = sequencer_ffi_helpers::joining_setup(true)?;
+
+    let home = tempfile::tempdir()?;
+    let FfiCreateWalletOutput {
+        wallet: wallet_ffi_handle,
+        mnemonic: _,
+    } = new_wallet_ffi_with_test_context_config(&ctx, home.path(), sequencer_ffi_res.value)?;
+
+    let mut out_sealing_public_key = CString::from_str("KEYPLACEHOLDER").unwrap().into_raw();
+    let lab_1_c = CString::from_str("LABEL1A").unwrap().into_raw();
+    unsafe {
+        wallet_ffi_create_sealing_key(wallet_ffi_handle, &raw mut out_sealing_public_key).unwrap();
+        wallet_ffi_create_new_group(wallet_ffi_handle, lab_1_c.cast_const()).unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS));
+
+    let mut shared_id = FfiBytes32 { data: [0; 32] };
+    let mut shared_keys = FfiPrivateAccountKeys::default();
+    unsafe {
+        wallet_ffi_create_private_shared_account(
+            wallet_ffi_handle,
+            lab_1_c.cast_const(),
+            FfiBytes32 { data: [42; 32] },
+            &raw mut shared_id,
+            &raw mut shared_keys,
+        )
+        .unwrap();
+    }
+    sync(wallet_ffi_handle);
+    std::thread::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS));
+
+    let to = FfiAccountIdentity {
+        kind: FfiAccountIdentityKind::PrivateSharedForeign,
+        account_id: shared_id,
+        nullifier_public_key: shared_keys.nullifier_public_key,
+        viewing_public_key: shared_keys.viewing_public_key.entries.cast_const(),
+        viewing_public_key_len: shared_keys.viewing_public_key.len,
+        ..FfiAccountIdentity::default()
+    };
+    let from: FfiBytes32 = ctx.ctx().existing_public_accounts()[0].into();
+    let amount: [u8; 16] = 100_u128.to_le_bytes();
+    let mut transfer_result = FfiTransferResult::default();
+    unsafe {
+        wallet_ffi_transfer_shielded_to(
+            wallet_ffi_handle,
+            &raw const from,
+            &raw const to,
+            &raw const amount,
+            std::ptr::null(),
+            &raw mut transfer_result,
+        )
+        .unwrap();
+    }
+    wait_for_inclusion(wallet_ffi_handle, &transfer_result);
+    sync(wallet_ffi_handle);
+    receive_pending(wallet_ffi_handle);
+    std::thread::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS));
+    sync(wallet_ffi_handle);
+
+    assert_eq!(ffi_balance(wallet_ffi_handle, &shared_id, false), 100);
+
+    unsafe {
+        primitives_ffi_helpers::primitives_ffi_free_cstring(lab_1_c);
+        primitives_ffi_helpers::primitives_ffi_free_cstring(out_sealing_public_key);
+        primitives_ffi_helpers::primitives_ffi_free_private_account_keys(&raw mut shared_keys);
+        wallet_ffi_free_transfer_result(&raw mut transfer_result);
+        wallet_ffi_destroy(wallet_ffi_handle);
+        sequencer_ffi_helpers::sequencer_ffi_stop_sequencer(sequencer_ffi_res.value);
+    }
+
+    Ok(())
+}
+
+fn sync(handle: *mut core_ffi::wallet::WalletHandle) {
+    unsafe {
+        let mut current_height = 0;
+        wallet_ffi_get_current_block_height(handle, &raw mut current_height).unwrap();
+        wallet_ffi_sync_to_block(handle, current_height).unwrap();
+    }
 }

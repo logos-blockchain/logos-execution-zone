@@ -1358,14 +1358,14 @@ pub(crate) mod tests {
         let derivation_id = [0; 32];
         let keys = holder.derive_regular_shared_account_keys(&derivation_id);
         let nsk = keys.private_key_holder.nullifier_secret_key();
-        let account_id = keys.account_id(&PrivateAccountKind::Regular);
+        let account_id = keys.account_id(&PrivateAccountKind::Shared);
         kc.insert_group_key_holder(label.clone(), holder, false);
         kc.insert_shared_private_account(
             account_id,
             SharedAccountEntry {
                 group_label: label,
                 derivation: SharedAccountDerivation::Regular { derivation_id },
-                kind: PrivateAccountKind::Regular,
+                kind: PrivateAccountKind::Shared,
                 account: Account::default(),
             },
         );
@@ -1386,7 +1386,7 @@ pub(crate) mod tests {
             kc.sync_updates_via_nullifiers(
                 &transition_message(
                     account_id,
-                    &PrivateAccountKind::Regular,
+                    &PrivateAccountKind::Shared,
                     &keys.viewing.public_key,
                     spent,
                     next,
@@ -1574,7 +1574,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn restoration_discovers_a_private_pda_under_its_keys_only_from_a_committed_note() {
+    fn restoration_discovers_a_pda_or_shared_account_under_its_keys_only_from_a_committed_note() {
+        for kind in [
+            PrivateAccountKind::Pda {
+                account_id: AccountId::new([4; 32]),
+                seed: PdaSeed::new([5; 32]),
+            },
+            PrivateAccountKind::Shared,
+        ] {
+            restoration_discovers_under_its_keys_only_from_a_committed_note(&kind);
+        }
+    }
+
+    fn restoration_discovers_under_its_keys_only_from_a_committed_note(kind: &PrivateAccountKind) {
         let mut kc = UserKeyChain::default();
         let (_, chain_index) = kc.generate_new_privacy_preserving_transaction_key_chain(None);
         let key_chain = kc
@@ -1582,11 +1594,7 @@ pub(crate) mod tests {
             .unwrap()
             .clone();
         let nsk = key_chain.private_key_holder.nullifier_secret_key();
-        let kind = PrivateAccountKind::Pda {
-            account_id: AccountId::new([4; 32]),
-            seed: PdaSeed::new([5; 32]),
-        };
-        let pda_id = key_chain.account_id(&kind);
+        let account_id = key_chain.account_id(kind);
         let mut index = kc.build_latest_nullifier_index();
         let restore = |kc: &mut UserKeyChain, index: &mut NullifierIndex, message: &Message| {
             let followed = kc.sync_updates_via_nullifiers(message, index);
@@ -1594,32 +1602,32 @@ pub(crate) mod tests {
         };
         let initialized = Account::funded(70);
         let funding = transition_message(
-            pda_id,
-            &kind,
+            account_id,
+            kind,
             &key_chain.viewing.public_key,
-            Nullifier::for_account_initialization(&pda_id, &nsk),
+            Nullifier::for_account_initialization(&account_id, &nsk),
             &initialized,
         );
         let mut uncommitted = funding.clone();
         uncommitted.execution.private_actions[0].commitment =
-            Commitment::new(&pda_id, &Account::funded(1_000));
+            Commitment::new(&account_id, &Account::funded(1_000));
 
         restore(&mut kc, &mut index, &uncommitted);
-        assert!(kc.private_account(pda_id).is_none());
+        assert!(kc.private_account(account_id).is_none());
 
         restore(&mut kc, &mut index, &funding);
         let updated = Account::funded(90);
         kc.sync_updates_via_nullifiers(
             &transition_message(
-                pda_id,
-                &kind,
+                account_id,
+                kind,
                 &key_chain.viewing.public_key,
-                Nullifier::for_account_update(&Commitment::new(&pda_id, &initialized), &nsk),
+                Nullifier::for_account_update(&Commitment::new(&account_id, &initialized), &nsk),
                 &updated,
             ),
             &mut index,
         );
-        assert_eq!(kc.private_account(pda_id).unwrap().account, &updated);
+        assert_eq!(kc.private_account(account_id).unwrap().account, &updated);
     }
 
     #[test]
@@ -1677,39 +1685,41 @@ pub(crate) mod tests {
 
     #[test]
     fn a_kind_received_under_shared_keys_is_recorded_under_their_derivation() {
-        let mut kc = UserKeyChain::default();
-        let label = Label::new("group");
-        kc.insert_group_key_holder(label.clone(), GroupKeyHolder::from_gms([0; 32]), false);
-        let regular = SharedAccountEntry {
-            group_label: label,
-            derivation: SharedAccountDerivation::Regular {
-                derivation_id: [1; 32],
-            },
-            kind: PrivateAccountKind::Regular,
-            account: Account::default(),
-        };
-        let keys = kc.derive_shared_account_keys(&regular).unwrap();
-        kc.insert_shared_private_account(
-            keys.account_id(&PrivateAccountKind::Regular),
-            regular.clone(),
-        );
-        let recipient = keys.recipient(
+        for kind in [
             PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
             },
-            None,
-        );
+            PrivateAccountKind::Shared,
+        ] {
+            let mut kc = UserKeyChain::default();
+            let label = Label::new("group");
+            kc.insert_group_key_holder(label.clone(), GroupKeyHolder::from_gms([0; 32]), false);
+            let regular = SharedAccountEntry {
+                group_label: label,
+                derivation: SharedAccountDerivation::Regular {
+                    derivation_id: [1; 32],
+                },
+                kind: PrivateAccountKind::Regular,
+                account: Account::default(),
+            };
+            let keys = kc.derive_shared_account_keys(&regular).unwrap();
+            kc.insert_shared_private_account(
+                keys.account_id(&PrivateAccountKind::Regular),
+                regular.clone(),
+            );
+            let recipient = keys.recipient(kind, None);
 
-        kc.record_received(&recipient).unwrap();
+            kc.record_received(&recipient).unwrap();
 
-        assert_eq!(
-            kc.shared_private_account(recipient.account_id()),
-            Some(&SharedAccountEntry {
-                kind: recipient.kind.clone(),
-                ..regular
-            })
-        );
+            assert_eq!(
+                kc.shared_private_account(recipient.account_id()),
+                Some(&SharedAccountEntry {
+                    kind: recipient.kind.clone(),
+                    ..regular
+                })
+            );
+        }
     }
 
     #[test]
@@ -2016,11 +2026,11 @@ pub(crate) mod tests {
                 .derive_shared_account_keys(&SharedAccountEntry {
                     group_label: label.clone(),
                     derivation: SharedAccountDerivation::Regular { derivation_id },
-                    kind: PrivateAccountKind::Regular,
+                    kind: PrivateAccountKind::Shared,
                     account: Account::default(),
                 })
                 .expect("the group is held");
-            keys.account_id(&PrivateAccountKind::Regular)
+            keys.account_id(&PrivateAccountKind::Shared)
         };
 
         assert_eq!(account_id([1; 32]), account_id([1; 32]));
@@ -2037,6 +2047,12 @@ pub(crate) mod tests {
                     derivation_id: [42; 32],
                 },
                 PrivateAccountKind::Regular,
+            ),
+            (
+                SharedAccountDerivation::Regular {
+                    derivation_id: [42; 32],
+                },
+                PrivateAccountKind::Shared,
             ),
             (
                 SharedAccountDerivation::Pda {

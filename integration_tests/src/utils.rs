@@ -175,6 +175,7 @@ pub async fn send(
         to_vpk: None,
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount,
     });
     let SubcommandReturnValue::TransactionExecuted { tx_hash } =

@@ -40,6 +40,7 @@ pub async fn run(ctx: &mut TestContext) -> Result<ScenarioOutput> {
                         to_vpk: None,
                         to_keys: None,
                         to_initial_key: None,
+                        to_shared: false,
                         amount: AMOUNT_PER_TRANSFER,
                     }),
                 )

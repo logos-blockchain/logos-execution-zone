@@ -422,7 +422,7 @@ pub fn read_keys_file(path: &str) -> Result<(NullifierPublicKey, ViewingPublicKe
 }
 
 // The destination a command names: an account, a private account's public keys or a keys file
-// holding them, or the initial key of a public account not used yet.
+// holding them, regular or `shared`, or the initial key of a public account not used yet.
 pub(crate) fn destination(
     storage: &Storage,
     account: Option<CliAccountMention>,
@@ -430,7 +430,11 @@ pub(crate) fn destination(
     vpk: Option<String>,
     keys_file: Option<String>,
     initial_key: Option<SigningKeyState>,
+    shared: bool,
 ) -> Result<AccountIdentity> {
+    if shared && (account.is_some() || initial_key.is_some()) {
+        anyhow::bail!("Only a private account's public keys can name a shared account");
+    }
     if let Some(initial_key) = initial_key {
         return AccountIdentity::public_foreign(initial_key)
             .context("The recipient's key is not an initial key: it names no account");
@@ -452,7 +456,11 @@ pub(crate) fn destination(
     Ok(AccountIdentity::PrivateForeign {
         npk,
         vpk,
-        kind: PrivateAccountKind::Regular,
+        kind: if shared {
+            PrivateAccountKind::Shared
+        } else {
+            PrivateAccountKind::Regular
+        },
     })
 }
 
@@ -577,7 +585,7 @@ mod tests {
         };
         let foreign = AccountIdentity::PrivateForeign {
             npk,
-            vpk,
+            vpk: vpk.clone(),
             kind: PrivateAccountKind::Regular,
         };
 
@@ -623,9 +631,36 @@ mod tests {
                 vpk.cloned(),
                 keys.cloned(),
                 public,
+                false,
             );
             assert_eq!(named.unwrap(), expected);
         }
+
+        // The same keys, named as a shared account.
+        let shared = AccountIdentity::PrivateForeign {
+            npk,
+            vpk,
+            kind: PrivateAccountKind::Shared,
+        };
+        for (npk, vpk, keys) in [
+            (Some(&npk_hex), Some(&vpk_hex), None),
+            (None, None, Some(&keys_file)),
+        ] {
+            let named = destination(
+                &storage,
+                None,
+                npk.cloned(),
+                vpk.cloned(),
+                keys.cloned(),
+                None,
+                true,
+            );
+            assert_eq!(named.unwrap(), shared);
+        }
+
+        // Only public keys can name a shared account.
+        assert!(destination(&storage, mention("Private"), None, None, None, None, true).is_err());
+        assert!(destination(&storage, None, None, None, None, Some(initial_key), true).is_err());
 
         // Missing, incomplete or competing material names no destination.
         for (account, npk, vpk, keys) in [
@@ -641,7 +676,8 @@ mod tests {
                     npk.cloned(),
                     vpk.cloned(),
                     keys.cloned(),
-                    None
+                    None,
+                    false,
                 )
                 .is_err()
             );

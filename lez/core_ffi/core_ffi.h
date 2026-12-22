@@ -3306,7 +3306,7 @@ enum FfiOperationError wallet_ffi_transfer_public_with_initial_key(struct Wallet
  * # Parameters
  * - `handle`: Valid wallet handle
  * - `from`: Source account ID (must be owned by this wallet)
- * - `to_keys`: Destination account keys
+ * - `to_keys`: Destination account keys, naming a regular (single-owner) private account
  * - `amount`: Amount to transfer as little-endian [u8; 16]
  * - `out_result`: Output pointer for transfer result
  *
@@ -3332,6 +3332,43 @@ enum FfiOperationError wallet_ffi_transfer_shielded(struct WalletHandle *handle,
                                                     const uint8_t (*amount)[16],
                                                     const char *key_path,
                                                     struct FfiTransferResult *out_result);
+
+/**
+ * Send a shielded token transfer to a private account identity.
+ *
+ * Like `wallet_ffi_transfer_shielded`, but the destination is an identity, so it can name a
+ * shared account (`PrivateSharedForeign`).
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle
+ * - `from`: Source account ID (must be owned by this wallet)
+ * - `to`: Destination identity: `PrivateOwned`, `PrivateForeign` or `PrivateSharedForeign`
+ * - `amount`: Amount to transfer as little-endian [u8; 16]
+ * - `out_result`: Output pointer for transfer result
+ *
+ * # Returns
+ * - `Success` if the transfer was submitted successfully
+ * - `InvalidArgument` if `to` is of another kind
+ * - `InsufficientFunds` if the source account doesn't have enough balance
+ * - `KeyNotFound` if the source account's signing key is not in this wallet
+ * - Error code on other failures
+ *
+ * # Memory
+ * The result must be freed with `wallet_ffi_free_transfer_result()`.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `from` must be a valid pointer to a `FfiBytes32` struct
+ * - `to` must be a valid pointer to a `FfiAccountIdentity` struct
+ * - `amount` must be a valid pointer to a `[u8; 16]` array
+ * - `out_result` must be a valid pointer to a `FfiTransferResult` struct
+ */
+enum FfiOperationError wallet_ffi_transfer_shielded_to(struct WalletHandle *handle,
+                                                       const struct FfiBytes32 *from,
+                                                       const struct FfiAccountIdentity *to,
+                                                       const uint8_t (*amount)[16],
+                                                       const char *key_path,
+                                                       struct FfiTransferResult *out_result);
 
 /**
  * Send a deshielded token transfer.
@@ -3375,7 +3412,7 @@ enum FfiOperationError wallet_ffi_transfer_deshielded(struct WalletHandle *handl
  * # Parameters
  * - `handle`: Valid wallet handle
  * - `from`: Source account ID (must be owned by this wallet)
- * - `to_keys`: Destination account keys
+ * - `to_keys`: Destination account keys, naming a regular (single-owner) private account
  * - `amount`: Amount to transfer as little-endian [u8; 16]
  * - `out_result`: Output pointer for transfer result
  *
@@ -3400,6 +3437,42 @@ enum FfiOperationError wallet_ffi_transfer_private(struct WalletHandle *handle,
                                                    const struct FfiPrivateAccountKeys *to_keys,
                                                    const uint8_t (*amount)[16],
                                                    struct FfiTransferResult *out_result);
+
+/**
+ * Send a private token transfer to a private account identity.
+ *
+ * Like `wallet_ffi_transfer_private`, but the destination is an identity, so it can name a
+ * shared account (`PrivateSharedForeign`).
+ *
+ * # Parameters
+ * - `handle`: Valid wallet handle
+ * - `from`: Source account ID (must be owned by this wallet)
+ * - `to`: Destination identity: `PrivateOwned`, `PrivateForeign` or `PrivateSharedForeign`
+ * - `amount`: Amount to transfer as little-endian [u8; 16]
+ * - `out_result`: Output pointer for transfer result
+ *
+ * # Returns
+ * - `Success` if the transfer was submitted successfully
+ * - `InvalidArgument` if `to` is of another kind
+ * - `InsufficientFunds` if the source account doesn't have enough balance
+ * - `KeyNotFound` if the source account's signing key is not in this wallet
+ * - Error code on other failures
+ *
+ * # Memory
+ * The result must be freed with `wallet_ffi_free_transfer_result()`.
+ *
+ * # Safety
+ * - `handle` must be a valid wallet handle from `wallet_ffi_create_new` or `wallet_ffi_open`
+ * - `from` must be a valid pointer to a `FfiBytes32` struct
+ * - `to` must be a valid pointer to a `FfiAccountIdentity` struct
+ * - `amount` must be a valid pointer to a `[u8; 16]` array
+ * - `out_result` must be a valid pointer to a `FfiTransferResult` struct
+ */
+enum FfiOperationError wallet_ffi_transfer_private_to(struct WalletHandle *handle,
+                                                      const struct FfiBytes32 *from,
+                                                      const struct FfiAccountIdentity *to,
+                                                      const uint8_t (*amount)[16],
+                                                      struct FfiTransferResult *out_result);
 
 /**
  * Send a shielded token transfer to an owned private account.
