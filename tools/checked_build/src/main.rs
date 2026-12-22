@@ -1,9 +1,8 @@
 //! Build tool for checked programs.
 //!
 //! Takes a guest linked by `just build-checked-guest`, moves its code and data to where checked
-//! programs keep them, adds the guards, their exits and the run-start table, runs the checker and
-//! writes a risc0 program binary. Gas counters are not inserted yet. With `--pad`, a `nop` goes
-//! before every instruction.
+//! programs keep them, adds the guards, gas counters, exits and the run-start table, runs the
+//! checker and writes a risc0 program binary. With `--pad`, a `nop` goes before every instruction.
 
 #![expect(clippy::print_stdout, reason = "It's normal in this small cli")]
 
@@ -177,13 +176,15 @@ fn rewrite_elf(data: &[u8], pad: bool) -> Result<Vec<u8>> {
             .collect(),
         entry: u32::try_from(file.ehdr.e_entry)?,
         absolute,
+        pointers: pointers.iter().map(|&(_, value)| value).collect(),
         data: data_base..=u32::try_from(data_end)?,
         data_shift: GLOBALS.wrapping_sub(data_base),
     };
     let rewrite::Rewritten {
         words,
         entry,
-        mut labels,
+        labels,
+        run_starts,
     } = rewrite::rewrite(&code, CODE.start, pad)?;
 
     for (site, value) in pointers {
@@ -199,11 +200,10 @@ fn rewrite_elf(data: &[u8], pad: bool) -> Result<Vec<u8>> {
         slot.copy_from_slice(&labels.moved(value)?.to_le_bytes());
     }
 
-    // Only complete once every stored code address has been seen.
-    let run_starts: Vec<_> = (CODE.start..)
+    let table: Vec<_> = (CODE.start..)
         .step_by(4)
         .zip(&words)
-        .map(|(addr, _)| u8::from(labels.run_starts().contains(&addr)))
+        .map(|(addr, _)| u8::from(run_starts.contains(&addr)))
         .collect();
     let code_bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
     let elf = write_elf(
@@ -219,8 +219,8 @@ fn rewrite_elf(data: &[u8], pad: bool) -> Result<Vec<u8>> {
             Segment {
                 vaddr: RUN_STARTS.start,
                 flags: abi::PF_R,
-                mem_size: u32::try_from(run_starts.len())?,
-                bytes: run_starts,
+                mem_size: u32::try_from(table.len())?,
+                bytes: table,
             },
             Segment {
                 vaddr: GLOBALS,
@@ -257,7 +257,10 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::riscv::JAL;
+    use crate::{
+        guards::{OUT_OF_GAS, counter, exit_code},
+        riscv::{JAL, set_b, set_j},
+    };
 
     /// A program that jumps to itself, with its segments at the given addresses.
     fn program(addrs: [u32; 3], data_size: u32) -> Vec<u8> {
@@ -268,9 +271,14 @@ mod tests {
             bytes,
             mem_size,
         };
+        // A counter whose branch goes to the exit after the jump, and the jump back to it.
+        let [charge, branch] = counter(1).map(|step| step.word);
+        let mut words = vec![charge, set_b(branch, 8), set_j(JAL, 0_u32.wrapping_sub(8))];
+        words.extend(exit_code(OUT_OF_GAS));
+        let code_bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
         let segments = [
-            segment(code, JAL.to_le_bytes().to_vec(), 4),
-            segment(run_starts, vec![1], 1),
+            segment(code, code_bytes, 24),
+            segment(run_starts, vec![1, 0, 0, 0, 0, 0], 6),
             segment(data, vec![0; 4], data_size),
         ];
         write_elf(CODE.start, 0, &segments).unwrap()

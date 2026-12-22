@@ -28,6 +28,11 @@ pub const LI_A0: u32 = 0x0000_0513;
 /// `li t0, 8`, the number of the `lez_end` call.
 pub const LI_T0_LEZ_END: u32 = 0x0080_0293;
 
+/// The most one counter charges: the largest amount an `addi` subtracts.
+pub const MAX_RUN_COST: u32 = 2048;
+/// `addi tp, tp, 0`.
+const ADDI_TP: u32 = 0x0002_0213;
+
 /// `lui s7, 0` and `lui s8, 0`.
 pub const LUI_S7: u32 = LUI | (S7 << 7_u32);
 const LUI_S8: u32 = LUI | (S8 << 7_u32);
@@ -59,6 +64,14 @@ const fn exit_if(word: u32, status: u32) -> Step {
 /// The instructions that end a run with `status`.
 pub const fn exit_code(status: u32) -> [u32; 3] {
     [set_i(LI_A0, status), LI_T0_LEZ_END, ECALL]
+}
+
+/// Charges a run's cost when the run starts. The gas left is in `tp`.
+pub const fn counter(cost: u32) -> [Step; 2] {
+    [
+        plain(set_i(ADDI_TP, 0_u32.wrapping_sub(cost))), // addi tp, tp, -cost
+        exit_if(0x0002_4063, OUT_OF_GAS),                // bltz tp, out_of_gas
+    ]
 }
 
 /// Puts `base` in `s7`, forced into the data window and aligned for an access of `size` bytes.
@@ -134,6 +147,8 @@ mod tests {
     #[test]
     fn guards_match_the_assembler() {
         let words = |steps: &[Step]| steps.iter().map(|step| step.word).collect::<Vec<_>>();
+        assert_eq!(words(&counter(5)), [0xffb2_0213, 0x0002_4063]);
+        assert_eq!(words(&counter(MAX_RUN_COST)), [0x8002_0213, 0x0002_4063]);
         assert_eq!(words(&memory_guard(4, 8)), [0x01a4_7bb3, 0x003b_ebb3]);
         assert_eq!(
             words(&memory_guard(2, 8)),

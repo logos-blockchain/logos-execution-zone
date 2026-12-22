@@ -1,5 +1,5 @@
-//! Rewriter core: lifts linked RV32IM code, lays it out again at a new base, re-encodes every
-//! address in it and finds the run starts.
+//! Rewriter core: lifts linked RV32IM code, adds guards, gas counters and exits, lays it out again
+//! at a new base and re-encodes every address in it.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,8 +11,8 @@ use anyhow::{Context as _, Result};
 use crate::{
     check::START_UP,
     guards::{
-        ADDI_S7, GP, JALR_S7, LUI_S7, OUT_OF_GAS, S7, S8, S10, SP, Step, TP, TRAP, exit_code,
-        full_stack_check, jump_guard, memory_guard, stack_check,
+        ADDI_S7, GP, JALR_S7, LUI_S7, MAX_RUN_COST, OUT_OF_GAS, S7, S8, S10, SP, Step, TP, TRAP,
+        counter, exit_code, full_stack_check, jump_guard, memory_guard, stack_check,
     },
     riscv::{
         AUIPC, Access, BRANCH, BRANCH_REACH, JAL, JAL_REACH, JALR, LOAD, LUI, NOP, OP, OP_IMM,
@@ -23,6 +23,8 @@ use crate::{
 
 /// Registers compiled code must leave alone: they hold what the guards and gas counters need.
 const RESERVED: [u32; 5] = [GP, TP, S7, S8, S10];
+/// Size of a gas counter.
+const COUNTER_SIZE: u32 = 8;
 /// Size of one copy of all five exits.
 const POOL_SIZE: u32 = 60;
 /// The most bytes from one copy of the exits to the next. A guard is then at most half of this and
@@ -40,6 +42,8 @@ pub struct Code {
     pub entry: u32,
     /// Values of the absolute relocations (`HI20`, `LO12_I`, `LO12_S`), by instruction address.
     pub absolute: BTreeMap<u32, u32>,
+    /// Addresses the data holds. Code they point to can be jumped to.
+    pub pointers: BTreeSet<u32>,
     /// Old addresses of the data. The end is included, because the heap starts there.
     pub data: RangeInclusive<u32>,
     /// How far the data moves. A multiple of 4 KB keeps the halves of an address consistent.
@@ -55,7 +59,7 @@ enum Fixup {
     Absolute(u32),
     /// The nearest exit with this status.
     Exit(u32),
-    /// The end of the item.
+    /// The item after the next one.
     Skip,
 }
 
@@ -66,6 +70,11 @@ struct Item {
     code: Vec<Instruction>,
     /// Old addresses that now lead here.
     labels: Vec<u32>,
+    /// How many of the instructions the checker counts as gas.
+    cost: u32,
+    /// Instructions that go before the counter if a run starts here. Only the start-up code has
+    /// any.
+    before_counter: usize,
 }
 
 impl Item {
@@ -76,73 +85,124 @@ impl Item {
     /// Whether a run ends here. A guard's branch to an exit doesn't end one.
     fn ends_run(&self) -> bool {
         self.code.last().is_some_and(|&(word, fixup)| {
-            matches!(fixup, Fixup::Branch(_)) || matches!(word & OPCODE_MASK, JAL | JALR)
+            matches!(fixup, Fixup::Branch(_) | Fixup::Skip)
+                || matches!(word & OPCODE_MASK, JAL | JALR)
         })
     }
 
     /// Whether execution never goes on to the next item.
     fn never_continues(&self) -> bool {
-        self.ends_run()
-            && self
-                .code
-                .last()
-                .is_some_and(|&(word, _)| registers(word)[0] == Some(0))
-            && !self
-                .code
-                .iter()
-                .any(|(_, fixup)| matches!(fixup, Fixup::Skip))
+        self.code.last().is_some_and(|&(word, _)| {
+            matches!(word & OPCODE_MASK, JAL | JALR) && registers(word)[0] == Some(0)
+        })
     }
 }
 
-/// Where items and exits go in the new code.
+/// Where items, counters and exits go in the new code.
 struct Layout {
+    base: u32,
+    /// Address of every item, which is its counter's if a run starts there.
     addrs: Vec<u32>,
-    /// Items with a copy of the exits before them, and whether the code before jumps over it.
-    pools: BTreeMap<usize, bool>,
-    /// Address of every copy, the last one after all items.
-    exits: Vec<u32>,
+    /// Items that start a run, with the run's cost.
+    runs: BTreeMap<usize, u32>,
+    /// Items with a copy of the exits before them: the copy's address, and how many instructions
+    /// before it jump over it. That is none if the code before never gets there, a `jal` that ends
+    /// the run it is in, or a counter and a `jal` as a run of their own.
+    pools: BTreeMap<usize, (u32, u32)>,
+    /// Address of the last copy, after all items.
+    end: u32,
 }
 
 impl Layout {
-    fn new(items: &[Item], base: u32) -> Result<Self> {
+    /// `targets` are the old addresses that something jumps to or stores.
+    fn new(items: &[Item], base: u32, targets: &BTreeSet<u32>) -> Result<Self> {
         let mut addrs = Vec::new();
+        let mut runs = BTreeMap::new();
         let mut pools = BTreeMap::new();
-        let mut exits = Vec::new();
         let mut next = base;
         // The first guards only have exits after them.
         let mut last_pool = base.wrapping_sub(POOL_SPACING.div_euclid(2));
+        // Whether the item before never continues, and whether it ended its run.
         let mut free = false;
+        let mut ended = true;
+        // The open run and its cost so far.
+        let mut open = None;
+        let mut cost = 0_u32;
         for (index, item) in items.iter().enumerate() {
             let size = item.size()?;
+            // A run stays one below the most a counter charges, for a jump over a copy.
+            let mut starts = ended
+                || item.labels.iter().any(|label| targets.contains(label))
+                || cost.saturating_add(item.cost) >= MAX_RUN_COST;
             let distance = next.wrapping_sub(last_pool);
-            if index > 0
-                && (distance.wrapping_add(size) > POOL_SPACING || (free && distance > POOL_WANTED))
-            {
-                if !free {
-                    next = next.wrapping_add(4);
-                }
-                pools.insert(index, !free);
-                exits.push(next);
+            let needed = distance.wrapping_add(size).wrapping_add(COUNTER_SIZE);
+            if index > 0 && (needed > POOL_SPACING || (free && distance > POOL_WANTED)) {
+                let jump: u32 = if free {
+                    0
+                } else if ended {
+                    3
+                } else {
+                    cost = cost.saturating_add(1);
+                    1
+                };
+                next = next.wrapping_add(jump.wrapping_mul(4));
+                pools.insert(index, (next, jump));
                 last_pool = next;
                 next = next.wrapping_add(POOL_SIZE);
+                starts = true;
             }
             addrs.push(next);
+            if starts {
+                if let Some(run) = open.replace(index) {
+                    runs.insert(run, cost);
+                }
+                cost = 0;
+                next = next.wrapping_add(COUNTER_SIZE);
+            }
+            cost = cost.saturating_add(item.cost);
             next = next.wrapping_add(size);
             free = item.never_continues();
+            ended = item.ends_run();
         }
-        exits.push(next);
+        if let Some(run) = open {
+            runs.insert(run, cost);
+        }
         Ok(Self {
+            base,
             addrs,
+            runs,
             pools,
-            exits,
+            end: next,
         })
+    }
+
+    /// Address of instruction `at` of item `index`.
+    fn site(&self, index: usize, item: &Item, at: usize) -> Result<u32> {
+        let addr = self.addrs.get(index).context("no such item")?;
+        let counter = if self.runs.contains_key(&index) && at >= item.before_counter {
+            COUNTER_SIZE
+        } else {
+            0
+        };
+        Ok(addr
+            .wrapping_add(u32::try_from(at)?.wrapping_mul(4))
+            .wrapping_add(counter))
+    }
+
+    /// Address of the next instruction of code that so far is `words`.
+    fn here(&self, words: &[u32]) -> Result<u32> {
+        Ok(self
+            .base
+            .wrapping_add(u32::try_from(words.len())?.wrapping_mul(4)))
     }
 
     /// Address of the exit with `status` nearest to `site`.
     fn exit(&self, status: u32, site: u32) -> Option<u32> {
         let offset = status.wrapping_sub(OUT_OF_GAS).wrapping_mul(12);
-        self.exits
-            .iter()
+        self.pools
+            .values()
+            .map(|&(pool, _)| pool)
+            .chain([self.end])
             .map(|pool| pool.wrapping_add(offset))
             .min_by_key(|exit| exit.abs_diff(site))
     }
@@ -155,19 +215,16 @@ pub struct Labels {
     new: BTreeMap<u32, u32>,
     data: RangeInclusive<u32>,
     data_shift: u32,
-    run_starts: BTreeSet<u32>,
 }
 
 impl Labels {
-    /// New address of an old instruction something jumps to, which makes it a run start.
-    pub fn target(&mut self, addr: u32) -> Result<u32> {
-        let new = lookup(&self.new, addr)?;
-        self.run_starts.insert(new);
-        Ok(new)
+    /// New address of an old instruction.
+    pub fn target(&self, addr: u32) -> Result<u32> {
+        lookup(&self.new, addr)
     }
 
-    /// New value of an address the program stores. Code it points to can be jumped to.
-    pub fn moved(&mut self, addr: u32) -> Result<u32> {
+    /// New value of an address the program stores.
+    pub fn moved(&self, addr: u32) -> Result<u32> {
         if self.code.contains(&addr) {
             return self.target(addr);
         }
@@ -177,17 +234,14 @@ impl Labels {
         );
         Ok(addr.wrapping_add(self.data_shift))
     }
-
-    /// New addresses of the run starts found so far.
-    pub const fn run_starts(&self) -> &BTreeSet<u32> {
-        &self.run_starts
-    }
 }
 
 pub struct Rewritten {
     pub words: Vec<u32>,
     pub entry: u32,
     pub labels: Labels,
+    /// New addresses of the run starts.
+    pub run_starts: BTreeSet<u32>,
 }
 
 fn lookup(new: &BTreeMap<u32, u32>, addr: u32) -> Result<u32> {
@@ -212,8 +266,8 @@ fn guard(steps: &[Step]) -> impl Iterator<Item = Instruction> {
         .map(|step| (step.word, step.exit.map_or(Fixup::None, Fixup::Exit)))
 }
 
-/// Puts the guard an instruction needs around it.
-fn protect(word: u32, fixup: Fixup) -> Result<Vec<Instruction>> {
+/// Puts the guard an instruction needs around it. Returns the code and its cost.
+fn protect(word: u32, fixup: Fixup) -> Result<(Vec<Instruction>, u32)> {
     let opcode = word & OPCODE_MASK;
     let writes_sp = registers(word)[0] == Some(SP);
 
@@ -226,7 +280,7 @@ fn protect(word: u32, fixup: Fixup) -> Result<Vec<Instruction>> {
             access.is_aligned()
         };
         if access.base == SP && aligned {
-            return Ok(vec![(word, fixup)]);
+            return Ok((vec![(word, fixup)], 1));
         }
         let guarded = set_rs1(word, S7);
         let mut code = Vec::new();
@@ -234,7 +288,8 @@ fn protect(word: u32, fixup: Fixup) -> Result<Vec<Instruction>> {
             code.extend(guard(&memory_guard(access.size, access.base)));
             code.push((guarded, fixup));
         } else {
-            // The guard rounds the address down, so it has to see all of it.
+            // The guard rounds the address down, so it has to see all of it. This `addi` is part of
+            // the guard and free.
             code.push((set_i(set_rs1(ADDI_S7, access.base), access.offset), fixup));
             code.extend(guard(&memory_guard(access.size, S7)));
             let no_offset = if opcode == LOAD {
@@ -244,7 +299,7 @@ fn protect(word: u32, fixup: Fixup) -> Result<Vec<Instruction>> {
             };
             code.push((no_offset, Fixup::None));
         }
-        return Ok(code);
+        return Ok((code, 1));
     }
 
     if opcode == JALR {
@@ -254,22 +309,25 @@ fn protect(word: u32, fixup: Fixup) -> Result<Vec<Instruction>> {
         );
         let mut code = Vec::new();
         let mut target = rs1(word);
-        if imm_i(word) != 0 {
+        let cost = if imm_i(word) != 0 {
             code.push((set_i(set_rs1(ADDI_S7, target), imm_i(word)), Fixup::None));
             target = S7;
-        }
+            2
+        } else {
+            1
+        };
         code.extend(guarded_jump(rd(word), target)?);
-        return Ok(code);
+        return Ok((code, cost));
     }
 
     if !writes_sp {
-        return Ok(vec![(word, fixup)]);
+        return Ok((vec![(word, fixup)], 1));
     }
     let change = imm_i(word);
     if is_sp_change(word) && change.is_multiple_of(16) {
         let mut code = vec![(word, fixup)];
         code.extend(guard(&stack_check(change)));
-        return Ok(code);
+        return Ok((code, 1));
     }
     anyhow::ensure!(
         matches!(opcode, LUI | OP | OP_IMM),
@@ -277,7 +335,7 @@ fn protect(word: u32, fixup: Fixup) -> Result<Vec<Instruction>> {
     );
     let mut code = vec![(set_rd(word, S7), fixup)];
     code.extend(guard(&full_stack_check()));
-    Ok(code)
+    Ok((code, 1))
 }
 
 /// Whether this is `addi sp, sp, C`.
@@ -293,78 +351,95 @@ fn guarded_jump(link: u32, target: u32) -> Result<Vec<Instruction>> {
     Ok(code)
 }
 
-/// Turns the code into items: replaces the start-up code, makes every `auipc` and `jalr` call a
-/// `jal` and every `unimp` a jump to a trap exit, and adds the guards. With `pad`, a `nop` goes
-/// before every item but the start-up code and takes its labels.
+/// What replaces the instruction at `addr`, with its guard and its cost: every `auipc` and `jalr`
+/// call becomes a `jal` and every `unimp` a jump to a trap exit. Also returns how many
+/// instructions it replaces.
+fn replace(
+    code: &Code,
+    addr: u32,
+    word: u32,
+    after: &[u32],
+) -> Result<(Vec<Instruction>, u32, usize)> {
+    let opcode = word & OPCODE_MASK;
+    let mut taken = 1;
+    let (new_word, fixup) = if opcode == AUIPC {
+        let jalr = after
+            .first()
+            .copied()
+            .filter(|&next| next & OPCODE_MASK == JALR && rs1(next) == rd(word))
+            .with_context(|| format!("auipc at {addr:#x} is not part of a call"))?;
+        taken = 2;
+        let target = addr.wrapping_add(imm_u(word)).wrapping_add(imm_i(jalr));
+        (set_rd(JAL, rd(jalr)), Fixup::Jal(target))
+    } else if word == UNIMP {
+        (JAL, Fixup::Exit(TRAP))
+    } else if let Some(&value) = code.absolute.get(&addr) {
+        (word, Fixup::Absolute(value))
+    } else {
+        let fixup = match opcode {
+            BRANCH => Fixup::Branch(addr.wrapping_add(imm_b(word))),
+            JAL => Fixup::Jal(addr.wrapping_add(imm_j(word))),
+            _ => Fixup::None,
+        };
+        (word, fixup)
+    };
+    anyhow::ensure!(
+        is_allowed(new_word),
+        "unsupported instruction {word:#010x} at {addr:#x}"
+    );
+    if let Some(reg) = registers(new_word)
+        .into_iter()
+        .flatten()
+        .find(|reg| RESERVED.contains(reg))
+    {
+        anyhow::bail!("reserved register x{reg} is used at {addr:#x}");
+    }
+    // `addi sp, sp, 0` has no direction to check. Its labels go to the next instruction.
+    if is_sp_change(new_word) && imm_i(new_word) == 0 {
+        return Ok((Vec::new(), 0, taken));
+    }
+    let (instructions, cost) = protect(new_word, fixup)
+        .with_context(|| format!("instruction {word:#010x} at {addr:#x}"))?;
+    Ok((instructions, cost, taken))
+}
+
+/// Turns the code into items: replaces the start-up code and every instruction that needs it, and
+/// adds the guards. With `pad`, a `nop` goes before every item but the start-up code and takes its
+/// labels.
 fn lift(code: &Code, pad: bool) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     let mut labels = Vec::new();
     let mut addr = code.base;
     let mut rest = code.words.as_slice();
     while let Some((&word, after)) = rest.split_first() {
-        let opcode = word & OPCODE_MASK;
-        let mut taken = 1;
         labels.push(addr);
-        let instructions = if addr == code.entry {
+        // The checker accepts the start-up code only right at the entry point, before its counter.
+        let is_entry = addr == code.entry;
+        let (instructions, cost, taken) = if is_entry {
             anyhow::ensure!(
                 is_start_up(rest),
                 "the entry point {addr:#x} is not risc0's start-up code"
             );
-            taken = 5;
-            START_UP.map(|start| (start, Fixup::None)).to_vec()
+            (START_UP.map(|start| (start, Fixup::None)).to_vec(), 0, 5)
         } else {
-            let (new_word, fixup) = if opcode == AUIPC {
-                let jalr = after
-                    .first()
-                    .copied()
-                    .filter(|&next| next & OPCODE_MASK == JALR && rs1(next) == rd(word))
-                    .with_context(|| format!("auipc at {addr:#x} is not part of a call"))?;
-                taken = 2;
-                let target = addr.wrapping_add(imm_u(word)).wrapping_add(imm_i(jalr));
-                (set_rd(JAL, rd(jalr)), Fixup::Jal(target))
-            } else if word == UNIMP {
-                (JAL, Fixup::Exit(TRAP))
-            } else if let Some(&value) = code.absolute.get(&addr) {
-                (word, Fixup::Absolute(value))
-            } else {
-                let fixup = match opcode {
-                    BRANCH => Fixup::Branch(addr.wrapping_add(imm_b(word))),
-                    JAL => Fixup::Jal(addr.wrapping_add(imm_j(word))),
-                    _ => Fixup::None,
-                };
-                (word, fixup)
-            };
-            anyhow::ensure!(
-                is_allowed(new_word),
-                "unsupported instruction {word:#010x} at {addr:#x}"
-            );
-            if let Some(reg) = registers(new_word)
-                .into_iter()
-                .flatten()
-                .find(|reg| RESERVED.contains(reg))
-            {
-                anyhow::bail!("reserved register x{reg} is used at {addr:#x}");
-            }
-            // `addi sp, sp, 0` has no direction to check. Its labels go to the next instruction.
-            if is_sp_change(new_word) && imm_i(new_word) == 0 {
-                Vec::new()
-            } else {
-                protect(new_word, fixup)
-                    .with_context(|| format!("instruction {word:#010x} at {addr:#x}"))?
-            }
+            replace(code, addr, word, after)?
         };
 
         if !instructions.is_empty() {
-            // The checker accepts the start-up code only right at the entry point.
-            if pad && addr != code.entry {
+            if pad && !is_entry {
                 items.push(Item {
                     code: vec![(NOP, Fixup::None)],
                     labels: std::mem::take(&mut labels),
+                    cost: 1,
+                    before_counter: 0,
                 });
             }
+            let before_counter = if is_entry { instructions.len() } else { 0 };
             items.push(Item {
                 code: instructions,
                 labels: std::mem::take(&mut labels),
+                cost,
+                before_counter,
             });
         }
         addr = addr.wrapping_add(u32::try_from(taken)?.wrapping_mul(4));
@@ -375,60 +450,86 @@ fn lift(code: &Code, pad: bool) -> Result<Vec<Item>> {
     Ok(items)
 }
 
-/// Replaces a branch or `jal` that doesn't reach its target with a longer form: the opposite branch
-/// over a `jal`, or a computed jump. Returns whether it did.
-fn widen(item: &mut Item, addr: u32, new: &BTreeMap<u32, u32>) -> Result<bool> {
-    for (index, site) in (0..item.code.len()).zip((addr..).step_by(4)) {
-        let (word, fixup) = item.code[index];
-        let longer = match fixup {
+/// Replaces every branch and `jal` that doesn't reach its target with a longer form: the opposite
+/// branch over a `jal` in an item of its own, or a computed jump. Returns whether it replaced any.
+fn widen(items: Vec<Item>, layout: &Layout, new: &BTreeMap<u32, u32>) -> Result<(Vec<Item>, bool)> {
+    let mut widened = false;
+    let mut longer = Vec::with_capacity(items.len());
+    for (index, mut item) in items.into_iter().enumerate() {
+        // A branch or `jal` of the program is the last instruction of its item.
+        let Some(&(word, fixup)) = item.code.last() else {
+            longer.push(item);
+            continue;
+        };
+        let site = layout.site(index, &item, item.code.len().saturating_sub(1))?;
+        let mut jump = None;
+        match fixup {
             Fixup::Branch(target)
                 if !fits(lookup(new, target)?.wrapping_sub(site), BRANCH_REACH) =>
             {
-                vec![(word ^ 0x1000, Fixup::Skip), (JAL, Fixup::Jal(target))]
+                item.code.pop();
+                item.code.push((word ^ 0x1000, Fixup::Skip));
+                jump = Some(Item {
+                    code: vec![(JAL, Fixup::Jal(target))],
+                    labels: Vec::new(),
+                    cost: 1,
+                    before_counter: 0,
+                });
             }
             Fixup::Jal(target) if !fits(lookup(new, target)?.wrapping_sub(site), JAL_REACH) => {
-                let mut far = vec![
-                    (LUI_S7, Fixup::Absolute(target)),
-                    (set_rs1(ADDI_S7, S7), Fixup::Absolute(target)),
-                ];
-                far.extend(guarded_jump(rd(word), S7)?);
-                far
+                item.code.pop();
+                item.code.push((LUI_S7, Fixup::Absolute(target)));
+                item.code
+                    .push((set_rs1(ADDI_S7, S7), Fixup::Absolute(target)));
+                item.code.extend(guarded_jump(rd(word), S7)?);
+                // The two instructions that load the target are counted.
+                item.cost = item.cost.saturating_add(2);
             }
             Fixup::None
             | Fixup::Branch(_)
             | Fixup::Jal(_)
             | Fixup::Absolute(_)
             | Fixup::Exit(_)
-            | Fixup::Skip => continue,
-        };
-        item.code.splice(index..=index, longer);
-        return Ok(true);
+            | Fixup::Skip => {
+                longer.push(item);
+                continue;
+            }
+        }
+        widened = true;
+        longer.push(item);
+        longer.extend(jump);
     }
-    Ok(false)
+    Ok((longer, widened))
 }
 
-/// Encodes the instruction at `site`, in an item that ends at `end`.
-fn encode(
+/// Appends an instruction, encoded for where it lands. `skip` is the address of the item after the
+/// next one.
+fn push(
+    words: &mut Vec<u32>,
     (word, fixup): Instruction,
-    site: u32,
-    end: u32,
+    skip: Option<u32>,
     layout: &Layout,
-    labels: &mut Labels,
-) -> Result<u32> {
+    labels: &Labels,
+) -> Result<()> {
+    let site = layout.here(words)?;
     let target = match fixup {
-        Fixup::None => return Ok(word),
+        Fixup::None => {
+            words.push(word);
+            return Ok(());
+        }
         Fixup::Absolute(value) => {
             let value = labels.moved(value)?;
-            return Ok(match word & OPCODE_MASK {
+            words.push(match word & OPCODE_MASK {
                 LUI => set_u(word, value),
                 LOAD | OP_IMM => set_i(word, value),
                 STORE => set_s(word, value),
                 _ => anyhow::bail!("relocation on an unexpected instruction at {site:#x}"),
             });
+            return Ok(());
         }
         Fixup::Branch(target) | Fixup::Jal(target) => labels.target(target)?,
         Fixup::Exit(status) => layout.exit(status, site).context("no exits")?,
-        Fixup::Skip => end,
+        Fixup::Skip => skip.context("a branch is the last instruction of the code")?,
     };
     let offset = target.wrapping_sub(site);
     let (reach, encoded) = if word & OPCODE_MASK == BRANCH {
@@ -437,25 +538,47 @@ fn encode(
         (JAL_REACH, set_j(word, offset))
     };
     anyhow::ensure!(fits(offset, reach), "{site:#x} does not reach {target:#x}");
-    Ok(encoded)
+    words.push(encoded);
+    Ok(())
 }
 
-/// Lays the code out at `base` with its guards and exits, and re-encodes every address in it.
+/// Appends the counter of a run that costs `cost`.
+fn charge(words: &mut Vec<u32>, cost: u32, layout: &Layout, labels: &Labels) -> Result<()> {
+    anyhow::ensure!(
+        (1..=MAX_RUN_COST).contains(&cost),
+        "the run at {:#x} costs {cost}",
+        layout.here(words)?
+    );
+    for instruction in guard(&counter(cost)) {
+        push(words, instruction, None, layout, labels)?;
+    }
+    Ok(())
+}
+
+/// Lays the code out at `base` with its guards, counters and exits, and re-encodes every address
+/// in it.
 pub fn rewrite(code: &Code, base: u32, pad: bool) -> Result<Rewritten> {
     let mut items = lift(code, pad)?;
+    // Whatever can be jumped to starts a run.
+    let mut targets = code.pointers.clone();
+    targets.insert(code.entry);
+    targets.extend(items.iter().flat_map(|item| &item.code).filter_map(
+        |&(_, fixup)| match fixup {
+            Fixup::Branch(target) | Fixup::Jal(target) | Fixup::Absolute(target) => Some(target),
+            Fixup::None | Fixup::Exit(_) | Fixup::Skip => None,
+        },
+    ));
 
     // Widening moves everything after it, which can put other targets out of reach.
     let (layout, new) = loop {
-        let layout = Layout::new(&items, base)?;
+        let layout = Layout::new(&items, base, &targets)?;
         let new: BTreeMap<_, _> = items
             .iter()
             .zip(&layout.addrs)
             .flat_map(|(item, &addr)| item.labels.iter().map(move |&label| (label, addr)))
             .collect();
-        let mut widened = false;
-        for (item, &addr) in items.iter_mut().zip(&layout.addrs) {
-            widened |= widen(item, addr, &new)?;
-        }
+        let widened;
+        (items, widened) = widen(items, &layout, &new)?;
         if !widened {
             break (layout, new);
         }
@@ -464,42 +587,59 @@ pub fn rewrite(code: &Code, base: u32, pad: bool) -> Result<Rewritten> {
     let old_end = code
         .base
         .wrapping_add(u32::try_from(code.words.len())?.wrapping_mul(4));
-    let mut labels = Labels {
+    let labels = Labels {
         code: code.base..=old_end,
         new,
         data: code.data.clone(),
         data_shift: code.data_shift,
-        run_starts: BTreeSet::new(),
     };
-    let entry = labels.target(code.entry)?;
 
     let exits: Vec<_> = (OUT_OF_GAS..=TRAP).flat_map(exit_code).collect();
+    let mut run_starts = BTreeSet::new();
     let mut words = Vec::new();
     for (index, (item, &addr)) in items.iter().zip(&layout.addrs).enumerate() {
-        if let Some(&jumped) = layout.pools.get(&index) {
-            if jumped {
+        if let Some(&(pool, jump)) = layout.pools.get(&index) {
+            if jump == 3 {
+                run_starts.insert(layout.here(&words)?);
+                charge(&mut words, 1, &layout, &labels)?;
+            }
+            if jump > 0 {
                 words.push(set_j(JAL, POOL_SIZE.wrapping_add(4)));
             }
+            anyhow::ensure!(layout.here(&words)? == pool, "exits are not at {pool:#x}");
             words.extend(&exits);
-            labels.run_starts.insert(addr);
         }
-        let end = addr.wrapping_add(item.size()?);
-        for (&instruction, site) in item.code.iter().zip((addr..).step_by(4)) {
-            words.push(encode(instruction, site, end, &layout, &mut labels)?);
-            if matches!(instruction.1, Fixup::Skip) {
-                labels.run_starts.insert(site.wrapping_add(4));
-            }
+        anyhow::ensure!(layout.here(&words)? == addr, "code is not at {addr:#x}");
+
+        let cost = layout.runs.get(&index).copied();
+        if cost.is_some() {
+            run_starts.insert(addr);
         }
-        // The next run starts right after, unless exits follow.
-        if item.ends_run() && !layout.exits.contains(&end) {
-            labels.run_starts.insert(end);
+        let skip = layout.addrs.get(index.saturating_add(2)).copied();
+        let (before, after) = item
+            .code
+            .split_at_checked(item.before_counter)
+            .context("an item is shorter than its start")?;
+        for &instruction in before {
+            push(&mut words, instruction, skip, &layout, &labels)?;
+        }
+        if let Some(cost) = cost {
+            charge(&mut words, cost, &layout, &labels)?;
+        }
+        for &instruction in after {
+            push(&mut words, instruction, skip, &layout, &labels)?;
         }
     }
+    anyhow::ensure!(
+        layout.here(&words)? == layout.end,
+        "the code has a wrong size"
+    );
     words.extend(&exits);
     Ok(Rewritten {
         words,
-        entry,
+        entry: labels.target(code.entry)?,
         labels,
+        run_starts,
     })
 }
 
@@ -527,6 +667,7 @@ mod tests {
                 .iter()
                 .map(|&(offset, value)| (OLD.wrapping_add(offset), value))
                 .collect(),
+            pointers: BTreeSet::new(),
             data: OLD_DATA..=OLD_DATA.wrapping_add(0x100),
             data_shift: GLOBALS.wrapping_sub(OLD_DATA),
         }
@@ -561,52 +702,56 @@ mod tests {
         let table: Vec<_> = (NEW..)
             .step_by(4)
             .zip(&rewritten.words)
-            .map(|(addr, _)| u8::from(rewritten.labels.run_starts().contains(&addr)))
+            .map(|(addr, _)| u8::from(rewritten.run_starts.contains(&addr)))
             .collect();
         check_code(&rewritten.words, &table, rewritten.entry).is_ok()
     }
 
-    /// The new code of `body`, without the start-up code and the exits.
+    /// A guard's instructions, with its branch going `offset` bytes ahead.
+    fn reaching(steps: &[Step], offset: u32) -> Vec<u32> {
+        steps
+            .iter()
+            .map(|step| step.exit.map_or(step.word, |_| set_b(step.word, offset)))
+            .collect()
+    }
+
+    /// The new code of `body`, without the start-up code, the entry's counter and the exits.
     fn rewritten_body(body: &[u32], absolute: &[(u32, u32)]) -> Vec<u32> {
         let rewritten = rewrite(&code(body, absolute), NEW, false).unwrap();
         assert!(accepted(&rewritten));
         let end = rewritten.words.len().checked_sub(15).unwrap();
-        rewritten.words[START_UP.len()..end].to_vec()
+        rewritten.words[START_UP.len().wrapping_add(2)..end].to_vec()
     }
 
     #[test]
     fn rewrites_calls_unimp_and_addresses() {
         let rewritten = rewrite(&sample(), NEW, false).unwrap();
-        let function = NEW.wrapping_add(24);
+        let function = NEW.wrapping_add(44);
         let data = GLOBALS.wrapping_add(4);
         let mut expected = START_UP.to_vec();
+        // +20: the entry's run, a call. The exits are at +120.
+        expected.extend(reaching(&counter(1), 96));
+        expected.push(set_j(0xef, 16));
+        // +32: what was unimp, a jump to the trap exit at +168.
+        expected.extend(reaching(&counter(1), 84));
+        expected.push(set_j(JAL, 128));
+        // +44: the function, up to its branch back to +44.
+        expected.extend(reaching(&counter(3), 72));
         expected.extend([
-            // +16: jal ra, function
-            set_j(0xef, 8),
-            // +20: jal x0, trap
-            set_j(JAL, 112),
-            // +24: the function
             set_u(0x537, data),
             set_i(0x0005_0513, data),
-            set_b(BRANCH, 0_u32.wrapping_sub(8)),
-            set_u(0x5b7, function),
-            set_i(0x0005_8593, function),
+            set_b(BRANCH, 0_u32.wrapping_sub(16)),
         ]);
-        // +44: the guarded return, with its branch at +64
-        expected.extend(jump_guard(1).map(|step| {
-            if step.exit.is_some() {
-                set_b(step.word, 56)
-            } else {
-                step.word
-            }
-        }));
+        // +64: the rest of the function. The guard of its return branches at +100.
+        expected.extend(reaching(&counter(3), 52));
+        expected.extend([set_u(0x5b7, function), set_i(0x0005_8593, function)]);
+        expected.extend(reaching(&jump_guard(1), 56));
         expected.push(JALR_S7);
-        // +84: the exits
         expected.extend((OUT_OF_GAS..=TRAP).flat_map(exit_code));
         assert_eq!(rewritten.words, expected);
         assert_eq!(rewritten.entry, NEW);
-        let run_starts = [0, 20, 24, 36].map(|offset| NEW.wrapping_add(offset));
-        assert_eq!(*rewritten.labels.run_starts(), BTreeSet::from(run_starts));
+        let run_starts = [0, 32, 44, 64].map(|offset| NEW.wrapping_add(offset));
+        assert_eq!(rewritten.run_starts, BTreeSet::from(run_starts));
     }
 
     #[test]
@@ -672,17 +817,34 @@ mod tests {
     }
 
     #[test]
+    fn long_runs_are_split_and_stored_addresses_start_runs() {
+        let mut body = vec![NOP; 5001];
+        body[5000] = RET;
+        let mut long = code(&body, &[]);
+        // The data holds the address of the third nop.
+        let stored = OLD.wrapping_add(28);
+        long.pointers.insert(stored);
+        for pad in [false, true] {
+            let rewritten = rewrite(&long, NEW, pad).unwrap();
+            assert!(accepted(&rewritten));
+            let moved = rewritten.labels.moved(stored).unwrap();
+            assert!(rewritten.run_starts.contains(&moved));
+        }
+    }
+
+    #[test]
     fn branch_out_of_reach_becomes_opposite_branch_over_jal() {
         let mut body = vec![NOP; 514];
         // beq x0, x0 to the last instruction
         body[0] = set_b(BRANCH, 0x804);
         body[513] = RET;
         let rewritten = rewrite(&code(&body, &[]), NEW, true).unwrap();
-        // bne x0, x0, +8, at +20
-        assert_eq!(rewritten.words[5], set_b(BRANCH ^ 0x1000, 8));
-        // jal at +24 to the nop of the last instruction, at +4188: 512 pairs and a copy of the
-        // exits with the jump over it lie between.
-        assert_eq!(rewritten.words[6], set_j(JAL, 0x1044));
+        // After the start-up code and its counter come a nop and, at +32, bne x0, x0 over the run
+        // that holds the jal: a counter and, at +44, the jal.
+        assert_eq!(rewritten.words[8], set_b(BRANCH ^ 0x1000, 16));
+        let target = rewritten.labels.target(OLD.wrapping_add(2072)).unwrap();
+        let offset = target.wrapping_sub(NEW.wrapping_add(44));
+        assert_eq!(rewritten.words[11], set_j(JAL, offset));
         assert!(accepted(&rewritten));
     }
 
@@ -695,8 +857,9 @@ mod tests {
         body.extend(std::iter::repeat_n(NOP, usize::try_from(count).unwrap()));
         body.push(RET);
         let rewritten = rewrite(&code(&body, &[]), NEW, false).unwrap();
-        assert_eq!(rewritten.words[4] & 0xfff, LUI_S7);
-        assert_eq!(rewritten.words[15], 0x000b_80e7);
+        // After the start-up code and its counter: lui s7, addi s7, the guard and jalr ra.
+        assert_eq!(rewritten.words[7] & 0xfff, LUI_S7);
+        assert_eq!(rewritten.words[18], 0x000b_80e7);
         assert!(accepted(&rewritten));
     }
 
