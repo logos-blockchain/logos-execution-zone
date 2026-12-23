@@ -57,6 +57,7 @@ fn timed(
             label,
             chain_depth,
             user_cycles: Some(stats.user_cycles),
+            paging_cycles: Some(stats.paging_cycles),
             total_cycles: Some(stats.total_cycles),
             segments: Some(stats.segments),
             prove_wall_ms: Some(started.elapsed().as_secs_f64() * 1_000.0),
@@ -67,6 +68,7 @@ fn timed(
             label,
             chain_depth,
             user_cycles: None,
+            paging_cycles: None,
             total_cycles: None,
             segments: None,
             prove_wall_ms: None,
@@ -223,14 +225,17 @@ pub enum FeeCase {
     NoteRecoveryKey,
     /// A refund to a public target, which needs no binding.
     PublicRefundTarget,
+    /// `NoteRecoveryKey` as a wallet sends it: padded, the payer's note under a membership path.
+    WalletNoteRecoveryKey,
 }
 
 impl FeeCase {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::None,
         Self::SeparateRecoveryKey,
         Self::NoteRecoveryKey,
         Self::PublicRefundTarget,
+        Self::WalletNoteRecoveryKey,
     ];
 
     const fn label(self) -> &'static str {
@@ -239,6 +244,9 @@ impl FeeCase {
             Self::SeparateRecoveryKey => "deshield, fee, recovery under its own key",
             Self::NoteRecoveryKey => "deshield, fee, recovery under the note key",
             Self::PublicRefundTarget => "deshield, fee, public refund target",
+            Self::WalletNoteRecoveryKey => {
+                "deshield, fee, recovery under the note key, 6 dummy inputs, depth-32 path"
+            }
         }
     }
 }
@@ -252,7 +260,7 @@ pub fn run_fee_transfer(case: FeeCase) -> PpeBenchResult {
 fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
     const TAG: u8 = 3;
     let funded = Account::funded(SENDER_BALANCE);
-    let (sender_id, sender_witness) = private_account(TAG, Some(funded.clone()));
+    let (sender_id, mut sender_witness) = private_account(TAG, Some(funded.clone()));
     let nsk = NullifierSecretKey::from(&AuthorizationSecretKey([TAG; 32]));
     let note_esk = EphemeralSecretKey::new(
         &sender_id,
@@ -281,8 +289,19 @@ fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
             Some(fee(None)),
             vec![recovery(EphemeralSecretKey(random_bytes()))],
         ),
-        FeeCase::NoteRecoveryKey => (Some(fee(None)), vec![recovery(note_esk)]),
+        FeeCase::NoteRecoveryKey | FeeCase::WalletNoteRecoveryKey => {
+            (Some(fee(None)), vec![recovery(note_esk)])
+        }
         FeeCase::PublicRefundTarget => (Some(fee(Some(REFUND_TARGET_ID))), Vec::new()),
+    };
+    let dummy_inputs = if matches!(case, FeeCase::WalletNoteRecoveryKey) {
+        sender_witness.nullifier = NullifierWitness::Update {
+            account: funded,
+            membership_proof: (0, vec![[9; 32]; 32]),
+        };
+        dummy_inputs(6)
+    } else {
+        Vec::new()
     };
     let public_actors = vec![
         (Actor::native_balance(RECIPIENT_ID), lee::Authority::None),
@@ -293,6 +312,7 @@ fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
         ProvingInput {
             fee,
             recoveries,
+            dummy_inputs,
             ciphertext_padding: Some(CIPHERTEXT_PAD),
             ..proving_input(
                 TransactionEntry::Sync(RootCall {
