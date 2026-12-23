@@ -3,11 +3,8 @@ use core::slice;
 use common::HashType;
 use lee::{AccountId, FeeDeclaration, ProgramId, PublicKey, SharedSecretKey, Signature};
 use lee_core::{
-    NullifierPublicKey,
-    account::Nonce,
-    encryption::MlKem768EncapsulationKey,
-    program::PdaSeed,
-    signing_key::{KeyType, SigningKeyState},
+    NullifierPublicKey, account::Nonce, encryption::MlKem768EncapsulationKey, program::PdaSeed,
+    signing_key::SigningKeyState,
 };
 use sequencer_core::event_filter::Selector;
 
@@ -394,19 +391,12 @@ impl From<FfiFeeDeclaration> for FeeDeclaration {
     }
 }
 
-/// A signing key's type.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub enum FfiKeyType {
-    #[default]
-    Schnorr = 0,
-}
-
 /// A signing key's type and 32-byte commitment.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct FfiSigningKeyState {
-    pub key_type: FfiKeyType,
+    /// The key type's byte: 0 for Schnorr.
+    pub key_type: u8,
     pub key_commitment: FfiBytes32,
 }
 
@@ -418,9 +408,7 @@ impl From<SigningKeyState> for FfiSigningKeyState {
         } = value;
 
         Self {
-            key_type: match key_type {
-                KeyType::Schnorr => FfiKeyType::Schnorr,
-            },
+            key_type,
             key_commitment: key_commitment.into(),
         }
     }
@@ -434,9 +422,7 @@ impl From<FfiSigningKeyState> for SigningKeyState {
         } = value;
 
         Self {
-            key_type: match key_type {
-                FfiKeyType::Schnorr => KeyType::Schnorr,
-            },
+            key_type,
             key_commitment: key_commitment.into(),
         }
     }

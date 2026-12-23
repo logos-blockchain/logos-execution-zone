@@ -445,7 +445,7 @@ async fn assert_only_sender_signs(
             message: format!("sender {sender:?} is not in the configured public accounts"),
         })?;
     let signers: Vec<_> = transaction.message().nonces.keys().copied().collect();
-    if signers != [lee::AccountId::for_initial_key(&expected_sender).expect("an initial key")]
+    if signers != [lee::AccountId::for_initial_key(&expected_sender)]
         || transaction.witness_set().entries().len() != signers.len()
     {
         return Err(StepError::AssertionFailed {

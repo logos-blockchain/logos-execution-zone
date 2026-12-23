@@ -25,7 +25,7 @@ pub enum Message {
 
 #[cfg(test)]
 mod tests {
-    use lee_core::signing_key::KeyType;
+    use signature_schemes::KeyType;
 
     use super::*;
 
@@ -37,7 +37,7 @@ mod tests {
                 account: AccountId::new([2; 32]),
                 rotation_count: RotationCount(4),
                 next: SigningKeyState {
-                    key_type: KeyType::Schnorr,
+                    key_type: KeyType::Schnorr.into(),
                     key_commitment: [3; 32],
                 },
             }],

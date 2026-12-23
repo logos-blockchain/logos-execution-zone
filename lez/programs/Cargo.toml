@@ -62,8 +62,7 @@ programs = [
   "dep:fee_core",
   "dep:sequencer_stake_core",
   "dep:signature_core",
-  "dep:sha2",
-  "dep:k256",
+  "dep:signature_schemes",
 ]
 
 [dependencies]
@@ -77,8 +76,7 @@ system_upgrader_core = { workspace = true, optional = true }
 fee_core = { workspace = true, optional = true }
 sequencer_stake_core = { workspace = true, optional = true }
 signature_core = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
-k256 = { workspace = true, optional = true }
+signature_schemes = { workspace = true, optional = true }
 
 [build-dependencies]
 build_utils = { workspace = true, optional = true }
@@ -92,4 +90,5 @@ risc0-binfmt = { workspace = true }
 test_guest_core = { workspace = true }
 test_programs = { workspace = true }
 signature_core = { workspace = true }
+signature_schemes = { workspace = true }
 hex-literal = "1.0.0"

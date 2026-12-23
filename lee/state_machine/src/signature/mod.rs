@@ -1,19 +1,17 @@
 use std::str::FromStr;
 
 use borsh::{BorshDeserialize, BorshSerialize};
-use k256::ecdsa::signature::hazmat::PrehashVerifier as _;
 pub use private_key::PrivateKey;
 pub use public_key::PublicKey;
 use rand::{RngCore as _, rngs::OsRng};
 pub use scheme::{
-    AuthError, KeyScheme, SignatureError, SignatureScheme, authenticate, current_key,
-    is_well_formed,
+    KeyScheme, SignatureError, SignatureScheme, authenticate, current_key, is_well_formed,
 };
 pub use schnorr::{Schnorr, SchnorrAuthData};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
+pub use signature_schemes::{AuthError, INITIAL_KEY_TYPE, KeyType, UnknownKeyType};
 pub use signing_keys::{
-    INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key, key_state, public_account_id,
-    signing_key,
+    PublicAccountSecret, Signer, initial_key, key_state, public_account_id, signing_key,
 };
 
 mod private_key;
@@ -67,29 +65,16 @@ impl Signature {
         message: &[u8; 32],
         aux_random: [u8; 32],
     ) -> Self {
-        let value = {
-            let signing_key = k256::schnorr::SigningKey::from_bytes(key.value())
-                .expect("Expect valid signing key");
-            signing_key
-                .sign_prehash_with_aux_rand(message, &aux_random)
-                .expect("Expect to produce a valid signature")
-                .to_bytes()
-        };
-
-        Self { value }
+        let secret_key =
+            k256::SecretKey::from_bytes(&(*key.value()).into()).expect("Expect valid signing key");
+        Self {
+            value: signature_schemes::schnorr::sign(&secret_key, message, aux_random),
+        }
     }
 
     #[must_use]
     pub fn is_valid_for(&self, bytes: &[u8; 32], public_key: &PublicKey) -> bool {
-        let Ok(pk) = k256::schnorr::VerifyingKey::from_bytes(public_key.value()) else {
-            return false;
-        };
-
-        let Ok(sig) = k256::schnorr::Signature::try_from(self.value.as_slice()) else {
-            return false;
-        };
-
-        pk.verify_prehash(bytes, &sig).is_ok()
+        signature_schemes::schnorr::verify_signature(public_key.value(), bytes, &self.value).is_ok()
     }
 }
 

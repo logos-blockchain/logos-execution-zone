@@ -14,14 +14,16 @@ use lee::{
         circuit::{ProgramCatalog, Simulation, execute_and_prove},
     },
     public_transaction,
-    signature::{PublicAccountSecret, Signer, initial_key, key_state, program::SetKeyError},
+    signature::{
+        KeyType, PublicAccountSecret, Signer, initial_key, key_state, program::SetKeyError,
+    },
     test_utils::{TestPrivateKeys, TestSigner, init_witness, no_seal, update_witness},
 };
 use lee_core::{
     AuthorizationSecretKey, Commitment, Nullifier, ProvingInput, RootCall, SenderPresentation,
     account::{Actor, ActorState, Nonce},
     execution_state::{Authority, BoundaryStep, PublicExecutionContext, TransactionEntry},
-    signing_key::{KeyType, RotationCount, SignatureState, signature_program_id},
+    signing_key::{RotationCount, SignatureState, signature_program_id},
 };
 use programs::signature_program;
 use signature_core::{AccountRotation, Message as SignatureGuestMessage};

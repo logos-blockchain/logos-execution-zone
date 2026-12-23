@@ -2,21 +2,14 @@ use std::str::FromStr;
 
 use lee_core::{
     account::AccountId,
-    signing_key::{KeyType, RotationCount, SigningKeyState},
+    signing_key::{RotationCount, SigningKeyState},
 };
 use rand::{Rng as _, rngs::OsRng};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
-use sha2::{Digest as _, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use super::{KeyScheme, Schnorr, SignatureScheme as _};
+use super::{INITIAL_KEY_TYPE, KeyScheme, KeyType, Schnorr, SignatureScheme as _};
 use crate::{PrivateKey, PublicKey};
-
-const DS_KEY_SEED: &[u8; 32] =
-    b"/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
-
-/// The type every public account's initial key has.
-pub const INITIAL_KEY_TYPE: KeyType = KeyType::Schnorr;
 
 /// A public account's secret: the root its signing keys are derived from, one per rotation count.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop, SerializeDisplay, DeserializeFromStr)]
@@ -114,9 +107,10 @@ impl Signer {
         let mut next_count = rotation_count;
         next_count.increment();
         Self {
-            account_id: initial
-                .and_then(|key| AccountId::for_initial_key(&key))
-                .unwrap_or_else(|| public_account_id(secret)),
+            account_id: initial.map_or_else(
+                || public_account_id(secret),
+                |key| AccountId::for_initial_key(&key),
+            ),
             secret: signing_secret,
             initial,
             next: key_state(secret, next, next_count),
@@ -145,19 +139,13 @@ impl Signer {
     }
 }
 
-/// Seed for one key type at a rotation count: `Sha256(DS_KEY_SEED || secret || key_type byte ||
-/// rotation_count as 16 bytes LE)`.
+/// Seed for one key type at a rotation count; see [`signature_schemes::key_seed`].
 fn key_seed(
     secret: &PublicAccountSecret,
     key_type: KeyType,
     rotation_count: RotationCount,
 ) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(DS_KEY_SEED);
-    hasher.update(secret.value());
-    hasher.update(borsh::to_vec(&key_type).expect("a key type encodes to its discriminant byte"));
-    hasher.update(rotation_count.0.to_le_bytes());
-    hasher.finalize().into()
+    signature_schemes::key_seed(secret.value(), key_type, rotation_count)
 }
 
 /// The account's key pair of scheme `K` at `rotation_count`.
@@ -181,7 +169,7 @@ pub fn initial_key(secret: &PublicAccountSecret) -> SigningKeyState {
 /// The id of the public account `secret` holds.
 #[must_use]
 pub fn public_account_id(secret: &PublicAccountSecret) -> AccountId {
-    AccountId::for_initial_key(&initial_key(secret)).expect("the initial key type gives an id")
+    AccountId::for_initial_key(&initial_key(secret))
 }
 
 /// The account's key state of type `key_type` at `rotation_count`.
@@ -256,15 +244,8 @@ mod tests {
         let state = Schnorr::key_state(&pk);
         let message = [1; 32];
         let auth = Schnorr::auth_data(&pk, &Schnorr::sign(&sk, &message));
-        assert_eq!(state.key_type, KeyType::Schnorr);
-        assert_eq!(
-            Schnorr::precheck(&state.key_commitment, &auth).map(|(revealed, _sig)| revealed),
-            Ok(pk)
-        );
-        assert_eq!(
-            Schnorr::authenticate(&state.key_commitment, &message, &auth),
-            Ok(())
-        );
+        assert_eq!(state.key_type, u8::from(KeyType::Schnorr));
+        assert_eq!(signature_schemes::verify(&state, &message, &auth), Ok(()));
     }
 
     #[test]
@@ -291,6 +272,15 @@ mod tests {
             key_state(&secret, KeyType::Schnorr, RotationCount(5))
         );
         assert_eq!(signer.account_id(), public_account_id(&secret));
+    }
+
+    #[test]
+    fn key_state_matches_the_shared_derivation() {
+        let secret = PublicAccountSecret::new([7; 32]);
+        assert_eq!(
+            key_state(&secret, KeyType::Schnorr, RotationCount(3)),
+            signature_schemes::key_state(secret.value(), KeyType::Schnorr, RotationCount(3))
+        );
     }
 
     #[test]

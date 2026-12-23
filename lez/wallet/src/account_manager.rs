@@ -8,7 +8,7 @@ use anyhow::Result;
 use lee::{
     AccountId, Authority, Presenter, Presenting, PublicAccountEvidence, Recipient,
     RecipientEncryption,
-    signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key},
+    signature::{INITIAL_KEY_TYPE, KeyType, PublicAccountSecret, Signer, initial_key},
 };
 use lee_core::{
     AuthorizationSecretKey, Commitment, CommitmentPosition, CommitmentSetDigest, DummyInput,
@@ -20,7 +20,7 @@ use lee_core::{
     encryption::{Ciphertext, EncryptedNote, MlKem768EncapsulationKey, ViewingPublicKey},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::PdaSeed,
-    signing_key::{KeyType, RotationCount, SigningKeyState, signature_program_id},
+    signing_key::{RotationCount, SigningKeyState, signature_program_id},
 };
 use rand::{RngCore as _, rngs::OsRng};
 
@@ -139,13 +139,15 @@ impl fmt::Debug for AccountIdentity {
 
 impl AccountIdentity {
     /// A public account this wallet does not hold, named by its initial key; `None` for a key of
-    /// a type that cannot be initial.
+    /// a type this wallet does not know.
     #[must_use]
     pub fn public_foreign(initial_key: SigningKeyState) -> Option<Self> {
-        AccountId::for_initial_key(&initial_key).map(|account_id| Self::PublicForeign {
-            account_id,
-            initial_key,
-        })
+        KeyType::try_from(initial_key.key_type)
+            .is_ok()
+            .then(|| Self::PublicForeign {
+                account_id: AccountId::for_initial_key(&initial_key),
+                initial_key,
+            })
     }
 
     #[must_use]
@@ -2033,7 +2035,7 @@ mod tests {
     #[test]
     fn a_public_foreign_identity_names_its_keys_account_and_is_kept_without_signing() {
         let key = initial_key(&PublicAccountSecret::new([9; 32]));
-        let account_id = AccountId::for_initial_key(&key).expect("an initial key");
+        let account_id = AccountId::for_initial_key(&key);
         let foreign = AccountIdentity::public_foreign(key).expect("an initial key");
 
         assert!(foreign.is_public());

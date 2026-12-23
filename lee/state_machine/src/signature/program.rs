@@ -3,8 +3,9 @@
 
 use lee_core::{
     program::{ReceiveInput, Response, Transition},
-    signing_key::{KeyType, RotationCount, SignatureMessage, SignatureState},
+    signing_key::{RotationCount, SignatureMessage, SignatureState},
 };
+use signature_schemes::KeyType;
 use thiserror::Error;
 
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,7 @@ fn handle_message_with(
         rotation_count,
         next,
     } = borsh::from_slice(&input.message).map_err(|_err| SetKeyError::InvalidMessage)?;
-    if !is_allowed(next.key_type) {
+    if !KeyType::try_from(next.key_type).is_ok_and(is_allowed) {
         return Err(SetKeyError::DisallowedRotation);
     }
     let stored = SignatureState::count_of(
@@ -91,7 +92,7 @@ mod tests {
 
     fn key(key_type: KeyType, byte: u8) -> SigningKeyState {
         SigningKeyState {
-            key_type,
+            key_type: key_type.into(),
             key_commitment: [byte; 32],
         }
     }
@@ -267,14 +268,22 @@ mod tests {
     fn an_undecodable_message_from_the_signature_program_is_refused() {
         let mut trailing = set_key(key(KeyType::Schnorr, 3));
         trailing.push(0);
-        let mut unknown_type = set_key(key(KeyType::Schnorr, 3));
-        unknown_type[17] = 1;
-        for message in [vec![0xFF; 5], unknown_type, trailing] {
+        for message in [vec![0xFF; 5], trailing] {
             assert_eq!(
                 handle_message_call(&input(Some(signature_sender()), message)).err(),
                 Some(SetKeyError::InvalidMessage)
             );
         }
+    }
+
+    #[test]
+    fn an_unknown_next_type_is_refused() {
+        let mut unknown_type = set_key(key(KeyType::Schnorr, 3));
+        unknown_type[17] = 1;
+        assert_eq!(
+            handle_message_call(&input(Some(signature_sender()), unknown_type)).err(),
+            Some(SetKeyError::DisallowedRotation)
+        );
     }
 
     #[test]

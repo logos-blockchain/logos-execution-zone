@@ -11,9 +11,9 @@ pub enum DepositRecipient {
 }
 
 impl DepositRecipient {
-    /// The account the deposit credits; `None` if its evidence names none.
+    /// The account the deposit credits.
     #[must_use]
-    pub fn account_id(&self) -> Option<AccountId> {
+    pub fn account_id(&self) -> AccountId {
         self.evidence().account_id()
     }
 
@@ -31,16 +31,14 @@ pub struct DepositMetadata {
 
 #[cfg(test)]
 mod tests {
-    use lee_core::{
-        program::PdaSeed,
-        signing_key::{KeyType, SigningKeyState},
-    };
+    use lee_core::{program::PdaSeed, signing_key::SigningKeyState};
+    use signature_schemes::KeyType;
 
     use super::*;
 
     fn key() -> SigningKeyState {
         SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: KeyType::Schnorr.into(),
             key_commitment: [3; 32],
         }
     }
@@ -77,7 +75,6 @@ mod tests {
         for bytes in [
             [&[0, 0][..], &key.key_commitment[..]].concat(),
             [&[2, 0, 0][..], &key.key_commitment[..]].concat(),
-            [&[1, 0, 2][..], &key.key_commitment[..]].concat(),
             [&[1, 0, 0][..], &key.key_commitment[..31]].concat(),
             [&[1, 0, 0][..], &key.key_commitment[..], &[0][..]].concat(),
         ] {

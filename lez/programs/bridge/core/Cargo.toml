@@ -19,3 +19,4 @@ serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 sha2.workspace = true
+signature_schemes.workspace = true

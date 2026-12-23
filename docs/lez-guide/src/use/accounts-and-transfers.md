@@ -10,7 +10,7 @@ A wallet with no store sets one up on the first command, and starts synced at th
 $ wallet account import public --secret 10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d
 Persistent storage not found, need to execute setup
 New wallet starts synced at block 22
-Imported public account Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
+Imported public account Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
 ```
 
 That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports. It changes with the devnet's genesis, so take it from the recipe. On a local devnet it is where your first tokens come from. Nothing before block 22 is scanned; [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
@@ -26,7 +26,7 @@ With npk 7972829f024b2d557461b1c9327af5df3cc1b722da26dc44749c5eca80e39690
 With vpk 9cf468cf5c4cd2014226e804179…
 
 $ wallet account list
-Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
+Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
 /0 Public/2wVCroZMktk9AiXnoum4zhZABxrGrFNfH2sMbQPigMUK [alice]
 / Public/CQTkqXve5aZDXdS3SaLJeYXTWCvbtFTNmYw7Ube4eDjA
 / Private/93tFbzLqybuNUAsEE9TajiZ9F2pjnPVdizmiuWziyDCK
@@ -57,16 +57,16 @@ wallet auth-transfer send --from <account> --amount <n> <recipient flags>
 Any command takes `--dry-run`, which simulates and reports instead of sending. For a public transaction:
 
 ```
-$ wallet --dry-run auth-transfer send --from Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain --to alice --amount 500000
+$ wallet --dry-run auth-transfer send --from Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX --to alice --amount 500000
 Dry run: nothing sent
-  fee payer:        7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
+  fee payer:        4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
   declared gas:     0
   metered cycles:   0
   wire bytes:       621
   base fees:        exec 8 / stor 8 (height 3)
   fee at head:      4968 (tip 0)
   reserve at head:  4968 (max fee 8073)
-  signer authority: 7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain under 11111111111111111111111111111111
+  signer authority: 4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX under 11111111111111111111111111111111
   action:           applies
 ```
 
@@ -77,7 +77,7 @@ Dry run: nothing sent
 One transaction, no proof:
 
 ```
-$ wallet auth-transfer send --from Public/7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain --to alice --amount 500000
+$ wallet auth-transfer send --from Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX --to alice --amount 500000
 Transaction hash is f08765ec784e5ef6ff0794bdec54c7ba2d384c5e163e8be4fdb6e3a43852e62a
 Transaction is included in block 23
 
@@ -95,14 +95,14 @@ A shield moves tokens from a public account into a private one; a deshield moves
 ```
 $ wallet --dry-run auth-transfer send --from Public/7VDm7YRP... --to bob-private --amount 20000000 --fee-payer Public/7VDm7YRP...
 Dry run: nothing sent
-  fee payer:        7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain
+  fee payer:        4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
   declared gas:     409764
   metered cycles:   0
   wire bytes:       235661
   base fees:        exec 8 / stor 8 (height 25)
   fee at head:      5163400 (tip 0)
   reserve at head:  5163400 (max fee 8390525)
-  signer authority: 7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain under 11111111111111111111111111111111
+  signer authority: 4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX under 11111111111111111111111111111111
   action:           applies
 ```
 
@@ -168,7 +168,7 @@ $ wallet pending list
 Latest block is 37
 Syncing to block 37. Blocks to sync: 2
 Synced to block 37 in 22.572667ms
-Message 19: to 265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W at program 11111111111111111111111111111111, from 7VDm7YRPvimbZgCzuFqCGf6RwPsTV3XY5W9DzT71oain at program 11111111111111111111111111111111, 17 bytes
+Message 19: to 265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W at program 11111111111111111111111111111111, from 4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX at program 11111111111111111111111111111111, 17 bytes
 
 $ wallet pending receive --position 19 --fee-payer Private/265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W
 Latest block is 37

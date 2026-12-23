@@ -58,18 +58,19 @@ pub mod tests {
         encryption::{Ciphertext, ViewingPublicKey},
         execution_state::{Boundary, PublicExecutionContext},
         program::{PdaSeed, ValidityWindows},
-        signing_key::{KeyType, SigningKeyState},
+        signing_key::SigningKeyState,
     };
     use sha2::{Digest as _, Sha256};
 
     use super::{EncryptedNote, KEYED_PREFIX, Message, PREFIX};
     use crate::{
-        Authority, PublicAccountEvidence, public_transaction, transaction_message::hash_with_keys,
+        Authority, PublicAccountEvidence, public_transaction, signature::KeyType,
+        transaction_message::hash_with_keys,
     };
 
     fn key(commitment: u8) -> SigningKeyState {
         SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: KeyType::Schnorr.into(),
             key_commitment: [commitment; 32],
         }
     }

@@ -4,12 +4,14 @@
 use anyhow::Context as _;
 use common::HashType;
 use lee::{
-    AccountId, Actor, error::LeeError, privacy_preserving_transaction::circuit::ProgramCatalog,
-    signature::key_state,
+    AccountId, Actor,
+    error::LeeError,
+    privacy_preserving_transaction::circuit::ProgramCatalog,
+    signature::{KeyType, key_state},
 };
 use lee_core::{
     program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader},
-    signing_key::{KeyType, SignatureState, signature_program_id},
+    signing_key::{SignatureState, signature_program_id},
 };
 use program_loader_core::LoaderActorState as _;
 use signature_core::{AccountRotation, Message};

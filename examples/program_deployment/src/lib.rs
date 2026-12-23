@@ -1,8 +1,8 @@
 use lee::{
     AccountId, FeeDeclaration, PublicAccountEvidence,
-    signature::{Signer, initial_key},
+    signature::{KeyType, Signer, initial_key},
 };
-use lee_core::{account::Nonce, signing_key::KeyType};
+use lee_core::account::Nonce;
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
 use wallet::{
     WalletCore, WalletSequencerClient, max_fee_for, program_facades::program_loader::ProgramLoader,

@@ -187,8 +187,9 @@ impl CliActor {
                 }
             }
             CliActorAccount::Key(initial_key) => {
-                let account_id = AccountId::for_initial_key(&initial_key)
+                lee::signature::KeyType::try_from(initial_key.key_type)
                     .context("an account cannot start on a key of this type")?;
+                let account_id = AccountId::for_initial_key(&initial_key);
                 if self.sign || payer == Some(account_id) {
                     AccountIdentity::Public(account_id)
                 } else {

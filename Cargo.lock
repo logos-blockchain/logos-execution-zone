@@ -1220,6 +1220,7 @@ dependencies = [
  "risc0-zkvm",
  "serde",
  "sha2 0.10.9",
+ "signature_schemes",
 ]
 
 [[package]]
@@ -5380,6 +5381,7 @@ dependencies = [
  "serde",
  "serde_with",
  "sha2 0.10.9",
+ "signature_schemes",
  "test-case",
  "test_guest_core",
  "test_methods",
@@ -9362,14 +9364,13 @@ dependencies = [
  "clock_core",
  "fee_core",
  "hex-literal 1.1.0",
- "k256",
  "lee",
  "lee_core",
  "program_loader_core",
  "risc0-binfmt",
  "sequencer_stake_core",
- "sha2 0.10.9",
  "signature_core",
+ "signature_schemes",
  "system_upgrader_core",
  "test_guest_core",
  "test_programs",
@@ -11690,6 +11691,7 @@ version = "0.1.0"
 dependencies = [
  "borsh",
  "lee_core",
+ "signature_schemes",
 ]
 
 [[package]]
@@ -11697,11 +11699,22 @@ name = "signature_program"
 version = "0.1.0"
 dependencies = [
  "borsh",
+ "lee_core",
+ "signature_core",
+ "signature_schemes",
+]
+
+[[package]]
+name = "signature_schemes"
+version = "0.1.0"
+dependencies = [
+ "borsh",
  "hex-literal 1.1.0",
  "k256",
  "lee_core",
  "sha2 0.10.9",
- "signature_core",
+ "thiserror 2.0.18",
+ "zeroize",
 ]
 
 [[package]]

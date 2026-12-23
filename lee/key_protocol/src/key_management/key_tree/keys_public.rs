@@ -104,7 +104,7 @@ mod tests {
         let (_sk_0, pk_0) = signing_key::<Schnorr>(&keys.secret, RotationCount(0));
 
         assert_eq!(
-            Some(keys.account_id()),
+            keys.account_id(),
             lee::AccountId::for_initial_key(&Schnorr::key_state(&pk_0))
         );
     }

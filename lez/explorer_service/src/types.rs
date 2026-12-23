@@ -294,6 +294,8 @@ pub struct SigningKeyState {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyType {
     Schnorr,
+    /// A type byte this explorer does not know.
+    Unknown(u8),
 }
 
 /// How far the explorer's sequencer has followed the channel.

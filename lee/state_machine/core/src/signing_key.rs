@@ -58,23 +58,7 @@ impl SignatureRotation {
     }
 }
 
-/// Append only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-#[borsh(use_discriminant = true)]
-#[repr(u8)]
-pub enum KeyType {
-    Schnorr = 0,
-}
-
-impl KeyType {
-    /// Whether an account may rotate to this type. Every type, until a scheme is blocked.
-    #[must_use]
-    pub const fn is_allowed_rotation_target(self) -> bool {
-        true
-    }
-}
-
-/// 32-byte commitment to a signing key; its encoding/decoding depends on the `KeyType`.
+/// 32-byte commitment to a signing key; its encoding/decoding depends on the key type.
 pub type KeyCommitment = [u8; 32];
 
 /// Serialized as the hex of its 33-byte borsh encoding.
@@ -90,7 +74,8 @@ pub type KeyCommitment = [u8; 32];
     DeserializeFromStr,
 )]
 pub struct SigningKeyState {
-    pub key_type: KeyType,
+    /// A `signature_schemes::KeyType`, opaque here.
+    pub key_type: u8,
     pub key_commitment: KeyCommitment,
 }
 
@@ -179,19 +164,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn key_type_encodes_to_its_discriminant_byte() {
-        let bytes = borsh::to_vec(&KeyType::Schnorr).unwrap();
-        assert_eq!(bytes, [0]);
-        assert_eq!(
-            borsh::from_slice::<KeyType>(&bytes).unwrap(),
-            KeyType::Schnorr
-        );
-    }
-
-    #[test]
     fn signing_key_state_encodes_to_33_bytes() {
         let state = SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: 0,
             key_commitment: [0; 32],
         };
         let bytes = borsh::to_vec(&state).unwrap();
@@ -200,17 +175,10 @@ mod tests {
     }
 
     #[test]
-    fn decoding_rejects_unknown_key_type() {
-        assert_eq!(
-            borsh::from_slice::<KeyType>(&[1]).unwrap_err().to_string(),
-            "Unexpected variant tag: 1"
-        );
-        assert_eq!(
-            borsh::from_slice::<SigningKeyState>(&[&[2][..], &[0; 32][..]].concat())
-                .unwrap_err()
-                .to_string(),
-            "Unexpected variant tag: 2"
-        );
+    fn any_key_type_byte_decodes() {
+        let state =
+            borsh::from_slice::<SigningKeyState>(&[&[2][..], &[0; 32][..]].concat()).unwrap();
+        assert_eq!(state.key_type, 2);
     }
 
     #[test]
@@ -234,7 +202,7 @@ mod tests {
         let message = SignatureMessage::SetKey {
             rotation_count: RotationCount(5),
             next: SigningKeyState {
-                key_type: KeyType::Schnorr,
+                key_type: 0,
                 key_commitment: [7; 32],
             },
         };
@@ -259,7 +227,7 @@ mod tests {
     fn a_signature_state_round_trips_through_an_actor_state() {
         let state = SignatureState {
             key: SigningKeyState {
-                key_type: KeyType::Schnorr,
+                key_type: 0,
                 key_commitment: [7; 32],
             },
             rotation_count: RotationCount(3),
@@ -285,10 +253,6 @@ mod tests {
         for (bytes, error) in [
             (vec![0; 33], "Unexpected length of input"),
             (vec![0; 50], "Not all bytes read"),
-            (
-                [&[1][..], &[7; 32][..], &[0; 16][..]].concat(),
-                "Unexpected variant tag: 1",
-            ),
         ] {
             assert_eq!(
                 SignatureState::stored(&ActorState::from(bytes))

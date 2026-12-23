@@ -761,14 +761,11 @@ mod tests {
 
     use lee::{
         AccountId, Actor, BoundaryStep, Delivery, EphemeralPublicKey, FeeDeclaration,
-        MessageEnvelope, PublicExecutionContext, RootCall,
+        MessageEnvelope, PublicExecutionContext, RootCall, signature::KeyType,
     };
     use lee_core::{
-        Commitment, EncryptedNote, SealedMessage,
-        account::Nonce,
-        encryption::Ciphertext,
-        program::PdaSeed,
-        signing_key::{KeyType, SigningKeyState},
+        Commitment, EncryptedNote, SealedMessage, account::Nonce, encryption::Ciphertext,
+        program::PdaSeed, signing_key::SigningKeyState,
     };
 
     use super::*;
@@ -832,7 +829,7 @@ mod tests {
         WitnessEntry {
             auth_data: vec![5; 96],
             next: SigningKeyState {
-                key_type: KeyType::Schnorr,
+                key_type: KeyType::Schnorr.into(),
                 key_commitment: [6; 32],
             },
         }

@@ -36,7 +36,7 @@ use lee::{
         circuit::{Dependency, ProgramCatalog, ProgramKind},
         message::Message,
     },
-    signature::INITIAL_KEY_TYPE,
+    signature::{INITIAL_KEY_TYPE, KeyType},
 };
 use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, EphemeralSecretKey, FeeTransfer,
@@ -46,7 +46,7 @@ use lee_core::{
     execution_state::{Authority, TransactionEntry},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::{MessageBody, MessageData, PROGRAM_LOADER_ACCOUNT_ID, Publication},
-    signing_key::{KeyType, RotationCount, SignatureState, SigningKeyState, signature_program_id},
+    signing_key::{RotationCount, SignatureState, SigningKeyState, signature_program_id},
 };
 /// The fee quote a [`WalletSequencerClient`] returns.
 pub use sequencer_service_rpc::FeeStateQuote;
@@ -1337,12 +1337,12 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         &self,
         account_id: AccountId,
     ) -> Result<(KeyType, RotationCount)> {
-        Ok(self
-            .stored_signature_state(account_id)
-            .await?
-            .map_or((INITIAL_KEY_TYPE, RotationCount(0)), |state| {
-                (state.key.key_type, state.rotation_count)
-            }))
+        let Some(state) = self.stored_signature_state(account_id).await? else {
+            return Ok((INITIAL_KEY_TYPE, RotationCount(0)));
+        };
+        let key_type = KeyType::try_from(state.key.key_type)
+            .context("The account's key is of a type this wallet does not know")?;
+        Ok((key_type, state.rotation_count))
     }
 
     #[must_use]
@@ -3358,7 +3358,7 @@ fn signed_wire_bytes(unsigned: &LeeTransaction) -> Result<u64, ExecutionFailureK
     // One Schnorr entry per signer in `nonces`, whose size does not depend on what it signs; at
     // nonce 0 it also carries the account's initial key.
     let key_state = lee_core::signing_key::SigningKeyState {
-        key_type: lee_core::signing_key::KeyType::Schnorr,
+        key_type: lee::signature::KeyType::Schnorr.into(),
         key_commitment: [0; 32],
     };
     let entry_bytes = borsh::object_length(&lee::public_transaction::WitnessEntry {
@@ -3581,7 +3581,7 @@ mod tests {
         error::{InvalidProgramBehaviorError, LeeError},
         privacy_preserving_transaction::circuit::ProgramCatalog,
         program::Program,
-        signature::INITIAL_KEY_TYPE,
+        signature::{INITIAL_KEY_TYPE, KeyType},
     };
     use lee_core::{
         Commitment, CommitmentPosition, EncryptedNote, EphemeralSecretKey, MembershipProof,
@@ -3592,7 +3592,7 @@ mod tests {
         encryption::ViewingPublicKey,
         native_token::{self, TransferError},
         program::{MessageBody, PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramHeader, Publication},
-        signing_key::{KeyType, RotationCount, SignatureState},
+        signing_key::{RotationCount, SignatureState},
     };
     use program_loader_core::{LoaderActorState as _, MAX_SEGMENT_DATA_LEN, ProgramSegment};
     use sequencer_service_rpc::SequencerClient;

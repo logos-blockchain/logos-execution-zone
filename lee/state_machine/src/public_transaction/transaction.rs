@@ -188,12 +188,12 @@ pub mod tests {
         let tx = transaction_for_tests();
         let expected_signer_account_ids = vec![
             AccountId::new([
-                114, 83, 166, 143, 160, 156, 94, 122, 224, 105, 223, 2, 29, 64, 102, 35, 77, 69,
-                163, 112, 86, 191, 187, 179, 35, 250, 63, 42, 139, 197, 161, 45,
+                65, 229, 6, 216, 228, 172, 189, 187, 203, 79, 148, 62, 161, 58, 243, 72, 59, 228,
+                27, 197, 56, 35, 48, 150, 255, 238, 21, 25, 245, 153, 146, 197,
             ]),
             AccountId::new([
-                181, 34, 253, 23, 228, 197, 158, 103, 215, 145, 57, 36, 172, 61, 169, 218, 159,
-                133, 254, 66, 40, 25, 75, 112, 207, 251, 110, 125, 246, 232, 196, 243,
+                179, 167, 243, 83, 57, 48, 9, 215, 11, 97, 214, 232, 246, 176, 55, 192, 97, 118,
+                24, 186, 216, 200, 115, 44, 73, 224, 142, 122, 94, 18, 137, 158,
             ]),
         ];
         let signer_account_ids = tx.signer_account_ids();
@@ -369,8 +369,9 @@ pub mod tests {
         let state = state_for_tests();
         let mut tx = transaction_for_tests();
         let first = tx.signer_account_ids()[0];
-        let last = tx.witness_set.entries[0].auth_data.len() - 1;
-        tx.witness_set.entries[0].auth_data[last] ^= 1;
+        // The signature's last byte: the revealed key after it stays a valid point.
+        let signature_end = tx.witness_set.entries[0].auth_data.len() - 33;
+        tx.witness_set.entries[0].auth_data[signature_end] ^= 1;
         let result = ValidatedStateDiff::from_public_transaction(&tx, &state, 1, 0);
         assert!(matches!(
             result,

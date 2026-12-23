@@ -8,7 +8,7 @@ use crate::{
     encryption::ViewingPublicKey,
     native_token,
     program::{AsyncMessage, BlockValidityWindow, Response, SyncMessage},
-    signing_key::{KeyType, RotationCount, SigningKeyState, signature_program_id},
+    signing_key::{RotationCount, SigningKeyState, signature_program_id},
 };
 
 const ENTRY: Actor = Actor::new(AccountId::new([1; 32]), AccountId::new([9; 32]));
@@ -2445,7 +2445,7 @@ fn rotation(signer: u8) -> SignatureRotation {
         signer: id(signer),
         rotation_count: RotationCount(1),
         next: SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: 0,
             key_commitment: [signer; 32],
         },
     }

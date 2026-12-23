@@ -63,13 +63,13 @@ mod tests {
 
     use lee_core::{
         account::{Actor, Nonce},
-        signing_key::{KeyType, RotationCount},
+        signing_key::RotationCount,
     };
 
     use super::*;
     use crate::{
         AccountId, Authority,
-        signature::{PublicAccountSecret, authenticate, key_state, public_account_id},
+        signature::{KeyType, PublicAccountSecret, authenticate, key_state, public_account_id},
     };
 
     #[test]

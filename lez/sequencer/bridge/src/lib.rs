@@ -24,18 +24,14 @@ pub fn deposit_mint(
 ///
 /// # Errors
 ///
-/// Returns an error when the deposit message fails to serialize, or `recipient` names no account.
+/// Returns an error when the deposit message fails to serialize.
 pub fn deposit_tx(
     op_id: [u8; 32],
     recipient: &PublicAccountEvidence,
     amount: BridgeAmount,
 ) -> Result<PublicTransaction, lee::error::LeeError> {
     let receipt = receipt_actor(op_id);
-    let recipient_id = recipient.account_id().ok_or_else(|| {
-        lee::error::LeeError::InvalidInput(
-            "the deposit recipient's evidence names no account".into(),
-        )
-    })?;
+    let recipient_id = recipient.account_id();
     let message = Message {
         admission_evidence: [
             PublicAccountEvidence::Pda {

@@ -1,19 +1,14 @@
-use lee_core::signing_key::{KeyCommitment, KeyType};
-use sha2::{Digest as _, Sha256};
-use zeroize::Zeroize as _;
+use lee_core::signing_key::KeyCommitment;
+use signature_schemes::{KeyType, schnorr};
 
-use super::{AuthError, KeyScheme, SignatureError, SignatureScheme};
+use super::{KeyScheme, SignatureError, SignatureScheme};
 use crate::{PrivateKey, PublicKey, Signature};
 
-const DS_KEY: &[u8; 32] = b"/LEE/v0.3/KeyCommitment/Schnorr/";
-const DS_KEYGEN: &[u8; 32] = b"/LEE/v0.3/KeyGen/Schnorr/\x00\x00\x00\x00\x00\x00\x00";
-
-/// BIP-340 Schnorr in bunker mode: the account stores `Sha256(DS_KEY || pk)`, and the witness
-/// reveals pk alongside the signature.
+/// The host side of [`signature_schemes::schnorr`]: typed keys, signing and authentication data.
 pub struct Schnorr;
 
 /// 64 B signature || 32 B pk.
-pub type SchnorrAuthData = [u8; 96];
+pub type SchnorrAuthData = schnorr::AuthData;
 
 impl SignatureScheme for Schnorr {
     type PublicKey = PublicKey;
@@ -21,13 +16,8 @@ impl SignatureScheme for Schnorr {
     type Signature = Signature;
 
     fn keygen(seed: &[u8; 32]) -> (PrivateKey, PublicKey) {
-        let sk = first_valid_key((0..=u8::MAX).map(|ctr| {
-            let mut hasher = Sha256::new();
-            hasher.update(DS_KEYGEN);
-            hasher.update(seed);
-            hasher.update([ctr]);
-            hasher.finalize().into()
-        }));
+        let sk = PrivateKey::try_new(schnorr::secret_key(seed).to_bytes().into())
+            .expect("a derived secret key is valid");
         let pk = PublicKey::new_from_private_key(&sk);
         (sk, pk)
     }
@@ -37,11 +27,7 @@ impl SignatureScheme for Schnorr {
     }
 
     fn verify(pk: &PublicKey, message: &[u8; 32], sig: &Signature) -> Result<(), SignatureError> {
-        if sig.is_valid_for(message, pk) {
-            Ok(())
-        } else {
-            Err(SignatureError)
-        }
+        schnorr::verify_signature(pk.value(), message, &sig.value).map_err(|_err| SignatureError)
     }
 }
 
@@ -51,50 +37,17 @@ impl KeyScheme for Schnorr {
     const TYPE: KeyType = KeyType::Schnorr;
 
     fn commit(pk: &PublicKey) -> KeyCommitment {
-        let mut hasher = Sha256::new();
-        hasher.update(DS_KEY);
-        hasher.update(pk.value());
-        hasher.finalize().into()
+        schnorr::commit(pk.value())
     }
 
     fn auth_data(pk: &PublicKey, sig: &Signature) -> SchnorrAuthData {
-        let mut auth_data = [0; 96];
-        auth_data[..64].copy_from_slice(&sig.value);
-        auth_data[64..].copy_from_slice(pk.value());
-        auth_data
+        schnorr::auth_data(pk.value(), &sig.value)
     }
-
-    fn precheck(
-        key_commitment: &KeyCommitment,
-        auth_data: &SchnorrAuthData,
-    ) -> Result<(PublicKey, Signature), AuthError> {
-        let pk = PublicKey::try_new(*auth_data.last_chunk().expect("auth data ends with the key"))
-            .map_err(|_err| AuthError::Malformed)?;
-        if Self::commit(&pk) != *key_commitment {
-            return Err(AuthError::InvalidSignature);
-        }
-        let value = *auth_data
-            .first_chunk()
-            .expect("auth data starts with the signature");
-        Ok((pk, Signature { value }))
-    }
-}
-
-fn first_valid_key(candidates: impl IntoIterator<Item = [u8; 32]>) -> PrivateKey {
-    candidates
-        .into_iter()
-        .find_map(|mut candidate| {
-            let key = PrivateKey::try_new(candidate).ok();
-            candidate.zeroize();
-            key
-        })
-        .expect("one of 256 candidates is a valid scalar")
 }
 
 #[cfg(test)]
 mod tests {
     use hex_literal::hex;
-    use lee_core::signing_key::SigningKeyState;
 
     use super::*;
 
@@ -105,12 +58,6 @@ mod tests {
         let (sk_1, pk_1) = Schnorr::keygen(&[1; 32]);
         assert_ne!(sk_0, sk_1);
         assert_ne!(pk_0, pk_1);
-    }
-
-    #[test]
-    fn first_valid_key_skips_zero_and_out_of_range_candidates() {
-        let key = first_valid_key([[0; 32], [0xFF; 32], [1; 32]]);
-        assert_eq!(key.value(), &[1; 32]);
     }
 
     #[test]
@@ -158,56 +105,20 @@ mod tests {
     }
 
     #[test]
-    fn key_state_commits_to_key() {
-        let (_sk, pk) = Schnorr::keygen(&[0; 32]);
-        let mut hasher = Sha256::new();
-        hasher.update(DS_KEY);
-        hasher.update(pk.value());
-        assert_eq!(
-            Schnorr::key_state(&pk),
-            SigningKeyState {
-                key_type: KeyType::Schnorr,
-                key_commitment: hasher.finalize().into(),
-            }
-        );
-    }
-
-    #[test]
-    fn auth_data_round_trips_through_precheck() {
-        let (sk, pk) = Schnorr::keygen(&[0; 32]);
-        let sig = Schnorr::sign(&sk, &[1; 32]);
-        assert_eq!(
-            Schnorr::precheck(&Schnorr::commit(&pk), &Schnorr::auth_data(&pk, &sig)),
-            Ok((pk, sig))
-        );
-    }
-
-    #[test]
-    fn precheck_rejects_key_not_matching_commitment() {
-        let (_sk_0, pk_0) = Schnorr::keygen(&[0; 32]);
-        let (sk_1, pk_1) = Schnorr::keygen(&[1; 32]);
-        let sig = Schnorr::sign(&sk_1, &[2; 32]);
-        assert_eq!(
-            Schnorr::precheck(&Schnorr::commit(&pk_0), &Schnorr::auth_data(&pk_1, &sig)),
-            Err(AuthError::InvalidSignature)
-        );
-    }
-
-    #[test]
     fn authenticate_accepts_valid_and_rejects_bad_signature() {
         let (sk, pk) = Schnorr::keygen(&[0; 32]);
         let commitment = Schnorr::commit(&pk);
         let message = [1; 32];
         let sig = Schnorr::sign(&sk, &message);
         assert_eq!(
-            Schnorr::authenticate(&commitment, &message, &Schnorr::auth_data(&pk, &sig)),
+            schnorr::verify(&commitment, &message, &Schnorr::auth_data(&pk, &sig)),
             Ok(())
         );
         let mut bad = sig;
         bad.value[0] ^= 1;
         assert_eq!(
-            Schnorr::authenticate(&commitment, &message, &Schnorr::auth_data(&pk, &bad)),
-            Err(AuthError::InvalidSignature)
+            schnorr::verify(&commitment, &message, &Schnorr::auth_data(&pk, &bad)),
+            Err(signature_schemes::AuthError::InvalidSignature)
         );
     }
 }

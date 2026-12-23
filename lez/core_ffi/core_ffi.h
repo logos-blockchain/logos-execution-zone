@@ -10,13 +10,6 @@ typedef enum FfiPublicAccountEvidenceKind {
   FfiPublicAccountEvidenceKind_Pda,
 } FfiPublicAccountEvidenceKind;
 
-/**
- * A signing key's type.
- */
-typedef enum FfiKeyType {
-  FfiKeyType_Schnorr = 0,
-} FfiKeyType;
-
 typedef enum FfiBoundaryStepKind {
   FfiBoundaryStepKind_PrivateToPublic = 0,
   FfiBoundaryStepKind_PublicToPrivate,
@@ -417,7 +410,10 @@ typedef struct FfiVec_FfiNonceEntry FfiNonceList;
  * A signing key's type and 32-byte commitment.
  */
 typedef struct FfiSigningKeyState {
-  enum FfiKeyType key_type;
+  /**
+   * The key type's byte: 0 for Schnorr.
+   */
+  uint8_t key_type;
   struct FfiBytes32 key_commitment;
 } FfiSigningKeyState;
 

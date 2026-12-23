@@ -16,7 +16,7 @@ use lee_core::{
     account::{ActorState, Nonce},
     encryption::ViewingPublicKey,
     program::MessageBody,
-    signing_key::{KeyType, RotationCount, SignatureState, SigningKeyState},
+    signing_key::{RotationCount, SignatureState, SigningKeyState},
 };
 
 #[cfg(feature = "test-utils")]
@@ -27,7 +27,8 @@ use crate::{
     privacy_preserving_transaction::{self, circuit::Proof},
     public_transaction::{self, WitnessEntry},
     signature::{
-        INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key, key_state, public_account_id,
+        INITIAL_KEY_TYPE, KeyType, PublicAccountSecret, Signer, initial_key, key_state,
+        public_account_id,
     },
 };
 
@@ -37,8 +38,8 @@ pub const PINNED_SECRET: [u8; 32] = [7; 32];
 
 /// The account id [`PINNED_SECRET`] owns.
 pub const PINNED_ACCOUNT_ID: AccountId = AccountId::new([
-    163, 181, 49, 165, 102, 63, 116, 130, 91, 42, 173, 232, 19, 197, 63, 225, 192, 66, 161, 167,
-    193, 81, 46, 25, 102, 244, 189, 180, 62, 49, 170, 123,
+    21, 237, 185, 197, 118, 223, 2, 228, 12, 236, 55, 201, 161, 215, 39, 20, 24, 237, 173, 27, 40,
+    147, 207, 139, 163, 30, 78, 88, 16, 239, 221, 40,
 ]);
 
 /// A public account's signing key material, as tests sign with it: its initial key type at

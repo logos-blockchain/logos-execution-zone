@@ -6961,7 +6961,7 @@ fn a_genesis_stake_carries_the_evidence_of_the_funds_it_credits() {
             &*message.admission_evidence,
             [evidence @ lee::PublicAccountEvidence::Pda { program, .. }]
                 if *program == programs::sequencer_stake_account_id()
-                    && evidence.account_id() == Some(funds.account_id)
+                    && evidence.account_id() == funds.account_id
         ),
         "{:?}",
         message.admission_evidence
@@ -7002,7 +7002,7 @@ fn a_bridge_deposit_carries_its_receipts_and_its_recipients_evidence() {
                     .iter()
                     .map(lee::PublicAccountEvidence::account_id)
                     .collect::<Vec<_>>(),
-                [Some(receipt), recipient.account_id()],
+                [receipt, recipient.account_id()],
                 "{recipient:?}"
             );
         }
@@ -7018,9 +7018,7 @@ fn a_bridge_deposit_credits_a_recipient_absent_from_public_state() {
             .unwrap(),
     );
     let recipient = DepositRecipient::Identified(TestSigner::new(3).evidence());
-    let recipient_id = recipient
-        .account_id()
-        .expect("a key's evidence names its account");
+    let recipient_id = recipient.account_id();
     assert!(state.get_account_by_id_ref(recipient_id).is_none());
 
     let op_id = [0x7e; 32];

@@ -5,13 +5,11 @@
 //! signature actor, which the sequencer handles natively. It never reads the rotated accounts.
 
 use lee_core::{
-    account::Actor,
+    account::{AccountId, Actor},
     program::{ReceiveInput, Response},
     signing_key::{SignatureMessage, signature_program_id},
 };
 use signature_core::{AccountRotation, Message};
-
-mod keys;
 
 lee_core::actor_entrypoint!(handle_message);
 
@@ -30,7 +28,7 @@ fn handle_message(_input: &ReceiveInput, message: Message) -> Response {
     } in rotations
     {
         assert_eq!(
-            keys::public_account_id(&secret),
+            AccountId::for_initial_key(&signature_schemes::initial_key(&secret)),
             account,
             "the secret does not own the account"
         );

@@ -24,12 +24,12 @@ pub enum PublicAccountEvidence {
 }
 
 impl PublicAccountEvidence {
-    /// The account the evidence names; `None` for a key of a type that cannot be initial.
+    /// The account the evidence names.
     #[must_use]
-    pub fn account_id(&self) -> Option<AccountId> {
+    pub fn account_id(&self) -> AccountId {
         match self {
             Self::Key(key) => AccountId::for_initial_key(key),
-            Self::Pda { program, seed } => Some(AccountId::for_public_pda(program, seed)),
+            Self::Pda { program, seed } => AccountId::for_public_pda(program, seed),
         }
     }
 }

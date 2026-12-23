@@ -10,10 +10,13 @@ use integration_tests::{
     TestContext, private_mention, public_mention,
     utils::{get_account, new_account, send, wait_for_inclusion},
 };
-use lee::{AccountId, signature::PublicAccountSecret};
+use lee::{
+    AccountId,
+    signature::{KeyType, PublicAccountSecret},
+};
 use lee_core::{
     account::{ActorState, Nonce},
-    signing_key::{KeyType, RotationCount, SignatureState, signature_program_id},
+    signing_key::{RotationCount, SignatureState, signature_program_id},
 };
 use tokio::test;
 use wallet::cli::{Command, SubcommandReturnValue, account::AccountSubcommand, execute_subcommand};
