@@ -8,7 +8,7 @@ use lee_core::{
     program::ReceiveInput,
 };
 use risc0_binfmt::ProgramBinary;
-use risc0_zkvm::{Executor as _, ExecutorEnv, ExecutorImpl, ExternalProver, default_executor};
+use risc0_zkvm::{ApiClient, Asset, AssetRequest, ExecutorEnv, ExecutorImpl, default_executor};
 use test_guest_core::{ForgeField, Script};
 
 use crate::{
@@ -270,8 +270,12 @@ fn keccak_batches_flush_alike_under_r0vm_and_in_process() {
         "the permuter does not cross a batch at height 17"
     );
 
-    let r0vm = ExternalProver::new("r0vm", "r0vm")
-        .execute(public_env(), program.elf())
+    // Use the same r0vm lookup as a node without `prove`. Here `default_executor` would
+    // run both sides in process.
+    let client = ApiClient::from_env().expect("resolve r0vm");
+    let elf = Asset::Inline(program.elf().to_vec().into());
+    let r0vm = client
+        .execute(&public_env(), elf, AssetRequest::Inline, |_, _| Ok(()))
         .expect("permuter runs under r0vm");
     assert_eq!(r0vm.journal.bytes, in_process.journal);
     assert_eq!(r0vm.cycles(), in_process.cycles);
