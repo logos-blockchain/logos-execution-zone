@@ -185,6 +185,15 @@ impl PrivateAccountKind {
         bytes
     }
 
+    /// Whether an authorization secret key (`ask`) authorizes accounts of this kind.
+    #[must_use]
+    pub const fn has_authorization_key(&self) -> bool {
+        match self {
+            Self::Regular | Self::Shared => true,
+            Self::Pda { .. } => false,
+        }
+    }
+
     #[cfg(feature = "host")]
     #[must_use]
     pub fn from_header_bytes(bytes: &[u8; Self::HEADER_LEN]) -> Option<Self> {

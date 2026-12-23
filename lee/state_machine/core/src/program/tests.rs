@@ -326,6 +326,19 @@ fn private_account_kind_header_round_trips() {
     }
 }
 
+#[test]
+fn only_regular_and_shared_accounts_are_authorized_by_an_authorization_key() {
+    assert!(PrivateAccountKind::Regular.has_authorization_key());
+    assert!(PrivateAccountKind::Shared.has_authorization_key());
+    assert!(
+        !PrivateAccountKind::Pda {
+            account_id: AccountId::new([1; 32]),
+            seed: PdaSeed::new([2; 32]),
+        }
+        .has_authorization_key()
+    );
+}
+
 #[cfg(feature = "host")]
 #[test]
 fn private_account_kind_unknown_discriminant_returns_none() {

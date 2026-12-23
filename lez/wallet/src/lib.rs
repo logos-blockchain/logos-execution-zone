@@ -680,12 +680,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             self.storage
                 .key_chain()
                 .managed_private_account(account_id)
-                .filter(|managed| {
-                    matches!(
-                        *managed.kind,
-                        PrivateAccountKind::Regular | PrivateAccountKind::Shared
-                    )
-                })
+                .filter(|managed| managed.kind.has_authorization_key())
         };
         let mentioned_candidate = mentions.iter().any(|mention| {
             mention.authorizes
