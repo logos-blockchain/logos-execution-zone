@@ -1,0 +1,16 @@
+[package]
+name = "lez_kernel"
+description = "The kernel LEZ programs run under: a fork of RISC Zero's v1compat kernel 2.2.3"
+version = "0.1.0"
+# The edition of the code this is forked from.
+edition = "2021"
+license.workspace = true
+publish = false
+
+[dependencies]
+include_bytes_aligned.workspace = true
+no_std_strings.workspace = true
+risc0-zkvm-platform.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rust_analyzer)'] }
