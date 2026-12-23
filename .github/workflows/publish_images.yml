@@ -51,7 +51,7 @@ jobs:
           - name: sequencer_service-mdns
             dockerfile: ./lez/sequencer/service/Dockerfile
             build_args: |
-              FEATURES=prove,mdns
+              FEATURES=mdns
           - name: explorer_service
             dockerfile: ./lez/explorer_service/Dockerfile
             build_args: ""
