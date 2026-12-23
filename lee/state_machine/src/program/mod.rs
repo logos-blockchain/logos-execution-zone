@@ -8,15 +8,15 @@ use lee_core::{
     to_frame,
 };
 use program_loader_core::get_program_via;
-#[cfg(not(feature = "prove"))]
-use risc0_zkvm::default_executor;
-use risc0_zkvm::{ExecutorEnv, ExecutorEnvBuilder, ExitCode};
+use risc0_zkvm::{ExecutorEnvBuilder, ExitCode};
 
 use crate::error::LeeError;
 
-#[cfg(feature = "prove")]
 pub(crate) mod image_cache;
+pub mod public_executor;
 
+#[cfg(test)]
+pub(crate) mod risc0_reference;
 #[cfg(test)]
 mod tests;
 
@@ -29,47 +29,16 @@ pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
 /// failure message. The host reads guest writes without metering them in cycles.
 const GUEST_OUTPUT_CAP: usize = 4096;
 
-/// One past the highest descriptor risc0 gives a guest pipe (its `sys_pipe` `MAX_FD`): holding
-/// them all, with stdin on 0, leaves a guest no pipe to fill. The executor takes 3 back for the
-/// journal.
+/// One past the highest output descriptor, as risc0's `MAX_FD`.
 const GUEST_FDS: u32 = 1000;
 
-/// What `execute_session` needs off a no-proof run: the committed journal and the user-cycle
-/// count. Narrower than `risc0_zkvm::SessionInfo`, which is `#[non_exhaustive]` and so cannot be
-/// built outside risc0.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SessionOutcome {
-    pub journal: Vec<u8>,
-    pub cycles: Cycles,
-    pub exit_code: ExitCode,
-}
+/// risc0's own journal cap.
+const MAX_JOURNAL: usize = 100 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Program {
     id: ProgramId,
     elf: Cow<'static, [u8]>,
-}
-
-/// A run's guest output, logged at debug. A write past the cap fails the run, the same on every
-/// node; nothing about the host fails one.
-#[derive(Clone, Default)]
-struct GuestOutput(std::rc::Rc<std::cell::Cell<usize>>);
-
-impl std::io::Write for GuestOutput {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let written = self.0.get();
-        let take = buf.len().min(GUEST_OUTPUT_CAP.saturating_sub(written));
-        if take == 0 && !buf.is_empty() {
-            return Err(std::io::Error::other("guest output past its cap"));
-        }
-        self.0.set(written.saturating_add(take));
-        tracing::debug!(target: "guest", output = ?String::from_utf8_lossy(&buf[..take]));
-        Ok(take)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 impl Program {
@@ -116,9 +85,43 @@ impl Program {
         input: &ReceiveInput,
         cycle_budget: Cycles,
     ) -> Result<(Transition, Cycles), LeeError> {
-        let (journal, cycles) =
-            self.run(|env| Self::write_receive_input(input, env), cycle_budget)?;
+        let result = self.run_public(input, cycle_budget);
+        #[cfg(test)]
+        risc0_reference::same_run(
+            &self.run(|env| Self::write_receive_input(input, env), cycle_budget),
+            &result,
+        );
+        let (journal, cycles) = result?;
         Ok((transition_journal(&journal)?, cycles))
+    }
+
+    pub(crate) fn run_public(
+        &self,
+        input: &ReceiveInput,
+        cycle_budget: Cycles,
+    ) -> Result<(Vec<u8>, Cycles), LeeError> {
+        let payload =
+            borsh::to_vec(input).map_err(|e| LeeError::ProgramWriteInputFailed(e.to_string()))?;
+        let stdin = to_frame(&payload);
+        let (image, miss) = image_cache::image(self.elf())
+            .map_err(|e| LeeError::ProgramExecutionFailed(e.to_string()))?;
+        let run = std::panic::catch_unwind(|| {
+            public_executor::execute(
+                (*image).clone(),
+                &stdin,
+                cycle_budget,
+                GUEST_OUTPUT_CAP,
+                MAX_JOURNAL,
+            )
+        })
+        .map_err(executor_panic)?
+        .map_err(|e| execution_error(&e, cycle_budget, false))?;
+        check_exit_code(run.exit_code, run.cycles, LeeError::ProgramExecutionFailed)?;
+        // Only after a clean run, so a cheap failing call cannot pin an entry.
+        if let Some(key) = miss {
+            image_cache::remember(key, self.elf(), &image);
+        }
+        Ok((run.journal, run.cycles))
     }
 
     pub(crate) fn handle_message_metered(
@@ -135,59 +138,6 @@ impl Program {
         Ok(transition)
     }
 
-    fn run(
-        &self,
-        write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
-        cycle_budget: Cycles,
-    ) -> Result<(Vec<u8>, Cycles), LeeError> {
-        let mut env_builder = guest_env(cycle_budget);
-        write(&mut env_builder)?;
-        let env = env_builder.build().unwrap();
-
-        let session = Self::execute_session(env, self.elf(), cycle_budget)?;
-        Ok((session.journal, session.cycles))
-    }
-
-    /// Runs the session, translating the executor's session-limit bail into the
-    /// typed [`LeeError::OutOfGas`]. The only place that error string is
-    /// recognized.
-    pub(crate) fn execute_session(
-        env: ExecutorEnv<'_>,
-        elf: &[u8],
-        cycle_budget: Cycles,
-    ) -> Result<SessionOutcome, LeeError> {
-        // Built outside the catch, so a misconfigured executor still fails loudly.
-        #[cfg(not(feature = "prove"))]
-        let executor = default_executor();
-        let raw = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            #[cfg(feature = "prove")]
-            return image_cache::execute(env, elf);
-            #[cfg(not(feature = "prove"))]
-            executor.execute(env, elf).map(|info| {
-                // Cycles first so the journal moves instead of cloning.
-                let cycles = info.cycles();
-                SessionOutcome {
-                    journal: info.journal.bytes,
-                    cycles,
-                    exit_code: info.exit_code,
-                }
-            })
-        }))
-        .map_err(executor_panic)?;
-
-        // NOTE: risc0 bails with an untyped anyhow error and the r0vm IPC path
-        // flattens it to a string. the best we can do is a string match...
-        let outcome =
-            raw.map_err(|e| execution_error(&e, cycle_budget, cfg!(not(feature = "prove"))))?;
-
-        check_exit_code(
-            outcome.exit_code,
-            outcome.cycles,
-            LeeError::ProgramExecutionFailed,
-        )?;
-        Ok(outcome)
-    }
-
     pub fn write_receive_input(
         input: &ReceiveInput,
         env_builder: &mut ExecutorEnvBuilder,
@@ -197,17 +147,6 @@ impl Program {
         env_builder.write_slice(&to_frame(&payload));
         Ok(())
     }
-}
-
-/// An executor environment whose guest writes go to one capped [`GuestOutput`].
-fn guest_env(cycle_budget: Cycles) -> ExecutorEnvBuilder<'static> {
-    let mut env_builder = ExecutorEnv::builder();
-    env_builder.session_limit(Some(cycle_budget));
-    let output = GuestOutput::default();
-    for fd in 1..GUEST_FDS {
-        env_builder.write_fd(fd, output.clone());
-    }
-    env_builder
 }
 
 /// A panic in the executor as lee's error. A guest can panic the executor, which is its own

@@ -8,7 +8,9 @@ use test_guest_core::Script;
 
 use crate::{
     error::LeeError,
-    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, GUEST_OUTPUT_CAP, GuestOutput, Program},
+    program::{
+        DEFAULT_PUBLIC_CYCLE_BUDGET, GUEST_OUTPUT_CAP, Program, risc0_reference::GuestOutput,
+    },
 };
 
 fn receive_input(program: &Program, message: Vec<u8>) -> ReceiveInput {
@@ -222,7 +224,7 @@ fn guest_output_fails_past_its_cap_across_descriptors() {
 /// Runs the `writes_large` guest: `mode` 1 writes `len` bytes `repeat` times to stdout, 2 to a
 /// pipe.
 fn write_large(mode: u32, len: u32, repeat: u32) -> anyhow::Result<()> {
-    let mut env_builder = super::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET);
+    let mut env_builder = super::risc0_reference::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET);
     env_builder.write(&(mode, len, repeat))?;
     let session =
         default_executor().execute(env_builder.build()?, test_methods::WRITES_LARGE_ELF)?;
@@ -260,7 +262,7 @@ fn a_guest_failure_message_is_capped() {
 
 #[test]
 fn a_guest_that_panics_the_executor_fails_chargeably() {
-    let env = super::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET)
+    let env = super::risc0_reference::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET)
         .build()
         .unwrap();
     let Err(LeeError::ProgramExecutionFailed(message)) = Program::execute_session(
@@ -288,4 +290,51 @@ fn only_a_failed_thread_spawn_panic_is_the_hosts() {
         panic!("a non-string panic is the guest's");
     };
     assert!(message.ends_with("a non-string payload"));
+}
+
+#[test]
+fn only_lees_executor_runs_a_guest_reading_randomness_the_same_twice() {
+    let risc0 = || {
+        default_executor()
+            .execute(ExecutorEnv::default(), test_methods::READS_RANDOM_ELF)
+            .unwrap()
+            .journal
+            .bytes
+    };
+    assert_ne!(risc0(), risc0());
+    let ours = || run_ours(test_methods::READS_RANDOM_ELF, 1 << 20).unwrap();
+    let run = ours();
+    assert_eq!(run, ours());
+    assert_eq!(run.journal, vec![0_u8; 32]);
+}
+
+#[test]
+fn lees_executor_fails_a_guest_that_panics_risc0s_host() {
+    for elf in [
+        test_methods::CRASHES_HOST_ELF,
+        test_methods::BAD_RETURN_READ_ELF,
+    ] {
+        let err = run_ours(elf, DEFAULT_PUBLIC_CYCLE_BUDGET).unwrap_err();
+        assert!(matches!(
+            super::execution_error(&err, 1, false),
+            LeeError::ProgramExecutionFailed(_)
+        ));
+        #[cfg(feature = "prove")]
+        {
+            let Err(LeeError::ProgramExecutionFailed(message)) =
+                Program::execute_session(ExecutorEnv::default(), elf, DEFAULT_PUBLIC_CYCLE_BUDGET)
+            else {
+                panic!("risc0 fails it too");
+            };
+            assert!(message.contains("the executor panicked"), "{message}");
+        }
+    }
+}
+
+fn run_ours(
+    elf: &[u8],
+    budget: lee_core::account::Cycles,
+) -> anyhow::Result<super::public_executor::PublicRun> {
+    let (image, _) = super::image_cache::image(elf)?;
+    super::public_executor::execute((*image).clone(), &[], budget, 4096, 4096)
 }
