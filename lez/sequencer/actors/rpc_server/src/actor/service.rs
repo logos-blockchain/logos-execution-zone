@@ -5,18 +5,18 @@ use common::{
     event_filter::EventRecord,
     transaction::{LeeTransaction, SubmittedTransaction},
 };
-use futures::StreamExt;
+use futures::StreamExt as _;
 use jsonrpsee::{
     core::{SubscriptionResult, async_trait},
     types::{ErrorCode, ErrorObjectOwned},
 };
 use kameo::{
-    actor::{ActorRef, Recipient, Spawn},
+    actor::{ActorRef, Recipient, Spawn as _},
     error::{Infallible, SendError},
 };
 use sequencer_executor_actor::{
     ExecutorActorTrait,
-    protocol::{GetEventsAtBlock, GetEventsRange},
+    protocol::{ExecutorStatus, GetEventsAtBlock, GetEventsRange, GetStatus},
 };
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
@@ -32,24 +32,28 @@ use tracing::debug;
 use crate::actor::subscription::{AddSink, SinkHolderActor, StreamerActor, SubscriptionSinkTyped};
 
 pub struct Service<E: ExecutorActorTrait> {
-    executor_ref: ActorRef<E>,
-    gossip: Option<Recipient<Publish>>,
-    block_sink: ActorRef<SinkHolderActor<Result<Block, ErrorObjectOwned>>>,
-    // INTERTODO: How to hold it without complains?
     _block_streamer: ActorRef<StreamerActor<Result<Block, ErrorObjectOwned>>>,
+    block_sink: ActorRef<SinkHolderActor<Result<Block, ErrorObjectOwned>>>,
+    gossip: Option<Recipient<Publish>>,
+    executor_ref: ActorRef<E>,
 }
 
 impl<E: ExecutorActorTrait> Service<E> {
-    pub async fn new(executor_ref: ActorRef<E>, gossip: Option<Recipient<Publish>>) -> Self {
+    pub async fn new(
+        executor_ref: ActorRef<E>,
+        gossip: Option<Recipient<Publish>>,
+        poll_interval: std::time::Duration,
+    ) -> Self {
         sequencer_rpc_server_actor_metrics::init();
 
         let block_sink = SinkHolderActor::spawn(SinkHolderActor::new());
 
-        let block_stream =
-            Self::produce_block_stream(executor_ref.clone(), std::time::Duration::from_secs(10))
-                .await
-                .unwrap()
-                .boxed();
+        Self::wait_executor_online(&executor_ref, poll_interval).await;
+
+        let block_stream = Self::produce_block_stream(executor_ref.clone(), poll_interval)
+            .await
+            .unwrap()
+            .boxed();
         let block_streamer =
             StreamerActor::spawn(StreamerActor::new(block_sink.clone(), block_stream));
 
@@ -61,7 +65,27 @@ impl<E: ExecutorActorTrait> Service<E> {
         }
     }
 
-    pub async fn produce_block_stream(
+    async fn wait_executor_online(executor_ref: &ActorRef<E>, poll_interval: std::time::Duration) {
+        loop {
+            let status_res = executor_ref.ask(GetStatus).await;
+
+            if let Ok(status) = status_res {
+                match status {
+                    ExecutorStatus::Online {
+                        height: _,
+                        is_our_turn: _,
+                    } => {
+                        break;
+                    }
+                    ExecutorStatus::Bootstrapping { .. } => {
+                        tokio::time::sleep(poll_interval).await;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn produce_block_stream(
         executor_ref: ActorRef<E>,
         poll_interval: std::time::Duration,
     ) -> Result<impl futures::Stream<Item = Result<Block, ErrorObjectOwned>>, ErrorObjectOwned>
@@ -73,7 +97,7 @@ impl<E: ExecutorActorTrait> Service<E> {
             .ok_or_else(|| {
                 ErrorObjectOwned::owned(
                     ErrorCode::InternalError.code(),
-                    "Sequencer is not ready for streaming yet".to_string(),
+                    "Sequencer is not ready for streaming yet".to_owned(),
                     None::<()>,
                 )
             })?;
@@ -649,13 +673,22 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     ) -> SubscriptionResult {
         let sink = subscription_sink.accept().await?;
 
-        let _ = self
+        let id = self
             .block_sink
-            .tell(AddSink {
+            .ask(AddSink {
                 sink: SubscriptionSinkTyped::new(sink),
                 filter: |block: &Result<Block, _>| block.is_ok(),
             })
-            .await;
+            .await
+            .map_err(|_err| {
+                ErrorObjectOwned::owned(
+                    ErrorCode::InternalError.code(),
+                    "Failed to add sink".to_owned(),
+                    None::<()>,
+                )
+            })?;
+
+        tracing::info!("Added new subscription with corresponding actor id {id}");
 
         Ok(())
     }
@@ -819,10 +852,17 @@ mod tests {
 
     use super::*;
 
+    const POLL_INTERVAL: u64 = 10;
+
     #[tokio::test]
     async fn health_fails_once_the_executor_actor_is_stopped() {
         let executor_ref = MockExecutorActor::spawn(MockExecutorActor::new());
-        let service = Service::new(executor_ref.clone(), None).await;
+        let service = Service::new(
+            executor_ref.clone(),
+            None,
+            std::time::Duration::from_secs(POLL_INTERVAL),
+        )
+        .await;
 
         assert!(service.check_health().await.is_ok());
 
@@ -861,7 +901,12 @@ mod tests {
                     },
                 ))
             });
-        let service = Service::new(MockExecutorActor::spawn(executor), None).await;
+        let service = Service::new(
+            MockExecutorActor::spawn(executor),
+            None,
+            std::time::Duration::from_secs(POLL_INTERVAL),
+        )
+        .await;
 
         let page = service
             .get_transactions_by_account(
@@ -891,7 +936,12 @@ mod tests {
                     actor_state_lens: BTreeMap::from([(program, 3)]),
                 }))
             });
-        let service = Service::new(MockExecutorActor::spawn(executor), None).await;
+        let service = Service::new(
+            MockExecutorActor::spawn(executor),
+            None,
+            std::time::Duration::from_secs(POLL_INTERVAL),
+        )
+        .await;
 
         let summary = service
             .get_account_summary(AccountId::new([0; 32]), None)
@@ -914,7 +964,12 @@ mod tests {
         executor
             .expect_handle_get_block_by_hash()
             .returning(|_, _| Ok(None));
-        let service = Service::new(MockExecutorActor::spawn(executor), None).await;
+        let service = Service::new(
+            MockExecutorActor::spawn(executor),
+            None,
+            std::time::Duration::from_secs(POLL_INTERVAL),
+        )
+        .await;
 
         let block = service
             .get_block_by_hash(HashType([0; 32]))
@@ -950,7 +1005,12 @@ mod tests {
                 12,
             )))
         });
-        let service = Service::new(MockExecutorActor::spawn(executor), None).await;
+        let service = Service::new(
+            MockExecutorActor::spawn(executor),
+            None,
+            std::time::Duration::from_secs(POLL_INTERVAL),
+        )
+        .await;
 
         let event_records_vec = service
             .get_events(GetEventsFilter {

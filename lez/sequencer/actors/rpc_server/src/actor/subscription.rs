@@ -6,7 +6,7 @@ use jsonrpsee::{SubscriptionSink, core::Serialize};
 use kameo::{
     Actor,
     actor::{ActorId, ActorRef, Recipient, Spawn as _, WeakActorRef},
-    error::ActorStopReason,
+    error::{ActorStopReason, SendError},
     mailbox::{MailboxReceiver, Signal},
     message::{Context, Message},
 };
@@ -39,7 +39,7 @@ pub struct SubscriptionSinkActor<T: Serialize, F: Fn(&T) -> bool> {
 }
 
 impl<T: Serialize, F: Fn(&T) -> bool> SubscriptionSinkActor<T, F> {
-    pub fn new(sink: SubscriptionSinkTyped<T>, filter: F) -> Self {
+    pub const fn new(sink: SubscriptionSinkTyped<T>, filter: F) -> Self {
         Self { sink, filter }
     }
 
@@ -72,6 +72,7 @@ impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Actor
                 Ok(signal)
             }
             () = self.sink.sink.closed() => {
+                // Sink actor can not leave much longer than sink.
                 Ok(Some(Signal::Stop))
             }
         }
@@ -120,6 +121,7 @@ impl<T: Serialize + Send + 'static> Actor for SinkHolderActor<T> {
         Ok(args)
     }
 
+    #[expect(clippy::iter_over_hash_type, reason = "There is no difference in which order we stop sinks")]
     async fn on_stop(
         &mut self,
         _actor_ref: WeakActorRef<Self>,
@@ -132,6 +134,7 @@ impl<T: Serialize + Send + 'static> Actor for SinkHolderActor<T> {
         Ok(())
     }
 
+    // Later, in `AddSink` message implementation we bind sink to our sink holder.
     async fn on_link_died(
         &mut self,
         _actor_ref: WeakActorRef<Self>,
@@ -146,6 +149,10 @@ impl<T: Serialize + Send + 'static> Actor for SinkHolderActor<T> {
 pub struct AddSink<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> {
     pub sink: SubscriptionSinkTyped<T>,
     pub filter: F,
+}
+
+pub struct RemoveSink {
+    id: ActorId,
 }
 
 pub struct DistributeMessage<T> {
@@ -174,16 +181,37 @@ impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Message<
     }
 }
 
-impl<T: Clone + Serialize + Send + 'static> Message<DistributeMessage<T>> for SinkHolderActor<T> {
+impl<T: Serialize + Send + 'static> Message<RemoveSink> for SinkHolderActor<T> {
     type Reply = ();
 
     async fn handle(
         &mut self,
-        DistributeMessage { item }: DistributeMessage<T>,
+        RemoveSink { id }: RemoveSink,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        for sink in self.sinks.values() {
-            let _ = sink.tell(SendToSink { item: item.clone() }).await;
+        self.sinks.remove(&id);
+    }
+}
+
+impl<T: Clone + Serialize + Send + 'static> Message<DistributeMessage<T>> for SinkHolderActor<T> {
+    type Reply = ();
+
+    #[expect(clippy::iter_over_hash_type, reason = "There is no difference in which order we distribute message")]
+    async fn handle(
+        &mut self,
+        DistributeMessage { item }: DistributeMessage<T>,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        for (sink_id, sink) in &self.sinks {
+            match sink.tell(SendToSink { item: item.clone() }).await {
+                Ok(()) => {}
+                Err(SendError::MailboxFull(_) | SendError::Timeout(_)) => {
+                    // Removing slow sinks, which can not read messages in time.
+                    // Sink closing, and therefore sink actor closing is handled in `on_link_died`.
+                    let _ = ctx.actor_ref().tell(RemoveSink { id: *sink_id }).await;
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -227,9 +255,14 @@ impl<T: Clone + Serialize + Send + 'static> Actor for StreamerActor<T> {
 
                 item = self.t_stream.next() => match item {
                     Some(item) => {
-                        let _ = self.sink_holder
+                        if self.sink_holder
                             .tell(DistributeMessage { item })
-                            .await;
+                            .await.is_err_and(|e|
+                                matches!(e, SendError::ActorNotRunning(_) | SendError::ActorStopped))
+                        {
+                            // No need to distribute messages for dead actor.
+                            return Ok(Some(Signal::Stop));
+                        }
                     }
                     None => return Ok(Some(Signal::Stop)),
                 },

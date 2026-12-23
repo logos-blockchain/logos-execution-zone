@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use common::event_filter::EventRecord;
-use jsonrpsee::{core::SubscriptionResult, proc_macros::rpc};
 pub use jsonrpsee::types::ErrorObjectOwned;
 #[cfg(feature = "client")]
 pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
+use jsonrpsee::{core::SubscriptionResult, proc_macros::rpc};
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
     Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
