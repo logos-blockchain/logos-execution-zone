@@ -17,7 +17,6 @@
 .equ USER_REGS_ADDR, 0xffff0080
 .equ MEPC_ADDR, 0xffff0200
 .equ GLOBAL_OUTPUT_ADDR, 0xffff0240
-.equ GLOBAL_INPUT_ADDR, 0xffff0260
 .equ ECALL_DISPATCH_ADDR, 0xffff1000
 .equ ECALL_TABLE_SIZE, 9
 .equ HOST_ECALL_TERMINATE, 0
@@ -66,6 +65,9 @@ _start:
     la s1, _ecall_table
     li s2, ECALL_TABLE_SIZE
 
+    # Read the gas limit and the input before the program runs
+    call kernel_start
+
     # Load the user program entry into MEPC
     li a0, USER_START_ADDR
     li a1, MEPC_ADDR
@@ -112,27 +114,10 @@ _ecall_halt:
     lw a0, REG_A0 * WORD_SIZE (tp) # halt type and exit code
     call ecall_halt
 
-# return a word of the input digest to the user
+# the host's input digest never reaches the program
 _ecall_input:
-    lw t0, REG_A0 * WORD_SIZE (tp) # index
-
-    # check if index is > 8
-    li t1, DIGEST_WORDS
-    bge t0, t1, 1f
-
-    # load word from `GLOBAL_INPUT_ADDR + index * WORD_SIZE`
-    slli t0, t0, 2
-    li t1, GLOBAL_INPUT_ADDR
-    add t0, t0, t1
-    lw t0, 0(t0)
-
-    # store word into user register a0
-    sw t0, REG_A0 * WORD_SIZE (tp)
-
+    sw zero, REG_A0 * WORD_SIZE (tp)
     mret
-
-1:
-    unimp # panic
 
 _ecall_software:
     lw a0, REG_T6 * WORD_SIZE (tp) # user/kernel syscall nr

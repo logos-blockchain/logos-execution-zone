@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(test), no_std)]
 
+/// The longest input a run can start with. Not settled in the design yet.
+pub const MAX_INPUT: usize = 1 << 20;
 /// The most a program can write to its journal. Not settled in the design yet.
 pub const MAX_JOURNAL: usize = 1 << 20;
 /// The trailer's layout: 1 until it changes.
@@ -113,6 +115,20 @@ pub fn sha256(data: &[u8], mut compress: impl FnMut(&mut [u32; 8], &[u8])) -> [u
         *bytes = word.to_le_bytes();
     }
     out
+}
+
+/// Block `n` of the bytes `SYS_RANDOM` serves: they depend only on the input.
+#[must_use]
+pub fn random_block(
+    input_hash: &[u8; 32],
+    n: u64,
+    compress: impl FnMut(&mut [u32; 8], &[u8]),
+) -> [u8; 32] {
+    let mut data = [0; 53];
+    data[..13].copy_from_slice(b"LEZ/v1/Random");
+    data[13..45].copy_from_slice(input_hash);
+    data[45..].copy_from_slice(&n.to_le_bytes());
+    sha256(&data, compress)
 }
 
 /// The digest a session halts with, as risc0's guest library computes it: the tagged hash of the
