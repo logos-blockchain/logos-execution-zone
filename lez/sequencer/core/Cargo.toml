@@ -54,7 +54,7 @@ thiserror.workspace = true
 
 [features]
 default = []
-# In-process guest execution with a memoized memory image, via `lee`.
+# Proves in process instead of through r0vm; only tests that build private transactions prove.
 prove = ["lee/prove", "chain_state/prove"]
 
 [dev-dependencies]

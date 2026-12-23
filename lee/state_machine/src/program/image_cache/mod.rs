@@ -13,11 +13,14 @@ use std::{
 
 use anyhow::{Result, bail};
 use risc0_binfmt::{AbiKind, MemoryImage, ProgramBinary, ProgramBinaryHeader};
+#[cfg(all(test, feature = "prove"))]
 use risc0_zkvm::{ExecutorEnv, ExecutorImpl, NullSegmentRef};
 
-use super::SessionOutcome;
+#[cfg(all(test, feature = "prove"))]
+use super::risc0_reference::SessionOutcome;
 
 #[cfg(test)]
+#[cfg(feature = "prove")]
 mod tests;
 
 /// Bytes held at once. Programs are user-deployable, so the budget is bytes rather than a count
@@ -84,8 +87,20 @@ fn cached(key: u64, elf: &[u8]) -> Option<Arc<MemoryImage>> {
     Some(Arc::clone(&entry.image))
 }
 
-/// Records an image that has just executed cleanly, evicting to stay inside the budget.
-fn remember(key: u64, elf: &[u8], image: &Arc<MemoryImage>) {
+/// The image for `elf`, and on a miss the slot to [`remember`] it under.
+pub fn image(elf: &[u8]) -> Result<(Arc<MemoryImage>, Option<u64>)> {
+    let key = slot(elf);
+    if let Some(image) = cached(key, elf) {
+        return Ok((image, None));
+    }
+    let binary = ProgramBinary::decode(elf)?;
+    check_program_version(&binary.header)?;
+    Ok((Arc::new(binary.to_image()?), Some(key)))
+}
+
+/// Records under the slot [`image`] returned an image that has just executed cleanly, evicting to
+/// stay inside the budget.
+pub fn remember(key: u64, elf: &[u8], image: &Arc<MemoryImage>) {
     let bytes = footprint(elf);
     if bytes > MAX_CACHED_BYTES {
         return;
@@ -142,19 +157,13 @@ fn check_program_version(header: &ProgramBinaryHeader) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, feature = "prove"))]
 /// In-process no-proof execution against the cached image.
 ///
 /// Mirrors `<LocalProver as Executor>::execute`, except the image comes from the cache and a
 /// malformed ELF is returned as an error instead of panicking.
 pub fn execute(env: ExecutorEnv<'_>, elf: &[u8]) -> Result<SessionOutcome> {
-    let key = slot(elf);
-    let image = if let Some(image) = cached(key, elf) {
-        image
-    } else {
-        let binary = ProgramBinary::decode(elf)?;
-        check_program_version(&binary.header)?;
-        Arc::new(binary.to_image()?)
-    };
+    let (image, miss) = image(elf)?;
 
     let session = ExecutorImpl::new(env, (*image).clone())?
         .run_with_callback(|_| Ok(Box::new(NullSegmentRef)))?;
@@ -163,7 +172,9 @@ pub fn execute(env: ExecutorEnv<'_>, elf: &[u8]) -> Result<SessionOutcome> {
     session.claim()?;
 
     // Only after a clean run: caching on the way in lets one cheap failing call pin an entry.
-    remember(key, elf, &image);
+    if let Some(key) = miss {
+        remember(key, elf, &image);
+    }
 
     Ok(SessionOutcome {
         journal: session

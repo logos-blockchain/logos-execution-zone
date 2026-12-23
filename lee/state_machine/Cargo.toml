@@ -23,8 +23,11 @@ rpds.workspace = true
 hex.workspace = true
 k256.workspace = true
 risc0-binfmt.workspace = true
+risc0-circuit-rv32im.workspace = true
+risc0-zkvm-platform.workspace = true
+bytemuck.workspace = true
 risc0-zkos-v1compat.workspace = true
-semver = { version = "1", optional = true }
+semver = "1"
 tracing.workspace = true
 zeroize = { workspace = true, features = ["derive"] }
 
@@ -41,6 +44,6 @@ test-case = "3.3.1"
 
 [features]
 default = []
-prove = ["risc0-zkvm/prove", "dep:semver"]
+prove = ["risc0-zkvm/prove"]
 test-signer = []
 test-utils = ["lee_core/test_utils", "test-signer"]
