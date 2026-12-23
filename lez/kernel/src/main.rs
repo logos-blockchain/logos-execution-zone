@@ -16,9 +16,9 @@
 #![cfg_attr(target_os = "zkvm", no_main)]
 
 #[cfg(not(target_os = "zkvm"))]
-fn main() {}
+const fn main() {}
 
-#[cfg(any(target_os = "zkvm", rust_analyzer))]
+#[cfg(target_os = "zkvm")]
 #[allow(static_mut_refs)]
 mod zkvm {
     use core::{
@@ -28,9 +28,15 @@ mod zkvm {
     };
 
     use include_bytes_aligned::include_bytes_aligned;
-    use risc0_zkvm_platform::syscall::Syscall;
+    use lez_kernel::{
+        output_digest, sha256, Trailer, BAD_KERNEL_CALL, EXIT, MAX_JOURNAL, OK, OUT_OF_GAS, PANIC,
+        TRAILER_SIZE, TRAILER_VERSION, TRAP,
+    };
+    use risc0_zkvm_platform::syscall::{nr, Syscall};
 
     const MACHINE_MODE: u32 = 1;
+    const HALT_TERMINATE: u32 = 0;
+    const HOST_ECALL_TERMINATE: u32 = 0;
     const HOST_ECALL_READ: u32 = 1;
     const HOST_ECALL_WRITE: u32 = 2;
     const HOST_ECALL_SHA: u32 = 4;
@@ -41,10 +47,18 @@ mod zkvm {
     const MAX_IO_BYTES: u32 = 1024;
     const MAX_SHA_COUNT: u32 = 10;
     const USER_REGS_ADDR: u32 = 0xffff_0080;
+    const USER_START_ADDR: usize = 0x0001_0000;
     const USER_END_ADDR: usize = 0xc000_0000;
+    const GLOBAL_OUTPUT_ADDR: u32 = 0xffff_0240;
+    /// Where the kernel keeps the journal: well above its own image, well below its stack.
+    const JOURNAL_ADDR: u32 = 0xd000_0000;
+    const FD_STDERR: u32 = 2;
+    const FD_JOURNAL: u32 = 3;
     const REG_A0: usize = 10;
     const REG_A1: usize = 11;
+    const REG_A3: usize = 13;
     const REG_A4: usize = 14;
+    const REG_A5: usize = 15;
 
     const SHA_K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -76,13 +90,13 @@ mod zkvm {
 
     fn assert_user_ptr<T>(ptr: *const T) {
         if ptr as usize >= USER_END_ADDR {
-            illegal_instruction();
+            end(BAD_KERNEL_CALL, 0);
         }
     }
 
     fn assert_user_raw_slice(ptr: *const u8, nbytes: u32) {
         if nbytes > 0 && (ptr as usize).saturating_add(nbytes as usize) > USER_END_ADDR {
-            illegal_instruction()
+            end(BAD_KERNEL_CALL, 0)
         }
     }
 
@@ -100,7 +114,7 @@ mod zkvm {
         assert_user_ptr(modulus);
 
         if op != BIGINT_OP_MULTIPLY {
-            illegal_instruction();
+            end(BAD_KERNEL_CALL, 0);
         }
 
         unsafe {
@@ -135,7 +149,7 @@ mod zkvm {
 
                 // Check for overflow of the result
                 if temp_result[1].iter().any(|e| *e != 0) {
-                    illegal_instruction();
+                    end(BAD_KERNEL_CALL, 0);
                 }
 
                 (*result).copy_from_slice(&temp_result[0]);
@@ -286,21 +300,21 @@ mod zkvm {
             Syscall::Argc => sys_argc(fd),
             Syscall::Argv => sys_argv(fd, buf, len),
             Syscall::CycleCount => sys_cycle_count(fd),
-            Syscall::Exit => sys_exit(fd),
-            Syscall::Fork => sys_fork(fd),
+            Syscall::Exit => end(OK, 0),
             Syscall::Getenv => sys_getenv(fd, buf, len),
-            Syscall::Keccak => sys_keccak(fd, buf, len),
             Syscall::Log => sys_log(fd),
-            Syscall::Panic => sys_panic(fd),
-            Syscall::Pipe => sys_pipe(fd, buf, len),
+            Syscall::Panic => sys_panic(),
             Syscall::Random => sys_random(fd, buf, len),
             Syscall::Read => sys_read(fd, buf, len),
-            Syscall::User => sys_user(fd, buf, len),
-            Syscall::VerifyIntegrity => sys_verify_integrity(fd),
-            Syscall::VerifyIntegrity2 => sys_verify_integrity2(fd),
             Syscall::Write => sys_write(fd),
-            // Newer than the forked source, which did not know this call.
-            Syscall::ProveZkr | Syscall::Unknown(_) => unimplemented!(),
+            Syscall::Fork
+            | Syscall::Keccak
+            | Syscall::Pipe
+            | Syscall::User
+            | Syscall::VerifyIntegrity
+            | Syscall::VerifyIntegrity2
+            | Syscall::ProveZkr
+            | Syscall::Unknown(_) => end(BAD_KERNEL_CALL, 0),
         }
     }
 
@@ -401,46 +415,12 @@ mod zkvm {
         set_ureg(REG_A1, a1);
     }
 
-    fn sys_exit(fd: u32) {
-        // a0: from_host -> ret
-        // a1: from_host_words
-        // a2: syscall_name
-
-        let (a0, _a1) = host_syscall_a0_a1(fd);
-        set_ureg(REG_A0, a0);
-    }
-
-    fn sys_fork(fd: u32) {
-        // a0: from_host -> ret
-        // a1: from_host_words
-        // a2: syscall_name
-
-        let (a0, _a1) = host_syscall_a0_a1(fd);
-        set_ureg(REG_A0, a0);
-    }
-
     fn sys_getenv(fd: u32, buf: *mut u8, nwords: u32) {
         // a0: from_host -> var_len
         // a1: from_host_words
         // a2: syscall_name
         // a3: varname
         // a4: varname_len
-
-        // Truncate the requested size since:
-        // 1. The rv32im circuit can only transfer a max of 1KB.
-        // 2. The host-side can only handle a single chunk.
-        host_ecall_read_trunc(fd, buf, nwords * WORD_SIZE);
-        let (a0, _a1) = read_a0_a1();
-        set_ureg(REG_A0, a0);
-    }
-
-    fn sys_keccak(fd: u32, buf: *mut u8, nwords: u32) {
-        // a0: from_host -> ret
-        // a1: from_host_words
-        // a2: syscall_name
-        // a3: keccak_mode
-        // a4: in_state/claim_digest
-        // a5: reserved/control_root
 
         // Truncate the requested size since:
         // 1. The rv32im circuit can only transfer a max of 1KB.
@@ -458,29 +438,6 @@ mod zkvm {
         // a4: msg_len
 
         host_syscall(fd);
-    }
-
-    fn sys_panic(fd: u32) {
-        // a0: from_host
-        // a1: from_host_words
-        // a2: syscall_name
-        // a3: msg_ptr
-        // a4: msg_len
-
-        host_syscall(fd);
-    }
-
-    fn sys_pipe(fd: u32, buf: *mut u8, nwords: u32) {
-        // a0: from_host -> ret
-        // a1: from_host_words
-        // a2: syscall_name
-
-        // Truncate the requested size since:
-        // 1. The rv32im circuit can only transfer a max of 1KB.
-        // 2. The host-side can only handle a single chunk.
-        host_ecall_read_trunc(fd, buf, nwords * WORD_SIZE);
-        let (a0, _a1) = read_a0_a1();
-        set_ureg(REG_A0, a0);
     }
 
     fn sys_random(fd: u32, buf: *mut u8, nwords: u32) {
@@ -549,49 +506,146 @@ mod zkvm {
         set_ureg(REG_A4, user_nbytes);
     }
 
-    fn sys_user(fd: u32, buf: *mut u8, nwords: u32) {
-        // a0: from_host
-        // a1: from_host_words
-        // a2: syscall_name
+    /// Bytes of the journal the program has written.
+    static mut JOURNAL_LEN: usize = 0;
 
-        // Truncate the requested size since:
-        // 1. The rv32im circuit can only transfer a max of 1KB.
-        // 2. The host-side can only handle a single chunk.
-        host_ecall_read_trunc(fd, buf, nwords * WORD_SIZE);
-        let (a0, _a1) = read_a0_a1();
-        set_ureg(REG_A0, a0);
+    fn journal() -> &'static mut [u8] {
+        unsafe {
+            core::slice::from_raw_parts_mut(JOURNAL_ADDR as *mut u8, MAX_JOURNAL + TRAILER_SIZE)
+        }
     }
 
-    fn sys_verify_integrity(fd: u32) {
-        // a0: from_host -> ret
-        // a1: from_host_words
-        // a2: syscall_name
-        // a3: buf_ptr
-        // a4: buf_nbytes
-
-        let (a0, _a1) = host_syscall_a0_a1(fd);
-        set_ureg(REG_A0, a0);
+    fn in_user_memory(ptr: u32, len: u32) -> bool {
+        let start = ptr as usize;
+        len == 0
+            || (start >= USER_START_ADDR && start.saturating_add(len as usize) <= USER_END_ADDR)
     }
 
-    fn sys_verify_integrity2(fd: u32) {
-        // a0: from_host -> ret
-        // a1: from_host_words
-        // a2: syscall_name
-        // a3: buf_ptr
-        // a4: buf_nbytes
-
-        let (a0, _a1) = host_syscall_a0_a1(fd);
-        set_ureg(REG_A0, a0);
+    /// A write on the host's `fd`, under the kernel's own name for the call. The host reads fd,
+    /// address and length from the program's registers.
+    fn host_write(fd: u32, ptr: u32, len: u32) {
+        set_ureg(REG_A3, fd);
+        set_ureg(REG_A4, ptr);
+        set_ureg(REG_A5, len);
+        host_syscall(nr::SYS_WRITE.as_ptr() as u32);
     }
 
-    fn sys_write(fd: u32) {
-        // a0: from_host
-        // a1: from_host_words
-        // a2: syscall_name
+    /// risc0's SHA accelerator, at most `MAX_SHA_COUNT` blocks per call.
+    fn accelerated(state: &mut [u32; 8], blocks: &[u8]) {
+        for chunk in blocks.chunks(MAX_SHA_COUNT as usize * 64) {
+            unsafe {
+                asm!("ecall",
+                    in("a7") HOST_ECALL_SHA,
+                    in("a0") state.as_ptr(),
+                    in("a1") state.as_mut_ptr(),
+                    in("a2") chunk.as_ptr(),
+                    in("a3") chunk.len() / 64,
+                    in("a4") SHA_K.as_ptr(),
+                )
+            };
+        }
+    }
+
+    /// Ends the run: hands the journal to the host and halts with its digest. Only `OK` keeps
+    /// the program's output. Every run halts with exit code 0, whatever its status.
+    fn end(status: u8, exit_code: u32) -> ! {
+        let output = if status == OK {
+            unsafe { JOURNAL_LEN }
+        } else {
+            0
+        };
+        let len = output + TRAILER_SIZE;
+        let journal = &mut journal()[..len];
+        // Gas and the input hash come with the start-up steps.
+        let trailer = Trailer {
+            version: TRAILER_VERSION,
+            status,
+            exit_code,
+            gas_limit: 0,
+            gas_used: 0,
+            input_hash: [0; 32],
+        };
+        journal[output..].copy_from_slice(&trailer.encode());
+        // The only write to the host's journal.
+        host_write(FD_JOURNAL, JOURNAL_ADDR, len as u32);
+
+        let digest = output_digest(&sha256(journal, accelerated), |bytes| {
+            sha256(bytes, accelerated)
+        });
+        let out = GLOBAL_OUTPUT_ADDR as *mut u32;
+        for (index, word) in digest.chunks_exact(WORD_SIZE as usize).enumerate() {
+            let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+            unsafe { out.add(index).write_volatile(word) };
+        }
+        unsafe {
+            asm!("ecall", "unimp",
+                in("a7") HOST_ECALL_TERMINATE,
+                in("a0") HALT_TERMINATE,
+                in("a1") 0,
+                options(noreturn),
+            )
+        }
+    }
+
+    /// The halt type is in the low byte of `a0` and the program's exit code in the next. The
+    /// digest the program passes is ignored.
+    #[no_mangle]
+    extern "C" fn ecall_halt(a0: u32) -> ! {
+        let exit_code = (a0 >> 8) & 0xff;
+        if a0 & 0xff != HALT_TERMINATE {
+            end(BAD_KERNEL_CALL, 0)
+        } else if exit_code == 0 {
+            end(OK, 0)
+        } else {
+            end(EXIT, exit_code)
+        }
+    }
+
+    /// The call the exits of a checked program make, with the failure status in `a0`.
+    #[no_mangle]
+    extern "C" fn ecall_lez_end(status: u32) -> ! {
+        match u8::try_from(status) {
+            Ok(status @ OUT_OF_GAS..=TRAP) => end(status, 0),
+            _ => end(BAD_KERNEL_CALL, 0),
+        }
+    }
+
+    #[no_mangle]
+    extern "C" fn ecall_bad() -> ! {
+        end(BAD_KERNEL_CALL, 0)
+    }
+
+    fn sys_panic() -> ! {
+        // a3: msg_ptr
+        // a4: msg_len
+
+        // The first 1 KB of the message goes to the host as a log.
+        let (ptr, len) = (get_ureg(REG_A3), min(get_ureg(REG_A4), MAX_IO_BYTES));
+        if in_user_memory(ptr, len) {
+            host_write(FD_STDERR, ptr, len);
+        }
+        end(PANIC, 0)
+    }
+
+    fn sys_write(name: u32) {
         // a3: fd
         // a4: buf_ptr
         // a5: buf_nbytes
 
-        host_syscall(fd);
+        if get_ureg(REG_A3) != FD_JOURNAL {
+            host_syscall(name);
+            return;
+        }
+        // The journal stays in the kernel until the run ends.
+        let (ptr, len) = (get_ureg(REG_A4), get_ureg(REG_A5));
+        let start = unsafe { JOURNAL_LEN };
+        if !in_user_memory(ptr, len) || len as usize > MAX_JOURNAL - start {
+            end(BAD_KERNEL_CALL, 0);
+        }
+        if len > 0 {
+            let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) };
+            journal()[start..start + bytes.len()].copy_from_slice(bytes);
+            unsafe { JOURNAL_LEN = start + bytes.len() };
+        }
     }
 }

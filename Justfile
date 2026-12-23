@@ -40,10 +40,11 @@ build-artifact methods_path features="":
 # put a nop before every instruction. Needs the std source of the risc0 toolchain's Rust version:
 # `rustup component add rust-src --toolchain <CHECKED_STD_TOOLCHAIN>`, or point RISC0_RUST_SRC at a
 # `library` directory.
-build-checked-guest package bin out pad="" features="":
+build-checked-guest package bin out pad="" features="" kernel="":
     #!/usr/bin/env bash
     set -euo pipefail
     features="{{features}}"
+    kernel="{{kernel}}"
     target=target/checked/riscv32im-lez-checked-elf.json
     mkdir -p target/checked
     # risc0's own target with s7, s8 and s10 reserved.
@@ -60,9 +61,8 @@ build-checked-guest package bin out pad="" features="":
         cargo +risc0 build --release -p {{package}} --bin {{bin}} --target "$target" -Z json-target-spec \
         -Z build-std=alloc,core,proc_macro,panic_abort,std -Z build-std-features=compiler-builtins-mem \
         ${features:+--no-default-features --features "$features"}
-    just build-checked-kernel
     cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}} {{out}} {{pad}} \
-        --kernel target/checked/riscv32im-risc0-zkvm-elf/release/lez_kernel
+        ${kernel:+--kernel "$kernel"}
 
 # Build our kernel, which checked guests run under, the way risc0-build builds a kernel.
 build-checked-kernel:
@@ -71,6 +71,11 @@ build-checked-kernel:
     flags=(-C passes=lower-atomic -C link-arg=-Ttext=0xc0000000 -C link-arg=--fatal-warnings -C panic=abort)
     CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")" CARGO_TARGET_DIR=target/checked \
         cargo +risc0 build --release -p lez_kernel --target riscv32im-risc0-zkvm-elf
+
+# Run our kernel's tests, with the ones that run programs under it and the one that proves for real.
+test-checked-kernel:
+    just build-checked-kernel
+    RISC0_DEV_MODE=0 cargo nextest run -p lez_kernel --run-ignored all
 
 # Replace the system program artifacts with rewritten checked-target builds, to run the existing
 # tests against the rewriter. Local builds: do not commit the result.
