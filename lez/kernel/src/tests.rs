@@ -15,9 +15,9 @@ const BIGINT2: [u32; 2] = [0x0060_0293, 0x0000_0073];
 /// Where the programs are loaded and start.
 const ENTRY: u32 = 0x0020_0800;
 /// [`WRITE`], halting with exit code 7 instead.
-const EXIT_7: [u32; 12] = {
+const EXIT_7: [u32; 14] = {
     let mut words = WRITE;
-    words[7] = 0x7000_0513; // li a0, 0x700
+    words[11] = 0x7000_0513; // li a0, 0x700
     words
 };
 /// The gas limit the tests start a run with.
@@ -29,29 +29,41 @@ const KERNEL: &str = concat!(
 );
 /// `li a0, 5; li t0, 8; ecall`: the exit of a checked program for a bad stack.
 const LEZ_END: [u32; 3] = [0x0050_0513, 0x0080_0293, 0x0000_0073];
+/// Writes 4 bytes of its own code, which is outside the data window, to fd 3.
+const OUTSIDE: [u32; 6] = [
+    0x2000_0737, // lui a4, 0x20000
+    0x0040_0793, // li a5, 4
+    0x0030_0693, // li a3, 3
+    0x0100_0f93, // li t6, 16
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+];
 /// The software call `SYS_PANIC` with the message "hello".
-const PANICS: [u32; 8] = [
-    0x0000_0697, // la a3, msg
-    0x0186_8693,
+const PANICS: [u32; 11] = [
+    0x4010_1737, // lui a4, 0x40101
+    0x6c6c_6337, // lui t1, 0x6c6c6
+    0x5683_0313, // add t1, t1, 1384
+    0x0067_2023, // sw t1, 0(a4)
+    0x06f0_0313, // li t1, 111
+    0x0067_2223, // sw t1, 4(a4)
+    0x0007_0693, // mv a3, a4
     0x0050_0713, // li a4, 5
     0x0090_0f93, // li t6, 9
     0x0020_0293, // li t0, 2
     0x0000_0073, // ecall
-    0x6c6c_6568, // msg: "hello"
-    0x0000_006f,
 ];
 /// `li a0, 1; li t0, 0; ecall`: a halt of type pause.
 const PAUSE: [u32; 3] = [0x0010_0513, 0x0000_0293, 0x0000_0073];
 /// Asks `SYS_RANDOM` for 10 words, writes them to fd 3, and halts.
 const RANDOM: [u32; 14] = [
-    0x0030_0537, // lui a0, 0x300
+    0x4010_1537, // lui a0, 0x40101
     0x00a0_0593, // li a1, 10
     0x00b0_0f93, // li t6, 11
     0x0020_0293, // li t0, 2
     0x0000_0073, // ecall
-    0x0030_0737, // lui a4, 0x300
-    0x0030_0693, // li a3, 3
+    0x4010_1737, // lui a4, 0x40101
     0x0280_0793, // li a5, 40
+    0x0030_0693, // li a3, 3
     0x0100_0f93, // li t6, 16
     0x0020_0293, // li t0, 2
     0x0000_0073, // ecall
@@ -61,7 +73,7 @@ const RANDOM: [u32; 14] = [
 ];
 /// Asks `SYS_READ` for 16 bytes of fd 0, writes what it got to fd 3, and halts.
 const READ: [u32; 16] = [
-    0x0030_0537, // lui a0, 0x300
+    0x4010_1537, // lui a0, 0x40101
     0x0100_0593, // li a1, 16
     0x0000_0693, // li a3, 0
     0x0100_0713, // li a4, 16
@@ -69,7 +81,7 @@ const READ: [u32; 16] = [
     0x0020_0293, // li t0, 2
     0x0000_0073, // ecall
     0x0005_0793, // mv a5, a0
-    0x0030_0737, // lui a4, 0x300
+    0x4010_1737, // lui a4, 0x40101
     0x0030_0693, // li a3, 3
     0x0100_0f93, // li t6, 16
     0x0020_0293, // li t0, 2
@@ -78,20 +90,60 @@ const READ: [u32; 16] = [
     0x0000_0293, // li t0, 0
     0x0000_0073, // ecall
 ];
-/// Writes "hello" to fd 3 with the software call `SYS_WRITE`, then halts with exit code 0.
-const WRITE: [u32; 12] = [
-    0x0000_0717, // la a4, msg
-    0x0287_0713,
+/// Writes `sp`, `gp`, `tp`, `s10` and `s11` as it finds them to fd 3, and halts.
+const REGISTERS: [u32; 14] = [
+    0x4010_1737, // lui a4, 0x40101
+    0x0027_2023, // sw sp, 0(a4)
+    0x0037_2223, // sw gp, 4(a4)
+    0x0047_2423, // sw tp, 8(a4)
+    0x01a7_2623, // sw s10, 12(a4)
+    0x01b7_2823, // sw s11, 16(a4)
+    0x0140_0793, // li a5, 20
     0x0030_0693, // li a3, 3
-    0x0050_0793, // li a5, 5
     0x0100_0f93, // li t6, 16
     0x0020_0293, // li t0, 2
     0x0000_0073, // ecall
     0x0000_0513, // li a0, 0
     0x0000_0293, // li t0, 0
     0x0000_0073, // ecall
-    0x6c6c_6568, // msg: "hello"
-    0x0000_006f,
+];
+/// Compresses a block of zeros into a state of zeros with the `sha` call, writes the state to
+/// fd 3, and halts.
+const SHA: [u32; 16] = [
+    0x4010_1537, // lui a0, 0x40101
+    0x0005_0593, // mv a1, a0
+    0x0405_0613, // add a2, a0, 64
+    0x0605_0693, // add a3, a0, 96
+    0x0010_0713, // li a4, 1
+    0x0030_0293, // li t0, 3
+    0x0000_0073, // ecall
+    0x4010_1737, // lui a4, 0x40101
+    0x0200_0793, // li a5, 32
+    0x0030_0693, // li a3, 3
+    0x0100_0f93, // li t6, 16
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+    0x0000_0513, // li a0, 0
+    0x0000_0293, // li t0, 0
+    0x0000_0073, // ecall
+];
+/// Puts "hello" in the data window, writes it to fd 3 with the software call `SYS_WRITE`, and
+/// halts with exit code 0.
+const WRITE: [u32; 14] = [
+    0x4010_1737, // lui a4, 0x40101
+    0x6c6c_6337, // lui t1, 0x6c6c6
+    0x5683_0313, // add t1, t1, 1384
+    0x0067_2023, // sw t1, 0(a4)
+    0x06f0_0313, // li t1, 111
+    0x0067_2223, // sw t1, 4(a4)
+    0x0050_0793, // li a5, 5
+    0x0030_0693, // li a3, 3
+    0x0100_0f93, // li t6, 16
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+    0x0000_0513, // li a0, 0
+    0x0000_0293, // li t0, 0
+    0x0000_0073, // ecall
 ];
 
 /// SHA-256 compression in software, on the byte-swapped state the accelerator uses.
@@ -144,14 +196,14 @@ fn frame(input: &[u8]) -> Vec<u8> {
 }
 
 /// Runs `words` on `input` under the kernel and returns the program's output and the trailer.
-fn run(words: &[u32], input: &[u8]) -> (Vec<u8>, Trailer) {
+fn run(words: &[u32], gas: u64, input: &[u8]) -> (Vec<u8>, Trailer) {
     let info = default_executor()
-        .execute(env(GAS, input), &binary(words).encode())
+        .execute(env(gas, input), &binary(words).encode())
         .unwrap();
     assert_eq!(info.exit_code, ExitCode::Halted(0));
     let (output, trailer) = Trailer::split(&info.journal.bytes).unwrap();
     assert_eq!(trailer.version, TRAILER_VERSION);
-    assert_eq!(trailer.gas_limit, GAS);
+    assert_eq!(trailer.gas_limit, gas);
     assert_eq!(trailer.input_hash[..], Sha256::digest(frame(input))[..]);
     (output.to_vec(), trailer)
 }
@@ -196,19 +248,53 @@ fn output_digest_matches_risc0() {
 #[test]
 #[ignore = "needs `just build-checked-kernel`"]
 fn every_ending_halts_with_a_trailer() {
-    // Only an ending with status OK keeps what the program wrote.
-    for (words, output, status, exit_code) in [
-        (&WRITE[..], &b"hello"[..], OK, 0),
-        (&EXIT_7[..], b"", EXIT, 7),
-        (&LEZ_END[..], b"", BAD_STACK, 0),
-        (&BIGINT2[..], b"", BAD_KERNEL_CALL, 0),
-        (&PAUSE[..], b"", BAD_KERNEL_CALL, 0),
-        (&PANICS[..], b"", PANIC, 0),
+    // Only an ending with status OK keeps what the program wrote. Each call is charged, and a
+    // write for its bytes before its buffer is checked.
+    for (words, output, status, exit_code, calls, bytes) in [
+        (&WRITE[..], &b"hello"[..], OK, 0, 2, 5),
+        (&EXIT_7[..], b"", EXIT, 7, 2, 5),
+        (&LEZ_END[..], b"", BAD_STACK, 0, 1, 0),
+        (&BIGINT2[..], b"", BAD_KERNEL_CALL, 0, 1, 0),
+        (&PAUSE[..], b"", BAD_KERNEL_CALL, 0, 1, 0),
+        (&PANICS[..], b"", PANIC, 0, 1, 0),
+        (&OUTSIDE[..], b"", BAD_KERNEL_CALL, 0, 1, 4),
     ] {
-        let (written, trailer) = run(words, b"");
+        let (written, trailer) = run(words, GAS, b"");
         assert_eq!(written, output);
         assert_eq!((trailer.status, trailer.exit_code), (status, exit_code));
+        assert_eq!(trailer.gas_used, C_START + calls * C_CALL + bytes * C_WRITE);
     }
+}
+
+#[test]
+#[ignore = "needs `just build-checked-kernel`"]
+fn a_run_starts_with_its_registers_set_and_pays_for_its_calls() {
+    let (registers, _) = run(&REGISTERS, GAS, b"hello");
+    let left = u32::try_from(GAS - C_START - 5 * C_INPUT).unwrap();
+    let expected = [STACK_TOP, DATA.start, left, DATA.end - DATA.start - 4, 0];
+    assert_eq!(registers, expected.map(u32::to_le_bytes).concat());
+
+    // The sha call works on the program's buffers in the window.
+    let (state, hashed) = run(&SHA, GAS, b"");
+    let mut compressed = [0; 8];
+    software(&mut compressed, &[0; 64]);
+    assert_eq!(state, compressed.map(u32::to_le_bytes).concat());
+    assert_eq!(
+        hashed.gas_used,
+        C_START + 3 * C_CALL + C_SHA_BLOCK + 32 * C_WRITE
+    );
+
+    // One unit short of the write's bytes: the run ends there, charged its whole limit.
+    let gas = C_START + C_CALL + 5 * C_WRITE - 1;
+    let (written, cut) = run(&WRITE, gas, b"");
+    assert_eq!((written, cut.status), (vec![], OUT_OF_GAS));
+    assert_eq!(cut.gas_used, gas);
+
+    // No receipt when the gas limit does not cover the start: LEZ never starts such a session.
+    let binary = binary(&WRITE).encode();
+    assert!(default_executor()
+        .execute(env(C_START - 1, b""), &binary)
+        .is_err());
 }
 
 #[test]
@@ -218,12 +304,17 @@ fn a_run_depends_only_on_its_start() {
     let long: Vec<u8> = (0..=u8::MAX).cycle().take(2051).collect();
     for input in [&b""[..], b"hello", &long] {
         // Reads come from the kernel's copy of the frame, and stop at its end.
-        let (read, _) = run(&READ, input);
+        let (read, copy) = run(&READ, GAS, input);
         let frame = frame(input);
         assert_eq!(read, &frame[..frame.len().min(16)]);
+        let [input_len, copied] = [input.len(), read.len()].map(|len| u64::try_from(len).unwrap());
+        assert_eq!(
+            copy.gas_used,
+            C_START + input_len * C_INPUT + 3 * C_CALL + copied * (C_READ + C_WRITE)
+        );
 
         // Random bytes are the stream of the input's hash: 40 bytes cross a block.
-        let (random, trailer) = run(&RANDOM, input);
+        let (random, trailer) = run(&RANDOM, GAS, input);
         let stream = [0, 1].map(|n| random_block(&trailer.input_hash, n, software));
         assert_eq!(random, &stream.concat()[..40]);
     }

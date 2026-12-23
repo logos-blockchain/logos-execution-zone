@@ -90,6 +90,8 @@ _ecall_table:
     j _ecall_lez_end
 
 _ecall_dispatch:
+    # every call pays the base charge, or ends the run
+    call charge_call
     # load t0 from userspace
     lw a0, REG_T0 * WORD_SIZE (tp)
     # check that ecall request is within range
