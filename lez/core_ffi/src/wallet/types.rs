@@ -246,8 +246,8 @@ pub enum FfiAccountIdentityKind {
 /// An account identity used by `AccountManager`.
 ///
 /// Public PDAs and foreign and shared private PDAs require `authority` and `seed`, and
-/// `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs are checked
-/// on import and derived on export.
+/// `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs, and those of
+/// `PrivateSharedForeign`, are checked on import and derived on export.
 ///
 /// `PrivateOwned` and `PrivatePdaOwned` use the wallet's stored account data.
 /// Both are imported and exported as `PrivateOwned`.
@@ -496,6 +496,11 @@ impl From<AccountIdentity> for FfiAccountIdentity {
 
                 Self {
                     kind: FfiAccountIdentityKind::PrivateShared,
+                    account_id: AccountId::for_shared_private_account(
+                        &NullifierPublicKey::from(&nsk),
+                        &vpk,
+                    )
+                    .into(),
                     authorization_secret_key: ask.0.into(),
                     nullifier_secret_key: nsk.into(),
                     nullifier_public_key: NullifierPublicKey::from(&nsk).0.into(),
@@ -933,6 +938,19 @@ mod tests {
             AccountIdentity::try_from(&contradictory).unwrap_err(),
             FfiOperationError::InvalidAccountId
         );
+    }
+
+    #[test]
+    fn a_shared_identity_exports_the_shared_address() {
+        let keys = keys().shared();
+
+        let exported: FfiAccountIdentity = AccountIdentity::PrivateShared {
+            ask: keys.ask(),
+            vpk: keys.vpk(),
+        }
+        .into();
+
+        assert_eq!(AccountId::from(exported.account_id), keys.account_id());
     }
 
     #[test]

@@ -340,12 +340,13 @@ pub enum WitnessKind {
         nsk: NullifierSecretKey,
         binding: (AccountId, PdaSeed),
     },
-    /// A regular private account shared by a group, held by the same keys as a standalone one.
-    /// The `account_id` is derived as `AccountId::for_shared_private_account(&npk, vpk)`.
+    /// A regular private account shared by a group. The `account_id` is derived as
+    /// `AccountId::for_shared_private_account(&npk, vpk)` and matched against the addressed
+    /// actor's `account_id`.
     Shared(RegularKey),
 }
 
-/// The key a regular private account's witness holds.
+/// The key a regular or shared private account's witness holds.
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
 pub enum RegularKey {
     Authorized(AuthorizationSecretKey),

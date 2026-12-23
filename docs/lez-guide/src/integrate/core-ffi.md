@@ -45,13 +45,13 @@ Ten reads ask the in-process sequencer: account, block, block by hash, block by 
 
 ## The wallet side
 
-Seventy functions, in groups mostly matching the CLI:
+Seventy-three functions, in groups mostly matching the CLI:
 
 | Group | What it covers |
 |---|---|
 | Lifecycle | `create_new`, `open`, `save`, `destroy`, `restore_data`, `set_password`, `storage_is_encrypted` |
 | Accounts | create public and private, import either, list, resolve, read, balance, account view, initial key |
-| Transfers | six shapes: `public`, `shielded`, `deshielded`, `private`, `shielded_owned`, `private_owned` |
+| Transfers | nine shapes: `public`, `public_with_initial_key`, `shielded`, `deshielded`, `private`, `shielded_owned`, `private_owned`, `shielded_to`, `private_to` |
 | Keys | export and rebuild private account keys, including from raw bytes |
 | PDAs | derive a public or private PDA account id |
 | Pending | list and receive |
@@ -65,7 +65,7 @@ Seventy functions, in groups mostly matching the CLI:
 
 `wallet_ffi_create_new` starts a fresh wallet at the chain tip, as the CLI does, falling back to genesis when the node is unreachable. On a first run nothing before the tip is scanned unless you call `wallet_ffi_rescan_private_accounts`, which rediscovers private accounts from genesis.
 
-The eight transfer shapes cover the public and private combinations, which take different arguments: an account id for a recipient you can name, key material for one you cannot. Key material alone names a regular account. The `_owned` pair is for a private recipient this wallet owns, credited in the transaction instead of waiting in the mailbox. The `_to` pair, `wallet_ffi_transfer_shielded_to` and `wallet_ffi_transfer_private_to`, takes the recipient as an `FfiAccountIdentity` of kind `PrivateOwned`, `PrivateForeign` or `PrivateSharedForeign`, and refuses others with `InvalidArgument`; `PrivateSharedForeign` names a group's shared account by its keys, with its `account_id` checked against them.
+The transfer shapes cover the public and private combinations, which take different arguments: an account id for a recipient you can name, key material for one you cannot. Key material alone names a regular account. The `_owned` pair is for a private recipient this wallet owns, credited in the transaction instead of waiting in the mailbox. The `_to` pair, `wallet_ffi_transfer_shielded_to` and `wallet_ffi_transfer_private_to`, takes the recipient as an `FfiAccountIdentity` of kind `PrivateOwned`, `PrivateForeign` or `PrivateSharedForeign`, and refuses others with `InvalidArgument`; `PrivateSharedForeign` names a group's shared account by its keys, with its `account_id` checked against them.
 
 With `set_dry_run` on, a send simulates and reports its cost instead of going out; this is how a non-Rust client prices a transaction. [Accounts and transfers](../use/accounts-and-transfers.md) explains the numbers.
 

@@ -20,7 +20,7 @@ An update spends the old version (publishing its nullifier) and creates a new on
 
 The commands that make these: `wallet account new private` for a regular one, `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id, and `wallet account new private-gms` for a shared one ([Shared private accounts](#shared-private-accounts)).
 
-The witness a user supplies for a regular private account comes in three strengths (`lee/state_machine/core/src/circuit_io.rs`):
+The witness a user supplies for a regular or shared private account comes in three strengths (`lee/state_machine/core/src/circuit_io.rs`):
 
 ```rust
 pub enum RegularKey {

@@ -11,7 +11,7 @@
 //!
 //! Demonstrates:
 //! 1. Group creation and GMS distribution via seal/unseal.
-//! 2. Shared regular private account creation via `--for-gms`.
+//! 2. Shared regular private account creation via `account new private-gms`.
 //! 3. Funding a shared account from a public account, by id or by its keys as a shared account.
 //! 4. Syncing discovers the funded shared account state.
 //! 5. A member spending the shared account.

@@ -157,7 +157,8 @@ pub unsafe extern "C" fn wallet_ffi_create_sealing_key(
 
 /// Create a new private shared account.
 ///
-/// Returns the account id address and account keys.
+/// Returns the account id address and account keys. The keys name the shared account only as a
+/// `PrivateSharedForeign` identity; keys-only transfers reach the regular account under them.
 ///
 /// # Parameters
 /// - `handle`: Valid wallet handle

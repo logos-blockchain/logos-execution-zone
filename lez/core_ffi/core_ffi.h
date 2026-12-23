@@ -1130,8 +1130,8 @@ typedef struct FfiBytes32 FfiPdaSeed;
  * An account identity used by `AccountManager`.
  *
  * Public PDAs and foreign and shared private PDAs require `authority` and `seed`, and
- * `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs are checked
- * on import and derived on export.
+ * `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs, and those of
+ * `PrivateSharedForeign`, are checked on import and derived on export.
  *
  * `PrivateOwned` and `PrivatePdaOwned` use the wallet's stored account data.
  * Both are imported and exported as `PrivateOwned`.
@@ -2389,7 +2389,8 @@ enum FfiOperationError wallet_ffi_create_sealing_key(struct WalletHandle *handle
 /**
  * Create a new private shared account.
  *
- * Returns the account id address and account keys.
+ * Returns the account id address and account keys. The keys name the shared account only as a
+ * `PrivateSharedForeign` identity; keys-only transfers reach the regular account under them.
  *
  * # Parameters
  * - `handle`: Valid wallet handle

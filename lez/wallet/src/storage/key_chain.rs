@@ -80,7 +80,7 @@ pub struct SharedAccountEntry {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(PartialEq, Eq))]
 pub enum SharedAccountDerivation {
-    /// A regular account, selected by a wallet-local id its co-owners agree on.
+    /// The group's shared account, selected by a wallet-local id its co-owners agree on.
     Regular { derivation_id: [u8; 32] },
     /// A private PDA, keyed by its owning actor and seed via `derive_keys_for_pda`.
     Pda {
@@ -1686,6 +1686,7 @@ pub(crate) mod tests {
     #[test]
     fn a_kind_received_under_shared_keys_is_recorded_under_their_derivation() {
         for kind in [
+            PrivateAccountKind::Regular,
             PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
@@ -1695,18 +1696,18 @@ pub(crate) mod tests {
             let mut kc = UserKeyChain::default();
             let label = Label::new("group");
             kc.insert_group_key_holder(label.clone(), GroupKeyHolder::from_gms([0; 32]), false);
-            let regular = SharedAccountEntry {
+            let shared = SharedAccountEntry {
                 group_label: label,
                 derivation: SharedAccountDerivation::Regular {
                     derivation_id: [1; 32],
                 },
-                kind: PrivateAccountKind::Regular,
+                kind: PrivateAccountKind::Shared,
                 account: Account::default(),
             };
-            let keys = kc.derive_shared_account_keys(&regular).unwrap();
+            let keys = kc.derive_shared_account_keys(&shared).unwrap();
             kc.insert_shared_private_account(
-                keys.account_id(&PrivateAccountKind::Regular),
-                regular.clone(),
+                keys.account_id(&PrivateAccountKind::Shared),
+                shared.clone(),
             );
             let recipient = keys.recipient(kind, None);
 
@@ -1716,9 +1717,10 @@ pub(crate) mod tests {
                 kc.shared_private_account(recipient.account_id()),
                 Some(&SharedAccountEntry {
                     kind: recipient.kind.clone(),
-                    ..regular
+                    ..shared
                 })
             );
+            assert!(kc.private_account(recipient.account_id()).is_none());
         }
     }
 
