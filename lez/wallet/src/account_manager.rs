@@ -1609,13 +1609,29 @@ mod tests {
 
     #[test]
     fn the_fee_recovery_binds_the_payers_alias() {
-        let payer = private_signing_state(3, 1);
-        let payer_id = payer.account_id();
-        let manager = manager(vec![public_state(), private_state(), payer]);
-        assert!(matches!(
-            manager.fee_recovery(payer_id, [7; 32]).unwrap(),
-            RecoveryInput::WitnessAlias { witness_index: 1, opening } if opening == [7; 32]
-        ));
+        let State::Private(mut payer) = private_signing_state(3, 1) else {
+            unreachable!("a signing state is private");
+        };
+        payer.kind = WitnessKind::Regular(RegularKey::FeeOnly(AuthorizationSecretKey([3; 32])));
+        payer.proof = Some((0, Vec::new()));
+        let payer_id = payer.pre_state.account_id;
+        let manager = manager(vec![public_state(), private_state(), State::Private(payer)]);
+
+        let RecoveryInput::WitnessAlias {
+            witness_index,
+            opening,
+        } = manager.fee_recovery(payer_id, [7; 32]).unwrap()
+        else {
+            panic!("a payer's recovery names its witness");
+        };
+        let witnesses = manager.private_witnesses().unwrap();
+        assert_eq!(
+            witnesses
+                .get(usize::try_from(witness_index).unwrap())
+                .map(PrivateWitness::account_id),
+            Some(payer_id)
+        );
+        assert_eq!(opening, [7; 32]);
     }
 
     #[test]
