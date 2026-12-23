@@ -329,7 +329,10 @@ impl ExecutionEnvironment for Meter {
         }
         // Native, like the token program: no guest cycles to record.
         if program_account_id == signature_program_id() && input.from_own_program() {
-            return Ok(lee::signature::program::handle_message(input, view.at_root())?);
+            return Ok(lee::signature::program::handle_message(
+                input,
+                view.at_root(),
+            )?);
         }
         if program_account_id == PROGRAM_LOADER_ACCOUNT_ID {
             const ABSENT: &ActorState = &ActorState::empty();
