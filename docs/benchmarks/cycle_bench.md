@@ -56,7 +56,7 @@ The binary fits `best_ms = intercept + slope · user_cycles` by ordinary least s
 
 The fit is not a good one at the low end. Its intercept is above the whole wall time of every row under 50k cycles (10 to 13 ms), so their `net_ms` is negative: the multi-segment `sequencer_stake` rows set the line, and the single-segment rows sit below it. Read `calib_ms` for the small rows, and treat the throughput as the rate of long compute-bound sessions. It depends on the instruction mix it is fitted over: an earlier fit, on another machine and with the memory-bound 64 KiB shard write as its high end, gave 15,994 cycles/ms.
 
-The bench calls `default_executor().execute(env, elf)` with the raw ELF bytes per call. The table is from a `prove` build, where that executor runs in-process. Without the feature it spawns an `r0vm` process per call, which raised the fixed overhead to 22.21 ms on the same machine; `Program::execute_session` in `lee/state_machine/src/program/mod.rs` takes that path when built without `prove`, so it pays the overhead per transaction there. Public execution is cycle-capped at `DEFAULT_PUBLIC_CYCLE_BUDGET`.
+The bench calls risc0's `default_executor().execute(env, elf)` with the raw ELF bytes per call, from a `prove` build where that executor runs in-process. Nodes run public programs on lee's own executor (`lee/state_machine/src/program/public_executor.rs`), on the same rv32im executor with the image cached, so these rates are an upper bound on its overhead. Public execution is cycle-capped at `DEFAULT_PUBLIC_CYCLE_BUDGET`.
 
 ## Real proving (`--prove`)
 

@@ -13,7 +13,7 @@ use test_guest_core::{ForgeField, Script};
 
 use crate::{
     error::LeeError,
-    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program, SessionOutcome},
+    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program, risc0_reference::SessionOutcome},
 };
 
 fn write_message() -> Vec<u8> {
