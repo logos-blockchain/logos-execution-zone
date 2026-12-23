@@ -79,6 +79,15 @@ mod test_methods {
 
     #[cfg(feature = "prove")]
     #[must_use]
+    pub const fn keccak_permuter() -> Program {
+        Program::new_unchecked(
+            test_methods::KECCAK_PERMUTER_ID,
+            Cow::Borrowed(test_methods::KECCAK_PERMUTER_ELF),
+        )
+    }
+
+    #[cfg(feature = "prove")]
+    #[must_use]
     pub const fn multi_segment_burner() -> Program {
         Program::new_unchecked(
             test_methods::MULTI_SEGMENT_BURNER_ID,

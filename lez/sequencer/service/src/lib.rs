@@ -1,6 +1,6 @@
 use std::{future::Future, net::SocketAddr, num::NonZero, path::Path, time::Duration};
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use futures::never::Never;
 use kameo::{
     actor::{ActorRef, PreparedActor, Recipient, Spawn as _},
@@ -274,6 +274,12 @@ pub fn run(
     listen_addr: SocketAddr,
 ) -> impl Future<Output = Result<SequencerHandle>> + Send + 'static {
     Box::pin(async move {
+        ensure!(
+            std::env::var_os("RISC0_KECCAK_PO2").is_none(),
+            "RISC0_KECCAK_PO2 must be unset: it overrides the Keccak batch height every sequencer \
+             meters public programs at, so this one would charge different fees"
+        );
+
         let block_timeout = config.block_create_timeout;
 
         let gossip_config = config.gossip.clone();
@@ -777,4 +783,30 @@ fn bedrock_actor_args(
         .returning(move |msg, _ctx| Ok(outcome(msg.block.header.hash.0, msg.parent)));
 
     mock
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_overridden_keccak_batch_height_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let config = SequencerConfig {
+            home: home.path().to_owned(),
+            ..SequencerConfig::from_json(include_str!("../networks/local.json")).unwrap()
+        };
+        // SAFETY: nextest gives each test its own process, where nothing else is running.
+        unsafe {
+            std::env::set_var("RISC0_KECCAK_PO2", "18");
+        }
+
+        let Err(error) = run(config, DEFAULT_RPC_LISTEN_ADDRESS).await else {
+            panic!("the sequencer started");
+        };
+        assert!(
+            error.to_string().starts_with("RISC0_KECCAK_PO2 "),
+            "{error:#}"
+        );
+    }
 }

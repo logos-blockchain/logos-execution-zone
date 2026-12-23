@@ -118,6 +118,8 @@ xcode-select --install
 brew install pkg-config openssl git-lfs
 ```
 
+Building the wallet or the sequencer compiles RISC Zero's prover, which also needs Xcode's Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+
 ### Set up Git LFS
 
 The test fixture dump is stored in Git LFS. Run once per machine, before cloning:

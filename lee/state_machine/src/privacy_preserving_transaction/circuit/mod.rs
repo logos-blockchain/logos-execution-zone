@@ -17,6 +17,7 @@ use lee_core::{
     },
     to_frame,
 };
+use risc0_circuit_recursion::control_id::WRAP_CONTROL_ID;
 use risc0_zkvm::{
     AssumptionReceipt, ExecutorEnv, ExecutorEnvBuilder, InnerReceipt, MaybePruned, ProverOpts,
     Receipt, SessionStats, default_executor, default_prover, sha::Digestible as _,
@@ -29,7 +30,7 @@ use crate::{
     validated_state_diff::{charged_cycles, run_program_loader},
 };
 
-/// Borsh tag of `InnerReceipt::Composite`, the only receipt variant that nests in risc0-zkvm 3.1.0.
+/// Borsh tag of `InnerReceipt::Composite`, the only receipt variant that nests in risc0-zkvm 3.2.0.
 const COMPOSITE_RECEIPT_TAG: u8 = 0;
 
 /// Proof of the privacy preserving execution circuit.
@@ -71,10 +72,13 @@ impl Proof {
         let Ok(inner) = borsh::from_slice::<InnerReceipt>(&self.0) else {
             return false;
         };
-        // One encoding per proof: a succinct receipt, or a fake one that only a dev-mode verifier
-        // accepts, with its claim pruned to the digest verification compares.
+        // One encoding per proof: a succinct receipt ending in the wrap, or a fake one that only a
+        // dev-mode verifier accepts, with its claim pruned to the digest verification compares.
         let canonical = match &inner {
-            InnerReceipt::Succinct(receipt) => matches!(receipt.claim, MaybePruned::Pruned(_)),
+            InnerReceipt::Succinct(receipt) => {
+                receipt.control_id == WRAP_CONTROL_ID
+                    && matches!(receipt.claim, MaybePruned::Pruned(_))
+            }
             InnerReceipt::Fake(receipt) => matches!(receipt.claim, MaybePruned::Pruned(_)),
             InnerReceipt::Composite(_) | InnerReceipt::Groth16(_) | _ => false,
         };
@@ -843,7 +847,11 @@ fn prove(
     let env = env_builder.build().unwrap();
     let (journal, proof) = if proving {
         let prove_info = default_prover()
-            .prove_with_opts(env, PRIVACY_PRESERVING_CIRCUIT_ELF, &ProverOpts::succinct())
+            .prove_with_opts(
+                env,
+                PRIVACY_PRESERVING_CIRCUIT_ELF,
+                &ProverOpts::succinct().with_wrap(true),
+            )
             .map_err(|e| LeeError::CircuitProvingError(e.to_string()))?;
         let proof = Proof(borsh::to_vec(&pruned(prove_info.receipt.inner))?);
         (

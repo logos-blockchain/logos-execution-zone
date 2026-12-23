@@ -6,7 +6,7 @@ From an empty shell to a program you wrote changing an account, all on a local s
 
 ## What you need
 
-A clone of the repository ([Before you start](../use/wallet-setup.md#before-you-start)), Rust (the workspace pins a toolchain in `rust-toolchain.toml`), the RISC Zero toolchain at the version the workspace uses (`rzup install`, then `rzup install r0vm 3.1.0` and `rzup install cargo-risczero 3.1.0`; the wallet runs `r0vm` to prove private transactions and refuses one whose major and minor version differ from its `risc0-zkvm` crate), Docker for reproducible guest builds, and the system packages the repository's `README.md` lists: on Debian or Ubuntu `build-essential clang libclang-dev libssl-dev pkg-config`, on macOS `pkg-config openssl`.
+A clone of the repository ([Before you start](../use/wallet-setup.md#before-you-start)), Rust (the workspace pins a toolchain in `rust-toolchain.toml`), the RISC Zero toolchain at the version the workspace uses (`rzup install`, then `rzup install cargo-risczero 3.2.0`), Docker for reproducible guest builds, and the system packages the repository's `README.md` lists: on Debian or Ubuntu `build-essential clang libclang-dev libssl-dev pkg-config`, on macOS `pkg-config openssl` and Xcode's Metal toolchain.
 
 Install the wallet from the repository root:
 

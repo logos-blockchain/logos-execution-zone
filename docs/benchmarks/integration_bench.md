@@ -22,8 +22,8 @@ All three draw from a genesis-funded public account and move the native token; n
 |---|---|---|
 | Wall time per step | same in both modes | real adds the PPE prove time per private step |
 | `public_tx_bytes` | same in both modes | same in both modes |
-| `ppe_tx_bytes` | n/a | dev: the message plus a stub proof pruned to a digest → real: the message plus 223 KB (`PROOF_BYTES` from cycle_bench) |
-| `block_bytes` | same in both modes | real adds about 223 KB per PPE tx in the block |
+| `ppe_tx_bytes` | n/a | dev: the message plus a stub proof pruned to a digest → real: the message plus 566 KB (`PROOF_BYTES`) |
+| `block_bytes` | same in both modes | real adds about 566 KB per PPE tx in the block |
 | `bedrock_finality_s` | same in both modes | same in both modes (L1 cadence, not LEZ prover) |
 | Blocks captured | similar in both modes | real captures more empty clock-only ticks that fill prove wall-time |
 
@@ -69,12 +69,12 @@ In dev mode every submitting step costs about 30 s, which is block cadence and n
 
 Signatures are Schnorr. Each signer's witness entry is 133 B: 96 B of authentication data (signature and public key), the 33-byte key it rotates to, and a length prefix. At nonce 0 the entry also carries the account's 33-byte initial key. The public means mix the per-block system transactions (175 B and 447 B, no signature) with the signed transfers.
 
-The `private_chained_flow` `ppe_tx_bytes` above are dev-mode stubs, the proof pruned to a digest. Under real proving each grows by the 223 KB proof from cycle_bench.
+The `private_chained_flow` `ppe_tx_bytes` above are dev-mode stubs, the proof pruned to a digest. Under real proving each grows by the 566 KB proof (`PROOF_BYTES`).
 
 ## Findings
 
 - A signed public native transfer is 582 B, or 615 B for a sender's first transaction, which also carries its 33-byte initial key; blocks stay under 1.4 KB.
-- A PPE transaction dominates its block. Even the dev-mode stub takes a block from 711 bytes to 17 KB, and real proofs take it to roughly 223 KB.
+- A PPE transaction dominates its block. Even the dev-mode stub takes a block from 711 bytes to 17 KB, and real proofs take it to roughly 566 KB.
 - Wall time in dev mode is set by block cadence, not by the node's work.
 
 ## Reproduce

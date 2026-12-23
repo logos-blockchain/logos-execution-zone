@@ -22,7 +22,9 @@ pub const BASE_FEE_EXEC_MIN: Fee = 8;
 )]
 pub const BASE_FEE_EXEC_MAX: Fee = u64::MAX / MAX_GAS_EXEC;
 
-pub const TARGET_GAS_STOR: Gas = 500_000;
+/// Above what one private transaction is charged, so a block holding one does not raise the base
+/// fee.
+pub const TARGET_GAS_STOR: Gas = 600_000;
 /// The ±12.5% controller bound and elasticity framing assume `MAX = 2·TARGET`.
 pub const MAX_GAS_STOR: Gas = 2 * TARGET_GAS_STOR;
 pub const D_STOR: u64 = 8;
@@ -51,8 +53,9 @@ pub const PRIVATE_VERIFY_GAS: u64 = 409_764;
 /// The bytes a private transaction's proof is charged at, and the most it may carry: a succinct
 /// receipt with its claim pruned to a digest, whatever the transaction proves.
 ///
-/// RISC Zero 3.1.0, measured with `cycle_bench --ppe` (`proof_bytes`); re-pin on a RISC Zero bump.
-pub const PROOF_BYTES: u64 = 223_047;
+/// The Logos RISC Zero fork at b66f2ac02, ending in the wrap; re-measure with `cycle_bench --ppe`
+/// (`proof_bytes`) and re-pin on a RISC Zero bump.
+pub const PROOF_BYTES: u64 = 565_703;
 /// The most private actions one private transaction may carry.
 pub const MAX_PRIVATE_ACTIONS: usize = 8;
 
@@ -120,7 +123,7 @@ mod tests {
         assert!(MAX_GAS_STOR.checked_mul(BASE_FEE_STOR_MAX).is_some());
         // Spec parameter values, pinned.
         assert_eq!(BASE_FEE_EXEC_MAX, 1_844_674_407_370);
-        assert_eq!(BASE_FEE_STOR_MAX, 18_446_744_073_709);
+        assert_eq!(BASE_FEE_STOR_MAX, 15_372_286_728_091);
     }
 
     #[test]

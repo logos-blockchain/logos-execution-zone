@@ -69,11 +69,19 @@ impl<C: WalletSequencerClient> TxPoller<C> {
     ) -> impl futures::Stream<Item = Result<Block>> {
         async_stream::stream! {
             let mut chunk_start = *range.start();
+            let mut chunk_len = self.block_poll_max_amount;
 
             loop {
-                let chunk_end = std::cmp::min(chunk_start.saturating_add(self.block_poll_max_amount).saturating_sub(1), *range.end());
+                let chunk_end = std::cmp::min(chunk_start.saturating_add(chunk_len).saturating_sub(1), *range.end());
 
-                let blocks = self.client.get_block_range(chunk_start, chunk_end).await.map_err(anyhow::Error::from)?;
+                let blocks = match self.client.get_block_range(chunk_start, chunk_end).await {
+                    Err(err) if chunk_start < chunk_end && C::is_oversized_response(&err) => {
+                        // Half the blocks just asked for, rounded down.
+                        chunk_len = chunk_end.saturating_sub(chunk_start).div_ceil(2);
+                        continue;
+                    }
+                    result => result.map_err(anyhow::Error::from)?,
+                };
                 for block in blocks {
                     yield Ok(block);
                 }

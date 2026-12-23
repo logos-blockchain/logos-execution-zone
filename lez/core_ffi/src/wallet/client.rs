@@ -35,6 +35,13 @@ impl From<WalletClientError> for ExecutionFailureKind {
 impl WalletSequencerClient for WalletClient {
     type Error = WalletClientError;
 
+    fn is_oversized_response(error: &Self::Error) -> bool {
+        match error {
+            WalletClientError::Embedded(e) => SequencerServiceFFIWrapper::is_oversized_response(e),
+            WalletClientError::Http(e) => SequencerClient::is_oversized_response(e),
+        }
+    }
+
     async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
         match self {
             Self::Embedded(client) => Ok(client.get_zone_id().await?),

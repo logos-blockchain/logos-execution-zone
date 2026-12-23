@@ -8,7 +8,7 @@ use lee_core::{
     program::ReceiveInput,
 };
 use risc0_binfmt::ProgramBinary;
-use risc0_zkvm::{ExecutorEnv, ExecutorImpl, default_executor};
+use risc0_zkvm::{ApiClient, Asset, AssetRequest, ExecutorEnv, ExecutorImpl, default_executor};
 use test_guest_core::{ForgeField, Script};
 
 use crate::{
@@ -245,6 +245,40 @@ fn multi_segment_session_agrees_on_cycles_and_journal() {
         base.cycles, cached.cycles,
         "multi-segment cycle accounting differs"
     );
+}
+
+/// A node without `prove` meters public executions under the installed r0vm, one with it in
+/// process, and the two default to different Keccak batch heights. The guest permutes past one
+/// batch at the lower height, so the cycles it pays for its flushes agree only if the public
+/// environment pins the height.
+#[test]
+fn keccak_batches_flush_alike_under_r0vm_and_in_process() {
+    let program = crate::test_methods::keccak_permuter();
+    let public_env = || {
+        Program::public_env(DEFAULT_PUBLIC_CYCLE_BUDGET)
+            .build()
+            .expect("env builds")
+    };
+
+    let in_process = super::execute(public_env(), program.elf()).expect("permuter runs");
+    let mut lower = Program::public_env(DEFAULT_PUBLIC_CYCLE_BUDGET);
+    lower.keccak_max_po2(17).expect("17 is a Keccak height");
+    let at_lower =
+        super::execute(lower.build().expect("env builds"), program.elf()).expect("permuter runs");
+    assert_ne!(
+        at_lower.cycles, in_process.cycles,
+        "the permuter does not cross a batch at height 17"
+    );
+
+    // Use the same r0vm lookup as a node without `prove`. Here `default_executor` would
+    // run both sides in process.
+    let client = ApiClient::from_env().expect("resolve r0vm");
+    let elf = Asset::Inline(program.elf().to_vec().into());
+    let r0vm = client
+        .execute(&public_env(), elf, AssetRequest::Inline, |_, _| Ok(()))
+        .expect("permuter runs under r0vm");
+    assert_eq!(r0vm.journal.bytes, in_process.journal);
+    assert_eq!(r0vm.cycles(), in_process.cycles);
 }
 
 /// A malformed ELF is an error here. `LocalProver::execute` unwraps `ExecutorImpl::from_elf`, so

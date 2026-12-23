@@ -30,7 +30,7 @@ use wallet::{
 };
 
 // Each write is ~79% of `MAX_GAS_EXEC` at the ~15 cycles/byte in
-// `docs/benchmarks/cycle_bench.md`, and half of `MAX_GAS_STOR`. The six
+// `docs/benchmarks/cycle_bench.md`, and ~44% of `MAX_GAS_STOR`. The six
 // together put a whole-account read past the 10 MiB response cap, since
 // `0xFF` costs four JSON bytes.
 const BLOAT_ACTOR_STATE_BYTES: usize = 512 * 1024;

@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 borsh.workspace = true
+keccak.workspace = true
 lee_core.workspace = true
 test_guest_core.workspace = true
 

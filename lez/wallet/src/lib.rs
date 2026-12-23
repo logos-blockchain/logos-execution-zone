@@ -338,6 +338,10 @@ impl<P: Presenter> Presenter for RecordingPresenter<P> {
 pub trait WalletSequencerClient: Clone {
     type Error: std::error::Error + Into<ExecutionFailureKind> + Send + Sync + 'static;
 
+    /// Whether the request failed because its response is too large to send, so one for less may
+    /// succeed.
+    fn is_oversized_response(error: &Self::Error) -> bool;
+
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error>;
 
     /// The zone of the sequencer's head state, which every signature is bound to.
@@ -411,6 +415,14 @@ pub trait WalletSequencerClient: Clone {
 
 impl WalletSequencerClient for SequencerClient {
     type Error = sequencer_service_rpc::ClientError;
+
+    fn is_oversized_response(error: &Self::Error) -> bool {
+        matches!(
+            error,
+            sequencer_service_rpc::ClientError::Call(err_obj)
+                if err_obj.code() == sequencer_service_rpc::OVERSIZED_RESPONSE_CODE
+        )
+    }
 
     async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
         RpcClient::get_zone_id(self).await.map(|id| id.0)
@@ -3509,7 +3521,10 @@ mod tests {
     use lee::{
         AccountId, BoundaryStep, PublicationsPage,
         error::{InvalidProgramBehaviorError, LeeError},
-        privacy_preserving_transaction::circuit::ProgramCatalog,
+        privacy_preserving_transaction::{
+            Message, PrivacyPreservingTransaction, WitnessSet,
+            circuit::{ProgramCatalog, Proof},
+        },
         program::Program,
     };
     use lee_core::{
@@ -4981,6 +4996,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_sync_halves_a_block_range_whose_response_is_too_large() {
+        // 15 blocks holding this exceed the server's 10 MiB limit, 7 do not.
+        let tx = LeeTransaction::PrivacyPreserving(PrivacyPreservingTransaction::new(
+            Message::default(),
+            WitnessSet::from_raw_parts(Vec::new(), Proof::from_inner(vec![0; 600_000])),
+        ));
+        let requested: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let mut sequencer = RpcModule::new(Arc::clone(&requested));
+        sequencer
+            .register_method("getLastBlockId", |_, _, _| {
+                Ok::<_, ErrorObjectOwned>(Some(15_u64))
+            })
+            .unwrap();
+        sequencer
+            .register_method("getBlockRange", move |params, requested, _| {
+                let (start, end) = params.parse::<(u64, u64)>()?;
+                requested.lock().unwrap().push((start, end));
+                Ok::<_, ErrorObjectOwned>(
+                    (start..=end)
+                        .map(|id| produce_dummy_block(id, None, vec![tx.clone()]))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap();
+        let (mut wallet, _home, _sequencer) = served_wallet(sequencer).await;
+
+        assert_eq!(wallet.sync_to_latest_block().await.unwrap(), 15);
+        assert_eq!(
+            *requested.lock().unwrap(),
+            [(1, 15), (1, 7), (8, 14), (15, 15)]
+        );
+    }
+
+    #[tokio::test]
     async fn a_message_to_a_program_deployed_anywhere_is_received_from_that_deployment() {
         let (mut wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
         let listener = deploy(&served, &test_programs::listener(), 0x40);
@@ -5006,6 +5055,20 @@ mod tests {
                 image_id: test_programs::listener().id(),
             }]
         );
+    }
+
+    // A block holding one then leaves the storage base fee where it was.
+    #[tokio::test]
+    async fn a_private_transaction_stays_under_the_storage_gas_target() {
+        let (mut wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
+        let pending = wallet.find_pending_message(1).await.unwrap().unwrap();
+
+        wallet.receive_pending_message(pending).await.unwrap();
+
+        let receipt = served.lock().unwrap().submitted.pop().unwrap();
+        assert!(matches!(receipt, LeeTransaction::PrivacyPreserving(_)));
+        let bytes = receipt.charged_bytes().unwrap();
+        assert!(bytes < fee_core::market::TARGET_GAS_STOR, "{bytes}");
     }
 
     #[tokio::test]
