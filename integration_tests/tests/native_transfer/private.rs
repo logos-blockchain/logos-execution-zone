@@ -25,8 +25,11 @@ use lee::{
 };
 use lee_core::{
     DUMMY_COMMITMENT_HASH, Nullifier, NullifierPublicKey, NullifierWitness, PrivateWitness,
-    RootCall, WitnessKind, encryption::ViewingPublicKey, execution_state::TransactionEntry,
+    RootCall, WitnessKind,
+    encryption::ViewingPublicKey,
+    execution_state::TransactionEntry,
     native_token,
+    signing_key::{RotationCount, SignatureState, signature_program_id},
 };
 use sequencer_service_rpc::RpcClient as _;
 use tokio::test;
@@ -54,6 +57,31 @@ async fn private_transfer_to_owned_account() -> Result<()> {
     assert_private_commitment_in_state(&ctx, to, "receiver").await?;
 
     tracing::info!("Successfully transferred privately to owned account");
+
+    Ok(())
+}
+
+#[test]
+async fn two_private_transfers_in_a_row() -> Result<()> {
+    let mut ctx = TestContext::new().await?;
+
+    let from: AccountId = ctx.existing_private_accounts()[0];
+    let to: AccountId = ctx.existing_private_accounts()[1];
+
+    for _ in 0..2 {
+        send(&mut ctx, private_mention(from), private_mention(to), 100).await?;
+        tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
+        assert_private_commitment_in_state(&ctx, from, "sender").await?;
+        assert_private_commitment_in_state(&ctx, to, "receiver").await?;
+    }
+
+    let sender = ctx
+        .wallet()
+        .get_account_private(from)
+        .context("Failed to get sender account")?;
+    let stored = SignatureState::stored(sender.data.actor_state(signature_program_id()))?
+        .context("the sender's signature state is stored")?;
+    assert_eq!(stored.rotation_count, RotationCount(2));
 
     Ok(())
 }

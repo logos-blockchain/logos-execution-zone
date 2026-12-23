@@ -13677,6 +13677,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signature_core",
+ "signature_schemes",
  "system_accounts",
  "tempfile",
  "test_guest_core",

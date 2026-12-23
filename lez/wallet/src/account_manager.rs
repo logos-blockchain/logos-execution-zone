@@ -861,6 +861,12 @@ impl AccountManager {
             .collect()
     }
 
+    /// Whether a private witness signs, so the proof runs the signature program.
+    pub fn has_private_signer(&self) -> bool {
+        self.private_states()
+            .any(|pre| pre.kind.authorization().is_some())
+    }
+
     /// Signs each signing witness of `input` over the input's digest, with the key at its
     /// account's stored rotation count.
     pub fn sign_private(&self, input: &mut ProvingInput) {
@@ -1708,6 +1714,85 @@ mod tests {
             manager.private_signers(),
             BTreeSet::from([Actor::new(ids[0].blinded(&[1; 32]), PROGRAM)])
         );
+    }
+
+    fn signing_witness_input(manager: &AccountManager) -> ProvingInput {
+        ProvingInput {
+            root: lee_core::execution_state::TransactionEntry::Sync(lee_core::RootCall {
+                to: Actor::native_balance(AccountId::new([9; 32])),
+                message: vec![1, 2, 3],
+            }),
+            claims: Vec::new(),
+            fee: None,
+            public_context: lee_core::execution_state::PublicExecutionContext::default(),
+            private_witnesses: manager.private_witnesses().unwrap(),
+            dummy_inputs: Vec::new(),
+            ciphertext_padding: None,
+            recoveries: Vec::new(),
+            private_promotions: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn sign_private_signs_every_authorizing_witness_over_one_digest() {
+        // Empty accounts, which need no membership proof.
+        let empty = |seed| {
+            let State::Private(mut pre) = private_signing_state(seed, 0) else {
+                unreachable!("a signing state is private");
+            };
+            pre.pre_state.account = Account::default();
+            State::Private(pre)
+        };
+        let manager = manager(vec![empty(1), private_state(), empty(2)]);
+        let mut input = signing_witness_input(&manager);
+
+        manager.sign_private(&mut input);
+
+        let digest = input.private_authorization_digest();
+        let signers: Vec<_> = manager
+            .private_states()
+            .map(|pre| pre.signer.as_ref().map(PrivateSigner::current))
+            .collect();
+        for (witness, current) in input.private_witnesses.iter().zip(signers) {
+            match (witness.kind.authorization(), current) {
+                (Some((_, auth)), Some(current)) => {
+                    signature_schemes::verify(&current, &digest, &auth.auth_data).unwrap();
+                }
+                (None, None) => {}
+                _ => panic!("a witness signs exactly when its account has a signer"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_next_key_is_derived_at_one_past_the_stored_count() {
+        let ask = AuthorizationSecretKey([6; 32]);
+        let stored = lee::signature::private_key_state(&ask, INITIAL_KEY_TYPE, RotationCount(3));
+        let account = Account::default().with_actor_state(
+            signature_program_id(),
+            SignatureState {
+                key: stored,
+                rotation_count: RotationCount(3),
+            }
+            .encode(),
+        );
+
+        let (key, signer) = regular_key(&ask, &account, true);
+
+        let signer = signer.expect("an authorizing key has a signer");
+        let next = lee::signature::private_key_state(&ask, INITIAL_KEY_TYPE, RotationCount(4));
+        assert_eq!(signer.current(), stored);
+        assert_eq!(signer.next(), next);
+        let RegularKey::Authorized { auth, .. } = key else {
+            panic!("an authorizing key");
+        };
+        assert_eq!(auth.next, next);
+    }
+
+    #[test]
+    fn only_a_signing_private_witness_runs_the_signature_program() {
+        assert!(!manager(vec![private_state(), public_state()]).has_private_signer());
+        assert!(manager(vec![private_state(), private_signing_state(1, 0)]).has_private_signer());
     }
 
     #[test]

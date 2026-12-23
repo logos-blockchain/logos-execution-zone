@@ -1723,6 +1723,41 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         .await
     }
 
+    /// Refuses before proving when the signature guest this wallet carries is not the one
+    /// deployed: the sequencer would refuse its proof.
+    pub(crate) async fn ensure_current_signature_guest(&self) -> Result<(), ExecutionFailureKind> {
+        use program_loader_core::LoaderActorState as _;
+
+        let header = self
+            .get_account_view(Actor::new(
+                signature_program_id(),
+                PROGRAM_LOADER_ACCOUNT_ID,
+            ))
+            .await
+            .context("Failed to read the signature program's header")
+            .map_err(ExecutionFailureKind::SequencerError)?
+            .and_then(|account| {
+                lee_core::program::ProgramHeader::from_loader_actor_state(
+                    account.data.actor_state(PROGRAM_LOADER_ACCOUNT_ID),
+                )
+            })
+            .ok_or_else(|| {
+                ExecutionFailureKind::TransactionBuildError(lee::error::LeeError::InvalidInput(
+                    "No signature program is deployed on this chain".to_owned(),
+                ))
+            })?;
+        if header.image_id != programs::signature_program().id() {
+            return Err(ExecutionFailureKind::TransactionBuildError(
+                lee::error::LeeError::InvalidInput(
+                    "This wallet's signature guest is out of date: the chain runs another \
+                     version, so its proof would be refused. Update the wallet."
+                        .to_owned(),
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_arguments,
         clippy::cognitive_complexity,
@@ -1895,11 +1930,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let select =
             move |_, body: &MessageBody| !listed_only && witnessed.contains(&body.to.account_id);
         let mut programs = programs.clone();
-        if input
-            .private_witnesses
-            .iter()
-            .any(|witness| witness.kind.authorization().is_some())
-        {
+        if acc_manager.has_private_signer() {
+            self.ensure_current_signature_guest().await?;
             programs
                 .programs
                 .entry(signature_program_id())
@@ -4272,10 +4304,10 @@ mod tests {
     }
 
     /// A sequencer holding only the signature program's header for `image_id`.
-    fn sequencer_with_guest(image_id: lee_core::program::ProgramId) -> RpcModule<()> {
+    // The signature program's header, naming the guest `image_id`.
+    fn signature_guest_header(image_id: lee_core::program::ProgramId) -> Account {
         use program_loader_core::LoaderActorState as _;
-        let signature = lee_core::signing_key::signature_program_id();
-        let header = Account::default().with_actor_state(
+        Account::default().with_actor_state(
             lee_core::program::PROGRAM_LOADER_ACCOUNT_ID,
             lee_core::program::ProgramHeader {
                 image_id,
@@ -4284,7 +4316,12 @@ mod tests {
             }
             .to_loader_actor_state()
             .into(),
-        );
+        )
+    }
+
+    fn sequencer_with_guest(image_id: lee_core::program::ProgramId) -> RpcModule<()> {
+        let signature = lee_core::signing_key::signature_program_id();
+        let header = signature_guest_header(image_id);
         let mut sequencer = RpcModule::new(());
         sequencer
             .register_method("getAccountView", move |params, (), _| {
@@ -5001,6 +5038,10 @@ mod tests {
             ],
             publications,
             recovery_bindings: BTreeMap::from([(address, note)]),
+            accounts: HashMap::from([(
+                lee_core::signing_key::signature_program_id(),
+                signature_guest_header(programs::signature_program().id()),
+            )]),
             ..Served::default()
         };
         (wallet, home, handle, served)

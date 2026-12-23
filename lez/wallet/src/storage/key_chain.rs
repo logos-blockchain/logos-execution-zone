@@ -567,7 +567,9 @@ impl UserKeyChain {
 
     /// Trial-decrypts each note of `message` outside the `followed` slots with every owned key
     /// pair. An unrecorded account whose decrypted state the message commits is recorded and
-    /// followed by its next nullifier, as restoration needs for the private PDAs under its keys.
+    /// followed by its next nullifier, as restoration needs for the private PDAs under its keys,
+    /// unless it is a regular account committing an initial signing key the key pair does not
+    /// hold.
     pub fn discover_unfollowed(
         &mut self,
         message: &Message,
@@ -592,17 +594,28 @@ impl UserKeyChain {
                         );
                         (Commitment::new(&account_id, &account) == *commitment).then(|| {
                             let nsk = key_chain.private_key_holder.nullifier_secret_key();
-                            (account_id, kind, account, nsk)
+                            let owned_key = key_chain.initial_signing_key();
+                            (account_id, kind, account, nsk, owned_key)
                         })
                     })
                 })
             })
-            .filter(|(account_id, _, _, _)| {
+            .filter(|(account_id, ..)| {
                 self.private_account(*account_id).is_none()
                     && self.shared_private_account(*account_id).is_none()
             })
             .collect();
-        for (account_id, kind, account, nsk) in found {
+        for (account_id, kind, account, nsk, owned_key) in found {
+            if let PrivateAccountKind::Regular { initial_key } = &kind
+                && *initial_key != owned_key
+            {
+                warn!(
+                    %account_id,
+                    "A note to this wallet's keys commits another initial signing key: the \
+                     wallet cannot sign for the account, so it is not recorded"
+                );
+                continue;
+            }
             index.track(account_id, &account, &nsk);
             self.insert_private_account(account_id, kind, account)
                 .expect("an owned key pair derives the account");
@@ -1627,6 +1640,42 @@ pub(crate) mod tests {
             &mut index,
         );
         assert_eq!(kc.private_account(pda_id).unwrap().account, &updated);
+    }
+
+    #[test]
+    fn a_note_with_a_foreign_initial_key_is_not_recorded() {
+        let mut kc = UserKeyChain::default();
+        let (_, chain_index) = kc.generate_new_privacy_preserving_transaction_key_chain(None);
+        let key_chain = kc
+            .private_account_key_chain_by_index(&chain_index)
+            .unwrap()
+            .clone();
+        let nsk = key_chain.private_key_holder.nullifier_secret_key();
+        let discover = |kc: &mut UserKeyChain, kind: &PrivateAccountKind| {
+            let account_id = AccountId::for_private_account(
+                &key_chain.nullifier_public_key,
+                &key_chain.viewing_public_key,
+                kind,
+            );
+            let message = transition_message(
+                account_id,
+                kind,
+                &key_chain.viewing_public_key,
+                Nullifier::for_account_initialization(&account_id, &nsk),
+                &Account::funded(70),
+            );
+            let mut index = kc.build_latest_nullifier_index();
+            let followed = kc.sync_updates_via_nullifiers(&message, &mut index);
+            kc.discover_unfollowed(&message, &followed, &mut index);
+            kc.private_account(account_id).is_some()
+        };
+        let foreign = PrivateAccountKind::Regular {
+            initial_key: lee_core::signing_key::TEST_INITIAL_KEY,
+        };
+        assert_ne!(foreign, key_chain.regular_kind());
+
+        assert!(!discover(&mut kc, &foreign));
+        assert!(discover(&mut kc, &key_chain.regular_kind()));
     }
 
     #[test]

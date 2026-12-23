@@ -1,19 +1,14 @@
 //! Manual key rotation: the signature program's guest, run privately, replaces the keys of owned
 //! public accounts without their signatures.
 
-use anyhow::Context as _;
 use common::HashType;
 use lee::{
-    AccountId, Actor,
+    AccountId,
     error::LeeError,
     privacy_preserving_transaction::circuit::ProgramCatalog,
     signature::{KeyType, key_state},
 };
-use lee_core::{
-    program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader},
-    signing_key::{SignatureState, signature_program_id},
-};
-use program_loader_core::LoaderActorState as _;
+use lee_core::signing_key::{SignatureState, signature_program_id};
 use signature_core::{AccountRotation, Message};
 
 use crate::{
@@ -52,7 +47,7 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
                 "The fee payer {fee_payer} must be a private account this wallet holds"
             )));
         }
-        self.ensure_current_guest().await?;
+        self.0.ensure_current_signature_guest().await?;
 
         let mut rotations = Vec::with_capacity(accounts.len());
         for &account in accounts {
@@ -107,34 +102,6 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
             )
             .await?;
         Ok(tx_hash)
-    }
-
-    /// Refuses before proving when the guest this wallet carries is not the one deployed: the
-    /// sequencer would refuse its proof.
-    async fn ensure_current_guest(&self) -> Result<(), ExecutionFailureKind> {
-        let header = self
-            .0
-            .get_account_view(Actor::new(
-                signature_program_id(),
-                PROGRAM_LOADER_ACCOUNT_ID,
-            ))
-            .await
-            .context("Failed to read the signature program's header")
-            .map_err(ExecutionFailureKind::SequencerError)?
-            .and_then(|account| {
-                ProgramHeader::from_loader_actor_state(
-                    account.data.actor_state(PROGRAM_LOADER_ACCOUNT_ID),
-                )
-            })
-            .ok_or_else(|| invalid_input("No signature program is deployed on this chain"))?;
-        let carried = programs::signature_program().id();
-        if header.image_id != carried {
-            return Err(invalid_input(
-                "This wallet's signature guest is out of date: the chain runs another version, \
-                 so its proof would be refused. Update the wallet.",
-            ));
-        }
-        Ok(())
     }
 }
 
