@@ -239,7 +239,8 @@ pub fn check_code(words: &[u32], run_starts: &[u8], entry: u32) -> Result<()> {
             );
         }
 
-        // Only a branch or a jump reaches an exit, so its status is a fact.
+        // Only a branch or a jump reaches an exit. Plain code can still make the `lez_end` call
+        // itself, so a status is a fact only if the kernel takes that call from exits alone.
         anyhow::ensure!(
             !is_exit || !falls_through,
             "execution can run into the exit at {addr:#x}"
