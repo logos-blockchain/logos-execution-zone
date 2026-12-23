@@ -150,6 +150,7 @@ impl From<ExecutionError> for LeeError {
             | ExecutionError::UnusedPredictedCrossMessages
             | ExecutionError::UnwitnessedFeePayer { .. }
             | ExecutionError::FeePayerWithoutAuthorization { .. }
+            | ExecutionError::AuthorizationWithoutRoot
             | ExecutionError::UndeclaredCrossMessageSender { .. }
             | ExecutionError::BoundaryMismatch { .. }
             | ExecutionError::CrossMessageMismatch { .. }

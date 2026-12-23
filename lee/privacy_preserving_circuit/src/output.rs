@@ -308,7 +308,8 @@ mod tests {
 
     use lee_core::{
         AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, EphemeralPublicKey, NullifierPublicKey,
-        NullifierSecretKey, NullifierWitness, PrivateAccountKind, RegularKey, WitnessKind,
+        NullifierSecretKey, NullifierWitness, PrivateAccountKind, PrivateAuthorization, RegularKey,
+        WitnessKind,
         account::{AccountId, ActorState, Nonce},
         encryption::ViewingPublicKey,
         execution_state::Boundary,
@@ -358,7 +359,13 @@ mod tests {
                 random_seed: [0; 32],
                 kind: WitnessKind::Regular {
                     initial_key: TEST_INITIAL_KEY,
-                    key: RegularKey::Authorized(self.ask),
+                    key: RegularKey::Authorized {
+                        nsk: self.nsk(),
+                        auth: PrivateAuthorization {
+                            auth_data: Vec::new(),
+                            next: TEST_INITIAL_KEY,
+                        },
+                    },
                 },
                 nullifier: NullifierWitness::Update {
                     account,
@@ -484,7 +491,7 @@ mod tests {
             owner.decrypt(action, &output.execution.commitments()),
             (
                 PrivateAccountKind::Regular {
-                    initial_key: TEST_INITIAL_KEY
+                    initial_key: TEST_INITIAL_KEY,
                 },
                 expected.clone()
             )
@@ -593,7 +600,7 @@ mod tests {
             owner.decrypt_fallback(&action),
             (
                 PrivateAccountKind::Regular {
-                    initial_key: TEST_INITIAL_KEY
+                    initial_key: TEST_INITIAL_KEY,
                 },
                 expected
             )

@@ -20,7 +20,6 @@ use super::*;
 use crate::{
     V03State,
     error::LeeError,
-    privacy_preserving_transaction::circuit::execute_and_prove,
     program::Program,
     state::{
         CommitmentSet,
@@ -31,7 +30,7 @@ use crate::{
             update_witness,
         },
     },
-    test_utils::signed_by,
+    test_utils::{execute_and_prove, rotated, signed_by},
     validated_state_diff::ValidatedStateDiff,
 };
 
@@ -260,10 +259,14 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
         ),
     ];
 
-    let expected_private_account_1 = Account {
-        nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
-        ..Account::funded(100 - balance_to_move)
-    };
+    let expected_private_account_1 = rotated(
+        Account {
+            nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
+            ..Account::funded(100 - balance_to_move)
+        },
+        &sender_keys.ask,
+        1,
+    );
     let expected_private_account_2 = Account {
         nonce: Nonce::default().private_account_nonce_increment(&recipient_keys.nsk()),
         ..Account::funded(balance_to_move)
@@ -352,26 +355,17 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
     let account_id = keys.account_id();
     let account =
         Account::default().with_actor_state(scripted_id(), ActorState::from(vec![9_u8; 200]));
-    let expected_post_state = account.data.clone();
+    let expected_post_state = rotated(account.clone(), &keys.ask, 1).data;
     let commitment = Commitment::new(&account_id, &account);
     let mut commitment_set = CommitmentSet::with_capacity(1);
     commitment_set.extend(std::slice::from_ref(&commitment));
 
     let (padded, proof) = prove_scripted(
-        PrivateWitness {
-            vpk: keys.vpk(),
-            random_seed: [0; 32],
-            kind: WitnessKind::Regular {
-                initial_key: keys.initial_key(),
-                key: RegularKey::Authorized(keys.ask),
-            },
-            nullifier: NullifierWitness::Update {
-                account,
-                membership_proof: commitment_set.get_proof_for(&commitment).unwrap(),
-            },
-            address_openings: BTreeSet::new(),
-            signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
-        },
+        update_witness(
+            &keys,
+            account,
+            commitment_set.get_proof_for(&commitment).unwrap(),
+        ),
         &Script::default(),
         Some(PAD),
     )
@@ -768,7 +762,7 @@ fn scripted_root_input(script: &Script, is_authorized: bool) -> ReceiveInput {
 fn a_hand_built_input_with_a_matching_receipt_proves() {
     let scripted = crate::test_methods::scripted();
     let (receipt, response) =
-        receive_receipt(&scripted, &scripted_root_input(&Script::default(), true));
+        receive_receipt(&scripted, &scripted_root_input(&Script::default(), false));
     let input = direct_input(
         scripted_id(),
         &Script::default(),
@@ -787,7 +781,7 @@ fn a_guest_image_claim_for_the_reserved_id_is_refused() {
     let scripted = crate::test_methods::scripted();
     for reserved in [NATIVE_TOKEN_PROGRAM_ID, PROGRAM_LOADER_ACCOUNT_ID] {
         let (receipt, response) =
-            receive_receipt(&scripted, &scripted_root_input(&Script::default(), true));
+            receive_receipt(&scripted, &scripted_root_input(&Script::default(), false));
         let mut input = direct_input(
             scripted_id(),
             &Script::default(),
@@ -814,7 +808,7 @@ fn a_guest_image_claim_for_the_reserved_id_is_refused() {
 fn a_signature_program_image_claim_is_accepted() {
     let scripted = crate::test_methods::scripted();
     let (receipt, response) =
-        receive_receipt(&scripted, &scripted_root_input(&Script::default(), true));
+        receive_receipt(&scripted, &scripted_root_input(&Script::default(), false));
     let mut input = direct_input(
         scripted_id(),
         &Script::default(),
@@ -880,7 +874,7 @@ fn a_receipt_for_other_inputs_does_not_bind_in_the_circuit() {
     // Proven against an unauthorized receiver, offered where the circuit schedules an authorized
     // one.
     let (receipt, response) =
-        receive_receipt(&scripted, &scripted_root_input(&Script::default(), false));
+        receive_receipt(&scripted, &scripted_root_input(&Script::default(), true));
     let input = direct_input(
         scripted_id(),
         &Script::default(),
@@ -897,7 +891,7 @@ fn a_receipt_for_other_inputs_does_not_bind_in_the_circuit() {
 fn an_undeclared_actor_is_rejected_by_the_circuit() {
     let scripted = crate::test_methods::scripted();
     let script = Script::default().send_sync(Actor::native_balance(BOB), &Script::default());
-    let (receipt, response) = receive_receipt(&scripted, &scripted_root_input(&script, true));
+    let (receipt, response) = receive_receipt(&scripted, &scripted_root_input(&script, false));
     let mut input = direct_input(scripted_id(), &script, &[&scripted], vec![response]);
     input
         .sender_presentations
@@ -925,7 +919,7 @@ fn missing_responses_are_rejected_by_the_circuit() {
 fn surplus_responses_are_rejected_by_the_circuit() {
     let scripted = crate::test_methods::scripted();
     let (receipt, response) =
-        receive_receipt(&scripted, &scripted_root_input(&Script::default(), true));
+        receive_receipt(&scripted, &scripted_root_input(&Script::default(), false));
     let input = direct_input(
         scripted_id(),
         &Script::default(),

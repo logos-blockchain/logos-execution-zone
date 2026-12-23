@@ -13,14 +13,14 @@ use integration_tests::{
 };
 use lee::{
     AccountId, Actor, PrivacyPreservingTransaction, ProvingInput, PublicExecutionContext,
-    Publication, RecipientEncryption, SenderPresentation, execute_and_prove_with_cross_messages,
+    Publication, RecipientEncryption, SenderPresentation,
     privacy_preserving_transaction::{circuit::ProgramCatalog, message::Message},
     program::Program,
-    test_utils::privacy_witness_for,
+    test_utils::{execute_and_prove_with_cross_messages, privacy_witness_for},
 };
 use lee_core::{
-    Commitment, Nullifier, NullifierWitness, PrivateAccountKind, PrivateWitness, RegularKey,
-    RootCall, WitnessKind,
+    Commitment, Nullifier, NullifierWitness, PrivateAccountKind, PrivateWitness, RootCall,
+    WitnessKind,
     execution_state::TransactionEntry,
     native_token,
     program::{PdaSeed, SyncMessage},
@@ -88,8 +88,9 @@ async fn spend_input(ctx: &TestContext, input: AccountId, seed: u8) -> Result<Pr
         random_seed: [seed; 32],
         kind: WitnessKind::Regular {
             initial_key: spent.key_chain.initial_signing_key(),
-            key: RegularKey::Authorized(
-                spent.key_chain.private_key_holder.authorization_secret_key,
+            key: lee::test_utils::authorized_key(
+                &spent.key_chain.private_key_holder.authorization_secret_key,
+                spent.account,
             ),
         },
         nullifier: NullifierWitness::Update {

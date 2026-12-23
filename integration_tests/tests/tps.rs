@@ -24,12 +24,12 @@ use lee::{
     program::Program,
     public_transaction as putx,
     signature::PublicAccountSecret,
-    test_utils::{TestSigner, privacy_witness_for},
+    test_utils::{TestSigner, authorized_key, privacy_witness_for},
 };
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
-    NullifierSecretKey, NullifierWitness, PrivateWitness, RegularKey, RootCall, WitnessKind,
-    account::Nonce, encryption::ViewingPublicKey, execution_state::TransactionEntry,
+    NullifierSecretKey, NullifierWitness, PrivateWitness, RootCall, WitnessKind, account::Nonce,
+    encryption::ViewingPublicKey, execution_state::TransactionEntry,
 };
 use sequencer_core::config::{ChannelParams, DepositRecipient, GenesisAction};
 use test_fixtures::{
@@ -276,7 +276,8 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
             214, 38, 194, 216, 67, 56, 251, 208, 226, 0, 117, 149, 39,
         ]],
     );
-    let (output, proof) = circuit::execute_and_prove(
+    let sender_key = authorized_key(&sender_ask, &sender_account);
+    let (output, proof) = lee::test_utils::execute_and_prove(
         ProvingInput {
             claims: Vec::new(),
             root: TransactionEntry::Sync(RootCall {
@@ -294,7 +295,7 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
                     random_seed: [0; 32],
                     kind: WitnessKind::Regular {
                         initial_key: lee::signature::private_initial_key(&sender_ask),
-                        key: RegularKey::Authorized(sender_ask),
+                        key: sender_key,
                     },
                     nullifier: NullifierWitness::Update {
                         account: sender_account,
@@ -310,7 +311,7 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
                     random_seed: [0; 32],
                     kind: WitnessKind::Regular {
                         initial_key: lee::signature::private_initial_key(&recipient_ask),
-                        key: RegularKey::Authorized(recipient_ask),
+                        key: authorized_key(&recipient_ask, &Account::default()),
                     },
                     nullifier: NullifierWitness::Init {
                         commitment_root: DUMMY_COMMITMENT_HASH,

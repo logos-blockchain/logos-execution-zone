@@ -3,12 +3,14 @@ use super::{
     *,
 };
 use crate::{
-    AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, NullifierWitness, RegularKey,
-    WitnessKind,
+    AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, NullifierWitness,
+    PrivateAuthorization, RegularKey, WitnessKind,
     encryption::ViewingPublicKey,
     native_token,
     program::{AsyncMessage, BlockValidityWindow, Response, SyncMessage},
-    signing_key::{RotationCount, SigningKeyState, TEST_INITIAL_KEY, signature_program_id},
+    signing_key::{
+        RotationCount, SignatureState, SigningKeyState, TEST_INITIAL_KEY, signature_program_id,
+    },
 };
 
 const ENTRY: Actor = Actor::new(AccountId::new([1; 32]), AccountId::new([9; 32]));
@@ -150,11 +152,28 @@ impl Keys {
         }
     }
 
+    fn next_key(&self) -> SigningKeyState {
+        SigningKeyState {
+            key_type: 0,
+            key_commitment: self.ask.0,
+        }
+    }
+
+    fn authorization(&self) -> PrivateAuthorization {
+        PrivateAuthorization {
+            auth_data: self.ask.0.to_vec(),
+            next: self.next_key(),
+        }
+    }
+
     fn regular(&self, ask: bool) -> PrivateWitness {
         let witness = self.witness(WitnessKind::Regular {
             initial_key: TEST_INITIAL_KEY,
             key: if ask {
-                RegularKey::Authorized(self.ask)
+                RegularKey::Authorized {
+                    nsk: self.nsk(),
+                    auth: self.authorization(),
+                }
             } else {
                 RegularKey::Nullifying(self.nsk())
             },
@@ -236,6 +255,11 @@ impl ExecutionEnvironment for Script {
     ) -> Result<Transition, ExecutionError> {
         self.log.push(input.clone());
         self.at_root.push(view.at_root());
+        if input.receiver.program_account_id == signature_program_id()
+            && !self.handlers.contains_key(&input.receiver)
+        {
+            return Ok(accept_authorization(input));
+        }
         let handler = self
             .handlers
             .get_mut(&input.receiver)
@@ -299,6 +323,10 @@ fn holder(keys: &Keys) -> Actor {
     Actor::new(keys.regular_id(), id(8))
 }
 
+fn signature_actor(keys: &Keys) -> Actor {
+    Actor::new(keys.regular_id(), signature_program_id())
+}
+
 fn data(bytes: &[u8]) -> ActorState {
     bytes.to_vec().into()
 }
@@ -332,6 +360,22 @@ fn delivery<S>(from: S, to: Actor, message: &[u8]) -> Delivery<S> {
         grants: BTreeSet::new(),
         pda_seeds: BTreeSet::new(),
     }
+}
+
+// Rotates to the authorization's next key without checking its signature.
+fn accept_authorization(input: &ReceiveInput) -> Transition {
+    let SignatureMessage::Authorize { next, .. } = borsh::from_slice(&input.message).unwrap()
+    else {
+        panic!("a signature actor without a handler takes only Authorize");
+    };
+    let mut rotation_count =
+        SignatureState::count_of(SignatureState::stored(&input.pre_state).unwrap());
+    rotation_count.increment();
+    let state = SignatureState {
+        key: next,
+        rotation_count,
+    };
+    echo(input, Response::set_state(state.encode()))
 }
 
 fn echo(input: &ReceiveInput, response: Response) -> Transition {
@@ -857,7 +901,10 @@ fn a_private_root_grants_only_the_actors_its_witness_marks() {
         &mut root_script,
     )
     .unwrap();
-    assert_eq!(authorized(&root_script), vec![(unmarked, false)]);
+    assert_eq!(
+        authorized(&root_script),
+        vec![(unmarked, false), (signature_actor(&keys), true)]
+    );
 }
 
 fn blinded(actor: Actor) -> Actor {
@@ -928,11 +975,17 @@ fn a_private_signer_grant_passes_along_public_holders_under_its_alias() {
         scripted,
     );
 
+    let signature = signature_actor(&keys);
     assert_eq!(
         authorized(&whole),
-        vec![(router, false), (pool, false), (alice, true)]
+        vec![
+            (router, false),
+            (pool, false),
+            (alice, true),
+            (signature, true)
+        ]
     );
-    assert_eq!(authorized(&private), vec![(alice, true)]);
+    assert_eq!(authorized(&private), vec![(alice, true), (signature, true)]);
     assert_eq!(
         public
             .log
@@ -1048,7 +1101,10 @@ fn a_private_root_grant_crossing_out_passes_along_public_holders() {
             .collect::<Vec<_>>(),
         alice_authorized
     );
-    assert_eq!(authorized(&private), alice_authorized);
+    assert_eq!(
+        authorized(&private),
+        [alice_authorized, vec![(signature_actor(&keys), true)]].concat()
+    );
     assert!(boundary.iter().all(|step| match step {
         PrivateToPublic(delivery) | PublicToPrivate(delivery) => {
             delivery.grants == BTreeSet::from([blinded(alice)])
@@ -1096,7 +1152,12 @@ fn a_private_and_a_public_receiver_see_a_senders_grant_under_its_address() {
         );
         assert_eq!(
             authorized(&script),
-            vec![(alice, true), (vault, false), (alice, true)],
+            vec![
+                (alice, true),
+                (vault, false),
+                (alice, true),
+                (signature_actor(&alice_keys), true)
+            ],
             "vault {vault:?}"
         );
     }
@@ -1173,7 +1234,12 @@ fn a_grant_over_another_private_account_crosses_out_under_its_own_presentation()
 
     let mut debited = authorized(&private).split_off(1);
     debited.sort();
-    let mut expected = vec![(alice, true), (bob, true)];
+    let mut expected = vec![
+        (alice, true),
+        (bob, true),
+        (signature_actor(&alice_keys), true),
+        (signature_actor(&bob_keys), true),
+    ];
     expected.sort();
     assert_eq!(debited, expected);
     assert_eq!(
@@ -1552,7 +1618,15 @@ fn a_private_root_records_its_public_call_and_the_predicted_reply() {
     )
     .unwrap();
 
-    assert_eq!(order(&script), vec![(owner, None), (owner, Some(vault))]);
+    let signature = signature_actor(&keys);
+    assert_eq!(
+        order(&script),
+        vec![
+            (owner, None),
+            (owner, Some(vault)),
+            (signature, Some(signature))
+        ]
+    );
     assert_eq!(
         boundary,
         vec![
@@ -1562,9 +1636,15 @@ fn a_private_root_records_its_public_call_and_the_predicted_reply() {
             EndPublicSubtree,
         ]
     );
+    let rotated = SignatureState {
+        key: keys.next_key(),
+        rotation_count: RotationCount(1),
+    };
     assert_eq!(
         private_accounts[&owner.account_id],
-        AccountData::default().with_actor_state(owner.program_account_id, data(b"second"))
+        AccountData::default()
+            .with_actor_state(owner.program_account_id, data(b"second"))
+            .with_actor_state(signature_program_id(), rotated.encode())
     );
 }
 
@@ -1672,7 +1752,12 @@ fn a_private_signer_grant_returns_from_a_public_actor_beside_a_seed_grant() {
 
     assert_eq!(
         authorized(&script),
-        vec![(owner, true), (owner, true), (custody, true)]
+        vec![
+            (owner, true),
+            (owner, true),
+            (custody, true),
+            (signature_actor(&keys), true)
+        ]
     );
     assert_eq!(public_calls(&boundary)[0].grants, BTreeSet::from([owner]));
 }
@@ -2311,9 +2396,14 @@ fn claims_run_before_the_root_and_only_privately() {
     .execute(&mut whole_script)
     .unwrap()
     .predicted_cross_messages;
+    let signature = signature_actor(&keys);
     assert_eq!(
         order(&whole_script),
-        vec![(claimant, Some(sender)), (ENTRY, None)]
+        vec![
+            (claimant, Some(sender)),
+            (ENTRY, None),
+            (signature, Some(signature))
+        ]
     );
 
     let mut private_script = scripted();
@@ -2329,7 +2419,10 @@ fn claims_run_before_the_root_and_only_privately() {
     .execute(&mut private_script)
     .unwrap()
     .boundary;
-    assert_eq!(order(&private_script), vec![(claimant, Some(sender))]);
+    assert_eq!(
+        order(&private_script),
+        vec![(claimant, Some(sender)), (signature, Some(signature))]
+    );
     assert!(boundary.is_empty());
 
     let mut public_script = scripted();
@@ -2390,9 +2483,15 @@ fn a_fee_transfer_runs_after_the_root_in_every_mode() {
     .unwrap()
     .predicted_cross_messages;
     assert_eq!(predicted, vec![Vec::new(), Vec::new()]);
+    let signature = signature_actor(&keys);
     assert_eq!(
         order(&whole_script),
-        vec![(ENTRY, None), (payer, None), (inbox, Some(payer))]
+        vec![
+            (ENTRY, None),
+            (payer, None),
+            (inbox, Some(payer)),
+            (signature, Some(signature))
+        ]
     );
 
     // Private: the public root is skipped and the fee's credit crosses after its segment.
@@ -2616,6 +2715,7 @@ fn a_rotation_runs_after_the_fee_transfer_and_the_replayed_calls() {
             (ENTRY, None),
             (payer, None),
             (inbox, Some(payer)),
+            (signature_actor(&keys), Some(signature_actor(&keys))),
             (signature, Some(signature)),
         ]
     );
@@ -2700,18 +2800,109 @@ fn a_fee_only_payer_authorizes_the_fee_entry_alone() {
 
     // The root reaches the payer unauthorized; only the fee entry is authorized over it.
     assert_eq!(
-        run(RegularKey::FeeOnly(keys.ask)).unwrap(),
-        vec![(payer, false), (payer, true)]
+        run(RegularKey::FeeOnly {
+            nsk: keys.nsk(),
+            auth: keys.authorization(),
+        })
+        .unwrap(),
+        vec![
+            (payer, false),
+            (payer, true),
+            (signature_actor(&keys), true)
+        ]
     );
     assert_eq!(
-        run(RegularKey::Authorized(keys.ask)).unwrap(),
-        vec![(payer, true), (payer, true)]
+        run(RegularKey::Authorized {
+            nsk: keys.nsk(),
+            auth: keys.authorization(),
+        })
+        .unwrap(),
+        vec![(payer, true), (payer, true), (signature_actor(&keys), true)]
     );
     assert!(matches!(
         run(RegularKey::Nullifying(keys.nsk())),
         Err(ExecutionError::FeePayerWithoutAuthorization { account_id })
             if account_id == keys.regular_id()
     ));
+}
+
+// Each signing witness's signature actor gets one `Authorize`, a self-sent granted root entry, in
+// witness order; a nullifying witness's gets none.
+#[test]
+fn each_signing_witness_sends_its_signature_actor_one_authorize() {
+    let (alice, bob, carol) = (Keys::new(1), Keys::new(2), Keys::new(3));
+    let other_initial_key = SigningKeyState {
+        key_type: 0,
+        key_commitment: [8; 32],
+    };
+    let bob_witness = PrivateWitness {
+        kind: WitnessKind::Regular {
+            initial_key: other_initial_key,
+            key: RegularKey::Authorized {
+                nsk: bob.nsk(),
+                auth: bob.authorization(),
+            },
+        },
+        ..bob.regular(true)
+    };
+    let bob_signature = Actor::new(bob_witness.account_id(), signature_program_id());
+    let mut script = Script::default().on(holder(&alice), sending(Vec::new()));
+
+    whole(
+        PublicExecutionContext::default(),
+        &[alice.regular(true), carol.regular(false), bob_witness],
+        root(holder(&alice)),
+        &mut script,
+    )
+    .unwrap();
+
+    let digest =
+        private_authorization_digest(&root(holder(&alice)), &[alice.next_key(), bob.next_key()]);
+    let authorize = |keys: &Keys, initial_key| SignatureMessage::Authorize {
+        digest,
+        auth_data: keys.authorization().auth_data,
+        initial_key,
+        next: keys.next_key(),
+    };
+    let sent: Vec<(Actor, SignatureMessage)> = script
+        .log
+        .iter()
+        .filter(|input| input.receiver.program_account_id == signature_program_id())
+        .map(|input| (input.receiver, borsh::from_slice(&input.message).unwrap()))
+        .collect();
+    assert_eq!(
+        sent,
+        vec![
+            (signature_actor(&alice), authorize(&alice, TEST_INITIAL_KEY)),
+            (bob_signature, authorize(&bob, other_initial_key)),
+        ]
+    );
+    assert_eq!(
+        rotation_deliveries(&script),
+        vec![
+            (
+                signature_actor(&alice),
+                Some(signature_actor(&alice)),
+                true,
+                true
+            ),
+            (bob_signature, Some(bob_signature), true, true),
+        ]
+    );
+}
+
+#[test]
+fn a_signing_witness_needs_a_root() {
+    let keys = Keys::new(1);
+    assert!(matches!(
+        authorize_entries(&[keys.regular(true)], None),
+        Err(ExecutionError::AuthorizationWithoutRoot)
+    ));
+    assert!(
+        authorize_entries(&[keys.regular(false)], None)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

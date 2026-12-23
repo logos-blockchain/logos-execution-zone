@@ -1878,6 +1878,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         if input.public_root().is_some() {
             input.public_context.private_signers = acc_manager.private_signers();
         }
+        acc_manager.sign_private(&mut input);
         let witnessed: HashSet<AccountId> = input
             .private_witnesses
             .iter()
@@ -1893,7 +1894,20 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .collect();
         let select =
             move |_, body: &MessageBody| !listed_only && witnessed.contains(&body.to.account_id);
-        let programs = programs.clone();
+        let mut programs = programs.clone();
+        if input
+            .private_witnesses
+            .iter()
+            .any(|witness| witness.kind.authorization().is_some())
+        {
+            programs
+                .programs
+                .entry(signature_program_id())
+                .or_insert_with(|| Dependency {
+                    program: ::programs::signature_program(),
+                    kind: ProgramKind::Disclosed,
+                });
+        }
 
         // The in-proof fee: the inbox is a declared public actor so the reserve crosses to it,
         // priced off a simulation of the public part and paid under a fresh alias bound for
@@ -5287,10 +5301,16 @@ mod tests {
         };
         assert_eq!(
             receipt.message.execution.program_image_claims,
-            [ProgramImageClaim::Disclosed {
-                account_id: listener,
-                image_id: test_programs::listener().id(),
-            }]
+            [
+                ProgramImageClaim::Disclosed {
+                    account_id: lee_core::signing_key::signature_program_id(),
+                    image_id: programs::signature_program().id(),
+                },
+                ProgramImageClaim::Disclosed {
+                    account_id: listener,
+                    image_id: test_programs::listener().id(),
+                }
+            ]
         );
     }
 

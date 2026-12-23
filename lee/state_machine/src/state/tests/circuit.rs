@@ -59,14 +59,18 @@ fn a_private_account_keeps_a_stranger_actor_state_through_an_own_actor_state_wri
     .unwrap();
 
     let [action] = <[_; 1]>::try_from(output.execution.private_actions).unwrap();
-    let expected = Account {
-        nonce: pre_account
-            .nonce
-            .private_account_nonce_increment(&keys.nsk()),
-        ..Account::funded(42)
-            .with_actor_state(stranger, stranger_data)
-            .with_actor_state(program_id, written.into())
-    };
+    let expected = crate::test_utils::rotated(
+        Account {
+            nonce: pre_account
+                .nonce
+                .private_account_nonce_increment(&keys.nsk()),
+            ..Account::funded(42)
+                .with_actor_state(stranger, stranger_data)
+                .with_actor_state(program_id, written.into())
+        },
+        &keys.ask,
+        1,
+    );
     let shared_secret =
         SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &keys.d, &keys.z)
             .expect("the emitted epk is a well-formed ML-KEM ciphertext");
@@ -127,14 +131,18 @@ fn a_private_account_may_act_under_two_actor_states_in_one_transaction() {
     .unwrap();
 
     let [action] = <[_; 1]>::try_from(output.execution.private_actions).unwrap();
-    let expected = Account {
-        nonce: pre_account
-            .nonce
-            .private_account_nonce_increment(&keys.nsk()),
-        ..Account::funded(100 - amount)
-            .with_actor_state(stranger, stranger_data)
-            .with_actor_state(program_id, written.into())
-    };
+    let expected = crate::test_utils::rotated(
+        Account {
+            nonce: pre_account
+                .nonce
+                .private_account_nonce_increment(&keys.nsk()),
+            ..Account::funded(100 - amount)
+                .with_actor_state(stranger, stranger_data)
+                .with_actor_state(program_id, written.into())
+        },
+        &keys.ask,
+        1,
+    );
     let shared_secret =
         SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &keys.d, &keys.z)
             .expect("the emitted epk is a well-formed ML-KEM ciphertext");
@@ -538,7 +546,9 @@ fn prove_scripted_at(
 
 #[test]
 fn an_account_initializes_once_even_emptied_and_addressed_through_an_alias() {
-    let mut state = V03State::new().with_programs([crate::test_methods::scripted()]);
+    let mut state = V03State::new()
+        .with_programs([crate::test_methods::scripted()])
+        .with_signature_program();
     let keys = test_private_account_keys_1();
     let account_id = keys.account_id();
     state

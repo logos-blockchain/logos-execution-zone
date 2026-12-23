@@ -71,6 +71,12 @@ mod privacy_preserving_circuit {
     ));
 }
 
+#[cfg(any(test, feature = "test-signer"))]
+#[expect(dead_code, reason = "Test support runs only the signature program")]
+mod lez_programs {
+    include!(concat!(env!("OUT_DIR"), "/lez/programs/mod.rs"));
+}
+
 #[cfg(test)]
 mod test_methods {
     use std::borrow::Cow;

@@ -1,14 +1,19 @@
 use std::{fmt, str::FromStr};
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use risc0_zkvm::sha::{Impl, Sha256 as _};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::{
     account::{AccountId, Actor, ActorState},
-    program::{MessageData, SystemProgramName},
+    execution_state::TransactionEntry,
+    program::{MessageBody, MessageData, SystemProgramName},
 };
 
 pub const SIGNATURE_PROGRAM_NAME: SystemProgramName = SystemProgramName::new(b"signature");
+
+const DS_PRIVATE_AUTH: &[u8; 32] =
+    b"/LEE/v0.3/PrivateAuth/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 
 /// A fixed key state for tests that need a regular private account's initial key.
 #[cfg(any(test, feature = "test_utils"))]
@@ -33,10 +38,17 @@ impl RotationCount {
 }
 
 /// Messages to an account's signature actor. Append only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SignatureMessage {
     SetKey {
         rotation_count: RotationCount,
+        next: SigningKeyState,
+    },
+    /// A private signer's authorization, which the executor sends the signer's signature actor.
+    Authorize {
+        digest: [u8; 32],
+        auth_data: Vec<u8>,
+        initial_key: SigningKeyState,
         next: SigningKeyState,
     },
 }
@@ -159,6 +171,26 @@ impl SignatureState {
     }
 }
 
+/// What every authorizing private witness signs: `SHA256(DS_PRIVATE_AUTH || SHA256(borsh(root))
+/// || next_0 || ...)`, with the next keys in witness order.
+#[must_use]
+pub fn private_authorization_digest(
+    root: &TransactionEntry<MessageBody>,
+    next_keys: &[SigningKeyState],
+) -> [u8; 32] {
+    let root = Impl::hash_bytes(&borsh::to_vec(root).expect("a transaction root serializes"));
+    let mut bytes = DS_PRIVATE_AUTH.to_vec();
+    bytes.extend_from_slice(root.as_bytes());
+    for next in next_keys {
+        bytes.push(next.key_type);
+        bytes.extend_from_slice(&next.key_commitment);
+    }
+    Impl::hash_bytes(&bytes)
+        .as_bytes()
+        .try_into()
+        .expect("a SHA-256 digest is 32 bytes")
+}
+
 /// The address of `signature_program`, the `system_upgrader` PDA for its name.
 ///
 /// Its actor state holds each account's signing key. A public message there is handled natively:
@@ -224,6 +256,66 @@ mod tests {
                 &5_u128.to_le_bytes()[..], // rotation count
                 &[0],                      // next: Schnorr
                 &[7; 32],                  // next: commitment
+            ]
+            .concat()
+        );
+        assert_eq!(
+            borsh::from_slice::<SignatureMessage>(&bytes).unwrap(),
+            message
+        );
+    }
+
+    #[test]
+    fn the_private_digest_covers_the_root_and_every_next_key_in_order() {
+        let root = |to: u8| {
+            TransactionEntry::Sync(crate::RootCall {
+                to: Actor::new(AccountId::new([to; 32]), AccountId::new([9; 32])),
+                message: Vec::new(),
+            })
+        };
+        let key = |byte: u8| SigningKeyState {
+            key_type: 0,
+            key_commitment: [byte; 32],
+        };
+        let digest = private_authorization_digest(&root(1), &[key(2), key(3)]);
+
+        assert_ne!(
+            digest,
+            private_authorization_digest(&root(4), &[key(2), key(3)])
+        );
+        assert_ne!(
+            digest,
+            private_authorization_digest(&root(1), &[key(3), key(2)])
+        );
+        assert_ne!(digest, private_authorization_digest(&root(1), &[key(2)]));
+    }
+
+    #[test]
+    fn authorize_encoding_is_pinned() {
+        let message = SignatureMessage::Authorize {
+            digest: [1; 32],
+            auth_data: vec![2; 3],
+            initial_key: SigningKeyState {
+                key_type: 0,
+                key_commitment: [3; 32],
+            },
+            next: SigningKeyState {
+                key_type: 0,
+                key_commitment: [4; 32],
+            },
+        };
+        let bytes = borsh::to_vec(&message).unwrap();
+        assert_eq!(
+            bytes,
+            [
+                &[1][..],      // Authorize
+                &[1; 32],      // digest
+                &[3, 0, 0, 0], // auth_data
+                &[2; 3],
+                &[0], // initial_key
+                &[3; 32],
+                &[0], // next
+                &[4; 32],
             ]
             .concat()
         );

@@ -212,12 +212,16 @@ fn transition_from_privacy_preserving_transaction_private() {
     let recipient_account_id = recipient_keys.account_id();
     let expected_new_commitment_1 = Commitment::new(
         &sender_account_id,
-        &Account {
-            nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
-            ..Account::funded(
-                sender_private_account.data.native_balance().unwrap() - balance_to_move,
-            )
-        },
+        &crate::test_utils::rotated(
+            Account {
+                nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
+                ..Account::funded(
+                    sender_private_account.data.native_balance().unwrap() - balance_to_move,
+                )
+            },
+            &sender_keys.ask,
+            1,
+        ),
     );
 
     let sender_pre_commitment = Commitment::new(&sender_account_id, &sender_private_account);
@@ -464,12 +468,16 @@ fn transition_from_privacy_preserving_transaction_deshielded() {
     let sender_account_id = sender_keys.account_id();
     let expected_new_commitment = Commitment::new(
         &sender_account_id,
-        &Account {
-            nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
-            ..Account::funded(
-                sender_private_account.data.native_balance().unwrap() - balance_to_move,
-            )
-        },
+        &crate::test_utils::rotated(
+            Account {
+                nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
+                ..Account::funded(
+                    sender_private_account.data.native_balance().unwrap() - balance_to_move,
+                )
+            },
+            &sender_keys.ask,
+            1,
+        ),
     );
 
     let sender_pre_commitment = Commitment::new(&sender_account_id, &sender_private_account);
@@ -856,7 +864,14 @@ fn private_set_key_input(
             signed_by(vec![target], signers.iter().copied()),
             signers.iter().copied(),
         ),
-        private_witnesses: vec![update_witness(keys, pre_account, membership_proof)],
+        // Unsigned: the planted guest would take the payer's authorization.
+        private_witnesses: vec![PrivateWitness {
+            kind: WitnessKind::Regular {
+                initial_key: keys.initial_key(),
+                key: RegularKey::Nullifying(keys.nsk()),
+            },
+            ..update_witness(keys, pre_account, membership_proof)
+        }],
         ..proving_input(root(Actor::new(payer, signature_program_id()), &script))
     };
     let simulation = Simulation {

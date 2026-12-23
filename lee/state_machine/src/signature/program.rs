@@ -52,7 +52,11 @@ fn handle_message_with(
     let SignatureMessage::SetKey {
         rotation_count,
         next,
-    } = borsh::from_slice(&input.message).map_err(|_err| SetKeyError::InvalidMessage)?;
+    } = borsh::from_slice(&input.message).map_err(|_err| SetKeyError::InvalidMessage)?
+    else {
+        // Only a private signer's signature actor, run in its guest, takes `Authorize`.
+        return Err(SetKeyError::NotARotation);
+    };
     if !KeyType::try_from(next.key_type).is_ok_and(is_allowed) {
         return Err(SetKeyError::DisallowedRotation);
     }
@@ -298,5 +302,26 @@ mod tests {
             .err(),
             Some(SetKeyError::DisallowedRotation)
         );
+    }
+
+    #[test]
+    fn the_native_handler_refuses_authorize() {
+        let authorize = borsh::to_vec(&SignatureMessage::Authorize {
+            digest: [1; 32],
+            auth_data: Vec::new(),
+            initial_key: key(KeyType::Schnorr, 2),
+            next: key(KeyType::Schnorr, 3),
+        })
+        .unwrap();
+        for (from, at_root) in [(Some(signature_sender()), false), (Some(receiver()), true)] {
+            let input = ReceiveInput {
+                grants: BTreeSet::from([receiver()]),
+                ..input(from, authorize.clone())
+            };
+            assert_eq!(
+                handle_message(&input, at_root).err(),
+                Some(SetKeyError::NotARotation)
+            );
+        }
     }
 }

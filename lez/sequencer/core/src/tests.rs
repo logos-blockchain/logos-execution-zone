@@ -4498,11 +4498,18 @@ fn stake_entry(
 /// account holding `funding_balance`.
 fn stake_test_state(funding_id: AccountId, funding_balance: u128) -> V03State {
     V03State::new()
-        .with_programs_at([(
-            programs::sequencer_stake_account_id(),
-            programs::sequencer_stake(),
-            true,
-        )])
+        .with_programs_at([
+            (
+                programs::sequencer_stake_account_id(),
+                programs::sequencer_stake(),
+                true,
+            ),
+            (
+                lee_core::signing_key::signature_program_id(),
+                programs::signature_program(),
+                true,
+            ),
+        ])
         .with_public_accounts([
             (funding_id, Account::funded(funding_balance)),
             (
@@ -5669,7 +5676,7 @@ fn prove_and_settle(
             )
         })
         .collect();
-    let (output, proof) = lee::execute_and_prove(
+    let (output, proof) = lee::test_utils::execute_and_prove(
         lee::ProvingInput {
             claims: Vec::new(),
             root,
@@ -5732,13 +5739,7 @@ fn receive_privately(
             filler: lee::DummyOutput::default(),
         }),
         Vec::new(),
-        vec![lee_core::PrivateWitness {
-            kind: lee_core::WitnessKind::Regular {
-                initial_key: keys.initial_key(),
-                key: lee_core::RegularKey::Nullifying(keys.nsk()),
-            },
-            ..init_witness(keys)
-        }],
+        vec![init_witness(keys)],
         Vec::new(),
         Vec::new(),
         block_id,
@@ -5761,7 +5762,14 @@ fn privately_staked_state(
         lee_core::Nullifier::for_account_initialization(&funding.account_id(), &funding.nsk()),
     )]);
     let private_witnesses = vec![
-        init_witness(&ownership).with_signer_programs([program_id]),
+        lee::test_utils::private_witness(
+            &ownership,
+            lee::test_utils::authorized_key(&ownership.ask, &Account::default()),
+            lee_core::NullifierWitness::Init {
+                commitment_root: lee_core::DUMMY_COMMITMENT_HASH,
+            },
+        )
+        .with_signer_programs([program_id]),
         update_witness(&state, &funding, funding_account),
     ];
     prove_and_settle(
@@ -5936,15 +5944,19 @@ fn a_private_withdrawal_to_a_private_destination_is_received_only_by_proof() {
     let destination = private_keys(0x67);
 
     // The ownership account as the private Stake committed it.
-    let staked_ownership = Account {
-        nonce: Nonce::default().private_account_nonce_increment(&ownership.nsk()),
-        ..Account::default().with_actor_state(
-            program_id,
-            sequencer_stake_core::StakeRecord { sequencer_key }
-                .to_bytes()
-                .into(),
-        )
-    };
+    let staked_ownership = lee::test_utils::rotated(
+        Account {
+            nonce: Nonce::default().private_account_nonce_increment(&ownership.nsk()),
+            ..Account::default().with_actor_state(
+                program_id,
+                sequencer_stake_core::StakeRecord { sequencer_key }
+                    .to_bytes()
+                    .into(),
+            )
+        },
+        &ownership.ask,
+        1,
+    );
     let request_block = 4;
     let private_witnesses = vec![
         update_witness(&state, &ownership, staked_ownership)

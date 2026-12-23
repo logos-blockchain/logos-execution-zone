@@ -11692,16 +11692,15 @@ dependencies = [
  "borsh",
  "lee_core",
  "signature_schemes",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "signature_program"
 version = "0.1.0"
 dependencies = [
- "borsh",
  "lee_core",
  "signature_core",
- "signature_schemes",
 ]
 
 [[package]]

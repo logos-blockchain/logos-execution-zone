@@ -6,9 +6,9 @@
 pub use circuit_io::{
     DummyInput, DummyOutput, FeeFallback, FeeTransfer, InvalidMessageEvidence, MessageWitness,
     NullifierWitness, PrivacyPreservingCircuitInput, PrivacyPreservingCircuitOutput, PrivateAction,
-    PrivateWitness, ProgramImageClaim, ProgramImageWitness, ProvenExecution, ProvenFee,
-    ProvingInput, PublicationMode, RegularKey, RootCall, SenderPresentation, ShadowProgramWitness,
-    WitnessKind,
+    PrivateAuthorization, PrivateWitness, ProgramImageClaim, ProgramImageWitness, ProvenExecution,
+    ProvenFee, ProvingInput, PublicationMode, RegularKey, RootCall, SenderPresentation,
+    ShadowProgramWitness, WitnessKind,
 };
 pub use commitment::{
     Commitment, CommitmentPosition, CommitmentSetDigest, DUMMY_COMMITMENT, DUMMY_COMMITMENT_HASH,

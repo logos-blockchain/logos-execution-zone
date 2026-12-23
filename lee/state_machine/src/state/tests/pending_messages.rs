@@ -1036,12 +1036,22 @@ fn a_privately_received_message_is_refused_when_received_privately_again() {
 fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
     let keys = test_private_account_keys_1();
     let mut state = bound(test_private_account_keys_1().regular_kind());
-    // A different message first, so the identical ones are not siblings.
+    // Different messages first, so the identical ones are not siblings.
+    let next_position = (0..u64::MAX)
+        .find(|&position| state.get_proof_for_position(position).is_none())
+        .unwrap();
+    let fillers = if next_position.is_multiple_of(2) {
+        1
+    } else {
+        2
+    };
+    let script = (0..fillers).fold(Script::default(), |script, _| {
+        script.send_async(private_actor(), &replying())
+    });
     state
         .transition_from_public_transaction(
             &publishing(
-                Script::default()
-                    .send_async(private_actor(), &replying())
+                script
                     .send_async(private_actor(), &received())
                     .send_async(private_actor(), &received()),
             ),
@@ -1049,7 +1059,11 @@ fn identical_async_messages_to_a_private_receiver_are_spent_independently() {
             0,
         )
         .unwrap();
-    let [_, first, second] = <[_; 3]>::try_from(records(&state, 0)).unwrap();
+    let published = records(&state, 0);
+    let [.., first, second] = published.as_slice() else {
+        unreachable!("the identical messages are published");
+    };
+    let (first, second) = (first.clone(), second.clone());
     assert_eq!(
         (&first.body, first.position + 1),
         (&second.body, second.position)

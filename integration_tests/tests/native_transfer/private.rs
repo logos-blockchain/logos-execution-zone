@@ -17,13 +17,16 @@ use integration_tests::{
     verify_commitment_is_in_state,
 };
 use lee::{
-    AccountId, Actor, ProvingInput, PublicExecutionContext, SenderPresentation, Simulation,
-    execute_and_prove, privacy_preserving_transaction::circuit::ProgramCatalog, program::Program,
+    Account, AccountId, Actor, ProvingInput, PublicExecutionContext, SenderPresentation,
+    Simulation,
+    privacy_preserving_transaction::circuit::ProgramCatalog,
+    program::Program,
+    test_utils::{authorized_key, execute_and_prove},
 };
 use lee_core::{
     DUMMY_COMMITMENT_HASH, Nullifier, NullifierPublicKey, NullifierWitness, PrivateWitness,
-    RegularKey, RootCall, WitnessKind, encryption::ViewingPublicKey,
-    execution_state::TransactionEntry, native_token,
+    RootCall, WitnessKind, encryption::ViewingPublicKey, execution_state::TransactionEntry,
+    native_token,
 };
 use sequencer_service_rpc::RpcClient as _;
 use tokio::test;
@@ -555,7 +558,7 @@ fn prove_init_with_commitment_root(
                 random_seed: [0; 32],
                 kind: WitnessKind::Regular {
                     initial_key: lee::signature::private_initial_key(&ask),
-                    key: RegularKey::Authorized(ask),
+                    key: authorized_key(&ask, &Account::default()),
                 },
                 nullifier: NullifierWitness::Init { commitment_root },
                 address_openings: BTreeSet::new(),

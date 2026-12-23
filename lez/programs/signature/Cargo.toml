@@ -5,7 +5,5 @@ edition = "2024"
 license = { workspace = true }
 
 [dependencies]
-borsh.workspace = true
 lee_core.workspace = true
 signature_core.workspace = true
-signature_schemes.workspace = true

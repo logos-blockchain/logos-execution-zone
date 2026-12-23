@@ -1856,7 +1856,7 @@ mod tests {
         let membership_proof = state
             .get_proof_for_commitment(&lee_core::Commitment::new(&keys.account_id(), funded))
             .expect("the sender's commitment is in state");
-        let (output, proof) = lee::execute_and_prove(
+        let (output, proof) = lee::test_utils::execute_and_prove(
             lee::ProvingInput {
                 claims: Vec::new(),
                 root: TransactionEntry::Sync(RootCall {
@@ -1943,7 +1943,7 @@ mod tests {
         let membership_proof = state
             .get_proof_for_commitment(&lee_core::Commitment::new(&keys.account_id(), funded))
             .expect("the sender's commitment is in state");
-        let (output, proof) = lee::execute_and_prove(
+        let (output, proof) = lee::test_utils::execute_and_prove(
             lee::ProvingInput {
                 claims: Vec::new(),
                 root: TransactionEntry::Sync(RootCall {
@@ -2089,7 +2089,7 @@ mod tests {
         let membership_proof = state
             .get_proof_for_commitment(&lee_core::Commitment::new(&keys.account_id(), funded))
             .expect("the sender's commitment is in state");
-        let (output, proof) = lee::execute_and_prove(
+        let (output, proof) = lee::test_utils::execute_and_prove(
             lee::ProvingInput {
                 root: TransactionEntry::Sync(root),
                 claims: Vec::new(),

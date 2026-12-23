@@ -4,8 +4,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AuthorizationSecretKey, Commitment, CommitmentSetDigest, InvalidMembershipProof,
-    MembershipProof, Nullifier, NullifierPublicKey, NullifierSecretKey,
+    Commitment, CommitmentSetDigest, InvalidMembershipProof, MembershipProof, Nullifier,
+    NullifierPublicKey, NullifierSecretKey,
     account::{Account, AccountId, Actor, Balance, Fee, Nonce},
     compute_digest_for_path,
     encryption::{Ciphertext, EncryptedNote, ViewingPublicKey},
@@ -15,7 +15,7 @@ use crate::{
         Publication, Response, ValidityWindows, immutable_mirror_commitment,
     },
     recovery::{RecipientEncryption, RecoveryBinding},
-    signing_key::SigningKeyState,
+    signing_key::{SigningKeyState, private_authorization_digest},
 };
 
 /// `circuit_io` is shared by host and guest, so this can't live in the host-only `error` module.
@@ -235,6 +235,22 @@ pub struct ProvingInput {
 }
 
 impl ProvingInput {
+    /// What every signing private witness signs: see [`private_authorization_digest`].
+    #[must_use]
+    pub fn private_authorization_digest(&self) -> [u8; 32] {
+        let root = match &self.root {
+            TransactionEntry::Sync(call) => TransactionEntry::Sync(call.clone()),
+            TransactionEntry::Async(witness) => TransactionEntry::Async(witness.body.clone()),
+        };
+        let next_keys: Vec<_> = self
+            .private_witnesses
+            .iter()
+            .filter_map(|witness| witness.kind.authorization())
+            .map(|(_, auth)| auth.next)
+            .collect();
+        private_authorization_digest(&root, &next_keys)
+    }
+
     /// If a root message is public, return it.
     #[must_use]
     pub fn public_root(&self) -> Option<RootCall> {
@@ -349,11 +365,25 @@ pub enum WitnessKind {
 /// The key a regular private account's witness holds.
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
 pub enum RegularKey {
-    Authorized(AuthorizationSecretKey),
+    Authorized {
+        nsk: NullifierSecretKey,
+        auth: PrivateAuthorization,
+    },
     Nullifying(NullifierSecretKey),
-    /// Holds the authorization key, but authorizes only the transaction's fee entry: a fee payer
-    /// the transaction does not otherwise authorize.
-    FeeOnly(AuthorizationSecretKey),
+    /// Signs, but authorizes only the transaction's fee entry: a fee payer the transaction does not
+    /// otherwise authorize.
+    FeeOnly {
+        nsk: NullifierSecretKey,
+        auth: PrivateAuthorization,
+    },
+}
+
+/// A private signer's signature over the transaction and the key its account rotates to.
+#[derive(Clone, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(any(feature = "host", test), derive(Debug, PartialEq, Eq))]
+pub struct PrivateAuthorization {
+    pub auth_data: Vec<u8>,
+    pub next: SigningKeyState,
 }
 
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
@@ -470,7 +500,7 @@ impl PrivateWitness {
 impl WitnessKind {
     /// The nullifier key holding the witnessed account.
     #[must_use]
-    pub fn nsk(&self) -> NullifierSecretKey {
+    pub const fn nsk(&self) -> NullifierSecretKey {
         match self {
             Self::Regular { key, .. } => key.nsk(),
             Self::Pda { nsk, .. } => *nsk,
@@ -483,22 +513,28 @@ impl WitnessKind {
         matches!(
             self,
             Self::Regular {
-                key: RegularKey::Authorized(_),
+                key: RegularKey::Authorized { .. },
                 ..
             }
         )
     }
 
-    /// Whether the witness holds its account's authorization key, as a fee payer must.
+    /// Whether the witness signs for its account, as a fee payer must.
     #[must_use]
     pub const fn holds_authorization_key(&self) -> bool {
-        matches!(
-            self,
-            Self::Regular {
-                key: RegularKey::Authorized(_) | RegularKey::FeeOnly(_),
-                ..
-            }
-        )
+        self.authorization().is_some()
+    }
+
+    /// The witnessed account's initial key and its signer's authorization, if it signs.
+    #[must_use]
+    pub const fn authorization(&self) -> Option<(SigningKeyState, &PrivateAuthorization)> {
+        match self {
+            Self::Regular { initial_key, key } => match key.authorization() {
+                Some(auth) => Some((*initial_key, auth)),
+                None => None,
+            },
+            Self::Pda { .. } => None,
+        }
     }
 
     #[must_use]
@@ -514,12 +550,20 @@ impl WitnessKind {
 }
 
 impl RegularKey {
-    /// The nullifier key this key holds: derived from an authorization key.
     #[must_use]
-    pub fn nsk(&self) -> NullifierSecretKey {
+    pub const fn nsk(&self) -> NullifierSecretKey {
         match self {
-            Self::Authorized(ask) | Self::FeeOnly(ask) => NullifierSecretKey::from(ask),
-            Self::Nullifying(nsk) => *nsk,
+            Self::Authorized { nsk, .. } | Self::FeeOnly { nsk, .. } | Self::Nullifying(nsk) => {
+                *nsk
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn authorization(&self) -> Option<&PrivateAuthorization> {
+        match self {
+            Self::Authorized { auth, .. } | Self::FeeOnly { auth, .. } => Some(auth),
+            Self::Nullifying(_) => None,
         }
     }
 }
@@ -908,7 +952,16 @@ mod tests {
         let authorized = PrivateWitness {
             kind: WitnessKind::Regular {
                 initial_key: TEST_INITIAL_KEY,
-                key: RegularKey::Authorized(AuthorizationSecretKey([2; 32])),
+                key: RegularKey::Authorized {
+                    nsk: [2; 32],
+                    auth: PrivateAuthorization {
+                        auth_data: vec![9; 3],
+                        next: SigningKeyState {
+                            key_type: 0,
+                            key_commitment: [10; 32],
+                        },
+                    },
+                },
             },
             nullifier: NullifierWitness::Update {
                 account: account.clone(),
@@ -935,6 +988,10 @@ mod tests {
             &[7; 32],
             &[0], // key: Authorized
             &[2; 32],
+            &[3, 0, 0, 0], // auth_data
+            &[9; 3],
+            &[0], // next
+            &[10; 32],
             &[1], // nullifier: Update, with no view tag
             &*borsh::to_vec(&account).unwrap(),
             &[4, 0, 0, 0, 0, 0, 0, 0], // membership_proof: leaf index

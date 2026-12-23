@@ -11,13 +11,15 @@ use lee::{
     error::{InvalidProgramBehaviorError, LeeError},
     privacy_preserving_transaction::{
         Message, WitnessSet,
-        circuit::{ProgramCatalog, Simulation, execute_and_prove},
+        circuit::{ProgramCatalog, Simulation},
     },
     public_transaction,
     signature::{
         KeyType, PublicAccountSecret, Signer, initial_key, key_state, program::SetKeyError,
     },
-    test_utils::{TestPrivateKeys, TestSigner, init_witness, no_seal, update_witness},
+    test_utils::{
+        TestPrivateKeys, TestSigner, execute_and_prove, init_witness, no_seal, update_witness,
+    },
 };
 use lee_core::{
     AuthorizationSecretKey, Commitment, Nullifier, ProvingInput, RootCall, SenderPresentation,

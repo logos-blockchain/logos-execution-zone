@@ -9,7 +9,7 @@ workspace = true
 
 [dependencies]
 lee_core.workspace = true
-borsh.workspace = true
-
-[dev-dependencies]
 signature_schemes.workspace = true
+
+borsh.workspace = true
+thiserror.workspace = true
