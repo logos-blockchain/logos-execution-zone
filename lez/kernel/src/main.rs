@@ -29,8 +29,9 @@ mod zkvm {
 
     use include_bytes_aligned::include_bytes_aligned;
     use lez_kernel::{
-        output_digest, random_block, sha256, Trailer, BAD_KERNEL_CALL, EXIT, MAX_INPUT,
-        MAX_JOURNAL, OK, OUT_OF_GAS, PANIC, TRAILER_SIZE, TRAILER_VERSION, TRAP,
+        output_digest, random_block, sha256, Trailer, BAD_KERNEL_CALL, C_CALL, C_INPUT, C_RANDOM,
+        C_READ, C_SHA_BLOCK, C_START, C_WRITE, DATA, EXIT, MAX_INPUT, MAX_JOURNAL, OK, OUT_OF_GAS,
+        PANIC, STACK_TOP, TRAILER_SIZE, TRAILER_VERSION, TRAP,
     };
     use risc0_zkvm_platform::syscall::{nr, Syscall};
 
@@ -47,8 +48,6 @@ mod zkvm {
     const MAX_IO_BYTES: u32 = 1024;
     const MAX_SHA_COUNT: u32 = 10;
     const USER_REGS_ADDR: u32 = 0xffff_0080;
-    const USER_START_ADDR: usize = 0x0001_0000;
-    const USER_END_ADDR: usize = 0xc000_0000;
     const GLOBAL_OUTPUT_ADDR: u32 = 0xffff_0240;
     /// Where the kernel keeps the journal: well above its own image, well below its stack.
     const JOURNAL_ADDR: u32 = 0xd000_0000;
@@ -60,11 +59,15 @@ mod zkvm {
     const FD_STDOUT: u32 = 1;
     const FD_STDERR: u32 = 2;
     const FD_JOURNAL: u32 = 3;
+    const REG_SP: usize = 2;
+    const REG_GP: usize = 3;
+    const REG_TP: usize = 4;
     const REG_A0: usize = 10;
     const REG_A1: usize = 11;
     const REG_A3: usize = 13;
     const REG_A4: usize = 14;
     const REG_A5: usize = 15;
+    const REG_S10: usize = 26;
 
     const SHA_K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -94,10 +97,42 @@ mod zkvm {
         pub temp_size: u32,
     }
 
-    fn assert_user_ptr<T>(ptr: *const T) {
-        if ptr as usize >= USER_END_ADDR {
+    /// Whether the program's buffer lies inside the data window.
+    fn in_window(ptr: u32, len: u32) -> bool {
+        len == 0 || (ptr >= DATA.start && u64::from(ptr) + u64::from(len) <= u64::from(DATA.end))
+    }
+
+    /// Ends the run unless the program's buffer lies inside the data window.
+    fn check_bytes(ptr: u32, len: u32) {
+        if !in_window(ptr, len) {
             end(BAD_KERNEL_CALL, 0);
         }
+    }
+
+    /// [`check_bytes`], for a buffer of words: it must also start at a word boundary.
+    fn check_words<T>(ptr: *const T, words: usize) {
+        if ptr as u32 & 3 != 0 {
+            end(BAD_KERNEL_CALL, 0);
+        }
+        check_bytes(ptr as u32, words as u32 * WORD_SIZE);
+    }
+
+    /// Takes `amount` from the gas the program has left in `tp`, or ends the run.
+    fn charge(amount: u64) {
+        let left = get_ureg(REG_TP) as i32;
+        match u64::try_from(left)
+            .ok()
+            .and_then(|left| left.checked_sub(amount))
+        {
+            Some(left) => set_ureg(REG_TP, left as u32),
+            None => end(OUT_OF_GAS, 0),
+        }
+    }
+
+    /// The base charge, before the call is looked at.
+    #[no_mangle]
+    extern "C" fn charge_call() {
+        charge(C_CALL);
     }
 
     #[no_mangle]
@@ -108,10 +143,10 @@ mod zkvm {
         y: *const [u32; BIGINT_WIDTH_WORDS],
         modulus: *const [u32; BIGINT_WIDTH_WORDS],
     ) {
-        assert_user_ptr(result);
-        assert_user_ptr(x);
-        assert_user_ptr(y);
-        assert_user_ptr(modulus);
+        check_words(result, BIGINT_WIDTH_WORDS);
+        check_words(x, BIGINT_WIDTH_WORDS);
+        check_words(y, BIGINT_WIDTH_WORDS);
+        check_words(modulus, BIGINT_WIDTH_WORDS);
 
         if op != BIGINT_OP_MULTIPLY {
             end(BAD_KERNEL_CALL, 0);
@@ -252,46 +287,47 @@ mod zkvm {
         illegal_instruction()
     }
 
+    /// SHA-256 compression of `count` blocks. The blocks are contiguous, or, for one block, two
+    /// separate halves. The output state may be the input state.
     #[no_mangle]
     unsafe extern "C" fn ecall_sha(
-        out_state: *const u32,
-        mut in_state: *const u32,
+        out_state: *mut [u32; DIGEST_WORDS],
+        in_state: *const [u32; DIGEST_WORDS],
         block1_ptr: *const u32,
         block2_ptr: *const u32,
-        mut count: u32,
+        count: u32,
     ) {
-        let mut data_ptr = if block2_ptr == unsafe { block1_ptr.add(DIGEST_WORDS) } {
-            block1_ptr
-        } else {
-            static mut TEMP_BLOCK: [u32; BLOCK_WORDS] = [0u32; BLOCK_WORDS];
-            let block1 = core::ptr::slice_from_raw_parts(block1_ptr, DIGEST_WORDS);
-            let block2 = core::ptr::slice_from_raw_parts(block2_ptr, DIGEST_WORDS);
-            unsafe {
-                TEMP_BLOCK[..DIGEST_WORDS].copy_from_slice(&*block1);
-                TEMP_BLOCK[DIGEST_WORDS..].copy_from_slice(&*block2);
-                TEMP_BLOCK.as_ptr() as *const u32
-            }
+        charge(C_SHA_BLOCK * u64::from(count));
+        check_words(out_state, DIGEST_WORDS);
+        check_words(in_state, DIGEST_WORDS);
+        // Copied first, so the calls below update the output state in place.
+        let state = unsafe {
+            *out_state = *in_state;
+            &mut *out_state
         };
-
-        loop {
-            let chunk = min(count, MAX_SHA_COUNT);
-            unsafe {
-                asm!("ecall",
-                    in("a7") HOST_ECALL_SHA,
-                    in("a0") in_state,
-                    in("a1") out_state,
-                    in("a2") data_ptr,
-                    in("a3") chunk,
-                    in("a4") SHA_K.as_ptr(),
-                )
-            };
-            count -= chunk;
-            if count == 0 {
-                break;
-            }
-            data_ptr = unsafe { data_ptr.add(chunk as usize * BLOCK_WORDS) };
-            in_state = out_state;
+        if count == 0 {
+            return;
         }
+
+        let mut halves = [0u32; BLOCK_WORDS];
+        let blocks = if block2_ptr == block1_ptr.wrapping_add(DIGEST_WORDS) {
+            // Too many blocks to fit the window fail the check as a length of 4 GB would.
+            check_words(block1_ptr, (count as usize).saturating_mul(BLOCK_WORDS));
+            block1_ptr
+        } else if count == 1 {
+            check_words(block1_ptr, DIGEST_WORDS);
+            check_words(block2_ptr, DIGEST_WORDS);
+            unsafe {
+                halves[..DIGEST_WORDS].copy_from_slice(&*block1_ptr.cast::<[u32; DIGEST_WORDS]>());
+                halves[DIGEST_WORDS..].copy_from_slice(&*block2_ptr.cast::<[u32; DIGEST_WORDS]>());
+            }
+            halves.as_ptr()
+        } else {
+            end(BAD_KERNEL_CALL, 0)
+        };
+        let blocks =
+            unsafe { core::slice::from_raw_parts(blocks.cast::<u8>(), count as usize * 64) };
+        accelerated(state, blocks);
     }
 
     #[unsafe(no_mangle)]
@@ -409,6 +445,10 @@ mod zkvm {
         if gas_limit >= 1 << 31 || len > MAX_INPUT {
             illegal_instruction()
         }
+        // LEZ has checked that the gas limit covers the start.
+        let Some(gas) = gas_limit.checked_sub(C_START + C_INPUT * len as u64) else {
+            illegal_instruction()
+        };
         let frame = kernel_bytes(FRAME_ADDR, 4 + len);
         read_stdin(&mut frame[4..]);
         unsafe {
@@ -416,15 +456,20 @@ mod zkvm {
             FRAME_LEN = frame.len();
             INPUT_HASH = sha256(frame, accelerated);
         }
-        set_ureg(REG_A3, 0);
-        set_ureg(REG_A4, 0);
+        // What the program's guards and counters rely on. Every other register starts at zero.
+        for reg in 0..32 {
+            set_ureg(reg, 0);
+        }
+        set_ureg(REG_SP, STACK_TOP);
+        set_ureg(REG_GP, DATA.start);
+        set_ureg(REG_S10, DATA.end - DATA.start - WORD_SIZE);
+        set_ureg(REG_TP, gas as u32);
     }
 
     fn sys_random(buf: *mut u8, nwords: u32) {
         let nbytes = nwords.saturating_mul(WORD_SIZE);
-        if !in_user_memory(buf as u32, nbytes) {
-            end(BAD_KERNEL_CALL, 0);
-        }
+        charge(C_RANDOM * u64::from(nbytes));
+        check_bytes(buf as u32, nbytes);
         let mut rest = unsafe { core::slice::from_raw_parts_mut(buf, nbytes as usize) };
         let mut pos = unsafe { RANDOM_POS };
         while !rest.is_empty() {
@@ -443,11 +488,13 @@ mod zkvm {
     fn sys_read(buf: *mut u8, nbytes: u32) {
         // a3: fd
 
-        if get_ureg(REG_A3) != FD_STDIN || !in_user_memory(buf as u32, nbytes) {
+        if get_ureg(REG_A3) != FD_STDIN {
             end(BAD_KERNEL_CALL, 0);
         }
+        check_bytes(buf as u32, nbytes);
         let (pos, len) = unsafe { (FRAME_POS, FRAME_LEN) };
         let count = min(nbytes as usize, len - pos);
+        charge(C_READ * count as u64);
         if count > 0 {
             let frame = kernel_bytes(FRAME_ADDR, len);
             let out = unsafe { core::slice::from_raw_parts_mut(buf, count) };
@@ -462,12 +509,6 @@ mod zkvm {
 
     fn journal() -> &'static mut [u8] {
         kernel_bytes(JOURNAL_ADDR, MAX_JOURNAL + TRAILER_SIZE)
-    }
-
-    fn in_user_memory(ptr: u32, len: u32) -> bool {
-        let start = ptr as usize;
-        len == 0
-            || (start >= USER_START_ADDR && start.saturating_add(len as usize) <= USER_END_ADDR)
     }
 
     /// A write on the host's `fd`, under the kernel's own name for the call. The host reads fd,
@@ -505,13 +546,19 @@ mod zkvm {
         };
         let len = output + TRAILER_SIZE;
         let journal = &mut journal()[..len];
-        // Gas is not counted yet.
+        // What is left is in `tp`: less than nothing when a counter ran out.
+        let gas_limit = unsafe { GAS_LIMIT };
+        let left = get_ureg(REG_TP) as i32;
+        let gas_used = match u64::try_from(left) {
+            Ok(left) if status != OUT_OF_GAS => gas_limit.saturating_sub(left),
+            _ => gas_limit,
+        };
         let trailer = Trailer {
             version: TRAILER_VERSION,
             status,
             exit_code,
-            gas_limit: unsafe { GAS_LIMIT },
-            gas_used: 0,
+            gas_limit,
+            gas_used,
             input_hash: unsafe { INPUT_HASH },
         };
         journal[output..].copy_from_slice(&trailer.encode());
@@ -570,7 +617,7 @@ mod zkvm {
 
         // The first 1 KB of the message goes to the host as a log.
         let (ptr, len) = (get_ureg(REG_A3), min(get_ureg(REG_A4), MAX_IO_BYTES));
-        if in_user_memory(ptr, len) {
+        if len > 0 && in_window(ptr, len) {
             host_write(FD_STDERR, ptr, len);
         }
         end(PANIC, 0)
@@ -590,7 +637,9 @@ mod zkvm {
         }
         // The journal stays in the kernel until the run ends.
         let start = unsafe { JOURNAL_LEN };
-        if !in_user_memory(ptr, len) || len as usize > MAX_JOURNAL - start {
+        charge(C_WRITE * u64::from(len));
+        check_bytes(ptr, len);
+        if len as usize > MAX_JOURNAL - start {
             end(BAD_KERNEL_CALL, 0);
         }
         if len > 0 {

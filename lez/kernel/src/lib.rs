@@ -3,6 +3,28 @@
 
 #![cfg_attr(not(test), no_std)]
 
+use core::ops::Range;
+
+// What the kernel charges, in gas. Placeholders: the design leaves the values open, and nothing
+// has measured them against the 12 cycles a unit of gas may cost.
+/// Every kernel call.
+pub const C_CALL: u64 = 100;
+/// Each byte of input, at the start.
+pub const C_INPUT: u64 = 1;
+/// Each byte `SYS_RANDOM` serves.
+pub const C_RANDOM: u64 = 1;
+/// Each byte `SYS_READ` copies.
+pub const C_READ: u64 = 1;
+/// Each 64-byte block of a `sha` call.
+pub const C_SHA_BLOCK: u64 = 8;
+/// Every session, at the start.
+pub const C_START: u64 = 1000;
+/// Each byte written to the journal.
+pub const C_WRITE: u64 = 1;
+
+/// The data window: the only memory a kernel call reads or writes for the program. `gp` holds
+/// its start and `s10` its size less 4, for the program's guards.
+pub const DATA: Range<u32> = 0x4000_0000..0x8000_0000;
 /// The longest input a run can start with. Not settled in the design yet.
 pub const MAX_INPUT: usize = 1 << 20;
 /// The most a program can write to its journal. Not settled in the design yet.
@@ -23,6 +45,8 @@ pub const OK: u8 = 0;
 pub const OUT_OF_GAS: u8 = 3;
 pub const PANIC: u8 = 2;
 pub const STACK_OVERFLOW: u8 = 4;
+/// Where `sp` starts.
+pub const STACK_TOP: u32 = 0x4010_0000;
 pub const TRAP: u8 = 7;
 
 /// The SHA-256 initial state.
