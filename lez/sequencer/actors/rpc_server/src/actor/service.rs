@@ -27,13 +27,20 @@ use sequencer_service_protocol::{
     SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
     SystemProposalReport, TransactionReceipt, TransactionSubscriptionFilter, ZoneId,
 };
+use sequencer_service_rpc::{
+    StreamingBlockResponse, StreamingEventsResponse, StreamingTransactionResponse,
+};
 use tracing::debug;
 
 use crate::actor::subscription::{AddSink, SinkHolderActor, StreamerActor, SubscriptionSinkTyped};
 
 pub struct Service<E: ExecutorActorTrait> {
-    _block_streamer: ActorRef<StreamerActor<Result<Block, ErrorObjectOwned>>>,
-    block_sink: ActorRef<SinkHolderActor<Result<Block, ErrorObjectOwned>>>,
+    _block_streamer: ActorRef<StreamerActor<StreamingBlockResponse>>,
+    block_sink: ActorRef<SinkHolderActor<StreamingBlockResponse>>,
+    _tx_streamer: ActorRef<StreamerActor<StreamingTransactionResponse>>,
+    tx_sink: ActorRef<SinkHolderActor<StreamingTransactionResponse>>,
+    _event_streamer: ActorRef<StreamerActor<StreamingEventsResponse>>,
+    event_sink: ActorRef<SinkHolderActor<StreamingEventsResponse>>,
     gossip: Option<Recipient<Publish>>,
     executor_ref: ActorRef<E>,
 }
@@ -47,21 +54,43 @@ impl<E: ExecutorActorTrait> Service<E> {
         sequencer_rpc_server_actor_metrics::init();
 
         let block_sink = SinkHolderActor::spawn(SinkHolderActor::new());
+        let tx_sink = SinkHolderActor::spawn(SinkHolderActor::new());
+        let event_sink = SinkHolderActor::spawn(SinkHolderActor::new());
 
         Self::wait_executor_online(&executor_ref, poll_interval).await;
 
         let block_stream = Self::produce_block_stream(executor_ref.clone(), poll_interval)
             .await
             .unwrap()
+            .map(StreamingBlockResponse::from)
             .boxed();
         let block_streamer =
             StreamerActor::spawn(StreamerActor::new(block_sink.clone(), block_stream));
+
+        let tx_stream = Self::produce_tx_stream(executor_ref.clone(), poll_interval)
+            .await
+            .unwrap()
+            .map(StreamingTransactionResponse::from)
+            .boxed();
+        let tx_streamer = StreamerActor::spawn(StreamerActor::new(tx_sink.clone(), tx_stream));
+
+        let event_stream = Self::produce_event_stream(executor_ref.clone(), poll_interval)
+            .await
+            .unwrap()
+            .map(StreamingEventsResponse::from)
+            .boxed();
+        let event_streamer =
+            StreamerActor::spawn(StreamerActor::new(event_sink.clone(), event_stream));
 
         Self {
             executor_ref,
             gossip,
             block_sink,
+            tx_sink,
+            event_sink,
             _block_streamer: block_streamer,
+            _tx_streamer: tx_streamer,
+            _event_streamer: event_streamer,
         }
     }
 
@@ -122,6 +151,102 @@ impl<E: ExecutorActorTrait> Service<E> {
                     let Some(block) = block_opt else { break };
 
                     yield block;
+                }
+
+                tip = tip_next;
+
+                tokio::time::sleep(poll_interval).await;
+            }
+        })
+    }
+
+    async fn produce_tx_stream(
+        executor_ref: ActorRef<E>,
+        poll_interval: std::time::Duration,
+    ) -> Result<
+        impl futures::Stream<Item = Result<(LeeTransaction, u64), ErrorObjectOwned>>,
+        ErrorObjectOwned,
+    > {
+        let mut tip = executor_ref
+            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+            .await
+            .map_err(map_executor_error)?
+            .ok_or_else(|| {
+                ErrorObjectOwned::owned(
+                    ErrorCode::InternalError.code(),
+                    "Sequencer is not ready for streaming yet".to_owned(),
+                    None::<()>,
+                )
+            })?;
+
+        let stream_ref = executor_ref.clone();
+
+        Ok(async_stream::try_stream! {
+            loop {
+                let tip_next_opt = stream_ref
+                            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+                            .await
+                            .map_err(map_executor_error)?;
+
+                let Some(tip_next) = tip_next_opt else { break };
+
+                for block_id in tip..=tip_next {
+                    let block_opt = stream_ref
+                                .ask(sequencer_executor_actor::protocol::GetBlock { block_id })
+                                .await
+                                .map_err(map_executor_error)?;
+
+                    let Some(block) = block_opt else { break };
+
+                    for tx in block.body.transactions {
+                        yield (tx, block_id);
+                    }
+                }
+
+                tip = tip_next;
+
+                tokio::time::sleep(poll_interval).await;
+            }
+        })
+    }
+
+    async fn produce_event_stream(
+        executor_ref: ActorRef<E>,
+        poll_interval: std::time::Duration,
+    ) -> Result<impl futures::Stream<Item = Result<EventRecord, ErrorObjectOwned>>, ErrorObjectOwned>
+    {
+        let mut tip = executor_ref
+            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+            .await
+            .map_err(map_executor_error)?
+            .ok_or_else(|| {
+                ErrorObjectOwned::owned(
+                    ErrorCode::InternalError.code(),
+                    "Sequencer is not ready for streaming yet".to_owned(),
+                    None::<()>,
+                )
+            })?;
+
+        let stream_ref = executor_ref.clone();
+
+        Ok(async_stream::try_stream! {
+            loop {
+                let tip_next_opt = stream_ref
+                            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+                            .await
+                            .map_err(map_executor_error)?;
+
+                let Some(tip_next) = tip_next_opt else { break };
+
+                for block_id in tip..=tip_next {
+                    let events = stream_ref
+                                .ask(sequencer_executor_actor::protocol::GetEventsAtBlock { block_id, program_account_id: None, selector: None })
+                                .await
+                                .map_err(map_executor_error)?;
+
+                    for event in events {
+                        yield event;
+                    }
                 }
 
                 tip = tip_next;
@@ -677,7 +802,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .block_sink
             .ask(AddSink {
                 sink: SubscriptionSinkTyped::new(sink),
-                filter: |block: &Result<Block, _>| block.is_ok(),
+                filter: |_block| true,
             })
             .await
             .map_err(|_err| {
@@ -688,27 +813,63 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
                 )
             })?;
 
-        tracing::info!("Added new subscription with corresponding actor id {id}");
+        tracing::info!("Added new subscription for blocks with corresponding actor id {id}");
 
         Ok(())
     }
 
     async fn subscribe_to_transactions(
         &self,
-        _subscription_sink: jsonrpsee::PendingSubscriptionSink,
+        subscription_sink: jsonrpsee::PendingSubscriptionSink,
         _filter: TransactionSubscriptionFilter,
-        _finality: Option<Finality>,
     ) -> SubscriptionResult {
-        todo!();
+        let sink = subscription_sink.accept().await?;
+
+        let id = self
+            .tx_sink
+            .ask(AddSink {
+                sink: SubscriptionSinkTyped::new(sink),
+                filter: |_tx| true,
+            })
+            .await
+            .map_err(|_err| {
+                ErrorObjectOwned::owned(
+                    ErrorCode::InternalError.code(),
+                    "Failed to add sink".to_owned(),
+                    None::<()>,
+                )
+            })?;
+
+        tracing::info!("Added new subscription for transactions with corresponding actor id {id}");
+
+        Ok(())
     }
 
     async fn subscribe_to_events(
         &self,
-        _subscription_sink: jsonrpsee::PendingSubscriptionSink,
+        subscription_sink: jsonrpsee::PendingSubscriptionSink,
         _filter: EventSubscriptionFilter,
-        _finality: Option<Finality>,
     ) -> SubscriptionResult {
-        todo!();
+        let sink = subscription_sink.accept().await?;
+
+        let id = self
+            .event_sink
+            .ask(AddSink {
+                sink: SubscriptionSinkTyped::new(sink),
+                filter: |_event| true,
+            })
+            .await
+            .map_err(|_err| {
+                ErrorObjectOwned::owned(
+                    ErrorCode::InternalError.code(),
+                    "Failed to add sink".to_owned(),
+                    None::<()>,
+                )
+            })?;
+
+        tracing::info!("Added new subscription for events with corresponding actor id {id}");
+
+        Ok(())
     }
 }
 
@@ -854,9 +1015,22 @@ mod tests {
 
     const POLL_INTERVAL: u64 = 10;
 
+    fn make_mock_executor() -> MockExecutorActor {
+        let mut executor = MockExecutorActor::new();
+
+        executor
+            .expect_handle_get_status()
+            .returning(|_, _| ExecutorStatus::Online {
+                height: 1,
+                is_our_turn: false,
+            });
+
+        executor
+    }
+
     #[tokio::test]
     async fn health_fails_once_the_executor_actor_is_stopped() {
-        let executor_ref = MockExecutorActor::spawn(MockExecutorActor::new());
+        let executor_ref = MockExecutorActor::spawn(make_mock_executor());
         let service = Service::new(
             executor_ref.clone(),
             None,
@@ -876,7 +1050,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_transactions_cursor_goes_to_the_executor_and_the_next_one_comes_back() {
-        let mut executor = MockExecutorActor::new();
+        let mut executor = make_mock_executor();
         executor
             .expect_handle_get_account_transactions()
             .withf(|msg, _| {
@@ -926,7 +1100,7 @@ mod tests {
     #[tokio::test]
     async fn an_account_summary_carries_what_the_executor_replied() {
         let program = AccountId::new([1; 32]);
-        let mut executor = MockExecutorActor::new();
+        let mut executor = make_mock_executor();
         executor
             .expect_handle_get_account_summary()
             .returning(move |_, _| {
@@ -960,7 +1134,7 @@ mod tests {
     #[tokio::test]
     async fn a_block_of_an_unknown_hash_is_none() {
         // No `GetBlock` expectation: with no id to look up, the executor is not asked again.
-        let mut executor = MockExecutorActor::new();
+        let mut executor = make_mock_executor();
         executor
             .expect_handle_get_block_by_hash()
             .returning(|_, _| Ok(None));
@@ -995,7 +1169,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_events_fails_on_non_finalized_transaction_if_final_finality_is_requested() {
-        let mut executor = MockExecutorActor::new();
+        let mut executor = make_mock_executor();
         executor
             .expect_handle_get_last_finalized_block_id()
             .returning(|_, _| Ok(Some(10)));

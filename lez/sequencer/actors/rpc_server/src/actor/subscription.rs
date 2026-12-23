@@ -72,7 +72,7 @@ impl<T: Serialize + Send + 'static, F: Fn(&T) -> bool + Send + 'static> Actor
                 Ok(signal)
             }
             () = self.sink.sink.closed() => {
-                // Sink actor can not leave much longer than sink.
+                // Sink actor can not live much longer than sink.
                 Ok(Some(Signal::Stop))
             }
         }
@@ -121,7 +121,10 @@ impl<T: Serialize + Send + 'static> Actor for SinkHolderActor<T> {
         Ok(args)
     }
 
-    #[expect(clippy::iter_over_hash_type, reason = "There is no difference in which order we stop sinks")]
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "There is no difference in which order we stop sinks"
+    )]
     async fn on_stop(
         &mut self,
         _actor_ref: WeakActorRef<Self>,
@@ -196,21 +199,23 @@ impl<T: Serialize + Send + 'static> Message<RemoveSink> for SinkHolderActor<T> {
 impl<T: Clone + Serialize + Send + 'static> Message<DistributeMessage<T>> for SinkHolderActor<T> {
     type Reply = ();
 
-    #[expect(clippy::iter_over_hash_type, reason = "There is no difference in which order we distribute message")]
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "There is no difference in which order we distribute message"
+    )]
     async fn handle(
         &mut self,
         DistributeMessage { item }: DistributeMessage<T>,
-        ctx: &mut Context<Self, Self::Reply>,
+        _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         for (sink_id, sink) in &self.sinks {
             match sink.tell(SendToSink { item: item.clone() }).await {
                 Ok(()) => {}
-                Err(SendError::MailboxFull(_) | SendError::Timeout(_)) => {
-                    // Removing slow sinks, which can not read messages in time.
-                    // Sink closing, and therefore sink actor closing is handled in `on_link_died`.
-                    let _ = ctx.actor_ref().tell(RemoveSink { id: *sink_id }).await;
+                Err(send_err) => {
+                    tracing::warn!(
+                        "Failed to send message to sink: {sink_id} with err: {send_err:?}"
+                    );
                 }
-                _ => {}
             }
         }
     }
@@ -274,12 +279,29 @@ impl<T: Clone + Serialize + Send + 'static> Actor for StreamerActor<T> {
 #[cfg(test)]
 mod tests {
     use jsonrpsee::{RpcModule, SubscriptionSink, core::server::Subscription, rpc_params};
-    use tokio::sync::mpsc;
+    use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
     use super::*;
 
-    async fn make_sink() -> (SubscriptionSink, Subscription) {
-        let (tx, mut rx) = mpsc::unbounded_channel::<SubscriptionSink>();
+    pub struct NumSinks;
+
+    impl<T: Clone + Serialize + Send + 'static> Message<NumSinks> for SinkHolderActor<T> {
+        type Reply = usize;
+
+        async fn handle(
+            &mut self,
+            _msg: NumSinks,
+            _ctx: &mut Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            self.sinks.len()
+        }
+    }
+
+    async fn make_module() -> (
+        RpcModule<UnboundedSender<SubscriptionSink>>,
+        UnboundedReceiver<SubscriptionSink>,
+    ) {
+        let (tx, rx) = mpsc::unbounded_channel::<SubscriptionSink>();
 
         let mut module = RpcModule::new(tx);
         module
@@ -294,7 +316,13 @@ mod tests {
                 },
             )
             .unwrap();
+        (module, rx)
+    }
 
+    async fn make_sink(
+        module: &mut RpcModule<UnboundedSender<SubscriptionSink>>,
+        rx: &mut UnboundedReceiver<SubscriptionSink>,
+    ) -> (SubscriptionSink, Subscription) {
         // Client side of the subscription, fully in-process
         let sub = module
             .subscribe_unbounded("subscribe", rpc_params![])
@@ -306,8 +334,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sink_test_1() {
-        let (sink, mut sub) = make_sink().await;
+    async fn sink_actor_receives_sends() {
+        let (mut module, mut rx) = make_module().await;
+        let (sink, mut sub) = make_sink(&mut module, &mut rx).await;
+        let sink = SubscriptionSinkTyped::<u32>::new(sink);
+
+        let sink_actor =
+            SubscriptionSinkActor::spawn(SubscriptionSinkActor::new(sink, |x: &u32| x % 2 == 0));
+
+        for i in 0..4 {
+            sink_actor.tell(SendToSink { item: i }).await.unwrap();
+        }
+
+        let (a, _) = sub.next::<u32>().await.unwrap().unwrap();
+        let (b, _) = sub.next::<u32>().await.unwrap().unwrap();
+        assert_eq!((a, b), (0, 2));
+    }
+
+    #[tokio::test]
+    async fn sink_actor_stops_when_sink_closes() {
+        let (mut module, mut rx) = make_module().await;
+        let (sink, sub) = make_sink(&mut module, &mut rx).await;
+        let sink = SubscriptionSinkTyped::<u32>::new(sink);
+
+        let sink_actor =
+            SubscriptionSinkActor::spawn(SubscriptionSinkActor::new(sink, |x: &u32| x % 2 == 0));
+
+        drop(sub);
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if !sink_actor.is_alive() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        })
+        .await
+        .expect("sink actor have not stopped after client disconnect");
+    }
+
+    #[tokio::test]
+    async fn sink_holder_add_one_sink_distribute() {
+        let (mut module, mut rx) = make_module().await;
+        let (sink, mut sub) = make_sink(&mut module, &mut rx).await;
         let sink = SubscriptionSinkTyped::<u32>::new(sink);
 
         let holder = SinkHolderActor::spawn(SinkHolderActor::new());
@@ -326,5 +396,137 @@ mod tests {
         let (a, _) = sub.next::<u32>().await.unwrap().unwrap();
         let (b, _) = sub.next::<u32>().await.unwrap().unwrap();
         assert_eq!((a, b), (0, 2));
+    }
+
+    #[tokio::test]
+    async fn sink_holder_add_two_sinks_distribute() {
+        let (mut module, mut rx) = make_module().await;
+        let (sink1, mut sub1) = make_sink(&mut module, &mut rx).await;
+        let (sink2, mut sub2) = make_sink(&mut module, &mut rx).await;
+        let sink1 = SubscriptionSinkTyped::<u32>::new(sink1);
+        let sink2 = SubscriptionSinkTyped::<u32>::new(sink2);
+
+        let holder = SinkHolderActor::spawn(SinkHolderActor::new());
+
+        holder
+            .tell(AddSink {
+                sink: sink1,
+                filter: |x: &u32| x % 2 == 0,
+            })
+            .await
+            .unwrap();
+
+        holder
+            .tell(AddSink {
+                sink: sink2,
+                filter: |x: &u32| x % 3 == 0,
+            })
+            .await
+            .unwrap();
+
+        for i in 0..6 {
+            holder.tell(DistributeMessage { item: i }).await.unwrap();
+        }
+
+        let (a, _) = sub1.next::<u32>().await.unwrap().unwrap();
+        let (b, _) = sub1.next::<u32>().await.unwrap().unwrap();
+        assert_eq!((a, b), (0, 2));
+
+        let (a, _) = sub2.next::<u32>().await.unwrap().unwrap();
+        let (b, _) = sub2.next::<u32>().await.unwrap().unwrap();
+        assert_eq!((a, b), (0, 3));
+    }
+
+    #[tokio::test]
+    async fn sink_holder_add_two_sinks_one_ends_get_removed() {
+        let (mut module, mut rx) = make_module().await;
+        let (sink1, mut sub1) = make_sink(&mut module, &mut rx).await;
+        let (sink2, sub2) = make_sink(&mut module, &mut rx).await;
+        let sink1 = SubscriptionSinkTyped::<u32>::new(sink1);
+        let sink2 = SubscriptionSinkTyped::<u32>::new(sink2);
+
+        let holder = SinkHolderActor::spawn(SinkHolderActor::new());
+
+        holder
+            .tell(AddSink {
+                sink: sink1,
+                filter: |x: &u32| x % 2 == 0,
+            })
+            .await
+            .unwrap();
+
+        holder
+            .tell(AddSink {
+                sink: sink2,
+                filter: |x: &u32| x % 3 == 0,
+            })
+            .await
+            .unwrap();
+
+        drop(sub2);
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if holder.ask(NumSinks).await.unwrap() < 2 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        })
+        .await
+        .expect("sink have not dropped actor after client disconnect");
+
+        for i in 0..4 {
+            holder.tell(DistributeMessage { item: i }).await.unwrap();
+        }
+
+        let (a, _) = sub1.next::<u32>().await.unwrap().unwrap();
+        let (b, _) = sub1.next::<u32>().await.unwrap().unwrap();
+        assert_eq!((a, b), (0, 2));
+    }
+
+    #[tokio::test]
+    async fn streamer_streams_to_holder() {
+        let (mut module, mut rx) = make_module().await;
+        let (sink1, mut sub1) = make_sink(&mut module, &mut rx).await;
+        let (sink2, mut sub2) = make_sink(&mut module, &mut rx).await;
+        let sink1 = SubscriptionSinkTyped::<u32>::new(sink1);
+        let sink2 = SubscriptionSinkTyped::<u32>::new(sink2);
+
+        let holder = SinkHolderActor::spawn(SinkHolderActor::new());
+
+        holder
+            .tell(AddSink {
+                sink: sink1,
+                filter: |x: &u32| x % 2 == 0,
+            })
+            .await
+            .unwrap();
+
+        holder
+            .tell(AddSink {
+                sink: sink2,
+                filter: |x: &u32| x % 3 == 0,
+            })
+            .await
+            .unwrap();
+
+        let t_stream = async_stream::stream! {
+            for i in 0..6 {
+                yield i;
+            }
+        }
+        .boxed();
+        let _streamer = StreamerActor::spawn(StreamerActor::new(holder, t_stream));
+
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+
+        let (a, _) = sub1.next::<u32>().await.unwrap().unwrap();
+        let (b, _) = sub1.next::<u32>().await.unwrap().unwrap();
+        assert_eq!((a, b), (0, 2));
+
+        let (a, _) = sub2.next::<u32>().await.unwrap().unwrap();
+        let (b, _) = sub2.next::<u32>().await.unwrap().unwrap();
+        assert_eq!((a, b), (0, 3));
     }
 }

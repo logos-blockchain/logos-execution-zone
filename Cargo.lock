@@ -11226,6 +11226,7 @@ dependencies = [
  "common",
  "jsonrpsee",
  "sequencer_service_protocol",
+ "serde",
 ]
 
 [[package]]
