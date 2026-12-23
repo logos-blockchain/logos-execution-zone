@@ -7,6 +7,25 @@ license = { workspace = true }
 [lints]
 workspace = true
 
+[dependencies]
+era_core.workspace = true
+
+borsh.workspace = true
+libloading.workspace = true
+thiserror.workspace = true
+
+[features]
+default = []
+# A library of the current era, for tests to replay as a past one.
+test-utils = []
+
 [build-dependencies]
 era_builder.workspace = true
 era_core.workspace = true
+
+[dev-dependencies]
+common = { workspace = true, features = ["test-utils"] }
+sequencer_genesis.workspace = true
+sequencer_stake_core.workspace = true
+system_accounts.workspace = true
+tempfile.workspace = true
