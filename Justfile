@@ -60,7 +60,17 @@ build-checked-guest package bin out pad="" features="":
         cargo +risc0 build --release -p {{package}} --bin {{bin}} --target "$target" -Z json-target-spec \
         -Z build-std=alloc,core,proc_macro,panic_abort,std -Z build-std-features=compiler-builtins-mem \
         ${features:+--no-default-features --features "$features"}
-    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}} {{out}} {{pad}}
+    just build-checked-kernel
+    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}} {{out}} {{pad}} \
+        --kernel target/checked/riscv32im-risc0-zkvm-elf/release/lez_kernel
+
+# Build our kernel, which checked guests run under, the way risc0-build builds a kernel.
+build-checked-kernel:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    flags=(-C passes=lower-atomic -C link-arg=-Ttext=0xc0000000 -C link-arg=--fatal-warnings -C panic=abort)
+    CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")" CARGO_TARGET_DIR=target/checked \
+        cargo +risc0 build --release -p lez_kernel --target riscv32im-risc0-zkvm-elf
 
 # Replace the system program artifacts with rewritten checked-target builds, to run the existing
 # tests against the rewriter. Local builds: do not commit the result.

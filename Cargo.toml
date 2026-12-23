@@ -43,6 +43,7 @@ members = [
   "lez/wallet",
   "lez/common",
   "lez/logging",
+  "lez/kernel",
   "lez/programs",
   "lez/programs/bridge",
   "lez/programs/system_upgrader",
@@ -136,6 +137,9 @@ risc0-zkvm = { version = "3.1.0", default-features = false, features = ['std'] }
 risc0-build = "3.0.7"
 risc0-binfmt = "3.0.6"
 risc0-zkos-v1compat = "=2.2.3"
+risc0-zkvm-platform = "=2.2.3"
+include_bytes_aligned = "0.1"
+no_std_strings = "0.1.3"
 kameo = "0.22.2"
 kameo_actors = "0.8.1"
 anyhow = "1.0.98"

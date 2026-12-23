@@ -25,7 +25,7 @@ mod riscv;
 
 const EHDR_SIZE: u32 = 52;
 const PHDR_SIZE: u32 = 32;
-const USAGE: &str = "usage: checked_build <elf> <out.bin> [--pad]";
+const USAGE: &str = "usage: checked_build <elf> <out.bin> [--pad] [--kernel <elf>]";
 
 struct Segment {
     vaddr: u32,
@@ -240,15 +240,23 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let input = args.next().context(USAGE)?;
     let output = args.next().context(USAGE)?;
-    let pad = match args.next().as_deref() {
-        None => false,
-        Some("--pad") => true,
-        Some(other) => anyhow::bail!("unknown argument {other}\n{USAGE}"),
-    };
+    let mut pad = false;
+    // risc0's own kernel unless another is given.
+    let mut kernel = V1COMPAT_ELF.to_vec();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--pad" => pad = true,
+            "--kernel" => {
+                let path = args.next().context(USAGE)?;
+                kernel = std::fs::read(&path).with_context(|| format!("reading {path}"))?;
+            }
+            other => anyhow::bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
 
     let data = std::fs::read(&input).with_context(|| format!("reading {input}"))?;
     let elf = rewrite_elf(&data, pad)?;
-    let binary = ProgramBinary::new(&elf, V1COMPAT_ELF);
+    let binary = ProgramBinary::new(&elf, &kernel);
     let image_id = binary.compute_image_id()?;
     std::fs::write(&output, binary.encode()).with_context(|| format!("writing {output}"))?;
 
