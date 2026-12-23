@@ -14,7 +14,7 @@ use crate::{
         MessageBody, MessageData, PdaSeed, PrivateAccountKind, ProgramHeader, ProgramId,
         Publication, Response, ValidityWindows, immutable_mirror_commitment,
     },
-    recovery::{RecipientEncryption, RecoveryBinding},
+    recovery::{RecipientEncryption, RecoveryBinding, RecoveryInput},
 };
 
 /// `circuit_io` is shared by host and guest, so this can't live in the host-only `error` module.
@@ -227,7 +227,7 @@ pub struct ProvingInput {
     /// `dummy_inputs` carry their own ciphertexts and are checked against it, not padded.
     pub ciphertext_padding: Option<u32>,
     /// Data to construct notes for asynchronous messages to private actors.
-    pub recoveries: Vec<RecipientEncryption>,
+    pub recoveries: Vec<RecoveryInput>,
     /// Indices of private async messages in order of execution which the environment will execute
     /// as calls.
     pub private_promotions: BTreeSet<u64>,

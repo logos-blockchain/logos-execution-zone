@@ -5684,7 +5684,10 @@ fn prove_and_settle(
             private_witnesses,
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
-            recoveries,
+            recoveries: recoveries
+                .into_iter()
+                .map(lee::RecoveryInput::Recipient)
+                .collect(),
             private_promotions: BTreeSet::new(),
             fee: None,
         },

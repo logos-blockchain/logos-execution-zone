@@ -32,6 +32,19 @@ pub struct RecipientEncryption {
     pub esk: EphemeralSecretKey,
 }
 
+/// Material to produce a recovery binding.
+#[derive(Clone, BorshSerialize, BorshDeserialize)]
+pub enum RecoveryInput {
+    /// A recipient of its own, under an encapsulation of its own.
+    Recipient(RecipientEncryption),
+    /// The alias under `opening` of the account of the private witness at `witness_index`, under
+    /// the encapsulation of that witness's note.
+    WitnessAlias {
+        witness_index: u32,
+        opening: [u8; 32],
+    },
+}
+
 /// Binding allowing to recover a blinded address for the appropriate key owner.
 #[derive(BorshSerialize, BorshDeserialize)]
 #[cfg_attr(any(feature = "host", test), derive(Debug, Clone, PartialEq, Eq))]
@@ -78,31 +91,41 @@ impl Recipient {
 impl RecipientEncryption {
     #[must_use]
     pub fn bind_recovery(&self) -> RecoveryBinding {
-        let (shared_secret, epk) =
-            SharedSecretKey::encapsulate_deterministic(&self.recipient.vpk, &self.esk);
-        self.bind_recovery_under(&shared_secret, epk)
-    }
-
-    /// [`Self::bind_recovery`] under an encapsulation already made toward this recipient's
-    /// viewing key with this `esk`.
-    #[must_use]
-    pub fn bind_recovery_under(
-        &self,
-        shared_secret: &SharedSecretKey,
-        epk: EphemeralPublicKey,
-    ) -> RecoveryBinding {
         let Recipient {
             npk,
-            vpk: _,
+            vpk,
             kind,
             opening,
         } = &self.recipient;
-        let address = self.recipient.address();
+        let (shared_secret, epk) = SharedSecretKey::encapsulate_deterministic(vpk, &self.esk);
+        RecoveryBinding::seal(
+            self.recipient.account_id(),
+            npk,
+            kind,
+            *opening,
+            &shared_secret,
+            epk,
+        )
+    }
+}
+
+impl RecoveryBinding {
+    /// `account_id`, the recipient data and the encapsulation must belong together.
+    #[must_use]
+    pub fn seal(
+        account_id: AccountId,
+        npk: &NullifierPublicKey,
+        kind: &PrivateAccountKind,
+        opening: Option<[u8; 32]>,
+        shared_secret: &SharedSecretKey,
+        epk: EphemeralPublicKey,
+    ) -> Self {
+        let address = opening.map_or(account_id, |opening| account_id.blinded(&opening));
         let mut plaintext =
             borsh::to_vec(&(npk, kind, opening)).expect("borsh serialization is infallible");
         plaintext.resize(PLAINTEXT_LEN, 0);
         apply_keystream(&mut plaintext, KEY_DOMAIN, shared_secret, address.value());
-        RecoveryBinding {
+        Self {
             address,
             note: EncryptedNote {
                 epk,

@@ -10,7 +10,8 @@ use borsh::BorshSerialize;
 use lee_core::{
     AuthorizationSecretKey, BlockId, Commitment, DUMMY_COMMITMENT_HASH, DummyOutput,
     MembershipProof, MessageWitness, Nullifier, NullifierWitness, PrivacyPreservingCircuitOutput,
-    PrivateWitness, RecipientEncryption, RegularKey, RootCall, Timestamp, WitnessKind,
+    PrivateWitness, RecipientEncryption, RecoveryInput, RegularKey, RootCall, Timestamp,
+    WitnessKind,
     account::{Account, AccountId, Actor, ActorState, Balance, Nonce},
     execution_state::{Delivery, ExecutionError, TransactionEntry},
     native_token::{
@@ -170,7 +171,10 @@ pub fn binding(
     let (output, proof) = execute_and_prove(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(vec![public], []), []),
-            recoveries,
+            recoveries: recoveries
+                .into_iter()
+                .map(RecoveryInput::Recipient)
+                .collect(),
             ..proving_input(root(public, script))
         },
         &Simulation::default(),

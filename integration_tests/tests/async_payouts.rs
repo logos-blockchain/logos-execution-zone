@@ -13,7 +13,8 @@ use integration_tests::{
 };
 use lee::{
     AccountId, Actor, PrivacyPreservingTransaction, ProvingInput, PublicExecutionContext,
-    Publication, RecipientEncryption, SenderPresentation, execute_and_prove_with_cross_messages,
+    Publication, RecipientEncryption, RecoveryInput, SenderPresentation,
+    execute_and_prove_with_cross_messages,
     privacy_preserving_transaction::{circuit::ProgramCatalog, message::Message},
     program::Program,
     test_utils::privacy_witness_for,
@@ -146,7 +147,10 @@ fn prove_trade(
             private_witnesses: vec![witness],
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
-            recoveries,
+            recoveries: recoveries
+                .into_iter()
+                .map(RecoveryInput::Recipient)
+                .collect(),
             private_promotions: BTreeSet::new(),
             fee: Some(lee_core::FeeTransfer {
                 payer: input,

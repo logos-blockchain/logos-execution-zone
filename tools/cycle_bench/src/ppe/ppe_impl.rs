@@ -19,8 +19,8 @@ use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, DummyInput, DummyOutput, EncryptedNote,
     EphemeralSecretKey, FeeTransfer, MessageWitness, NullifierPublicKey, NullifierSecretKey,
     NullifierWitness, PrivacyPreservingCircuitOutput, PrivateAccountKind, PrivateWitness,
-    PublicationMode, Recipient, RecipientEncryption, RegularKey, RootCall, SharedSecretKey,
-    WitnessKind,
+    PublicationMode, Recipient, RecipientEncryption, RecoveryInput, RegularKey, RootCall,
+    SharedSecretKey, WitnessKind,
     account::{Account, AccountId, Actor},
     encryption::{Ciphertext, MlKem768EncapsulationKey, ViewingPublicKey},
     execution_state::TransactionEntry,
@@ -262,20 +262,6 @@ fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
     let funded = Account::funded(SENDER_BALANCE);
     let (sender_id, mut sender_witness) = private_account(TAG, Some(funded.clone()));
     let nsk = NullifierSecretKey::from(&AuthorizationSecretKey([TAG; 32]));
-    let note_esk = EphemeralSecretKey::new(
-        &sender_id,
-        &sender_witness.random_seed,
-        &funded.nonce.private_account_nonce_increment(&nsk),
-    );
-    let recovery = |esk| RecipientEncryption {
-        recipient: Recipient {
-            npk: NullifierPublicKey::from(&nsk),
-            vpk: sender_witness.vpk.clone(),
-            kind: PrivateAccountKind::Regular,
-            opening: Some(ALIAS_OPENING),
-        },
-        esk,
-    };
     let fee = |refund_to| FeeTransfer {
         payer: sender_id,
         recipient: FEE_INBOX_ID,
@@ -287,11 +273,23 @@ fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
         FeeCase::None => (None, Vec::new()),
         FeeCase::SeparateRecoveryKey => (
             Some(fee(None)),
-            vec![recovery(EphemeralSecretKey(random_bytes()))],
+            vec![RecoveryInput::Recipient(RecipientEncryption {
+                recipient: Recipient {
+                    npk: NullifierPublicKey::from(&nsk),
+                    vpk: sender_witness.vpk.clone(),
+                    kind: PrivateAccountKind::Regular,
+                    opening: Some(ALIAS_OPENING),
+                },
+                esk: EphemeralSecretKey(random_bytes()),
+            })],
         ),
-        FeeCase::NoteRecoveryKey | FeeCase::WalletNoteRecoveryKey => {
-            (Some(fee(None)), vec![recovery(note_esk)])
-        }
+        FeeCase::NoteRecoveryKey | FeeCase::WalletNoteRecoveryKey => (
+            Some(fee(None)),
+            vec![RecoveryInput::WitnessAlias {
+                witness_index: 0,
+                opening: ALIAS_OPENING,
+            }],
+        ),
         FeeCase::PublicRefundTarget => (Some(fee(Some(REFUND_TARGET_ID))), Vec::new()),
     };
     let dummy_inputs = if matches!(case, FeeCase::WalletNoteRecoveryKey) {

@@ -21,7 +21,7 @@ pub use encryption::{
 pub use frame::{from_frame, to_borsh_frame, to_frame};
 pub use nullifier::{AuthorizationSecretKey, Nullifier, NullifierPublicKey, NullifierSecretKey};
 pub use program::PrivateAccountKind;
-pub use recovery::{Recipient, RecipientEncryption, RecoveryBinding};
+pub use recovery::{Recipient, RecipientEncryption, RecoveryBinding, RecoveryInput};
 pub use sealing::{InvalidPublicationMode, SealedMessage, publish_messages};
 
 pub mod account;
