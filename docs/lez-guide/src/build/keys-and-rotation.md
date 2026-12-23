@@ -1,6 +1,6 @@
 # Keys, nonces and rotation
 
-The wallet does not keep one key for a public account: every transaction it signs names a fresh key for the account's next nonce, and the chain tracks only the current one. Per-nonce rotation came with [bunker mode](https://github.com/logos-blockchain/logos-execution-zone/pull/1135): the chain stores only a hash of the current public key, and the key itself appears only beside a signature (`lee/state_machine/src/signature/schnorr.rs`). Since the wallet never signs twice with one key, a public key it has revealed on chain is already retired and no longer controls the account.
+The wallet does not keep one key for a public account: every transaction it signs names a fresh key for the account's next nonce, and the chain tracks only the current one. Per-nonce rotation came with [bunker mode](https://github.com/logos-blockchain/logos-execution-zone/pull/1135): the chain stores only a hash of the current public key, and the key itself appears only beside a signature (`lee/signature_schemes/src/schnorr.rs`). Since the wallet never signs twice with one key, a public key it has revealed on chain is already retired and no longer controls the account.
 
 ## What a public account is
 
@@ -9,16 +9,16 @@ You hold one 32-byte secret, and the wallet derives a key pair per nonce from it
 The account id is fixed for life, derived from the nonce-0 key alone:
 
 ```text
-id = SHA256(prefix ‖ SHA256(type prefix ‖ commitment of the nonce-0 key))
+id = SHA256(prefix ‖ key type ‖ commitment of the nonce-0 key)
 ```
 
-That is a double hash with a per-key-type prefix, `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Every stored key names its scheme, a `KeyType` (`lee/state_machine/core/src/signing_key.rs`): the list is append-only and holds only `Schnorr` today, so more schemes can be added later.
+That is `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Every stored key names its scheme by a type byte, which the id hashes without interpreting. The byte's values are a `KeyType` (`lee/signature_schemes/src/lib.rs`): the list is append-only and holds only `Schnorr` today, so more schemes can be added later.
 
 Because the id commits to the first key and nothing else, rotation changes what signs without changing where you are.
 
 ## Where the current key lives
 
-In an actor state. The `signature` system program holds each account's current key type, a commitment to its signing key, and a rotation count: the number of times the key has been set (`lee/state_machine/core/src/signing_key.rs`). Every signed transaction and every `SetKey` adds one, so the count equals the nonce until a manual rotation. Only that program writes the record, and only on a `SetKey` message. Publicly its handler is native, run by the state machine rather than a guest (`lee/state_machine/src/signature/program.rs`).
+In an actor state. The `signature` system program holds each account's current key type, a commitment to its signing key, and a rotation count: the number of times the key has been set (`lee/state_machine/core/src/signing_key.rs`). Every signed transaction and every `SetKey` adds one, so the count equals the nonce until a manual rotation. Only that program writes the record. For a public account it does so only on a `SetKey` message, and its handler is native, run by the state machine rather than a guest (`lee/state_machine/src/signature/program.rs`); a private account's record is written in the proof ([Private accounts](#private-accounts)).
 
 So "what key does this account use now" is a state read, not something you can compute from the id.
 
@@ -27,7 +27,7 @@ So "what key does this account use now" is a state read, not something you can c
 `--scope all` prints the signature program's record alongside the balance, captured on a local devnet:
 
 ```
-$ wallet account get --scope all --account-id Public/7VDm7YRP...
+$ wallet account get --scope all --account-id Public/4qnUmQnD...
 Balance 9999944009032, nonce 9
 Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 00e927d53f9453e95c048342959d29e116b739e9d263f686a9aecbb9f3bfe00d5d09000000000000000000000000000000
@@ -36,7 +36,7 @@ Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 Send one transaction from it:
 
 ```
-$ wallet auth-transfer send --from Public/7VDm7YRP... --to alice --amount 1
+$ wallet auth-transfer send --from Public/4qnUmQnD... --to alice --amount 1
 Transaction hash is 34bbded2aa32730d4f8b9f84a383c52b5537c5529829f1da1893f3dbb96eb8fd
 Transaction is included in block 590
 ```
@@ -44,13 +44,21 @@ Transaction is included in block 590
 Then read it again:
 
 ```
-$ wallet account get --scope all --account-id Public/7VDm7YRP...
+$ wallet account get --scope all --account-id Public/4qnUmQnD...
 Balance 9999944004599, nonce 10
 Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 005cf79f6021860f8401a84798f0398260c28b4e71647b3dd38a64a24727427a0d0a000000000000000000000000000000
 ```
 
 The nonce went from 9 to 10, the key changed from `00e927d5…` to `005cf79f…` and the rotation count, the record's last 16 bytes, from 9 to 10, while the account id did not move. The next signature is checked against that record, held by the signature program `4bfm5whU…`, so rotation needs no announcement: it is a message like any other. Each signer's signature actor sends itself a `SetKey` for the key the transaction committed to, and that message runs last, after everything else the transaction does, so nothing within the transaction sees the new key. It happens even when a transaction reverts after its fee is charged: the effects are dropped, but every signer's key rotates and its nonce advances.
+
+## Private accounts
+
+A regular private account signs too, inside its proof. Its id commits to its initial key, derived from its authorization secret key `ask` ([Derivations](../reference/derivations.md#keys)), and the signature program holds its current key and rotation count in the account's private state, so the record and every rotation stay off chain.
+
+`ask` never reaches the prover. A [private witness](transactions.md#private-transactions) that authorizes carries the nullifier secret key, a signature and the account's next key (`PrivateAuthorization`, `lee/state_machine/core/src/circuit_io.rs`). For each such witness the executor sends the account's signature actor one `Authorize` message, after the root call and the fee and before any other rotation. All private signers sign one digest, covering the transaction's root call and every private signer's next key in witness order (`private_authorization_digest`, `lee/state_machine/core/src/signing_key.rs`). The signature program's guest, run in the proof, checks the signature against the stored key, or against the initial key when none is stored, and stores the next key at one past the rotation count (`lez/programs/signature/core/src/lib.rs`). A wrong signature fails the proof.
+
+A witness that only nullifies, as a recipient's does, does not sign, and its key does not rotate.
 
 ## What a transaction carries
 

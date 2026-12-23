@@ -51,7 +51,8 @@ Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src
 | `UndeclaredCrossMessageSender` | a predicted message comes from an actor that is not declared public |
 | `UnmarkedPrivateSigner` | a declared private signer that no authorized witness marks |
 | `UnheldGrant` | a sync message attaches a grant its sender does not hold |
-| `UnwitnessedFeePayer`, `FeePayerWithoutAuthorization` | the fee payer is not a witnessed private account, or its witness lacks the authorization key |
+| `UnwitnessedFeePayer`, `FeePayerWithoutAuthorization` | the fee payer is not a witnessed private account, or its witness does not sign |
+| `AuthorizationWithoutRoot` | a private witness signs a transaction that has no root call to sign over |
 | `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary` | a boundary step, or the message at it, does not match the execution, or the execution did not consume the boundary exactly |
 
 The predicted message and boundary errors (`MissingPredictedCrossMessages`, `UnusedPredictedCrossMessages`, `UndeclaredCrossMessageSender`, `BoundaryMismatch`, `CrossMessageMismatch`, `IncompleteBoundary`) mean the prover and the sequencer disagree about what crossed, usually because a client built the transaction by hand rather than through the wallet.

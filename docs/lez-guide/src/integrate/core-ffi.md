@@ -52,7 +52,7 @@ Seventy functions, in groups mostly matching the CLI:
 | Lifecycle | `create_new`, `open`, `save`, `destroy`, `restore_data`, `set_password`, `storage_is_encrypted` |
 | Accounts | create public and private, import either, list, resolve, read, balance, account view, initial key |
 | Transfers | six shapes: `public`, `shielded`, `deshielded`, `private`, `shielded_owned`, `private_owned` |
-| Keys | export and rebuild private account keys, including from raw bytes |
+| Keys | export and rebuild private account keys, including from raw bytes: `FfiPrivateAccountKeys` holds the npk, the vpk and the `initial_key` a sender needs |
 | PDAs | derive a public or private PDA account id |
 | Pending | list and receive |
 | Program loader | create and update a header, write a segment, deploy, update |

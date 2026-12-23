@@ -6,7 +6,7 @@ Every piece of state a program keeps is an actor on some account. The kind of ac
 |---|---|---|---|---|
 | Public, key-owned | everyone | the sequencer, in any transaction that declares it | the owner's signature | SyncMessage or AsyncMessage, from any transaction that declares it |
 | Public PDA | everyone | the sequencer, in any transaction that declares it | the program, by seed | SyncMessage or AsyncMessage, from any transaction that declares it |
-| Private, regular | the owner | the owner, in their own proof | the owner's authorization key (`ask`) | SyncMessage from the owner's own transaction; AsyncMessage from anyone |
+| Private, regular | the owner | the owner, in their own proof | a signature by the owner's signing key, derived from `ask` | SyncMessage from the owner's own transaction; AsyncMessage from anyone |
 | Private PDA | the key holder | the key holder | the program, by seed | same as private |
 | Group-owned private PDA | every group member | any group member | the program, by seed | same as private |
 | The mailbox | clear: everyone; sealed: the recipient (and the sender) | nobody; messages wait | not applicable | AsyncMessage |

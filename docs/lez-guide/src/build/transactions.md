@@ -42,7 +42,7 @@ A public transaction pays for execution and for the bytes it adds to the block. 
 
 ## Private transactions
 
-A private transaction involves at least one private account. For each one, its owner hands the prover a private witness: the account's keys and what is needed to spend its current version (`PrivateWitness`, `lee/state_machine/core/src/circuit_io.rs`). It stays on the machine that proves, which for the reference wallet is the owner's. This is a different thing from a public witness entry, which is published signature data. An authorized private witness can mark actors of its account, listed in `signer_programs`, for a grant at the root ([Authorization](authorization.md#where-a-grant-comes-from)).
+A private transaction involves at least one private account. For each one, its owner hands the prover a private witness: the account's nullifier secret key, what is needed to spend its current version and, when the witness authorizes, the owner's signature (`PrivateWitness`, `lee/state_machine/core/src/circuit_io.rs`). The authorization secret key stays with the owner ([Private accounts](keys-and-rotation.md#private-accounts)). It stays on the machine that proves, which for the reference wallet is the owner's. This is a different thing from a public witness entry, which is published signature data. An authorized private witness can mark actors of its account, listed in `signer_programs`, for a grant at the root ([Authorization](authorization.md#where-a-grant-comes-from)).
 
 A private transaction's public part is:
 

@@ -47,7 +47,7 @@ cargo run --bin run_hello_world_with_authorization \
   $EXAMPLES/hello_world_with_authorization.bin <account> <payer>
 ```
 
-Authorization comes from a transaction signature for a public account, from its authorization secret key (`ask`, [Keys](private-accounts.md#keys)) for a private one, or from the seed of a program-derived account (PDA) that the sending program attaches (program 5). Covered by [Authorization](authorization.md).
+Authorization comes from a transaction signature for a public account, from a signature by its current signing key, derived from its authorization secret key (`ask`, [Keys](private-accounts.md#keys)), for a private one, or from the seed of a program-derived account (PDA) that the sending program attaches (program 5). Covered by [Authorization](authorization.md).
 
 Point the unauthorized runner at it:
 
