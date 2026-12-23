@@ -9,7 +9,6 @@ use std::{
 use anyhow::{Context as _, Result};
 
 use crate::{
-    check::START_UP,
     guards::{
         ADDI_S7, GP, JALR_S7, LUI_S7, MAX_RUN_COST, OUT_OF_GAS, S7, S8, S10, SP, Step, TP, TRAP,
         counter, exit_code, full_stack_check, jump_guard, memory_guard, stack_check,
@@ -72,9 +71,6 @@ struct Item {
     labels: Vec<u32>,
     /// How many of the instructions the checker counts as gas.
     cost: u32,
-    /// Instructions that go before the counter if a run starts here. Only the start-up code has
-    /// any.
-    before_counter: usize,
 }
 
 impl Item {
@@ -177,9 +173,9 @@ impl Layout {
     }
 
     /// Address of instruction `at` of item `index`.
-    fn site(&self, index: usize, item: &Item, at: usize) -> Result<u32> {
+    fn site(&self, index: usize, at: usize) -> Result<u32> {
         let addr = self.addrs.get(index).context("no such item")?;
-        let counter = if self.runs.contains_key(&index) && at >= item.before_counter {
+        let counter = if self.runs.contains_key(&index) {
             COUNTER_SIZE
         } else {
             0
@@ -403,9 +399,8 @@ fn replace(
     Ok((instructions, cost, taken))
 }
 
-/// Turns the code into items: replaces the start-up code and every instruction that needs it, and
-/// adds the guards. With `pad`, a `nop` goes before every item but the start-up code and takes its
-/// labels.
+/// Turns the code into items: drops the start-up code, replaces every instruction that needs it,
+/// and adds the guards. With `pad`, a `nop` goes before every item and takes its labels.
 fn lift(code: &Code, pad: bool) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     let mut labels = Vec::new();
@@ -413,33 +408,30 @@ fn lift(code: &Code, pad: bool) -> Result<Vec<Item>> {
     let mut rest = code.words.as_slice();
     while let Some((&word, after)) = rest.split_first() {
         labels.push(addr);
-        // The checker accepts the start-up code only right at the entry point, before its counter.
-        let is_entry = addr == code.entry;
-        let (instructions, cost, taken) = if is_entry {
+        // Our kernel sets `gp` and `sp` before the program starts, so the entry point becomes
+        // the instruction after the start-up code.
+        let (instructions, cost, taken) = if addr == code.entry {
             anyhow::ensure!(
                 is_start_up(rest),
                 "the entry point {addr:#x} is not risc0's start-up code"
             );
-            (START_UP.map(|start| (start, Fixup::None)).to_vec(), 0, 5)
+            (Vec::new(), 0, 5)
         } else {
             replace(code, addr, word, after)?
         };
 
         if !instructions.is_empty() {
-            if pad && !is_entry {
+            if pad {
                 items.push(Item {
                     code: vec![(NOP, Fixup::None)],
                     labels: std::mem::take(&mut labels),
                     cost: 1,
-                    before_counter: 0,
                 });
             }
-            let before_counter = if is_entry { instructions.len() } else { 0 };
             items.push(Item {
                 code: instructions,
                 labels: std::mem::take(&mut labels),
                 cost,
-                before_counter,
             });
         }
         addr = addr.wrapping_add(u32::try_from(taken)?.wrapping_mul(4));
@@ -461,7 +453,7 @@ fn widen(items: Vec<Item>, layout: &Layout, new: &BTreeMap<u32, u32>) -> Result<
             longer.push(item);
             continue;
         };
-        let site = layout.site(index, &item, item.code.len().saturating_sub(1))?;
+        let site = layout.site(index, item.code.len().saturating_sub(1))?;
         let mut jump = None;
         match fixup {
             Fixup::Branch(target)
@@ -473,7 +465,6 @@ fn widen(items: Vec<Item>, layout: &Layout, new: &BTreeMap<u32, u32>) -> Result<
                     code: vec![(JAL, Fixup::Jal(target))],
                     labels: Vec::new(),
                     cost: 1,
-                    before_counter: 0,
                 });
             }
             Fixup::Jal(target) if !fits(lookup(new, target)?.wrapping_sub(site), JAL_REACH) => {
@@ -616,17 +607,10 @@ pub fn rewrite(code: &Code, base: u32, pad: bool) -> Result<Rewritten> {
             run_starts.insert(addr);
         }
         let skip = layout.addrs.get(index.saturating_add(2)).copied();
-        let (before, after) = item
-            .code
-            .split_at_checked(item.before_counter)
-            .context("an item is shorter than its start")?;
-        for &instruction in before {
-            push(&mut words, instruction, skip, &layout, &labels)?;
-        }
         if let Some(cost) = cost {
             charge(&mut words, cost, &layout, &labels)?;
         }
-        for &instruction in after {
+        for &instruction in &item.code {
             push(&mut words, instruction, skip, &layout, &labels)?;
         }
     }
@@ -715,34 +699,33 @@ mod tests {
             .collect()
     }
 
-    /// The new code of `body`, without the start-up code, the entry's counter and the exits.
+    /// The new code of `body`, without the entry's counter and the exits.
     fn rewritten_body(body: &[u32], absolute: &[(u32, u32)]) -> Vec<u32> {
         let rewritten = rewrite(&code(body, absolute), NEW, false).unwrap();
         assert!(accepted(&rewritten));
         let end = rewritten.words.len().checked_sub(15).unwrap();
-        rewritten.words[START_UP.len().wrapping_add(2)..end].to_vec()
+        rewritten.words[2..end].to_vec()
     }
 
     #[test]
     fn rewrites_calls_unimp_and_addresses() {
         let rewritten = rewrite(&sample(), NEW, false).unwrap();
-        let function = NEW.wrapping_add(44);
+        let function = NEW.wrapping_add(24);
         let data = GLOBALS.wrapping_add(4);
-        let mut expected = START_UP.to_vec();
-        // +20: the entry's run, a call. The exits are at +120.
-        expected.extend(reaching(&counter(1), 96));
+        // The start-up code is gone, so the entry's run is the call. The exits are at +100.
+        let mut expected = reaching(&counter(1), 96);
         expected.push(set_j(0xef, 16));
-        // +32: what was unimp, a jump to the trap exit at +168.
+        // +12: what was unimp, a jump to the trap exit at +148.
         expected.extend(reaching(&counter(1), 84));
         expected.push(set_j(JAL, 128));
-        // +44: the function, up to its branch back to +44.
+        // +24: the function, up to its branch back to +24.
         expected.extend(reaching(&counter(3), 72));
         expected.extend([
             set_u(0x537, data),
             set_i(0x0005_0513, data),
             set_b(BRANCH, 0_u32.wrapping_sub(16)),
         ]);
-        // +64: the rest of the function. The guard of its return branches at +100.
+        // +44: the rest of the function. The guard of its return branches at +80.
         expected.extend(reaching(&counter(3), 52));
         expected.extend([set_u(0x5b7, function), set_i(0x0005_8593, function)]);
         expected.extend(reaching(&jump_guard(1), 56));
@@ -750,7 +733,7 @@ mod tests {
         expected.extend((OUT_OF_GAS..=TRAP).flat_map(exit_code));
         assert_eq!(rewritten.words, expected);
         assert_eq!(rewritten.entry, NEW);
-        let run_starts = [0, 32, 44, 64].map(|offset| NEW.wrapping_add(offset));
+        let run_starts = [0, 12, 24, 44].map(|offset| NEW.wrapping_add(offset));
         assert_eq!(rewritten.run_starts, BTreeSet::from(run_starts));
     }
 
@@ -839,12 +822,12 @@ mod tests {
         body[0] = set_b(BRANCH, 0x804);
         body[513] = RET;
         let rewritten = rewrite(&code(&body, &[]), NEW, true).unwrap();
-        // After the start-up code and its counter come a nop and, at +32, bne x0, x0 over the run
-        // that holds the jal: a counter and, at +44, the jal.
-        assert_eq!(rewritten.words[8], set_b(BRANCH ^ 0x1000, 16));
+        // After the entry's counter come a nop and, at +12, bne x0, x0 over the run that holds
+        // the jal: a counter and, at +24, the jal.
+        assert_eq!(rewritten.words[3], set_b(BRANCH ^ 0x1000, 16));
         let target = rewritten.labels.target(OLD.wrapping_add(2072)).unwrap();
-        let offset = target.wrapping_sub(NEW.wrapping_add(44));
-        assert_eq!(rewritten.words[11], set_j(JAL, offset));
+        let offset = target.wrapping_sub(NEW.wrapping_add(24));
+        assert_eq!(rewritten.words[6], set_j(JAL, offset));
         assert!(accepted(&rewritten));
     }
 
@@ -857,9 +840,9 @@ mod tests {
         body.extend(std::iter::repeat_n(NOP, usize::try_from(count).unwrap()));
         body.push(RET);
         let rewritten = rewrite(&code(&body, &[]), NEW, false).unwrap();
-        // After the start-up code and its counter: lui s7, addi s7, the guard and jalr ra.
-        assert_eq!(rewritten.words[7] & 0xfff, LUI_S7);
-        assert_eq!(rewritten.words[18], 0x000b_80e7);
+        // After the entry's counter: lui s7, addi s7, the guard and jalr ra.
+        assert_eq!(rewritten.words[2] & 0xfff, LUI_S7);
+        assert_eq!(rewritten.words[13], 0x000b_80e7);
         assert!(accepted(&rewritten));
     }
 

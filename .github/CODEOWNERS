@@ -129,6 +129,7 @@
 
 ## Checked programs
 /tools/checked_build/                         @erhant
+/lez/kernel/                                  @erhant
 
 ## Benchmarks
 /tools/cycle_bench/                           @moudyellaz @agureev

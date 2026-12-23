@@ -1507,8 +1507,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "elf",
+ "lez_kernel",
  "risc0-binfmt",
- "risc0-zkos-v1compat",
 ]
 
 [[package]]
@@ -5650,6 +5650,20 @@ name = "lez"
 version = "0.1.0"
 dependencies = [
  "sequencer_core",
+]
+
+[[package]]
+name = "lez_kernel"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "include_bytes_aligned",
+ "lee_core",
+ "no_std_strings",
+ "risc0-binfmt",
+ "risc0-zkvm",
+ "risc0-zkvm-platform",
+ "sha2 0.10.9",
 ]
 
 [[package]]

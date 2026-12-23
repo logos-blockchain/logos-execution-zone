@@ -2,7 +2,8 @@
 //!
 //! Takes a guest linked by `just build-checked-guest`, moves its code and data to where checked
 //! programs keep them, adds the guards, gas counters, exits and the run-start table, runs the
-//! checker and writes a risc0 program binary. With `--pad`, a `nop` goes before every instruction.
+//! checker and writes a risc0 program binary with our kernel, the only one that starts a checked
+//! program. With `--pad`, a `nop` goes before every instruction.
 
 #![expect(clippy::print_stdout, reason = "It's normal in this small cli")]
 
@@ -11,7 +12,6 @@ use std::collections::BTreeMap;
 use anyhow::{Context as _, Result};
 use elf::{ElfBytes, abi, endian::LittleEndian};
 use risc0_binfmt::ProgramBinary;
-use risc0_zkos_v1compat::V1COMPAT_ELF;
 
 use crate::layout::{CODE, GLOBALS, RUN_STARTS};
 
@@ -25,7 +25,7 @@ mod riscv;
 
 const EHDR_SIZE: u32 = 52;
 const PHDR_SIZE: u32 = 32;
-const USAGE: &str = "usage: checked_build <elf> <out.bin> [--pad]";
+const USAGE: &str = "usage: checked_build <elf> <kernel elf> <out.bin> [--pad]";
 
 struct Segment {
     vaddr: u32,
@@ -239,6 +239,7 @@ fn rewrite_elf(data: &[u8], pad: bool) -> Result<Vec<u8>> {
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let input = args.next().context(USAGE)?;
+    let kernel_path = args.next().context(USAGE)?;
     let output = args.next().context(USAGE)?;
     let pad = match args.next().as_deref() {
         None => false,
@@ -246,9 +247,10 @@ fn main() -> Result<()> {
         Some(other) => anyhow::bail!("unknown argument {other}\n{USAGE}"),
     };
 
+    let kernel = std::fs::read(&kernel_path).with_context(|| format!("reading {kernel_path}"))?;
     let data = std::fs::read(&input).with_context(|| format!("reading {input}"))?;
     let elf = rewrite_elf(&data, pad)?;
-    let binary = ProgramBinary::new(&elf, V1COMPAT_ELF);
+    let binary = ProgramBinary::new(&elf, &kernel);
     let image_id = binary.compute_image_id()?;
     std::fs::write(&output, binary.encode()).with_context(|| format!("writing {output}"))?;
 
@@ -284,6 +286,22 @@ mod tests {
             segment(data, vec![0; 4], data_size),
         ];
         write_elf(CODE.start, 0, &segments).unwrap()
+    }
+
+    #[test]
+    fn kernel_and_build_tool_agree() {
+        assert_eq!(layout::DATA, lez_kernel::DATA);
+        assert_eq!(layout::STACK_TOP, lez_kernel::STACK_TOP);
+        let exits = [
+            (guards::OUT_OF_GAS, lez_kernel::OUT_OF_GAS),
+            (guards::STACK_OVERFLOW, lez_kernel::STACK_OVERFLOW),
+            (guards::BAD_STACK, lez_kernel::BAD_STACK),
+            (guards::BAD_JUMP, lez_kernel::BAD_JUMP),
+            (guards::TRAP, lez_kernel::TRAP),
+        ];
+        for (ours, kernel) in exits {
+            assert_eq!(ours, u32::from(kernel));
+        }
     }
 
     #[test]
