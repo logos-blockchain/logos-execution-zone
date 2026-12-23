@@ -1,11 +1,13 @@
 use std::str::FromStr;
 
 use lee_core::{
+    AuthorizationSecretKey,
     account::AccountId,
     signing_key::{RotationCount, SigningKeyState},
 };
 use rand::{Rng as _, rngs::OsRng};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
+use signature_schemes::SecretDomain;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::{INITIAL_KEY_TYPE, KeyScheme, KeyType, Schnorr, SignatureScheme as _};
@@ -72,9 +74,23 @@ impl SigningSecret {
         key_type: KeyType,
         rotation_count: RotationCount,
     ) -> (Self, SigningKeyState) {
+        Self::derive(
+            SecretDomain::Public,
+            secret.value(),
+            key_type,
+            rotation_count,
+        )
+    }
+
+    fn derive(
+        domain: SecretDomain,
+        secret: &[u8; 32],
+        key_type: KeyType,
+        rotation_count: RotationCount,
+    ) -> (Self, SigningKeyState) {
         match key_type {
             KeyType::Schnorr => {
-                let (sk, pk) = signing_key::<Schnorr>(secret, rotation_count);
+                let (sk, pk) = keygen::<Schnorr>(domain, secret, rotation_count);
                 (Self::Schnorr(sk), Schnorr::key_state(&pk))
             }
         }
@@ -139,13 +155,76 @@ impl Signer {
     }
 }
 
+/// One private signer of a transaction: its key at its account's rotation count, and the key it
+/// rotates to.
+pub struct PrivateSigner {
+    secret: SigningSecret,
+    current: SigningKeyState,
+    next: SigningKeyState,
+}
+
+impl PrivateSigner {
+    /// Signs with the key of type `current` at `rotation_count` and rotates to the key of type
+    /// `next` at the next count.
+    #[must_use]
+    pub fn new(
+        ask: &AuthorizationSecretKey,
+        rotation_count: RotationCount,
+        current: KeyType,
+        next: KeyType,
+    ) -> Self {
+        let (secret, current_key) =
+            SigningSecret::derive(SecretDomain::Private, &ask.0, current, rotation_count);
+        let mut next_count = rotation_count;
+        next_count.increment();
+        Self {
+            secret,
+            current: current_key,
+            next: private_key_state(ask, next, next_count),
+        }
+    }
+
+    #[must_use]
+    pub const fn current(&self) -> SigningKeyState {
+        self.current
+    }
+
+    #[must_use]
+    pub const fn next(&self) -> SigningKeyState {
+        self.next
+    }
+
+    /// The scheme's authentication data over `digest`.
+    #[must_use]
+    pub fn auth_data(&self, digest: &[u8; 32]) -> Vec<u8> {
+        self.secret.auth_data(digest)
+    }
+}
+
 /// Seed for one key type at a rotation count; see [`signature_schemes::key_seed`].
+#[cfg(test)]
 fn key_seed(
     secret: &PublicAccountSecret,
     key_type: KeyType,
     rotation_count: RotationCount,
 ) -> [u8; 32] {
-    signature_schemes::key_seed(secret.value(), key_type, rotation_count)
+    signature_schemes::key_seed(
+        SecretDomain::Public,
+        secret.value(),
+        key_type,
+        rotation_count,
+    )
+}
+
+fn keygen<K: KeyScheme>(
+    domain: SecretDomain,
+    secret: &[u8; 32],
+    rotation_count: RotationCount,
+) -> (K::SecretKey, K::PublicKey) {
+    let mut seed = signature_schemes::key_seed(domain, secret, K::TYPE, rotation_count);
+    let keys = K::keygen(&seed);
+    seed.zeroize();
+    keys
 }
 
 /// The account's key pair of scheme `K` at `rotation_count`.
@@ -154,10 +233,7 @@ pub fn signing_key<K: KeyScheme>(
     secret: &PublicAccountSecret,
     rotation_count: RotationCount,
 ) -> (K::SecretKey, K::PublicKey) {
-    let mut seed = key_seed(secret, K::TYPE, rotation_count);
-    let keys = K::keygen(&seed);
-    seed.zeroize();
-    keys
+    keygen::<K>(SecretDomain::Public, secret.value(), rotation_count)
 }
 
 /// The account's key state at rotation count 0.
@@ -180,6 +256,22 @@ pub fn key_state(
     rotation_count: RotationCount,
 ) -> SigningKeyState {
     SigningSecret::new(secret, key_type, rotation_count).1
+}
+
+/// The private account's key state of type `key_type` at `rotation_count`.
+#[must_use]
+pub fn private_key_state(
+    ask: &AuthorizationSecretKey,
+    key_type: KeyType,
+    rotation_count: RotationCount,
+) -> SigningKeyState {
+    SigningSecret::derive(SecretDomain::Private, &ask.0, key_type, rotation_count).1
+}
+
+/// The private account's key state at rotation count 0.
+#[must_use]
+pub fn private_initial_key(ask: &AuthorizationSecretKey) -> SigningKeyState {
+    private_key_state(ask, INITIAL_KEY_TYPE, RotationCount(0))
 }
 
 #[cfg(test)]
@@ -279,7 +371,56 @@ mod tests {
         let secret = PublicAccountSecret::new([7; 32]);
         assert_eq!(
             key_state(&secret, KeyType::Schnorr, RotationCount(3)),
-            signature_schemes::key_state(secret.value(), KeyType::Schnorr, RotationCount(3))
+            signature_schemes::key_state(
+                SecretDomain::Public,
+                secret.value(),
+                KeyType::Schnorr,
+                RotationCount(3)
+            )
+        );
+    }
+
+    #[test]
+    fn private_key_state_is_deterministic() {
+        let ask = AuthorizationSecretKey([7; 32]);
+        assert_eq!(
+            private_key_state(&ask, KeyType::Schnorr, RotationCount(2)),
+            private_key_state(&ask, KeyType::Schnorr, RotationCount(2))
+        );
+        assert_ne!(
+            private_key_state(&ask, KeyType::Schnorr, RotationCount(2)),
+            private_key_state(&ask, KeyType::Schnorr, RotationCount(3))
+        );
+        assert_eq!(
+            private_initial_key(&ask),
+            signature_schemes::initial_key(SecretDomain::Private, &ask.0)
+        );
+    }
+
+    #[test]
+    fn private_and_public_keys_differ_for_equal_bytes() {
+        assert_ne!(
+            private_initial_key(&AuthorizationSecretKey([7; 32])),
+            initial_key(&PublicAccountSecret::new([7; 32]))
+        );
+    }
+
+    #[test]
+    fn a_private_signer_signs_under_its_key_state() {
+        let ask = AuthorizationSecretKey([7; 32]);
+        let digest = [1; 32];
+        let signer = PrivateSigner::new(&ask, RotationCount(4), KeyType::Schnorr, KeyType::Schnorr);
+        assert_eq!(
+            signer.current(),
+            private_key_state(&ask, KeyType::Schnorr, RotationCount(4))
+        );
+        assert_eq!(
+            signer.next(),
+            private_key_state(&ask, KeyType::Schnorr, RotationCount(5))
+        );
+        assert_eq!(
+            signature_schemes::verify(&signer.current(), &digest, &signer.auth_data(&digest)),
+            Ok(())
         );
     }
 

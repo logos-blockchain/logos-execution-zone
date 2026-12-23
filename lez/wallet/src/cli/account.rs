@@ -50,7 +50,8 @@ pub enum AccountSubcommand {
         /// Flag to get raw account data.
         #[arg(short, long)]
         raw: bool,
-        /// Display keys (pk for public accounts, npk/vpk for private accounts).
+        /// Display keys (initial key for public accounts, npk, vpk and initial key for private
+        /// accounts).
         #[arg(short, long)]
         keys: bool,
         /// Either 32 byte base58 account id string with privacy prefix or a label.
@@ -95,10 +96,10 @@ pub enum AccountSubcommand {
     /// Import external account.
     #[command(subcommand)]
     Import(ImportSubcommand),
-    /// Print the npk and vpk for a private account, one per line.
+    /// Print the npk, vpk and initial key for a private account, one per line.
     ///
-    /// Outputs two lines: npk (hex) then vpk (hex). Save to a file and share it
-    /// with senders so they can reference it with `--to-keys /path/to/file`.
+    /// Outputs three lines: npk (hex), vpk (hex), then the initial key (hex). Save to a file
+    /// and share it with senders so they can reference it with `--to-keys /path/to/file`.
     ///
     /// ```text
     /// wallet account show-keys --account-id Private/... > alice.keys
@@ -166,7 +167,8 @@ pub enum NewSubcommand {
         /// Defaults to a random value if not specified.
         derivation_id: Option<String>,
     },
-    /// Creates a key node and prints its npk and vpk, for senders who address its account by keys.
+    /// Creates a key node and prints its npk, vpk and initial key, for senders who address its
+    /// account by keys.
     PrivateAccountsKey {
         #[arg(long)]
         /// Chain index of a parent node.
@@ -238,6 +240,7 @@ impl NewSubcommand {
             "With vpk {}",
             hex::encode(key_chain.viewing_public_key.to_bytes())
         );
+        println!("With initial key {}", key_chain.initial_signing_key());
 
         wallet_core.store_persistent_data()?;
 
@@ -315,6 +318,7 @@ impl NewSubcommand {
             "With vpk {}",
             hex::encode(key_chain.viewing_public_key.to_bytes())
         );
+        println!("With initial key {}", key_chain.initial_signing_key());
 
         wallet_core.store_persistent_data()?;
 
@@ -459,6 +463,7 @@ impl AccountSubcommand {
                         "vpk {}",
                         hex::encode(acc.key_chain.viewing_public_key.to_bytes())
                     );
+                    println!("initial key {}", acc.key_chain.initial_signing_key());
                 }
             }
             Ok(())
@@ -621,6 +626,7 @@ impl AccountSubcommand {
             "{}",
             hex::encode(entry.key_chain.viewing_public_key.to_bytes())
         );
+        println!("{}", entry.key_chain.initial_signing_key());
         Ok(SubcommandReturnValue::Empty)
     }
 }
@@ -729,10 +735,7 @@ impl WalletSubcommand for ImportSubcommand {
                 let key_chain: KeyChain = serde_json::from_str(&key_chain_json)
                     .map_err(|err| anyhow::anyhow!("Invalid key chain JSON: {err}"))?;
                 let account = lee::Account::from(account_state);
-                let account_id = lee::AccountId::from((
-                    &key_chain.nullifier_public_key,
-                    &key_chain.viewing_public_key,
-                ));
+                let account_id = key_chain.regular_account_id();
 
                 wallet_core
                     .storage_mut()

@@ -18,9 +18,8 @@ use lee::{
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, DummyInput, DummyOutput, EncryptedNote,
     EphemeralSecretKey, FeeTransfer, MessageWitness, NullifierPublicKey, NullifierSecretKey,
-    NullifierWitness, PrivacyPreservingCircuitOutput, PrivateAccountKind, PrivateWitness,
-    PublicationMode, Recipient, RecipientEncryption, RegularKey, RootCall, SharedSecretKey,
-    WitnessKind,
+    NullifierWitness, PrivacyPreservingCircuitOutput, PrivateWitness, PublicationMode, Recipient,
+    RecipientEncryption, RegularKey, RootCall, SharedSecretKey, WitnessKind,
     account::{Account, AccountId, Actor},
     encryption::{Ciphertext, MlKem768EncapsulationKey, ViewingPublicKey},
     execution_state::TransactionEntry,
@@ -83,7 +82,8 @@ fn private_account(tag: u8, account: Option<Account>) -> (AccountId, PrivateWitn
     let ask = AuthorizationSecretKey([tag; 32]);
     let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
     let vpk = ViewingPublicKey::from_seed(&[tag; 32], &[tag.wrapping_add(1); 32]);
-    let account_id = AccountId::for_regular_private_account(&npk, &vpk);
+    let initial_key = lee::signature::private_initial_key(&ask);
+    let account_id = AccountId::for_regular_private_account(&npk, &vpk, &initial_key);
     let nullifier = account.map_or(
         NullifierWitness::Init {
             commitment_root: DUMMY_COMMITMENT_HASH,
@@ -96,7 +96,10 @@ fn private_account(tag: u8, account: Option<Account>) -> (AccountId, PrivateWitn
     let witness = PrivateWitness {
         vpk,
         random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(ask)),
+        kind: WitnessKind::Regular {
+            initial_key,
+            key: RegularKey::Authorized(ask),
+        },
         nullifier,
         address_openings: BTreeSet::new(),
         signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
@@ -263,7 +266,7 @@ fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
         recipient: Recipient {
             npk: NullifierPublicKey::from(&nsk),
             vpk: sender_witness.vpk.clone(),
-            kind: PrivateAccountKind::Regular,
+            kind: sender_witness.kind.account_kind(),
             opening: Some(ALIAS_OPENING),
         },
         esk,

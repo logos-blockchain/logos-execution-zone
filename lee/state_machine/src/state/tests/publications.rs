@@ -1,6 +1,6 @@
 use lee_core::{
-    EncryptedNote, EphemeralSecretKey, FeeTransfer, MessageWitness, PrivateAccountKind,
-    PublicationMode, Recipient, RecipientEncryption, RecoveryBinding,
+    EncryptedNote, EphemeralSecretKey, FeeTransfer, MessageWitness, PublicationMode, Recipient,
+    RecipientEncryption, RecoveryBinding,
     program::{MessageBody, Publication},
 };
 
@@ -23,7 +23,7 @@ fn bob() -> Recipient {
     Recipient {
         npk: keys.npk(),
         vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
+        kind: keys.regular_kind(),
         opening: Some(OPENING),
     }
 }
@@ -56,7 +56,7 @@ fn publications(state: &V03State) -> Vec<(u64, Publication)> {
 
 fn alice() -> AccountId {
     let keys = test_private_account_keys_2();
-    AccountId::for_regular_private_account(&keys.npk(), &keys.vpk())
+    keys.account_id()
 }
 
 fn funded_state() -> V03State {

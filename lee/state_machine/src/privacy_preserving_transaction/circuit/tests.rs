@@ -134,8 +134,7 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
     let recipient_keys = test_private_account_keys_1();
     let sender_id = AccountId::new([0; 32]);
 
-    let recipient_account_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_account_id = recipient_keys.account_id();
 
     let balance_to_move: u128 = 37;
 
@@ -238,16 +237,14 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
     let recipient_keys = test_private_account_keys_2();
 
     let sender_nonce = Nonce(0xdead_beef);
-    let sender_account_id =
-        AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_account_id = sender_keys.account_id();
     let sender_pre_account = Account {
         nonce: sender_nonce,
         ..Account::funded(100)
     };
     let commitment_sender = Commitment::new(&sender_account_id, &sender_pre_account);
 
-    let recipient_account_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_account_id = recipient_keys.account_id();
     let balance_to_move: u128 = 37;
 
     let mut commitment_set = CommitmentSet::with_capacity(2);
@@ -364,7 +361,10 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
         PrivateWitness {
             vpk: keys.vpk(),
             random_seed: [0; 32],
-            kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
+            kind: WitnessKind::Regular {
+                initial_key: keys.initial_key(),
+                key: RegularKey::Authorized(keys.ask),
+            },
             nullifier: NullifierWitness::Update {
                 account,
                 membership_proof: commitment_set.get_proof_for(&commitment).unwrap(),
@@ -399,7 +399,7 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
         &padded.execution.private_actions[0].commitment,
     )
     .unwrap();
-    assert_eq!(kind, PrivateAccountKind::Regular);
+    assert_eq!(kind, keys.regular_kind());
     assert_eq!(post.data, expected_post_state);
 }
 
@@ -543,7 +543,10 @@ fn unauthorized_update(
     PrivateWitness {
         vpk: keys.vpk(),
         random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Nullifying(keys.nsk())),
+        kind: WitnessKind::Regular {
+            initial_key: keys.initial_key(),
+            key: RegularKey::Nullifying(keys.nsk()),
+        },
         nullifier: NullifierWitness::Update {
             account,
             membership_proof,

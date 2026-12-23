@@ -8,7 +8,9 @@ use anyhow::Result;
 use lee::{
     AccountId, Authority, Presenter, Presenting, PublicAccountEvidence, Recipient,
     RecipientEncryption,
-    signature::{INITIAL_KEY_TYPE, KeyType, PublicAccountSecret, Signer, initial_key},
+    signature::{
+        INITIAL_KEY_TYPE, KeyType, PublicAccountSecret, Signer, initial_key, private_initial_key,
+    },
 };
 use lee_core::{
     AuthorizationSecretKey, Commitment, CommitmentPosition, CommitmentSetDigest, DummyInput,
@@ -67,8 +69,8 @@ pub enum AccountIdentity {
         kind: PrivateAccountKind,
     },
     /// A shared regular private account with externally-provided keys (e.g. from GMS).
-    /// Carries the authorization secret key: the `nsk` and `npk` behind
-    /// `AccountId = from((&npk, &vpk))` are derived from it.
+    /// Carries the authorization secret key: the `nsk`, `npk` and initial key behind its
+    /// `AccountId` are derived from it.
     /// Works with all existing programs out of the box.
     PrivateShared {
         ask: AuthorizationSecretKey,
@@ -221,7 +223,7 @@ impl AccountIdentity {
             }
             Self::PrivateShared { ask, vpk } => {
                 let npk = NullifierPublicKey::from(&NullifierSecretKey::from(ask));
-                AccountId::from((&npk, vpk))
+                AccountId::for_regular_private_account(&npk, vpk, &private_initial_key(ask))
             }
             Self::PrivatePdaShared {
                 authority,
@@ -561,9 +563,15 @@ impl AccountManager {
         if let Some(payer) = fee_payer.filter(|_| !payer_authorized)
             && let Some(State::Private(pre)) =
                 states.iter_mut().find(|state| state.account_id() == payer)
-            && let WitnessKind::Regular(RegularKey::Authorized(ask)) = pre.kind
+            && let WitnessKind::Regular {
+                initial_key,
+                key: RegularKey::Authorized(ask),
+            } = pre.kind
         {
-            pre.kind = WitnessKind::Regular(RegularKey::FeeOnly(ask));
+            pre.kind = WitnessKind::Regular {
+                initial_key,
+                key: RegularKey::FeeOnly(ask),
+            };
         }
 
         for claim in claims {
@@ -912,25 +920,8 @@ impl AccountManager {
             .private_states()
             .find(|pre| pre.pre_state.account_id == payer)
             .ok_or(ExecutionFailureKind::KeyNotFoundError)?;
-        let (npk, kind) = match &pre.kind {
-            WitnessKind::Regular(RegularKey::Authorized(ask) | RegularKey::FeeOnly(ask)) => (
-                NullifierPublicKey::from(&NullifierSecretKey::from(ask)),
-                PrivateAccountKind::Regular,
-            ),
-            WitnessKind::Regular(RegularKey::Nullifying(nsk)) => {
-                (NullifierPublicKey::from(nsk), PrivateAccountKind::Regular)
-            }
-            WitnessKind::Pda {
-                nsk,
-                binding: (account_id, seed),
-            } => (
-                NullifierPublicKey::from(nsk),
-                PrivateAccountKind::Pda {
-                    account_id: *account_id,
-                    seed: *seed,
-                },
-            ),
-        };
+        let npk = NullifierPublicKey::from(&pre.kind.nsk());
+        let kind = pre.kind.account_kind();
         Ok(RecipientEncryption {
             recipient: Recipient {
                 npk,
@@ -1058,7 +1049,10 @@ fn note_esk(pre: &AccountPreparedData) -> EphemeralSecretKey {
 /// PDAs use their authority and seed instead of an authorization key, and hold only its `nsk`.
 fn witness_kind(kind: &PrivateAccountKind, key: RegularKey) -> WitnessKind {
     match kind {
-        PrivateAccountKind::Regular => WitnessKind::Regular(key),
+        PrivateAccountKind::Regular { initial_key } => WitnessKind::Regular {
+            initial_key: *initial_key,
+            key,
+        },
         PrivateAccountKind::Pda {
             account_id, seed, ..
         } => WitnessKind::Pda {
@@ -1162,7 +1156,10 @@ async fn prepare_account<C: WalletSequencerClient>(
                 wallet,
                 account_id,
                 vpk,
-                WitnessKind::Regular(regular_key(ask, authorizes)),
+                WitnessKind::Regular {
+                    initial_key: private_initial_key(&ask),
+                    key: regular_key(ask, authorizes),
+                },
             ))));
         }
         AccountIdentity::PrivatePdaShared {
@@ -1374,7 +1371,9 @@ pub fn recipient<C: WalletSequencerClient>(
         AccountIdentity::PrivateShared { ask, vpk } => (
             NullifierPublicKey::from(&NullifierSecretKey::from(ask)),
             vpk.clone(),
-            PrivateAccountKind::Regular,
+            PrivateAccountKind::Regular {
+                initial_key: private_initial_key(ask),
+            },
         ),
         AccountIdentity::PrivatePdaShared {
             authority,
@@ -1459,6 +1458,7 @@ mod tests {
     use std::future::{Ready, ready};
 
     use futures::executor::block_on;
+    use lee_core::signing_key::TEST_INITIAL_KEY;
 
     use super::*;
 
@@ -1475,13 +1475,16 @@ mod tests {
     fn private_state() -> State {
         let npk = NullifierPublicKey([0; 32]);
         let vpk = ViewingPublicKey::from_seed(&[0; 32], &[0; 32]);
-        let account_id = lee::AccountId::from((&npk, &vpk));
+        let account_id = lee::AccountId::for_regular_private_account(&npk, &vpk, &TEST_INITIAL_KEY);
         let pre_state = PreparedAccount {
             account_id,
             account: Account::default(),
         };
         State::Private(Box::new(AccountPreparedData {
-            kind: WitnessKind::Regular(RegularKey::Nullifying([0; 32])),
+            kind: WitnessKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+                key: RegularKey::Nullifying([0; 32]),
+            },
             vpk,
             pre_state,
             proof: None,
@@ -1494,7 +1497,7 @@ mod tests {
     fn public_state() -> State {
         let npk = NullifierPublicKey([0; 32]);
         let vpk = ViewingPublicKey::from_seed(&[0; 32], &[0; 32]);
-        let account_id = lee::AccountId::from((&npk, &vpk));
+        let account_id = lee::AccountId::for_regular_private_account(&npk, &vpk, &TEST_INITIAL_KEY);
         let account = PreparedAccount {
             account_id,
             account: Account::default(),
@@ -1573,10 +1576,17 @@ mod tests {
         let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
         let vpk = ViewingPublicKey::from_seed(&[seed; 32], &[seed; 32]);
         State::Private(Box::new(AccountPreparedData {
-            kind: WitnessKind::Regular(RegularKey::Authorized(ask)),
+            kind: WitnessKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+                key: RegularKey::Authorized(ask),
+            },
             vpk: vpk.clone(),
             pre_state: PreparedAccount {
-                account_id: lee::AccountId::from((&npk, &vpk)),
+                account_id: lee::AccountId::for_regular_private_account(
+                    &npk,
+                    &vpk,
+                    &TEST_INITIAL_KEY,
+                ),
                 account: Account::funded(balance),
             },
             proof: None,
@@ -1614,9 +1624,10 @@ mod tests {
             ),
             marked(
                 3,
-                Some(WitnessKind::Regular(RegularKey::FeeOnly(
-                    AuthorizationSecretKey([3; 32]),
-                ))),
+                Some(WitnessKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                    key: RegularKey::FeeOnly(AuthorizationSecretKey([3; 32])),
+                }),
             ),
             marked(4, None),
         ];
@@ -1824,7 +1835,12 @@ mod tests {
             },
             RegularKey::Authorized(ask),
         );
-        let regular = witness_kind(&PrivateAccountKind::Regular, RegularKey::Authorized(ask));
+        let regular = witness_kind(
+            &PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
+            RegularKey::Authorized(ask),
+        );
 
         assert!(matches!(
             pda,
@@ -1833,7 +1849,10 @@ mod tests {
         ));
         assert!(matches!(
             regular,
-            WitnessKind::Regular(RegularKey::Authorized(_))
+            WitnessKind::Regular {
+                key: RegularKey::Authorized(_),
+                ..
+            }
         ));
     }
 
@@ -1852,7 +1871,13 @@ mod tests {
         let account_id = AccountId::for_private_account(&npk, &vpk, &kind);
         assert_ne!(
             account_id,
-            AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular),
+            AccountId::for_private_account(
+                &npk,
+                &vpk,
+                &PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                }
+            ),
             "the binding is part of the address, not decoration",
         );
 
@@ -1888,9 +1913,14 @@ mod tests {
         let nsk = NullifierSecretKey::from(&ask);
         let npk = NullifierPublicKey::from(&nsk);
         let vpk = ViewingPublicKey::from_seed(&[2; 32], &[3; 32]);
-        let account_id = lee::AccountId::from((&npk, &vpk));
+        let account_id = lee::AccountId::for_regular_private_account(&npk, &vpk, &TEST_INITIAL_KEY);
         let owned = State::Private(Box::new(AccountPreparedData {
-            kind: witness_kind(&PrivateAccountKind::Regular, regular_key(ask, false)),
+            kind: witness_kind(
+                &PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                },
+                regular_key(ask, false),
+            ),
             vpk,
             pre_state: PreparedAccount {
                 account_id,
@@ -1907,7 +1937,7 @@ mod tests {
         let witnesses = manager.private_witnesses().unwrap();
         assert!(matches!(
             witnesses[0].kind,
-            WitnessKind::Regular(RegularKey::Nullifying(kept)) if kept == nsk
+            WitnessKind::Regular { key: RegularKey::Nullifying(kept), .. } if kept == nsk
         ));
         assert!(matches!(
             &witnesses[0].nullifier,
@@ -2202,7 +2232,10 @@ mod tests {
     fn the_presenter_draws_a_fresh_alias_per_message_of_a_private_account() {
         let (private, public) = (AccountId::new([1; 32]), AccountId::new([2; 32]));
         let mut present = manager(vec![State::Private(Box::new(AccountPreparedData {
-            kind: WitnessKind::Regular(RegularKey::Nullifying([4; 32])),
+            kind: WitnessKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+                key: RegularKey::Nullifying([4; 32]),
+            },
             vpk: ViewingPublicKey::from_seed(&[0; 32], &[0; 32]),
             pre_state: PreparedAccount {
                 account_id: private,
@@ -2243,7 +2276,10 @@ mod tests {
         let mut present = AccountManager {
             mention_openings: HashMap::from([(mentioned, [9; 32])]),
             ..manager(vec![State::Private(Box::new(AccountPreparedData {
-                kind: WitnessKind::Regular(RegularKey::Nullifying([4; 32])),
+                kind: WitnessKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                    key: RegularKey::Nullifying([4; 32]),
+                },
                 vpk: ViewingPublicKey::from_seed(&[0; 32], &[0; 32]),
                 pre_state: PreparedAccount {
                     account_id: private,

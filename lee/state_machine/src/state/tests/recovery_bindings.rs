@@ -1,4 +1,4 @@
-use lee_core::{EphemeralSecretKey, PrivateAccountKind, Recipient, RecipientEncryption};
+use lee_core::{EphemeralSecretKey, Recipient, RecipientEncryption};
 
 use super::*;
 use crate::ValidatedStateDiff;
@@ -8,7 +8,7 @@ fn recipient(opening: [u8; 32]) -> Recipient {
     Recipient {
         npk: keys.npk(),
         vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
+        kind: keys.regular_kind(),
         opening: Some(opening),
     }
 }

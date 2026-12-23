@@ -1,6 +1,8 @@
 use lee_core::{
-    NullifierPublicKey, SharedSecretKey,
+    NullifierPublicKey, PrivateAccountKind, SharedSecretKey,
+    account::AccountId,
     encryption::{EphemeralPublicKey, ViewingPublicKey},
+    signing_key::SigningKeyState,
 };
 use secret_holders::{PrivateKeyHolder, SecretSpendingKey};
 use serde::{Deserialize, Serialize};
@@ -46,6 +48,25 @@ impl KeyChain {
     }
 
     #[must_use]
+    pub fn initial_signing_key(&self) -> SigningKeyState {
+        self.private_key_holder.initial_signing_key()
+    }
+
+    #[must_use]
+    pub fn regular_kind(&self) -> PrivateAccountKind {
+        self.private_key_holder.regular_kind()
+    }
+
+    #[must_use]
+    pub fn regular_account_id(&self) -> AccountId {
+        AccountId::for_regular_private_account(
+            &self.nullifier_public_key,
+            &self.viewing_public_key,
+            &self.initial_signing_key(),
+        )
+    }
+
+    #[must_use]
     pub fn calculate_shared_secret_receiver(
         &self,
         ephemeral_public_key_sender: &EphemeralPublicKey,
@@ -64,6 +85,30 @@ mod tests {
         ephemeral_key_holder::EphemeralKeyHolder, key_tree::KeyTreePrivate,
         secret_holders::SeedHolder,
     };
+
+    #[test]
+    fn regular_kind_carries_the_derived_initial_key() {
+        let keys = KeyChain::new_os_random();
+        let initial_key =
+            lee::signature::private_initial_key(&keys.private_key_holder.authorization_secret_key);
+        assert_eq!(keys.initial_signing_key(), initial_key);
+        assert_eq!(
+            keys.regular_kind(),
+            PrivateAccountKind::Regular { initial_key }
+        );
+        assert_eq!(
+            keys.regular_account_id(),
+            AccountId::for_private_account(
+                &keys.nullifier_public_key,
+                &keys.viewing_public_key,
+                &keys.regular_kind()
+            )
+        );
+        assert_eq!(
+            keys.regular_account_id(),
+            keys.private_key_holder.regular_account_id()
+        );
+    }
 
     #[test]
     fn new_os_random() {

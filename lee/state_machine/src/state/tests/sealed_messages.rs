@@ -9,10 +9,7 @@ use crate::ValidatedStateDiff;
 
 fn sender() -> Actor {
     let keys = test_private_account_keys_1();
-    Actor::new(
-        AccountId::for_regular_private_account(&keys.npk(), &keys.vpk()),
-        scripted_id(),
-    )
+    Actor::new(keys.account_id(), scripted_id())
 }
 
 fn recipient() -> Recipient {
@@ -20,7 +17,7 @@ fn recipient() -> Recipient {
     Recipient {
         npk: keys.npk(),
         vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
+        kind: keys.regular_kind(),
         opening: None,
     }
 }

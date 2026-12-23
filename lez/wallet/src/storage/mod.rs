@@ -438,7 +438,12 @@ mod tests {
             derivation: SharedAccountDerivation::Regular {
                 derivation_id: [3; 32],
             },
-            kind: PrivateAccountKind::Regular,
+            kind: PrivateAccountKind::Regular {
+                initial_key: lee_core::signing_key::SigningKeyState {
+                    key_type: 0,
+                    key_commitment: [4; 32],
+                },
+            },
             account: lee::Account::default(),
         };
         storage

@@ -876,8 +876,7 @@ mod tests {
         test_utils::{TestPrivateKeys, TestSigner, no_seal, update_witness, witness_for_zone},
     };
     use lee_core::{
-        EphemeralSecretKey, PrivateAccountKind, PublicationMode, Recipient, RecipientEncryption,
-        SenderPresentation,
+        EphemeralSecretKey, PublicationMode, Recipient, RecipientEncryption, SenderPresentation,
         account::Nonce,
         native_token,
         program::{ProgramEvent, Publication, Response, SYSTEM_UPGRADER_ACCOUNT_ID},
@@ -1881,7 +1880,7 @@ mod tests {
                         recipient: Recipient {
                             npk: keys.npk(),
                             vpk: keys.vpk(),
-                            kind: PrivateAccountKind::Regular,
+                            kind: keys.regular_kind(),
                             opening: Some(ALIAS_OPENING),
                         },
                         esk: EphemeralSecretKey([1; 32]),
@@ -1964,7 +1963,7 @@ mod tests {
                     recipient: Recipient {
                         npk: keys.npk(),
                         vpk: keys.vpk(),
-                        kind: PrivateAccountKind::Regular,
+                        kind: keys.regular_kind(),
                         opening: Some(ALIAS_OPENING),
                     },
                     esk: EphemeralSecretKey([1; 32]),
@@ -2106,7 +2105,7 @@ mod tests {
                     recipient: Recipient {
                         npk: keys.npk(),
                         vpk: keys.vpk(),
-                        kind: PrivateAccountKind::Regular,
+                        kind: keys.regular_kind(),
                         opening: Some(ALIAS_OPENING),
                     },
                     esk: EphemeralSecretKey([1; 32]),

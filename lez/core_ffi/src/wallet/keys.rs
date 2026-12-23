@@ -67,7 +67,7 @@ pub unsafe extern "C" fn wallet_ffi_get_public_account_initial_key(
 
 /// Get keys for a private account.
 ///
-/// Returns the nullifier public key (NPK) and viewing public key (VPK)
+/// Returns the nullifier public key (NPK), viewing public key (VPK) and initial signing key
 /// for the specified private account. These keys are safe to share publicly.
 ///
 /// # Parameters
@@ -124,10 +124,12 @@ pub unsafe extern "C" fn wallet_ffi_get_private_account_keys(
 
     // VPK is an ML-KEM-768 encapsulation key (1184 bytes)
     let vpk_ffi_vec = key_chain.viewing_public_key.to_bytes().into();
+    let initial_key = key_chain.initial_signing_key();
 
     unsafe {
         (*out_keys).nullifier_public_key.data = npk_bytes;
         (*out_keys).viewing_public_key = vpk_ffi_vec;
+        (*out_keys).initial_key = initial_key.into();
     }
 
     FfiOperationError::Success
@@ -135,13 +137,14 @@ pub unsafe extern "C" fn wallet_ffi_get_private_account_keys(
 
 /// Create keys for a private account from pointer.
 ///
-/// Returns the nullifier public key (NPK) and viewing public key (VPK)
+/// Returns the nullifier public key (NPK), viewing public key (VPK) and initial signing key
 /// for the specified private account. These keys are safe to share publicly.
 ///
 /// # Parameters
 /// - `nullifier_public_key`: Nullifier public key, 32 bytes.
 /// - `viewing_public_key`: pointer into u8 for viewing public key.
 /// - `viewing_public_key_len`: length of `viewing_public_key`.
+/// - `initial_key`: the account's initial signing key.
 /// - `out_keys`: Output pointer for the key data
 ///
 /// # Returns
@@ -159,6 +162,7 @@ pub unsafe extern "C" fn wallet_ffi_make_private_account_keys_from_raw(
     nullifier_public_key: FfiBytes32,
     viewing_public_key: *const u8,
     viewing_public_key_len: usize,
+    initial_key: FfiSigningKeyState,
     out_keys: *mut FfiPrivateAccountKeys,
 ) -> FfiOperationError {
     if viewing_public_key.is_null() || out_keys.is_null() {
@@ -180,6 +184,7 @@ pub unsafe extern "C" fn wallet_ffi_make_private_account_keys_from_raw(
     unsafe {
         (*out_keys).nullifier_public_key = nullifier_public_key;
         (*out_keys).viewing_public_key = vpk_ffi_vec;
+        (*out_keys).initial_key = initial_key;
     }
 
     FfiOperationError::Success

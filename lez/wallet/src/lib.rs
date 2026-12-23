@@ -113,6 +113,8 @@ pub struct SharedAccountInfo {
     pub account_id: AccountId,
     pub npk: lee_core::NullifierPublicKey,
     pub vpk: lee_core::encryption::ViewingPublicKey,
+    /// A regular account's initial signing key; `None` for a PDA.
+    pub initial_key: Option<SigningKeyState>,
 }
 
 #[derive(Default)]
@@ -680,7 +682,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             self.storage
                 .key_chain()
                 .managed_private_account(account_id)
-                .filter(|managed| *managed.kind == PrivateAccountKind::Regular)
+                .filter(|managed| matches!(managed.kind, PrivateAccountKind::Regular { .. }))
         };
         let mentioned_candidate = mentions.iter().any(|mention| {
             mention.authorizes
@@ -704,13 +706,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         self.storage
             .key_chain()
             .private_accounts()
-            .filter(|found| *found.kind == PrivateAccountKind::Regular && holds(found.account))
-            .map(|found| {
-                AccountId::from((
-                    &found.key_chain.nullifier_public_key,
-                    &found.key_chain.viewing_public_key,
-                ))
+            .filter(|found| {
+                matches!(found.kind, PrivateAccountKind::Regular { .. }) && holds(found.account)
             })
+            .map(|found| found.key_chain.regular_account_id())
             .next()
             .or_else(|| {
                 mentions.iter().find_map(|mention| match mention.identity {
@@ -937,7 +936,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 nsk: keys.nullifier_secret_key(),
                 vpk,
             },
-            lee_core::PrivateAccountKind::Regular => AccountIdentity::PrivateShared {
+            lee_core::PrivateAccountKind::Regular { .. } => AccountIdentity::PrivateShared {
                 ask: keys.authorization_secret_key,
                 vpk,
             },
@@ -1038,6 +1037,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             account_id,
             npk,
             vpk,
+            initial_key: None,
         })
     }
 
@@ -1057,7 +1057,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let keys = holder.derive_regular_shared_account_keys(&derivation_id);
         let npk = keys.generate_nullifier_public_key();
         let vpk = keys.generate_viewing_public_key();
-        let account_id = AccountId::from((&npk, &vpk));
+        let account_id = keys.regular_account_id();
 
         let joined = !self
             .storage
@@ -1066,7 +1066,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let entry = SharedAccountEntry {
             group_label: group_name,
             derivation: SharedAccountDerivation::Regular { derivation_id },
-            kind: lee_core::PrivateAccountKind::Regular,
+            kind: keys.regular_kind(),
             account: Account::default(),
         };
         if joined {
@@ -1086,6 +1086,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             account_id,
             npk,
             vpk,
+            initial_key: Some(keys.initial_signing_key()),
         })
     }
 
@@ -3109,9 +3110,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .await?
             .into_iter()
             .map(|pending| {
-                lee::AccountId::for_regular_private_account(
+                lee::AccountId::for_private_account(
                     &pending.recipient.npk,
                     &pending.recipient.vpk,
+                    &pending.recipient.kind,
                 )
             })
             .collect();
@@ -3592,7 +3594,7 @@ mod tests {
         encryption::ViewingPublicKey,
         native_token::{self, TransferError},
         program::{MessageBody, PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramHeader, Publication},
-        signing_key::{RotationCount, SignatureState},
+        signing_key::{RotationCount, SignatureState, TEST_INITIAL_KEY},
     };
     use program_loader_core::{LoaderActorState as _, MAX_SEGMENT_DATA_LEN, ProgramSegment};
     use sequencer_service_rpc::SequencerClient;
@@ -3856,7 +3858,9 @@ mod tests {
             2,
             transition_message(
                 account_id,
-                &PrivateAccountKind::Regular,
+                &PrivateAccountKind::Regular {
+                    initial_key: key_chain.initial_signing_key(),
+                },
                 &key_chain.viewing_public_key,
                 Nullifier::for_account_initialization(
                     &account_id,
@@ -3894,7 +3898,13 @@ mod tests {
         wallet
             .storage
             .key_chain_mut()
-            .insert_private_account(account_id, PrivateAccountKind::Regular, newer.clone())
+            .insert_private_account(
+                account_id,
+                PrivateAccountKind::Regular {
+                    initial_key: key_chain.initial_signing_key(),
+                },
+                newer.clone(),
+            )
             .unwrap();
         wallet.finish_transaction(tx_hash).await.unwrap();
         assert_eq!(
@@ -3931,9 +3941,9 @@ mod tests {
         );
         let public = AccountIdentity::Public(AccountId::new([1; 32]));
         let recipient_material = Recipient {
+            kind: recipient_keys.regular_kind(),
             npk: recipient_keys.nullifier_public_key,
             vpk: recipient_keys.viewing_public_key,
-            kind: PrivateAccountKind::Regular,
             opening: None,
         };
         let route = |sender: &AccountIdentity, recipient: AccountIdentity, delivery| {
@@ -3968,7 +3978,7 @@ mod tests {
             AccountIdentity::PrivateForeign {
                 npk: recipient_material.npk,
                 vpk: recipient_material.vpk.clone(),
-                kind: PrivateAccountKind::Regular,
+                kind: recipient_material.kind.clone(),
             },
             CreditDelivery::Automatic,
         );
@@ -4006,7 +4016,9 @@ mod tests {
         Recipient {
             npk: NullifierPublicKey([seed; 32]),
             vpk: ViewingPublicKey::from_seed(&[seed; 32], &[seed; 32]),
-            kind: PrivateAccountKind::Regular,
+            kind: PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
             opening: None,
         }
     }
@@ -4932,7 +4944,9 @@ mod tests {
             recipient: Recipient {
                 npk: key_chain.nullifier_public_key,
                 vpk: key_chain.viewing_public_key.clone(),
-                kind: PrivateAccountKind::Regular,
+                kind: PrivateAccountKind::Regular {
+                    initial_key: key_chain.initial_signing_key(),
+                },
                 opening: None,
             },
             esk: EphemeralSecretKey([5; 32]),
@@ -4961,7 +4975,9 @@ mod tests {
                     2,
                     transition_message(
                         AccountId::new([6; 32]),
-                        &PrivateAccountKind::Regular,
+                        &PrivateAccountKind::Regular {
+                            initial_key: key_chain.initial_signing_key(),
+                        },
                         &key_chain.viewing_public_key,
                         receipt,
                         &Account::default(),
@@ -4997,7 +5013,8 @@ mod tests {
         let npk = found.key_chain.nullifier_public_key;
         let vpk = found.key_chain.viewing_public_key.clone();
         let nsk = found.key_chain.private_key_holder.nullifier_secret_key();
-        let regular = AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular);
+        let regular_kind = found.key_chain.regular_kind();
+        let regular = AccountId::for_private_account(&npk, &vpk, &regular_kind);
         let pda_kind = PrivateAccountKind::Pda {
             account_id: AccountId::new([4; 32]),
             seed: PdaSeed::new([5; 32]),
@@ -5029,7 +5046,7 @@ mod tests {
                 3,
                 transition_message(
                     regular,
-                    &PrivateAccountKind::Regular,
+                    &regular_kind,
                     &vpk,
                     Nullifier::for_account_initialization(&regular, &nsk),
                     &Account::funded(5),
@@ -5041,7 +5058,7 @@ mod tests {
 
         let key_chain = wallet.storage.key_chain_mut();
         key_chain
-            .insert_private_account(regular, PrivateAccountKind::Regular, Account::funded(9))
+            .insert_private_account(regular, regular_kind.clone(), Account::funded(9))
             .unwrap();
         key_chain.add_imported_public_account(lee::signature::PublicAccountSecret::new([3; 32]));
         wallet

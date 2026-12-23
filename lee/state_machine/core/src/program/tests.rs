@@ -1,4 +1,5 @@
 use super::*;
+use crate::signing_key::{SigningKeyState, TEST_INITIAL_KEY};
 
 fn receive_input() -> ReceiveInput {
     let receiver = Actor::native_balance(AccountId::default());
@@ -288,7 +289,9 @@ fn for_immutable_mirror_differs_for_different_header() {
 #[cfg(feature = "host")]
 #[test]
 fn private_account_kind_header_round_trips() {
-    let regular = PrivateAccountKind::Regular;
+    let regular = PrivateAccountKind::Regular {
+        initial_key: TEST_INITIAL_KEY,
+    };
     let pda = PrivateAccountKind::Pda {
         account_id: AccountId::new([1; 32]),
         seed: PdaSeed::new([2_u8; 32]),
@@ -313,13 +316,21 @@ fn private_account_kind_unknown_discriminant_returns_none() {
 
 #[test]
 fn a_private_account_kind_header_has_a_pinned_layout() {
+    let mut regular = [0; PrivateAccountKind::HEADER_LEN];
+    regular[2..34].fill(7);
     let mut pda = [0; PrivateAccountKind::HEADER_LEN];
     pda[0] = 1;
     pda[1..33].fill(1);
     pda[33..].fill(2);
 
     assert_eq!(PrivateAccountKind::HEADER_LEN, 65);
-    assert_eq!(PrivateAccountKind::Regular.to_header_bytes(), [0; 65]);
+    assert_eq!(
+        PrivateAccountKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+        }
+        .to_header_bytes(),
+        regular
+    );
     assert_eq!(
         PrivateAccountKind::Pda {
             account_id: AccountId::new([1; 32]),
@@ -331,6 +342,20 @@ fn a_private_account_kind_header_has_a_pinned_layout() {
 }
 
 #[test]
+fn a_different_initial_key_gives_a_different_account_id() {
+    let npk = NullifierPublicKey([3; 32]);
+    let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
+    let other = SigningKeyState {
+        key_type: 0,
+        key_commitment: [8; 32],
+    };
+    assert_ne!(
+        AccountId::for_regular_private_account(&npk, &vpk, &TEST_INITIAL_KEY),
+        AccountId::for_regular_private_account(&npk, &vpk, &other),
+    );
+}
+
+#[test]
 fn for_private_account_dispatches_correctly() {
     let program_id = AccountId::for_test_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
@@ -338,8 +363,14 @@ fn for_private_account_dispatches_correctly() {
     let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
 
     assert_eq!(
-        AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular),
-        AccountId::for_regular_private_account(&npk, &vpk),
+        AccountId::for_private_account(
+            &npk,
+            &vpk,
+            &PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            }
+        ),
+        AccountId::for_regular_private_account(&npk, &vpk, &TEST_INITIAL_KEY),
     );
     assert_eq!(
         AccountId::for_private_account(

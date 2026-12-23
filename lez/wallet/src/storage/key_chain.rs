@@ -753,7 +753,7 @@ impl UserKeyChain {
             key_chain,
             chain_index,
         };
-        let kind = PrivateAccountKind::Regular;
+        let kind = key.key_chain.regular_kind();
         let entry = self.imported_private_accounts.entry(key.clone());
         match entry {
             Entry::Occupied(mut occupied) => {
@@ -1149,7 +1149,6 @@ impl Default for UserKeyChain {
 
 #[cfg(test)]
 pub(crate) mod tests {
-
     use futures::executor::block_on;
     use lee::{
         RecipientEncryption, RecoveryBinding, SignedTransaction as _,
@@ -1161,6 +1160,7 @@ pub(crate) mod tests {
         account::Actor,
         encryption::{EncryptedNote, ViewingPublicKey},
         program::PdaSeed,
+        signing_key::TEST_INITIAL_KEY,
     };
 
     use super::*;
@@ -1229,9 +1229,9 @@ pub(crate) mod tests {
         let chain_index = kc.create_private_accounts_key(None);
         let key_chain = kc.private_key_tree.key_map[&chain_index].value.0.clone();
         let recipient = Recipient {
+            kind: key_chain.regular_kind(),
             npk: key_chain.nullifier_public_key,
             vpk: key_chain.viewing_public_key,
-            kind: PrivateAccountKind::Regular,
             opening: Some([4; 32]),
         };
         let bind = |recipient| {
@@ -1264,9 +1264,9 @@ pub(crate) mod tests {
         let chain_index = kc.create_private_accounts_key(None);
         let key_chain = kc.private_key_tree.key_map[&chain_index].value.0.clone();
         let recipient = Recipient {
+            kind: key_chain.regular_kind(),
             npk: key_chain.nullifier_public_key,
             vpk: key_chain.viewing_public_key,
-            kind: PrivateAccountKind::Regular,
             opening: Some([4; 32]),
         };
         let seal = |recipient: Recipient| {
@@ -1308,7 +1308,9 @@ pub(crate) mod tests {
         let account_id = AccountId::for_private_account(
             &key_chain.nullifier_public_key,
             &key_chain.viewing_public_key,
-            &PrivateAccountKind::Regular,
+            &PrivateAccountKind::Regular {
+                initial_key: key_chain.initial_signing_key(),
+            },
         );
         kc.add_imported_private_account(key_chain.clone(), None, Account::default());
         let mut index = kc.build_latest_nullifier_index();
@@ -1318,7 +1320,9 @@ pub(crate) mod tests {
         kc.sync_updates_via_nullifiers(
             &transition_message(
                 account_id,
-                &PrivateAccountKind::Regular,
+                &PrivateAccountKind::Regular {
+                    initial_key: key_chain.initial_signing_key(),
+                },
                 &key_chain.viewing_public_key,
                 spent,
                 &new_account,
@@ -1345,14 +1349,16 @@ pub(crate) mod tests {
         let keys = holder.derive_regular_shared_account_keys(&derivation_id);
         let vpk = keys.generate_viewing_public_key();
         let nsk = keys.nullifier_secret_key();
-        let account_id = AccountId::from((&keys.generate_nullifier_public_key(), &vpk));
+        let account_id = keys.regular_account_id();
         kc.insert_group_key_holder(label.clone(), holder, false);
         kc.insert_shared_private_account(
             account_id,
             SharedAccountEntry {
                 group_label: label,
                 derivation: SharedAccountDerivation::Regular { derivation_id },
-                kind: PrivateAccountKind::Regular,
+                kind: PrivateAccountKind::Regular {
+                    initial_key: keys.initial_signing_key(),
+                },
                 account: Account::default(),
             },
         );
@@ -1371,7 +1377,15 @@ pub(crate) mod tests {
             ),
         ] {
             kc.sync_updates_via_nullifiers(
-                &transition_message(account_id, &PrivateAccountKind::Regular, &vpk, spent, next),
+                &transition_message(
+                    account_id,
+                    &PrivateAccountKind::Regular {
+                        initial_key: keys.initial_signing_key(),
+                    },
+                    &vpk,
+                    spent,
+                    next,
+                ),
                 &mut index,
             );
             assert_eq!(
@@ -1408,7 +1422,9 @@ pub(crate) mod tests {
             kc.sync_updates_via_nullifiers(
                 &transition_message(
                     account_id,
-                    &PrivateAccountKind::Regular,
+                    &PrivateAccountKind::Regular {
+                        initial_key: key_chain.initial_signing_key(),
+                    },
                     &key_chain.viewing_public_key,
                     spent,
                     next,
@@ -1440,7 +1456,9 @@ pub(crate) mod tests {
             .flat_map(|((account_id, key_chain), next)| {
                 transition_message(
                     *account_id,
-                    &PrivateAccountKind::Regular,
+                    &PrivateAccountKind::Regular {
+                        initial_key: key_chain.initial_signing_key(),
+                    },
                     &key_chain.viewing_public_key,
                     Nullifier::for_account_initialization(
                         account_id,
@@ -1528,7 +1546,9 @@ pub(crate) mod tests {
         let initialized = Account::funded(250);
         let committed = transition_message(
             account_id,
-            &PrivateAccountKind::Regular,
+            &PrivateAccountKind::Regular {
+                initial_key: key_chain.initial_signing_key(),
+            },
             &key_chain.viewing_public_key,
             Nullifier::for_account_initialization(
                 &account_id,
@@ -1669,20 +1689,23 @@ pub(crate) mod tests {
         let mut kc = UserKeyChain::default();
         let label = Label::new("group");
         kc.insert_group_key_holder(label.clone(), GroupKeyHolder::from_gms([0; 32]), false);
-        let regular = SharedAccountEntry {
+        let mut regular = SharedAccountEntry {
             group_label: label,
             derivation: SharedAccountDerivation::Regular {
                 derivation_id: [1; 32],
             },
-            kind: PrivateAccountKind::Regular,
+            kind: PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
             account: Account::default(),
         };
         let keys = kc.derive_shared_account_keys(&regular).unwrap();
+        regular.kind = keys.regular_kind();
         let (npk, vpk) = (
             keys.generate_nullifier_public_key(),
             keys.generate_viewing_public_key(),
         );
-        kc.insert_shared_private_account(AccountId::from((&npk, &vpk)), regular.clone());
+        kc.insert_shared_private_account(keys.regular_account_id(), regular.clone());
         let recipient = Recipient {
             npk,
             vpk,
@@ -1749,7 +1772,9 @@ pub(crate) mod tests {
         let account_id = AccountId::for_private_account(
             &key_chain.nullifier_public_key,
             &key_chain.viewing_public_key,
-            &PrivateAccountKind::Regular,
+            &PrivateAccountKind::Regular {
+                initial_key: key_chain.initial_signing_key(),
+            },
         );
         let account = Account::default();
         kc.add_imported_private_account(key_chain, None, account.clone());
@@ -1811,10 +1836,7 @@ pub(crate) mod tests {
         let mut user_data = UserKeyChain::default();
 
         let key_chain = KeyChain::new_os_random();
-        let account_id = AccountId::from((
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
-        ));
+        let account_id = key_chain.regular_account_id();
         let account = lee_core::account::Account::default();
 
         user_data.add_imported_private_account(key_chain, None, account);
@@ -1829,10 +1851,8 @@ pub(crate) mod tests {
         let mut user_data = UserKeyChain::default();
 
         let key_chain = KeyChain::new_os_random();
-        let account_id = AccountId::from((
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
-        ));
+        let account_id = key_chain.regular_account_id();
+        let kind = key_chain.regular_kind();
         let account = lee_core::account::Account::default();
 
         user_data.add_imported_private_account(key_chain, None, account.clone());
@@ -1843,7 +1863,7 @@ pub(crate) mod tests {
         };
 
         user_data
-            .insert_private_account(account_id, PrivateAccountKind::Regular, new_account)
+            .insert_private_account(account_id, kind, new_account)
             .unwrap();
 
         let retrieved_account = &user_data.private_account(account_id).unwrap();
@@ -1905,13 +1925,17 @@ pub(crate) mod tests {
     fn insert_private_non_imported_account() {
         let mut user_data = UserKeyChain::default();
 
-        let (account_id, _chain_index) = user_data
+        let (account_id, chain_index) = user_data
             .generate_new_privacy_preserving_transaction_key_chain(Some(ChainIndex::root()));
+        let kind = user_data
+            .private_account_key_chain_by_index(&chain_index)
+            .unwrap()
+            .regular_kind();
 
         let new_account = lee_core::account::Account::funded(100);
 
         user_data
-            .insert_private_account(account_id, PrivateAccountKind::Regular, new_account)
+            .insert_private_account(account_id, kind, new_account)
             .unwrap();
 
         let retrieved_account = &user_data.private_account(account_id).unwrap();
@@ -1927,15 +1951,17 @@ pub(crate) mod tests {
         let mut user_data = UserKeyChain::default();
 
         let key_chain = KeyChain::new_os_random();
-        let account_id = AccountId::from((
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
-        ));
+        let account_id = key_chain.regular_account_id();
 
         let new_account = lee_core::account::Account::funded(100);
 
-        let result =
-            user_data.insert_private_account(account_id, PrivateAccountKind::Regular, new_account);
+        let result = user_data.insert_private_account(
+            account_id,
+            PrivateAccountKind::Regular {
+                initial_key: key_chain.initial_signing_key(),
+            },
+            new_account,
+        );
 
         assert!(result.is_err());
     }
@@ -1945,10 +1971,7 @@ pub(crate) mod tests {
         let mut user_data = UserKeyChain::default();
 
         let key_chain = KeyChain::new_os_random();
-        let account_id1 = AccountId::from((
-            &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
-        ));
+        let account_id1 = key_chain.regular_account_id();
         let account = lee_core::account::Account::default();
         user_data.add_imported_private_account(key_chain, None, account);
 
@@ -2022,14 +2045,13 @@ pub(crate) mod tests {
                 .derive_shared_account_keys(&SharedAccountEntry {
                     group_label: label.clone(),
                     derivation: SharedAccountDerivation::Regular { derivation_id },
-                    kind: PrivateAccountKind::Regular,
+                    kind: PrivateAccountKind::Regular {
+                        initial_key: TEST_INITIAL_KEY,
+                    },
                     account: Account::default(),
                 })
                 .expect("the group is held");
-            AccountId::from((
-                &keys.generate_nullifier_public_key(),
-                &keys.generate_viewing_public_key(),
-            ))
+            keys.regular_account_id()
         };
 
         assert_eq!(account_id([1; 32]), account_id([1; 32]));
@@ -2045,7 +2067,9 @@ pub(crate) mod tests {
                 SharedAccountDerivation::Regular {
                     derivation_id: [42; 32],
                 },
-                PrivateAccountKind::Regular,
+                PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                },
             ),
             (
                 SharedAccountDerivation::Pda {

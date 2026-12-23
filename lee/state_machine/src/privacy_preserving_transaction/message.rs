@@ -101,10 +101,18 @@ pub mod tests {
         let nonces =
             BTreeMap::from([1, 2, 3].map(|tag| (AccountId::new([tag; 32]), Nonce(tag.into()))));
 
-        let account_id2 = lee_core::account::AccountId::for_regular_private_account(&npk2, &vpk);
+        let account_id2 = lee_core::account::AccountId::for_regular_private_account(
+            &npk2,
+            &vpk,
+            &lee_core::signing_key::TEST_INITIAL_KEY,
+        );
         let commitment = Commitment::new(&account_id2, &account2);
 
-        let account_id1 = lee_core::account::AccountId::for_regular_private_account(&npk1, &vpk);
+        let account_id1 = lee_core::account::AccountId::for_regular_private_account(
+            &npk1,
+            &vpk,
+            &lee_core::signing_key::TEST_INITIAL_KEY,
+        );
         let old_commitment = Commitment::new(&account_id1, &account1);
         let nullifier = Nullifier::for_account_update(&old_commitment, &nsk1);
 

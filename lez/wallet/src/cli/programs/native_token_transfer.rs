@@ -14,8 +14,8 @@ use crate::{
 pub enum AuthTransferSubcommand {
     /// Send native tokens from one account to another with variable privacy.
     ///
-    /// If receiver is private, then `to` and (`to_npk` , `to_vpk`) is a mutually exclusive
-    /// patterns.
+    /// If receiver is private, then `to` and (`to_npk`, `to_vpk`, `to_initial_key`) is a mutually
+    /// exclusive patterns.
     ///
     /// First is used for owned accounts, second otherwise.
     Send {
@@ -31,13 +31,14 @@ pub enum AuthTransferSubcommand {
         /// `to_vpk` - valid hex-encoded ML-KEM-768 encapsulation key (1184 bytes).
         #[arg(long, conflicts_with = "to_keys")]
         to_vpk: Option<String>,
-        /// Path to a keys file exported by `wallet account show-keys`, containing npk
-        /// and vpk on separate lines. Replaces `--to-npk` and `--to-vpk`.
+        /// Path to a keys file exported by `wallet account show-keys`, containing npk, vpk and
+        /// initial key on separate lines. Replaces `--to-npk`, `--to-vpk` and `--to-initial-key`.
         #[arg(long, conflicts_with_all = ["to_npk", "to_vpk"])]
         to_keys: Option<String>,
-        /// Recipient's initial key (hex, as `wallet account show` prints it), for a public
-        /// account that has not been used yet.
-        #[arg(long, conflicts_with_all = ["to", "to_npk", "to_vpk", "to_keys"])]
+        /// Recipient's initial key (hex, as `wallet account get --keys` prints it): with
+        /// `--to-npk` and `--to-vpk` for a private account, alone for a public account
+        /// that has not been used yet.
+        #[arg(long, conflicts_with_all = ["to", "to_keys"])]
         to_initial_key: Option<SigningKeyState>,
         /// amount - amount of balance to move.
         #[arg(long)]

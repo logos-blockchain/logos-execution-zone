@@ -28,7 +28,10 @@ fn handle_message(_input: &ReceiveInput, message: Message) -> Response {
     } in rotations
     {
         assert_eq!(
-            AccountId::for_initial_key(&signature_schemes::initial_key(&secret)),
+            AccountId::for_initial_key(&signature_schemes::initial_key(
+                signature_schemes::SecretDomain::Public,
+                &secret,
+            )),
             account,
             "the secret does not own the account"
         );

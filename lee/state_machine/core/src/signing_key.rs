@@ -10,6 +10,13 @@ use crate::{
 
 pub const SIGNATURE_PROGRAM_NAME: SystemProgramName = SystemProgramName::new(b"signature");
 
+/// A fixed key state for tests that need a regular private account's initial key.
+#[cfg(any(test, feature = "test_utils"))]
+pub const TEST_INITIAL_KEY: SigningKeyState = SigningKeyState {
+    key_type: 0,
+    key_commitment: [7; 32],
+};
+
 /// How many times an account's key has been set.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, BorshSerialize, BorshDeserialize,
@@ -68,6 +75,9 @@ pub type KeyCommitment = [u8; 32];
     Debug,
     PartialEq,
     Eq,
+    PartialOrd,
+    Ord,
+    Hash,
     BorshSerialize,
     BorshDeserialize,
     SerializeDisplay,

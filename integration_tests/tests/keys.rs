@@ -46,7 +46,7 @@ async fn sync_private_account_with_non_zero_chain_index() -> Result<()> {
         .private_account(to_account_id)
         .context("Failed to get private account")?;
 
-    // Send to this account (using npk and vpk instead of the account ID)
+    // Send to this account (using npk, vpk and initial key instead of the account ID)
     let command = Command::AuthTransfer(AuthTransferSubcommand::Send {
         from: private_mention(from),
         to: None,
@@ -55,7 +55,7 @@ async fn sync_private_account_with_non_zero_chain_index() -> Result<()> {
             to_account.key_chain.viewing_public_key.to_bytes(),
         )),
         to_keys: None,
-        to_initial_key: None,
+        to_initial_key: Some(to_account.key_chain.initial_signing_key()),
         amount: 100,
     });
 

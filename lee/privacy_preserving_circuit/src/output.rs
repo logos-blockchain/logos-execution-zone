@@ -313,6 +313,7 @@ mod tests {
         encryption::ViewingPublicKey,
         execution_state::Boundary,
         program::ValidityWindows,
+        signing_key::TEST_INITIAL_KEY,
     };
 
     use super::*;
@@ -347,6 +348,7 @@ mod tests {
             AccountId::for_regular_private_account(
                 &NullifierPublicKey::from(&self.nsk()),
                 &self.vpk(),
+                &TEST_INITIAL_KEY,
             )
         }
 
@@ -354,7 +356,10 @@ mod tests {
             PrivateWitness {
                 vpk: self.vpk(),
                 random_seed: [0; 32],
-                kind: WitnessKind::Regular(RegularKey::Authorized(self.ask)),
+                kind: WitnessKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                    key: RegularKey::Authorized(self.ask),
+                },
                 nullifier: NullifierWitness::Update {
                     account,
                     membership_proof: (0, Vec::new()),
@@ -477,7 +482,12 @@ mod tests {
         let action = &output.execution.private_actions[0];
         assert_eq!(
             owner.decrypt(action, &output.execution.commitments()),
-            (PrivateAccountKind::Regular, expected.clone())
+            (
+                PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY
+                },
+                expected.clone()
+            )
         );
         assert_eq!(
             action.commitment,
@@ -581,7 +591,12 @@ mod tests {
             .expect("the fallback spends the main action's nullifier");
         assert_eq!(
             owner.decrypt_fallback(&action),
-            (PrivateAccountKind::Regular, expected)
+            (
+                PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY
+                },
+                expected
+            )
         );
         assert_eq!(
             fallback.boundary,
@@ -616,7 +631,9 @@ mod tests {
             recipient: lee_core::Recipient {
                 npk: NullifierPublicKey::from(&payer.nsk()),
                 vpk: payer.vpk(),
-                kind: PrivateAccountKind::Regular,
+                kind: PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                },
                 opening: Some([4; 32]),
             },
             esk: key.esk,
@@ -665,7 +682,12 @@ mod tests {
         let nonce = account.nonce.private_account_nonce_increment(&payer.nsk());
         let state = |balance| {
             let data = Account::funded(balance).data;
-            (PrivateAccountKind::Regular, Account { nonce, data })
+            (
+                PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                },
+                Account { nonce, data },
+            )
         };
         let commitments = output.commitments();
         let fallback = output
@@ -697,7 +719,9 @@ mod tests {
             recipient: lee_core::Recipient {
                 npk: NullifierPublicKey::from(&owner.nsk()),
                 vpk,
-                kind: PrivateAccountKind::Regular,
+                kind: PrivateAccountKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                },
                 opening: Some([4; 32]),
             },
             esk,
@@ -762,7 +786,9 @@ mod tests {
         let commitment = Commitment::for_dummy(&nullifier, &[tag; 32]);
         let ciphertext = EncryptionScheme::encrypt(
             &Account::default(),
-            &PrivateAccountKind::Regular,
+            &PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
             &SharedSecretKey([0; 32]),
             &commitment,
             None,

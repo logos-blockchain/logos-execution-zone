@@ -9,11 +9,7 @@ use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use key_protocol::key_management::KeyChain;
-use lee_core::{
-    Commitment, EncryptionScheme, SharedSecretKey,
-    account::{Account, AccountId},
-    program::PrivateAccountKind,
-};
+use lee_core::{Commitment, EncryptionScheme, SharedSecretKey, account::Account};
 
 fn bench_keychain(c: &mut Criterion) {
     let mut g = c.benchmark_group("keychain");
@@ -40,12 +36,11 @@ fn bench_encryption(c: &mut Criterion) {
     // encrypt/decrypt over a representative note. Encapsulation cost is covered
     // by the SharedSecretKey bench above.
     let recipient_kc = KeyChain::new_os_random();
-    let npk = recipient_kc.nullifier_public_key;
     let account = Account::default();
-    let account_id = AccountId::for_regular_private_account(&npk, &recipient_kc.viewing_public_key);
+    let account_id = recipient_kc.regular_account_id();
     let commitment = Commitment::new(&account_id, &account);
     let (shared, _epk) = SharedSecretKey::encapsulate(&recipient_kc.viewing_public_key);
-    let kind = PrivateAccountKind::Regular;
+    let kind = recipient_kc.regular_kind();
 
     let mut g = c.benchmark_group("encryption");
     g.sample_size(50).noise_threshold(0.05);

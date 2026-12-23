@@ -86,9 +86,12 @@ async fn spend_input(ctx: &TestContext, input: AccountId, seed: u8) -> Result<Pr
     Ok(PrivateWitness {
         vpk: spent.key_chain.viewing_public_key.clone(),
         random_seed: [seed; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(
-            spent.key_chain.private_key_holder.authorization_secret_key,
-        )),
+        kind: WitnessKind::Regular {
+            initial_key: spent.key_chain.initial_signing_key(),
+            key: RegularKey::Authorized(
+                spent.key_chain.private_key_holder.authorization_secret_key,
+            ),
+        },
         nullifier: NullifierWitness::Update {
             account: spent.account.clone(),
             membership_proof,

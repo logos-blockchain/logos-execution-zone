@@ -1,7 +1,7 @@
 use lee_core::{
     EncryptionScheme, ProgramImageClaim, SharedSecretKey,
     execution_state::{Authority, BoundaryStep, Delivery},
-    program::{PrivateAccountKind, ProgramHeader, immutable_mirror_commitment},
+    program::{ProgramHeader, immutable_mirror_commitment},
 };
 use program_loader_core::Message as LoaderMessage;
 
@@ -78,7 +78,7 @@ fn a_private_account_keeps_a_stranger_actor_state_through_an_own_actor_state_wri
             &action.commitment,
         )
         .unwrap(),
-        (PrivateAccountKind::Regular, expected.clone())
+        (keys.regular_kind(), expected.clone())
     );
     assert_eq!(action.commitment, Commitment::new(&account_id, &expected));
 }
@@ -146,7 +146,7 @@ fn a_private_account_may_act_under_two_actor_states_in_one_transaction() {
             &action.commitment,
         )
         .unwrap(),
-        (PrivateAccountKind::Regular, expected.clone())
+        (keys.regular_kind(), expected.clone())
     );
     assert_eq!(action.commitment, Commitment::new(&sender_id, &expected));
 
@@ -873,7 +873,10 @@ fn a_private_balance_decrease_without_the_credential_is_refused_when_proving() {
                 PrivateWitness {
                     vpk: sender_keys.vpk(),
                     random_seed: [0; 32],
-                    kind: WitnessKind::Regular(RegularKey::Nullifying(sender_keys.nsk())),
+                    kind: WitnessKind::Regular {
+                        initial_key: sender_keys.initial_key(),
+                        key: RegularKey::Nullifying(sender_keys.nsk()),
+                    },
                     nullifier: NullifierWitness::Update {
                         account: sender_account,
                         membership_proof,
@@ -884,7 +887,10 @@ fn a_private_balance_decrease_without_the_credential_is_refused_when_proving() {
                 PrivateWitness {
                     vpk: recipient_keys.vpk(),
                     random_seed: [0; 32],
-                    kind: WitnessKind::Regular(RegularKey::Nullifying(recipient_keys.nsk())),
+                    kind: WitnessKind::Regular {
+                        initial_key: recipient_keys.initial_key(),
+                        key: RegularKey::Nullifying(recipient_keys.nsk()),
+                    },
                     nullifier: NullifierWitness::Init {
                         commitment_root: DUMMY_COMMITMENT_HASH,
                     },

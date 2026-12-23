@@ -12,6 +12,7 @@ pub mod schnorr;
 
 const DS_KEY_SEED: &[u8; 32] =
     b"/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+const DS_PRIVATE_KEY_SEED: &[u8; 32] = b"/LEE/v0.3/PrivateKeySeed/\x00\x00\x00\x00\x00\x00\x00";
 
 pub const INITIAL_KEY_TYPE: KeyType = KeyType::Schnorr;
 
@@ -70,6 +71,22 @@ pub enum AuthError {
     UnknownKeyType,
 }
 
+/// The kind of account a secret derives keys for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretDomain {
+    Public,
+    Private,
+}
+
+impl SecretDomain {
+    const fn separator(self) -> &'static [u8; 32] {
+        match self {
+            Self::Public => DS_KEY_SEED,
+            Self::Private => DS_PRIVATE_KEY_SEED,
+        }
+    }
+}
+
 /// Verifies `auth_data` against `current` over `digest`.
 pub fn verify(
     current: &SigningKeyState,
@@ -100,12 +117,17 @@ pub fn is_allowed_rotation_target(key_type: u8) -> bool {
     KeyType::try_from(key_type).is_ok_and(KeyType::is_allowed_rotation_target)
 }
 
-/// Per-count seed for one key type: `Sha256(DS_KEY_SEED || secret || key_type byte ||
+/// Per-count seed for one key type: `Sha256(domain separator || secret || key_type byte ||
 /// rotation_count as u128 LE)`.
 #[must_use]
-pub fn key_seed(secret: &[u8; 32], key_type: KeyType, rotation_count: RotationCount) -> [u8; 32] {
+pub fn key_seed(
+    domain: SecretDomain,
+    secret: &[u8; 32],
+    key_type: KeyType,
+    rotation_count: RotationCount,
+) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(DS_KEY_SEED);
+    hasher.update(domain.separator());
     hasher.update(secret);
     hasher.update([u8::from(key_type)]);
     hasher.update(rotation_count.0.to_le_bytes());
@@ -115,11 +137,12 @@ pub fn key_seed(secret: &[u8; 32], key_type: KeyType, rotation_count: RotationCo
 /// The key state of the `key_type` key at `rotation_count`.
 #[must_use]
 pub fn key_state(
+    domain: SecretDomain,
     secret: &[u8; 32],
     key_type: KeyType,
     rotation_count: RotationCount,
 ) -> SigningKeyState {
-    let seed = key_seed(secret, key_type, rotation_count);
+    let seed = key_seed(domain, secret, key_type, rotation_count);
     match key_type {
         KeyType::Schnorr => schnorr::key_state(&schnorr::public_key(&schnorr::secret_key(&seed))),
     }
@@ -127,8 +150,8 @@ pub fn key_state(
 
 /// The key an account starts with.
 #[must_use]
-pub fn initial_key(secret: &[u8; 32]) -> SigningKeyState {
-    key_state(secret, INITIAL_KEY_TYPE, RotationCount(0))
+pub fn initial_key(domain: SecretDomain, secret: &[u8; 32]) -> SigningKeyState {
+    key_state(domain, secret, INITIAL_KEY_TYPE, RotationCount(0))
 }
 
 #[cfg(test)]
@@ -174,14 +197,27 @@ mod tests {
 
     #[test]
     fn key_state_derives_the_schnorr_key_at_its_seed() {
-        let seed = key_seed(&[5; 32], KeyType::Schnorr, RotationCount(2));
+        let state = |count| key_state(SecretDomain::Public, &[5; 32], KeyType::Schnorr, count);
+        let seed = key_seed(
+            SecretDomain::Public,
+            &[5; 32],
+            KeyType::Schnorr,
+            RotationCount(2),
+        );
         assert_eq!(
-            key_state(&[5; 32], KeyType::Schnorr, RotationCount(2)),
+            state(RotationCount(2)),
             schnorr::key_state(&schnorr::public_key(&schnorr::secret_key(&seed)))
         );
+        assert_ne!(state(RotationCount(2)), state(RotationCount(3)));
+    }
+
+    #[test]
+    fn private_and_public_seeds_differ_for_equal_bytes() {
+        let seed = |domain| key_seed(domain, &[5; 32], KeyType::Schnorr, RotationCount(0));
+        assert_ne!(seed(SecretDomain::Public), seed(SecretDomain::Private));
         assert_ne!(
-            key_state(&[5; 32], KeyType::Schnorr, RotationCount(2)),
-            key_state(&[5; 32], KeyType::Schnorr, RotationCount(3))
+            initial_key(SecretDomain::Public, &[5; 32]),
+            initial_key(SecretDomain::Private, &[5; 32])
         );
     }
 }

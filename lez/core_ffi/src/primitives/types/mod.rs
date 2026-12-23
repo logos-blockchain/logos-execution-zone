@@ -214,6 +214,8 @@ pub struct FfiPrivateAccountKeys {
     pub nullifier_public_key: FfiBytes32,
     /// Viewing public key (ML-KEM-768 encapsulation key, 1184 bytes).
     pub viewing_public_key: FfiVecU8,
+    /// Initial signing key of a regular account.
+    pub initial_key: FfiSigningKeyState,
 }
 
 impl Default for FfiPrivateAccountKeys {
@@ -221,6 +223,7 @@ impl Default for FfiPrivateAccountKeys {
         Self {
             nullifier_public_key: FfiBytes32 { data: [0; 32] },
             viewing_public_key: Vec::new().into(),
+            initial_key: FfiSigningKeyState::default(),
         }
     }
 }
@@ -243,6 +246,11 @@ impl FfiPrivateAccountKeys {
     #[must_use]
     pub const fn npk(&self) -> lee_core::NullifierPublicKey {
         lee_core::NullifierPublicKey(self.nullifier_public_key.data)
+    }
+
+    #[must_use]
+    pub fn initial_key(&self) -> SigningKeyState {
+        self.initial_key.into()
     }
 
     pub fn vpk(&self) -> Result<lee_core::encryption::ViewingPublicKey, PrimitiveOperationStatus> {
@@ -443,6 +451,7 @@ pub unsafe extern "C" fn primitives_ffi_free_private_account_keys_owned(
     let FfiPrivateAccountKeys {
         nullifier_public_key: _,
         viewing_public_key,
+        initial_key: _,
     } = keys;
 
     let std_vec: Vec<_> = viewing_public_key.into();

@@ -231,6 +231,17 @@ typedef struct FfiVec_u8 {
 typedef struct FfiVec_u8 FfiVecU8;
 
 /**
+ * A signing key's type and 32-byte commitment.
+ */
+typedef struct FfiSigningKeyState {
+  /**
+   * The key type's byte: 0 for Schnorr.
+   */
+  uint8_t key_type;
+  struct FfiBytes32 key_commitment;
+} FfiSigningKeyState;
+
+/**
  * Public keys for a private account (safe to expose).
  */
 typedef struct FfiPrivateAccountKeys {
@@ -242,6 +253,10 @@ typedef struct FfiPrivateAccountKeys {
    * Viewing public key (ML-KEM-768 encapsulation key, 1184 bytes).
    */
   FfiVecU8 viewing_public_key;
+  /**
+   * Initial signing key of a regular account.
+   */
+  struct FfiSigningKeyState initial_key;
 } FfiPrivateAccountKeys;
 
 /**
@@ -405,17 +420,6 @@ typedef struct FfiVec_FfiNonceEntry {
 } FfiVec_FfiNonceEntry;
 
 typedef struct FfiVec_FfiNonceEntry FfiNonceList;
-
-/**
- * A signing key's type and 32-byte commitment.
- */
-typedef struct FfiSigningKeyState {
-  /**
-   * The key type's byte: 0 for Schnorr.
-   */
-  uint8_t key_type;
-  struct FfiBytes32 key_commitment;
-} FfiSigningKeyState;
 
 typedef struct FfiPublicAccountEvidence {
   enum FfiPublicAccountEvidenceKind kind;
@@ -1125,8 +1129,8 @@ typedef struct FfiBytes32 FfiPdaSeed;
  * An account identity used by `AccountManager`.
  *
  * Public PDAs and foreign and shared private PDAs require `authority` and `seed`, and
- * `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs are checked
- * on import and derived on export.
+ * `PublicForeign` and `PrivateForeign` require `initial_key`; other kinds ignore them. Their
+ * account IDs are checked on import and derived on export.
  *
  * `PrivateOwned` and `PrivatePdaOwned` use the wallet's stored account data.
  * Both are imported and exported as `PrivateOwned`.
@@ -1997,12 +2001,12 @@ enum FfiOperationError wallet_ffi_create_account_private(struct WalletHandle *ha
 /**
  * Create a new private key node.
  *
- * Returns the nullifier public key (npk) and viewing public key (vpk) to share with
- * senders, who address the node's account by them.
+ * Returns the nullifier public key (npk), viewing public key (vpk) and initial signing key to
+ * share with senders, who address the node's account by them.
  *
  * # Parameters
  * - `handle`: Valid wallet handle
- * - `out_keys`: Output pointer for the key data (npk + vpk)
+ * - `out_keys`: Output pointer for the key data (npk, vpk and initial key)
  *
  * # Returns
  * - `Success` on successful creation
@@ -2391,7 +2395,7 @@ enum FfiOperationError wallet_ffi_create_sealing_key(struct WalletHandle *handle
  * - `group_label`: Label of an underlying group
  * - `derivation_id`: derivation id of an account
  * - `out_account_id`: output pointer for account id data
- * - `out_keys`: Output pointer for the key data (npk + vpk)
+ * - `out_keys`: Output pointer for the key data (npk, vpk and initial key)
  *
  * # Returns
  * - `Success` on successful creation
@@ -2477,7 +2481,7 @@ enum FfiOperationError wallet_ffi_get_public_account_initial_key(struct WalletHa
 /**
  * Get keys for a private account.
  *
- * Returns the nullifier public key (NPK) and viewing public key (VPK)
+ * Returns the nullifier public key (NPK), viewing public key (VPK) and initial signing key
  * for the specified private account. These keys are safe to share publicly.
  *
  * # Parameters
@@ -2505,13 +2509,14 @@ enum FfiOperationError wallet_ffi_get_private_account_keys(struct WalletHandle *
 /**
  * Create keys for a private account from pointer.
  *
- * Returns the nullifier public key (NPK) and viewing public key (VPK)
+ * Returns the nullifier public key (NPK), viewing public key (VPK) and initial signing key
  * for the specified private account. These keys are safe to share publicly.
  *
  * # Parameters
  * - `nullifier_public_key`: Nullifier public key, 32 bytes.
  * - `viewing_public_key`: pointer into u8 for viewing public key.
  * - `viewing_public_key_len`: length of `viewing_public_key`.
+ * - `initial_key`: the account's initial signing key.
  * - `out_keys`: Output pointer for the key data
  *
  * # Returns
@@ -2528,6 +2533,7 @@ enum FfiOperationError wallet_ffi_get_private_account_keys(struct WalletHandle *
 enum FfiOperationError wallet_ffi_make_private_account_keys_from_raw(struct FfiBytes32 nullifier_public_key,
                                                                      const uint8_t *viewing_public_key,
                                                                      uintptr_t viewing_public_key_len,
+                                                                     struct FfiSigningKeyState initial_key,
                                                                      struct FfiPrivateAccountKeys *out_keys);
 
 /**

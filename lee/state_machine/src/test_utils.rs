@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
-    NullifierSecretKey, NullifierWitness, PrivateWitness, PublicationMode, RegularKey, WitnessKind,
+    NullifierSecretKey, NullifierWitness, PrivateAccountKind, PrivateWitness, PublicationMode,
+    RegularKey, WitnessKind,
     account::{ActorState, Nonce},
     encryption::ViewingPublicKey,
     program::MessageBody,
@@ -160,8 +161,20 @@ impl TestPrivateKeys {
     }
 
     #[must_use]
+    pub fn initial_key(&self) -> SigningKeyState {
+        crate::signature::private_initial_key(&self.ask)
+    }
+
+    #[must_use]
+    pub fn regular_kind(&self) -> PrivateAccountKind {
+        PrivateAccountKind::Regular {
+            initial_key: self.initial_key(),
+        }
+    }
+
+    #[must_use]
     pub fn account_id(&self) -> AccountId {
-        AccountId::for_regular_private_account(&self.npk(), &self.vpk())
+        AccountId::for_regular_private_account(&self.npk(), &self.vpk(), &self.initial_key())
     }
 }
 
@@ -319,7 +332,10 @@ pub fn init_witness(keys: &TestPrivateKeys) -> PrivateWitness {
     PrivateWitness {
         vpk: keys.vpk(),
         random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
+        kind: WitnessKind::Regular {
+            initial_key: keys.initial_key(),
+            key: RegularKey::Authorized(keys.ask),
+        },
         nullifier: NullifierWitness::Init {
             commitment_root: DUMMY_COMMITMENT_HASH,
         },
@@ -337,7 +353,10 @@ pub fn update_witness(
     PrivateWitness {
         vpk: keys.vpk(),
         random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
+        kind: WitnessKind::Regular {
+            initial_key: keys.initial_key(),
+            key: RegularKey::Authorized(keys.ask),
+        },
         nullifier: NullifierWitness::Update {
             account,
             membership_proof,

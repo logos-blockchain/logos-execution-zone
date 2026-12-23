@@ -11,7 +11,8 @@ pub use schnorr::{Schnorr, SchnorrAuthData};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 pub use signature_schemes::{AuthError, INITIAL_KEY_TYPE, KeyType, UnknownKeyType};
 pub use signing_keys::{
-    PublicAccountSecret, Signer, initial_key, key_state, public_account_id, signing_key,
+    PrivateSigner, PublicAccountSecret, Signer, initial_key, key_state, private_initial_key,
+    private_key_state, public_account_id, signing_key,
 };
 
 mod private_key;

@@ -5733,7 +5733,10 @@ fn receive_privately(
         }),
         Vec::new(),
         vec![lee_core::PrivateWitness {
-            kind: lee_core::WitnessKind::Regular(lee_core::RegularKey::Nullifying(keys.nsk())),
+            kind: lee_core::WitnessKind::Regular {
+                initial_key: keys.initial_key(),
+                key: lee_core::RegularKey::Nullifying(keys.nsk()),
+            },
             ..init_witness(keys)
         }],
         Vec::new(),
@@ -5799,7 +5802,7 @@ fn recovery(keys: &TestPrivateKeys) -> lee::RecipientEncryption {
         recipient: lee::Recipient {
             npk: keys.npk(),
             vpk: keys.vpk(),
-            kind: lee_core::PrivateAccountKind::Regular,
+            kind: keys.regular_kind(),
             opening: None,
         },
         esk: lee_core::EphemeralSecretKey([9; 32]),

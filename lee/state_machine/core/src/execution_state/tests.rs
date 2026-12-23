@@ -8,7 +8,7 @@ use crate::{
     encryption::ViewingPublicKey,
     native_token,
     program::{AsyncMessage, BlockValidityWindow, Response, SyncMessage},
-    signing_key::{RotationCount, SigningKeyState, signature_program_id},
+    signing_key::{RotationCount, SigningKeyState, TEST_INITIAL_KEY, signature_program_id},
 };
 
 const ENTRY: Actor = Actor::new(AccountId::new([1; 32]), AccountId::new([9; 32]));
@@ -130,7 +130,7 @@ impl Keys {
     }
 
     fn regular_id(&self) -> AccountId {
-        AccountId::for_regular_private_account(&self.npk(), &self.vpk)
+        AccountId::for_regular_private_account(&self.npk(), &self.vpk, &TEST_INITIAL_KEY)
     }
 
     fn pda_id(&self, program: AccountId, seed: PdaSeed) -> AccountId {
@@ -151,11 +151,14 @@ impl Keys {
     }
 
     fn regular(&self, ask: bool) -> PrivateWitness {
-        let witness = self.witness(WitnessKind::Regular(if ask {
-            RegularKey::Authorized(self.ask)
-        } else {
-            RegularKey::Nullifying(self.nsk())
-        }));
+        let witness = self.witness(WitnessKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+            key: if ask {
+                RegularKey::Authorized(self.ask)
+            } else {
+                RegularKey::Nullifying(self.nsk())
+            },
+        });
         PrivateWitness {
             signer_programs: BTreeSet::from([id(8), native_token::NATIVE_TOKEN_PROGRAM_ID]),
             ..witness
@@ -2685,7 +2688,10 @@ fn a_fee_only_payer_authorizes_the_fee_entry_alone() {
             Vec::new(),
             &[PrivateWitness {
                 signer_programs: BTreeSet::from([native_token::NATIVE_TOKEN_PROGRAM_ID]),
-                ..keys.witness(WitnessKind::Regular(kind))
+                ..keys.witness(WitnessKind::Regular {
+                    initial_key: TEST_INITIAL_KEY,
+                    key: kind,
+                })
             }],
         )?
         .execute(&mut script)?;
