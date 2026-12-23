@@ -20,6 +20,8 @@ const EXIT_7: [u32; 12] = {
     words[7] = 0x7000_0513; // li a0, 0x700
     words
 };
+/// The gas limit the tests start a run with.
+const GAS: u64 = 1_000_000;
 /// The kernel `just build-checked-kernel` builds.
 const KERNEL: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -40,6 +42,42 @@ const PANICS: [u32; 8] = [
 ];
 /// `li a0, 1; li t0, 0; ecall`: a halt of type pause.
 const PAUSE: [u32; 3] = [0x0010_0513, 0x0000_0293, 0x0000_0073];
+/// Asks `SYS_RANDOM` for 10 words, writes them to fd 3, and halts.
+const RANDOM: [u32; 14] = [
+    0x0030_0537, // lui a0, 0x300
+    0x00a0_0593, // li a1, 10
+    0x00b0_0f93, // li t6, 11
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+    0x0030_0737, // lui a4, 0x300
+    0x0030_0693, // li a3, 3
+    0x0280_0793, // li a5, 40
+    0x0100_0f93, // li t6, 16
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+    0x0000_0513, // li a0, 0
+    0x0000_0293, // li t0, 0
+    0x0000_0073, // ecall
+];
+/// Asks `SYS_READ` for 16 bytes of fd 0, writes what it got to fd 3, and halts.
+const READ: [u32; 16] = [
+    0x0030_0537, // lui a0, 0x300
+    0x0100_0593, // li a1, 16
+    0x0000_0693, // li a3, 0
+    0x0100_0713, // li a4, 16
+    0x00c0_0f93, // li t6, 12
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+    0x0005_0793, // mv a5, a0
+    0x0030_0737, // lui a4, 0x300
+    0x0030_0693, // li a3, 3
+    0x0100_0f93, // li t6, 16
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+    0x0000_0513, // li a0, 0
+    0x0000_0293, // li t0, 0
+    0x0000_0073, // ecall
+];
 /// Writes "hello" to fd 3 with the software call `SYS_WRITE`, then halts with exit code 0.
 const WRITE: [u32; 12] = [
     0x0000_0717, // la a4, msg
@@ -91,15 +129,30 @@ fn binary(words: &[u32]) -> ProgramBinary<'static> {
     ProgramBinary::new(elf.leak(), kernel.leak())
 }
 
-/// Runs `words` under the kernel and returns the program's output and the trailer.
-fn run(words: &[u32]) -> (Vec<u8>, Trailer) {
-    let env = ExecutorEnv::builder().build().unwrap();
+/// What the host supplies at the start of a run: the gas limit, then the input frame.
+fn env(gas_limit: u64, input: &[u8]) -> ExecutorEnv<'static> {
+    let mut stdin = gas_limit.to_le_bytes().to_vec();
+    stdin.extend(frame(input));
+    ExecutorEnv::builder().write_slice(&stdin).build().unwrap()
+}
+
+/// The input's length and bytes.
+fn frame(input: &[u8]) -> Vec<u8> {
+    let mut frame = u32::try_from(input.len()).unwrap().to_le_bytes().to_vec();
+    frame.extend(input);
+    frame
+}
+
+/// Runs `words` on `input` under the kernel and returns the program's output and the trailer.
+fn run(words: &[u32], input: &[u8]) -> (Vec<u8>, Trailer) {
     let info = default_executor()
-        .execute(env, &binary(words).encode())
+        .execute(env(GAS, input), &binary(words).encode())
         .unwrap();
     assert_eq!(info.exit_code, ExitCode::Halted(0));
     let (output, trailer) = Trailer::split(&info.journal.bytes).unwrap();
     assert_eq!(trailer.version, TRAILER_VERSION);
+    assert_eq!(trailer.gas_limit, GAS);
+    assert_eq!(trailer.input_hash[..], Sha256::digest(frame(input))[..]);
     (output.to_vec(), trailer)
 }
 
@@ -152,10 +205,39 @@ fn every_ending_halts_with_a_trailer() {
         (&PAUSE[..], b"", BAD_KERNEL_CALL, 0),
         (&PANICS[..], b"", PANIC, 0),
     ] {
-        let (written, trailer) = run(words);
+        let (written, trailer) = run(words, b"");
         assert_eq!(written, output);
         assert_eq!((trailer.status, trailer.exit_code), (status, exit_code));
     }
+}
+
+#[test]
+#[ignore = "needs `just build-checked-kernel`"]
+fn a_run_depends_only_on_its_start() {
+    // An input longer than one host read, with a last word that is not whole.
+    let long: Vec<u8> = (0..=u8::MAX).cycle().take(2051).collect();
+    for input in [&b""[..], b"hello", &long] {
+        // Reads come from the kernel's copy of the frame, and stop at its end.
+        let (read, _) = run(&READ, input);
+        let frame = frame(input);
+        assert_eq!(read, &frame[..frame.len().min(16)]);
+
+        // Random bytes are the stream of the input's hash: 40 bytes cross a block.
+        let (random, trailer) = run(&RANDOM, input);
+        let stream = [0, 1].map(|n| random_block(&trailer.input_hash, n, software));
+        assert_eq!(random, &stream.concat()[..40]);
+    }
+
+    // No receipt for a start the host cut short, or with a gas limit LEZ never gives.
+    let binary = binary(&WRITE).encode();
+    let short = ExecutorEnv::builder()
+        .write_slice(&[0_u8; 11])
+        .build()
+        .unwrap();
+    assert!(default_executor().execute(short, &binary).is_err());
+    assert!(default_executor()
+        .execute(env(1 << 31, b""), &binary)
+        .is_err());
 }
 
 /// The executor does not compare the digest a session halts with to its journal; a receipt does.
@@ -167,9 +249,8 @@ fn a_receipt_verifies() {
         "run with RISC0_DEV_MODE=0"
     );
     let binary = binary(&WRITE);
-    let env = ExecutorEnv::builder().build().unwrap();
     let receipt = default_prover()
-        .prove(env, &binary.encode())
+        .prove(env(GAS, b"hello"), &binary.encode())
         .unwrap()
         .receipt;
     receipt.verify(binary.compute_image_id().unwrap()).unwrap();

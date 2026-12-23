@@ -29,8 +29,8 @@ mod zkvm {
 
     use include_bytes_aligned::include_bytes_aligned;
     use lez_kernel::{
-        output_digest, sha256, Trailer, BAD_KERNEL_CALL, EXIT, MAX_JOURNAL, OK, OUT_OF_GAS, PANIC,
-        TRAILER_SIZE, TRAILER_VERSION, TRAP,
+        output_digest, random_block, sha256, Trailer, BAD_KERNEL_CALL, EXIT, MAX_INPUT,
+        MAX_JOURNAL, OK, OUT_OF_GAS, PANIC, TRAILER_SIZE, TRAILER_VERSION, TRAP,
     };
     use risc0_zkvm_platform::syscall::{nr, Syscall};
 
@@ -52,6 +52,12 @@ mod zkvm {
     const GLOBAL_OUTPUT_ADDR: u32 = 0xffff_0240;
     /// Where the kernel keeps the journal: well above its own image, well below its stack.
     const JOURNAL_ADDR: u32 = 0xd000_0000;
+    /// Where the kernel keeps what the host supplies at the start: the gas limit (8 bytes), then
+    /// the input frame, which is the input's length (4 bytes) and the input.
+    const START_ADDR: u32 = 0xe000_0000;
+    const FRAME_ADDR: u32 = START_ADDR + 8;
+    const FD_STDIN: u32 = 0;
+    const FD_STDOUT: u32 = 1;
     const FD_STDERR: u32 = 2;
     const FD_JOURNAL: u32 = 3;
     const REG_A0: usize = 10;
@@ -91,12 +97,6 @@ mod zkvm {
     fn assert_user_ptr<T>(ptr: *const T) {
         if ptr as usize >= USER_END_ADDR {
             end(BAD_KERNEL_CALL, 0);
-        }
-    }
-
-    fn assert_user_raw_slice(ptr: *const u8, nbytes: u32) {
-        if nbytes > 0 && (ptr as usize).saturating_add(nbytes as usize) > USER_END_ADDR {
-            end(BAD_KERNEL_CALL, 0)
         }
     }
 
@@ -295,18 +295,23 @@ mod zkvm {
     }
 
     #[unsafe(no_mangle)]
-    unsafe extern "C" fn ecall_software(nr: usize, fd: u32, buf: *mut u8, len: u32) {
+    unsafe extern "C" fn ecall_software(nr: usize, _name: u32, buf: *mut u8, len: u32) {
         match Syscall::from(nr) {
-            Syscall::Argc => sys_argc(fd),
-            Syscall::Argv => sys_argv(fd, buf, len),
-            Syscall::CycleCount => sys_cycle_count(fd),
+            // No arguments, and no cycle count: the host's is not proven.
+            Syscall::Argc | Syscall::Argv => set_ureg(REG_A0, 0),
+            Syscall::CycleCount => {
+                set_ureg(REG_A0, 0);
+                set_ureg(REG_A1, 0);
+            }
             Syscall::Exit => end(OK, 0),
-            Syscall::Getenv => sys_getenv(fd, buf, len),
-            Syscall::Log => sys_log(fd),
+            // No variable is set.
+            Syscall::Getenv => set_ureg(REG_A0, u32::MAX),
+            // Logs are dropped.
+            Syscall::Log => {}
             Syscall::Panic => sys_panic(),
-            Syscall::Random => sys_random(fd, buf, len),
-            Syscall::Read => sys_read(fd, buf, len),
-            Syscall::Write => sys_write(fd),
+            Syscall::Random => sys_random(buf, len),
+            Syscall::Read => sys_read(buf, len),
+            Syscall::Write => sys_write(),
             Syscall::Fork
             | Syscall::Keccak
             | Syscall::Pipe
@@ -344,11 +349,6 @@ mod zkvm {
         rlen
     }
 
-    fn host_ecall_read_trunc(fd: u32, ptr: *mut u8, nbytes: u32) -> u32 {
-        let nbytes = min(nbytes, MAX_IO_BYTES);
-        host_ecall_read(fd, ptr, nbytes)
-    }
-
     fn host_syscall(fd: u32) -> u32 {
         host_ecall_read(fd, core::ptr::null_mut(), 0)
     }
@@ -363,156 +363,105 @@ mod zkvm {
         (buf[0], buf[1])
     }
 
-    fn host_syscall_a0_a1(fd: u32) -> (u32, u32) {
-        host_syscall(fd);
-        read_a0_a1()
+    /// The gas the run started with.
+    static mut GAS_LIMIT: u64 = 0;
+    /// SHA-256 of the input frame.
+    static mut INPUT_HASH: [u8; 32] = [0; 32];
+    /// Size of the input frame, and how much of it the program has read.
+    static mut FRAME_LEN: usize = 0;
+    static mut FRAME_POS: usize = 0;
+    /// How many bytes of the random stream the program has taken.
+    static mut RANDOM_POS: u64 = 0;
+
+    fn kernel_bytes(addr: u32, len: usize) -> &'static mut [u8] {
+        unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, len) }
     }
 
-    // word-oriented
-    // sys_keccak
-    // sys_pipe
-
-    // word-oriented, truncated
-    // sys_argv
-    // sys_getenv
-
-    // word-oriented, chunked
-    // sys_random
-
-    // byte-oriented, chunked
-    // sys_read
-
-    fn sys_argc(fd: u32) {
-        // a0: from_host -> argc
-        // a1: from_host_words
-        // a2: syscall_name
-
-        let (a0, _a1) = host_syscall_a0_a1(fd);
-        set_ureg(REG_A0, a0);
-    }
-
-    fn sys_argv(fd: u32, buf: *mut u8, nwords: u32) {
-        // a0: from_host -> arg_len
-        // a1: from_host_words
-        // a2: syscall_name
-        // a3: arg_index
-
-        // Truncate the requested size since:
-        // 1. The rv32im circuit can only transfer a max of 1KB.
-        // 2. The host-side can only handle a single chunk.
-        host_ecall_read_trunc(fd, buf, nwords * WORD_SIZE);
-        let (a0, _a1) = read_a0_a1();
-        set_ureg(REG_A0, a0);
-    }
-
-    fn sys_cycle_count(fd: u32) {
-        // a0: from_host -> hi
-        // a1: from_host_words -> lo
-        // a2: syscall_name
-
-        let (a0, a1) = host_syscall_a0_a1(fd);
-        set_ureg(REG_A0, a0);
-        set_ureg(REG_A1, a1);
-    }
-
-    fn sys_getenv(fd: u32, buf: *mut u8, nwords: u32) {
-        // a0: from_host -> var_len
-        // a1: from_host_words
-        // a2: syscall_name
-        // a3: varname
-        // a4: varname_len
-
-        // Truncate the requested size since:
-        // 1. The rv32im circuit can only transfer a max of 1KB.
-        // 2. The host-side can only handle a single chunk.
-        host_ecall_read_trunc(fd, buf, nwords * WORD_SIZE);
-        let (a0, _a1) = read_a0_a1();
-        set_ureg(REG_A0, a0);
-    }
-
-    fn sys_log(fd: u32) {
-        // a0: from_host
-        // a1: from_host_words
-        // a2: syscall_name
-        // a3: msg_ptr
-        // a4: msg_len
-
-        host_syscall(fd);
-    }
-
-    fn sys_random(fd: u32, buf: *mut u8, nwords: u32) {
-        // a0: from_host
-        // a1: from_host_words
-        // a2: syscall_name
-
-        // The usermode `sys_rand` signature defines `recv_buf` as `*mut u32`.
-        // It's assumed that `buf` will always be aligned.
-        let nbytes = nwords * WORD_SIZE;
-        assert_user_raw_slice(buf, nbytes);
-        let slice = unsafe { core::slice::from_raw_parts_mut(buf, nbytes as usize) };
-        for chunk in slice.chunks_mut(MAX_IO_BYTES as usize) {
-            host_ecall_read(fd, chunk.as_mut_ptr(), chunk.len() as u32);
-        }
-    }
-
-    fn sys_read(fd: u32, buf: *mut u8, nbytes: u32) {
-        // a0: from_host -> nread_bytes
-        // a1: from_host_words -> final_word
-        // a2: syscall_name
-        // a3: fd
-        // a4: nbytes
-
-        assert_user_raw_slice(buf, nbytes);
-        let slice = unsafe { core::slice::from_raw_parts_mut(buf as *mut u8, nbytes as usize) };
-        let user_nbytes = get_ureg(REG_A4);
-
-        let mut total_bytes = 0u32;
-        for chunk in slice.chunks_mut(MAX_IO_BYTES as usize) {
-            let nbytes = chunk.len() as u32;
-            set_ureg(REG_A4, nbytes);
-
-            // Read protocol with host expects a "main" read of whole words, then sends any final
-            // partial words in a seconds read for user (a0, a1).
-            let nbytes_main = (nbytes / WORD_SIZE) * WORD_SIZE;
-            host_ecall_read(fd, chunk.as_mut_ptr(), nbytes_main);
-
-            let (nread_bytes, final_word) = read_a0_a1();
-            if nread_bytes > nbytes {
-                // Host returned an invalid number of bytes read.
+    /// Fills `dst`, which starts at a word boundary, from the host's stdin, at most 1 KB per
+    /// read. If the host returns fewer bytes, the session stops without a receipt.
+    fn read_stdin(dst: &mut [u8]) {
+        for chunk in dst.chunks_mut(MAX_IO_BYTES as usize) {
+            let len = chunk.len() as u32;
+            // The host reads fd and length from the program's registers.
+            set_ureg(REG_A3, FD_STDIN);
+            set_ureg(REG_A4, len);
+            // Whole words arrive in the buffer, and the last 1 to 3 bytes in a word of the reply.
+            let whole = len & !3;
+            host_ecall_read(nr::SYS_READ.as_ptr() as u32, chunk.as_mut_ptr(), whole);
+            let (read, last) = read_a0_a1();
+            if read != len {
                 illegal_instruction()
             }
-
-            // SAFETY: With the check that nread_bytes <= nbytes, which is the chunk size,
-            // total_bytes can never exceed the size of the slice; this will not overflow.
-            total_bytes += nread_bytes;
-
-            // final_word handling
-            // NOTE: If true, this implies that nbytes % WORD_SIZE != 0 in combination with the
-            // length check above.
-            if nread_bytes > nbytes_main {
-                let final_bytes = final_word.to_le_bytes();
-                let pos = nbytes_main as usize;
-                let bytes_remain = (nread_bytes - nbytes_main) as usize;
-                chunk[pos..pos + bytes_remain].copy_from_slice(&final_bytes[..bytes_remain]);
-            }
-
-            // short read
-            if (nread_bytes as usize) < chunk.len() {
-                break;
-            }
+            let rest = &mut chunk[whole as usize..];
+            rest.copy_from_slice(&last.to_le_bytes()[..rest.len()]);
         }
+    }
 
-        set_ureg(REG_A0, total_bytes);
-        set_ureg(REG_A4, user_nbytes);
+    /// Runs before the program: takes the gas limit and the input from the host, the only values
+    /// besides bigint results that come from it, and hashes the input. LEZ never starts a session
+    /// with values out of range, so if they are, the session stops without a receipt.
+    #[no_mangle]
+    extern "C" fn kernel_start() {
+        let head = kernel_bytes(START_ADDR, 12);
+        read_stdin(head);
+        let gas_limit = u64::from_le_bytes(head[..8].try_into().unwrap());
+        let len = u32::from_le_bytes(head[8..].try_into().unwrap()) as usize;
+        if gas_limit >= 1 << 31 || len > MAX_INPUT {
+            illegal_instruction()
+        }
+        let frame = kernel_bytes(FRAME_ADDR, 4 + len);
+        read_stdin(&mut frame[4..]);
+        unsafe {
+            GAS_LIMIT = gas_limit;
+            FRAME_LEN = frame.len();
+            INPUT_HASH = sha256(frame, accelerated);
+        }
+        set_ureg(REG_A3, 0);
+        set_ureg(REG_A4, 0);
+    }
+
+    fn sys_random(buf: *mut u8, nwords: u32) {
+        let nbytes = nwords.saturating_mul(WORD_SIZE);
+        if !in_user_memory(buf as u32, nbytes) {
+            end(BAD_KERNEL_CALL, 0);
+        }
+        let mut rest = unsafe { core::slice::from_raw_parts_mut(buf, nbytes as usize) };
+        let mut pos = unsafe { RANDOM_POS };
+        while !rest.is_empty() {
+            let block = random_block(unsafe { &INPUT_HASH }, pos >> 5, accelerated);
+            let from = (pos & 31) as usize;
+            let (head, tail) = rest.split_at_mut(min(rest.len(), 32 - from));
+            head.copy_from_slice(&block[from..from + head.len()]);
+            pos += head.len() as u64;
+            rest = tail;
+        }
+        unsafe { RANDOM_POS = pos };
+    }
+
+    /// Copies the next bytes of the input frame, and returns how many in `a0`: fewer than asked
+    /// at the end of the frame. Never asks the host.
+    fn sys_read(buf: *mut u8, nbytes: u32) {
+        // a3: fd
+
+        if get_ureg(REG_A3) != FD_STDIN || !in_user_memory(buf as u32, nbytes) {
+            end(BAD_KERNEL_CALL, 0);
+        }
+        let (pos, len) = unsafe { (FRAME_POS, FRAME_LEN) };
+        let count = min(nbytes as usize, len - pos);
+        if count > 0 {
+            let frame = kernel_bytes(FRAME_ADDR, len);
+            let out = unsafe { core::slice::from_raw_parts_mut(buf, count) };
+            out.copy_from_slice(&frame[pos..pos + count]);
+            unsafe { FRAME_POS = pos + count };
+        }
+        set_ureg(REG_A0, count as u32);
     }
 
     /// Bytes of the journal the program has written.
     static mut JOURNAL_LEN: usize = 0;
 
     fn journal() -> &'static mut [u8] {
-        unsafe {
-            core::slice::from_raw_parts_mut(JOURNAL_ADDR as *mut u8, MAX_JOURNAL + TRAILER_SIZE)
-        }
+        kernel_bytes(JOURNAL_ADDR, MAX_JOURNAL + TRAILER_SIZE)
     }
 
     fn in_user_memory(ptr: u32, len: u32) -> bool {
@@ -556,14 +505,14 @@ mod zkvm {
         };
         let len = output + TRAILER_SIZE;
         let journal = &mut journal()[..len];
-        // Gas and the input hash come with the start-up steps.
+        // Gas is not counted yet.
         let trailer = Trailer {
             version: TRAILER_VERSION,
             status,
             exit_code,
-            gas_limit: 0,
+            gas_limit: unsafe { GAS_LIMIT },
             gas_used: 0,
-            input_hash: [0; 32],
+            input_hash: unsafe { INPUT_HASH },
         };
         journal[output..].copy_from_slice(&trailer.encode());
         // The only write to the host's journal.
@@ -627,17 +576,19 @@ mod zkvm {
         end(PANIC, 0)
     }
 
-    fn sys_write(name: u32) {
+    fn sys_write() {
         // a3: fd
         // a4: buf_ptr
         // a5: buf_nbytes
 
-        if get_ureg(REG_A3) != FD_JOURNAL {
-            host_syscall(name);
-            return;
+        let (fd, ptr, len) = (get_ureg(REG_A3), get_ureg(REG_A4), get_ureg(REG_A5));
+        match fd {
+            // Dropped, like logs: a panic's message is all the host's stderr gets.
+            FD_STDOUT | FD_STDERR => return,
+            FD_JOURNAL => {}
+            _ => end(BAD_KERNEL_CALL, 0),
         }
         // The journal stays in the kernel until the run ends.
-        let (ptr, len) = (get_ureg(REG_A4), get_ureg(REG_A5));
         let start = unsafe { JOURNAL_LEN };
         if !in_user_memory(ptr, len) || len as usize > MAX_JOURNAL - start {
             end(BAD_KERNEL_CALL, 0);
