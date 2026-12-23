@@ -179,6 +179,15 @@ pub enum ExecutionFailureKind {
     PrivateFeeBelowHead(String),
     #[error("Can not pay for operation")]
     InsufficientFundsError,
+    #[error(
+        "Fee payer {payer} holds {available}, short of the fee of {required}: \
+         fund it first, or have a public signer pay the fee"
+    )]
+    PrivateFeeReserveInsufficient {
+        payer: AccountId,
+        available: u128,
+        required: u128,
+    },
     #[error("Account {0} data is invalid")]
     AccountDataError(AccountId),
     #[error("Account {0} is mentioned with conflicting identities")]
@@ -2284,12 +2293,11 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             };
             // The sequencer would refuse it; fail before the proof.
             if public_part_can_fail && note < reserve {
-                return Err(ExecutionFailureKind::TransactionBuildError(
-                    lee::error::LeeError::InvalidInput(format!(
-                        "Fee payer {payer} holds {note}, short of the fee of {reserve}: fund it \
-                         first, or have a public signer pay the fee"
-                    )),
-                ));
+                return Err(ExecutionFailureKind::PrivateFeeReserveInsufficient {
+                    payer,
+                    available: note,
+                    required: reserve,
+                });
             }
             let fee = PrivateFee {
                 payer,
