@@ -1,3 +1,10 @@
+use std::collections::BTreeSet;
+
+use lee_core::{
+    account::{AccountId, Actor, ActorState},
+    from_frame,
+    program::{ReceiveInput, Transition},
+};
 use risc0_binfmt::ProgramBinary;
 use risc0_zkvm::{
     default_executor, default_prover,
@@ -22,6 +29,12 @@ const EXIT_7: [u32; 14] = {
 };
 /// The gas limit the tests start a run with.
 const GAS: u64 = 1_000_000;
+/// The `clock_reader` test guest, rewritten by the build tool, as `just test-checked-kernel` builds
+/// it.
+const GUEST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../target/checked/clock_reader.bin"
+);
 /// The kernel `just build-checked-kernel` builds.
 const KERNEL: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -329,6 +342,35 @@ fn a_run_depends_only_on_its_start() {
     assert!(default_executor()
         .execute(env(1 << 31, b""), &binary)
         .is_err());
+}
+
+/// Rust's and risc0's start-up, a read, the handler and a commit, with every guard and counter
+/// the build tool adds.
+#[test]
+#[ignore = "needs `just test-checked-kernel`"]
+fn a_rewritten_rust_guest_runs() {
+    let guest = std::fs::read(GUEST).expect("run `just test-checked-kernel`");
+    let receiver = Actor::new(AccountId::new([0; 32]), AccountId::new([1; 32]));
+    let input = ReceiveInput {
+        receiver,
+        from: None,
+        grants: BTreeSet::new(),
+        pre_state: ActorState::empty(),
+        message: b"hello".to_vec(),
+    };
+    let gas = 100 * GAS;
+    let bytes = borsh::to_vec(&input).unwrap();
+    let info = default_executor()
+        .execute(env(gas, &bytes), &guest)
+        .unwrap();
+    let (output, trailer) = Trailer::split(&info.journal.bytes).unwrap();
+    assert_eq!(trailer.status, OK);
+    let transition: Transition = borsh::from_slice(from_frame(output).unwrap()).unwrap();
+    assert_eq!(transition.input, input);
+    // More than the start and the kernel's charges for the input and output: counted code.
+    let bytes_moved = u64::try_from(bytes.len() + output.len()).unwrap();
+    assert!(trailer.gas_used > C_START + 3 * bytes_moved);
+    assert!(trailer.gas_used < gas);
 }
 
 /// The executor does not compare the digest a session halts with to its journal; a receipt does.

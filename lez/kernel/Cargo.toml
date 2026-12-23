@@ -13,6 +13,8 @@ no_std_strings.workspace = true
 risc0-zkvm-platform.workspace = true
 
 [dev-dependencies]
+borsh.workspace = true
+lee_core.workspace = true
 risc0-binfmt.workspace = true
 risc0-zkvm = { workspace = true, features = ["client"] }
 sha2 = { workspace = true, features = ["compress"] }

@@ -12,25 +12,13 @@ use crate::{
         ADDI_S7, GP, JALR_S7, LI_A0, LI_T0_LEZ_END, MAX_RUN_COST, OUT_OF_GAS, S7, S10, SP, Step,
         TP, TRAP, counter, full_stack_check, jump_guard, memory_guard, stack_check,
     },
-    layout::{CODE, DATA, MAX_LOADED, MAX_SEGMENTS, PAGE_SIZE, RUN_STARTS, STACK_TOP},
+    layout::{CODE, DATA, MAX_LOADED, MAX_SEGMENTS, PAGE_SIZE, RUN_STARTS},
     riscv::{
         AUIPC, Access, BRANCH, ECALL, JAL, JALR, LUI, OP, OP_IMM, OPCODE_MASK, imm_b, imm_i, imm_j,
-        is_allowed, rd, registers, rs1, set_b, set_i, set_rd, set_rs1, set_u,
+        is_allowed, rd, registers, rs1, set_b, set_i, set_rd, set_rs1,
     },
 };
 
-/// Sets `gp`, `s10`, `tp` and `sp` for the guards and counters. Stands in for our kernel, which
-/// will do this before the program starts. Accepted only at the entry point, before its counter,
-/// and to be removed with the stock kernel.
-pub const START_UP: [u32; 5] = [
-    set_u(LUI | (GP << 7_u32), DATA.start), // lui gp, DATA
-    set_u(LUI | (S10 << 7_u32), DATA.end.wrapping_sub(DATA.start)), // lui s10, the window's size
-    0xffcd_0d13,                            // addi s10, s10, -4
-    0x7fff_f237,                            // lui tp, 0x7ffff: the gas limit
-    set_u(LUI | (SP << 7_u32), STACK_TOP),  // lui sp, STACK_TOP
-];
-
-/// `addi sp, sp, 0`.
 const ADDI_SP_SP: u32 = set_rs1(set_rd(OP_IMM, SP), SP);
 
 struct Code<'image> {
@@ -209,16 +197,11 @@ pub fn check_code(words: &[u32], run_starts: &[u8], entry: u32) -> Result<()> {
         let is_exit = code.exit(addr).is_some();
         let starts = !is_exit && code.is_run_start(addr);
         let is_plain = !is_exit && !starts;
-        let start_up = if addr == entry && rest.starts_with(&START_UP) {
-            START_UP.len()
-        } else {
-            0
-        };
         let guarded = is_plain.then(|| code.guarded(addr)).flatten();
         let len = if is_exit {
             3
         } else if starts {
-            start_up.saturating_add(2)
+            2
         } else {
             guarded.unwrap_or(1)
         };
@@ -250,12 +233,9 @@ pub fn check_code(words: &[u32], run_starts: &[u8], entry: u32) -> Result<()> {
             close(charged.take(), counted, addr)?;
         }
         if starts {
-            let at = addr.wrapping_add(u32::try_from(start_up)?.wrapping_mul(4));
-            let cost = block
-                .get(start_up)
-                .map_or(0, |&charge| 0_u32.wrapping_sub(imm_i(charge)));
+            let cost = 0_u32.wrapping_sub(imm_i(word));
             anyhow::ensure!(
-                (1..=MAX_RUN_COST).contains(&cost) && code.matches(at, &counter(cost)),
+                (1..=MAX_RUN_COST).contains(&cost) && code.matches(addr, &counter(cost)),
                 "run start at {addr:#x} has no counter"
             );
             charged = Some(cost);
@@ -635,17 +615,10 @@ mod tests {
     }
 
     #[test]
-    fn accepts_start_up_only_at_the_entry() {
-        // The entry's counter comes after the start-up code and is not a run start itself.
-        let (rest, rest_table) = program(&[(1, &[NOP]), LOOP]);
-        let mut words = START_UP.to_vec();
-        words.extend(rest);
-        let mut table = vec![1, 0, 0, 0, 0, 0];
-        table.extend(&rest_table[1..]);
-        assert!(verdict(&words, &table));
-        table[5] = 1;
-        assert!(!verdict(&words, &table));
-        // Inside a run it is ordinary code that writes gp.
-        assert!(rejects(&START_UP));
+    fn rejects_code_that_sets_the_kernel_registers() {
+        // lui gp, lui s10, lui tp and mv a0, tp: only our kernel and the counters touch these.
+        for word in [0x4000_01b7, 0x4000_0d37, 0x7fff_f237, 0x0002_0513] {
+            assert!(rejects(&[word]), "{word:#010x}");
+        }
     }
 }

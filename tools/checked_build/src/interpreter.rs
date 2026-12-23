@@ -1,4 +1,4 @@
-//! A small RV32IM machine for tests. It starts a checked program the way our kernel will, and
+//! A small RV32IM machine for tests. It starts a checked program the way our kernel does, and
 //! faults on anything the rules promise never happens.
 
 use std::collections::HashMap;
@@ -133,9 +133,6 @@ impl<'image> Machine<'image> {
         let funct7 = word >> 25_u32;
         let mut next = pc.wrapping_add(4);
         let value = match word & OPCODE_MASK {
-            // Only the stand-in start-up code loads tp. Our kernel sets the gas once, so a jump
-            // back to the entry must not refill it.
-            LUI if rd(word) == TP => None,
             LUI => Some(imm_u(word)),
             AUIPC => Some(pc.wrapping_add(imm_u(word))),
             JAL => {
@@ -270,7 +267,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        check::{START_UP, check_code},
+        check::check_code,
         guards::{BAD_JUMP, BAD_STACK, OUT_OF_GAS, STACK_OVERFLOW, TRAP},
         layout::GLOBALS,
         rewrite::{Code, rewrite},
@@ -396,14 +393,10 @@ mod tests {
         Ok((rewritten.words, table))
     }
 
-    /// Runs code from its entry's counter with `gas`, as our kernel will: the start-up code
-    /// before the counter only stands in for the kernel. No run takes more than 12 instructions
-    /// per unit of gas.
+    /// Runs code from its entry point with `gas`, as our kernel does. No run takes more than 12
+    /// instructions per unit of gas.
     fn run<'image>(words: &'image [u32], table: &'image [u8], gas: u32) -> (End, Machine<'image>) {
-        let start = CODE
-            .start
-            .wrapping_add(u32::try_from(START_UP.len()).unwrap().wrapping_mul(4));
-        let mut machine = Machine::new(words, table, start, gas);
+        let mut machine = Machine::new(words, table, CODE.start, gas);
         let end = machine.run(u64::from(gas).saturating_mul(12).saturating_add(64));
         (end, machine)
     }
