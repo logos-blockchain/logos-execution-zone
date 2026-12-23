@@ -874,7 +874,7 @@ mod tests {
     };
     use lee_core::{
         EphemeralSecretKey, PrivateAccountKind, PublicationMode, Recipient, RecipientEncryption,
-        SenderPresentation,
+        RecoveryInput, SenderPresentation,
         account::Nonce,
         native_token,
         program::{ProgramEvent, Publication, Response, SYSTEM_UPGRADER_ACCOUNT_ID},
@@ -1876,6 +1876,7 @@ mod tests {
                         esk: EphemeralSecretKey([1; 32]),
                     })
                     .into_iter()
+                    .map(RecoveryInput::Recipient)
                     .collect(),
                 private_promotions: BTreeSet::new(),
             },
@@ -1949,7 +1950,7 @@ mod tests {
                 private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
-                recoveries: vec![RecipientEncryption {
+                recoveries: vec![RecoveryInput::Recipient(RecipientEncryption {
                     recipient: Recipient {
                         npk: keys.npk(),
                         vpk: keys.vpk(),
@@ -1957,7 +1958,7 @@ mod tests {
                         opening: Some(ALIAS_OPENING),
                     },
                     esk: EphemeralSecretKey([1; 32]),
-                }],
+                })],
                 private_promotions: BTreeSet::new(),
             },
             &lee::Simulation {
@@ -2091,7 +2092,7 @@ mod tests {
                 private_witnesses: vec![update_witness(keys, funded.clone(), membership_proof)],
                 dummy_inputs: Vec::new(),
                 ciphertext_padding: None,
-                recoveries: vec![RecipientEncryption {
+                recoveries: vec![RecoveryInput::Recipient(RecipientEncryption {
                     recipient: Recipient {
                         npk: keys.npk(),
                         vpk: keys.vpk(),
@@ -2099,7 +2100,7 @@ mod tests {
                         opening: Some(ALIAS_OPENING),
                     },
                     esk: EphemeralSecretKey([1; 32]),
-                }],
+                })],
                 private_promotions: BTreeSet::new(),
             },
             &lee::Simulation {

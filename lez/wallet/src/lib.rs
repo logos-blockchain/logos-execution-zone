@@ -31,7 +31,8 @@ use key_protocol::key_management::key_tree::chain_index::ChainIndex;
 use lee::{
     Account, AccountId, EncryptedNote, PredictedCrossMessages, Presenter, Presenting,
     PrivacyPreservingTransaction, ProgramId, ProvingInput, PublicExecutionContext, PublicationMode,
-    PublicationsPage, Recipient, RecipientEncryption, SenderPresentation, Simulation,
+    PublicationsPage, Recipient, RecipientEncryption, RecoveryInput, SenderPresentation,
+    Simulation,
     privacy_preserving_transaction::{
         circuit::{Dependency, ProgramCatalog, ProgramKind},
         message::Message,
@@ -1876,7 +1877,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             private_witnesses: acc_manager.private_witnesses()?,
             dummy_inputs: acc_manager.dummy_inputs_default(),
             ciphertext_padding: Some(CIPHERTEXT_PAD_SIZE),
-            recoveries,
+            recoveries: recoveries
+                .into_iter()
+                .map(RecoveryInput::Recipient)
+                .collect(),
             private_promotions: private,
             fee: None,
         };

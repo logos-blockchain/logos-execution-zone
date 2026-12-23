@@ -6,8 +6,7 @@ use std::{
 
 use anyhow::Result;
 use lee::{
-    AccountId, Authority, Presenter, Presenting, PublicAccountEvidence, Recipient,
-    RecipientEncryption,
+    AccountId, Authority, Presenter, Presenting, PublicAccountEvidence, Recipient, RecoveryInput,
     signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key},
 };
 use lee_core::{
@@ -880,39 +879,14 @@ impl AccountManager {
         &self,
         payer: AccountId,
         opening: [u8; 32],
-    ) -> Result<RecipientEncryption, ExecutionFailureKind> {
-        let pre = self
+    ) -> Result<RecoveryInput, ExecutionFailureKind> {
+        let witness_index = self
             .private_states()
-            .find(|pre| pre.pre_state.account_id == payer)
+            .position(|pre| pre.pre_state.account_id == payer)
             .ok_or(ExecutionFailureKind::KeyNotFoundError)?;
-        let (npk, kind) = match &pre.kind {
-            WitnessKind::Regular(RegularKey::Authorized(ask) | RegularKey::FeeOnly(ask)) => (
-                NullifierPublicKey::from(&NullifierSecretKey::from(ask)),
-                PrivateAccountKind::Regular,
-            ),
-            WitnessKind::Regular(RegularKey::Nullifying(nsk)) => {
-                (NullifierPublicKey::from(nsk), PrivateAccountKind::Regular)
-            }
-            WitnessKind::Pda {
-                nsk,
-                binding: (account_id, seed),
-            } => (
-                NullifierPublicKey::from(nsk),
-                PrivateAccountKind::Pda {
-                    account_id: *account_id,
-                    seed: *seed,
-                },
-            ),
-        };
-        Ok(RecipientEncryption {
-            recipient: Recipient {
-                npk,
-                vpk: pre.vpk.clone(),
-                kind,
-                opening: Some(opening),
-            },
-            // The payer's own note key: the circuit then makes one encapsulation for both.
-            esk: note_esk(pre),
+        Ok(RecoveryInput::WitnessAlias {
+            witness_index: u32::try_from(witness_index).expect("witness index fits in u32"),
+            opening,
         })
     }
 
@@ -1635,21 +1609,29 @@ mod tests {
 
     #[test]
     fn the_fee_recovery_binds_the_payers_alias() {
-        let payer = private_signing_state(3, 1);
-        let payer_id = payer.account_id();
-        let manager = manager(vec![payer]);
-        let recovery = manager.fee_recovery(payer_id, [7; 32]).unwrap();
-        assert_eq!(recovery.recipient.account_id(), payer_id);
-        assert_eq!(recovery.recipient.address(), payer_id.blinded(&[7; 32]));
-        // Under the key the circuit derives for the payer's note, so it encapsulates once for both.
-        let nsk = NullifierSecretKey::from(&AuthorizationSecretKey([3; 32]));
-        let nonce = Account::funded(1)
-            .nonce
-            .private_account_nonce_increment(&nsk);
+        let State::Private(mut payer) = private_signing_state(3, 1) else {
+            unreachable!("a signing state is private");
+        };
+        payer.kind = WitnessKind::Regular(RegularKey::FeeOnly(AuthorizationSecretKey([3; 32])));
+        payer.proof = Some((0, Vec::new()));
+        let payer_id = payer.pre_state.account_id;
+        let manager = manager(vec![public_state(), private_state(), State::Private(payer)]);
+
+        let RecoveryInput::WitnessAlias {
+            witness_index,
+            opening,
+        } = manager.fee_recovery(payer_id, [7; 32]).unwrap()
+        else {
+            panic!("a payer's recovery names its witness");
+        };
+        let witnesses = manager.private_witnesses().unwrap();
         assert_eq!(
-            recovery.esk.0,
-            EphemeralSecretKey::new(&payer_id, &[0; 32], &nonce).0
+            witnesses
+                .get(usize::try_from(witness_index).unwrap())
+                .map(PrivateWitness::account_id),
+            Some(payer_id)
         );
+        assert_eq!(opening, [7; 32]);
     }
 
     #[test]

@@ -71,7 +71,8 @@ struct Cli {
     ppe: bool,
 
     /// With --ppe, run only this fee case (0 = no fee, 1 = recovery under its own key, 2 =
-    /// recovery under the note key, 3 = public refund target) and nothing else.
+    /// recovery under the note key, 3 = public refund target, 4 = case 2 with 6 dummy inputs and a
+    /// depth-32 path) and nothing else.
     #[arg(long, requires = "ppe")]
     ppe_fee_case: Option<usize>,
 
