@@ -5658,7 +5658,10 @@ version = "0.1.0"
 dependencies = [
  "include_bytes_aligned",
  "no_std_strings",
+ "risc0-binfmt",
+ "risc0-zkvm",
  "risc0-zkvm-platform",
+ "sha2 0.10.9",
 ]
 
 [[package]]

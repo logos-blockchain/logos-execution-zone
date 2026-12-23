@@ -19,7 +19,7 @@
 .equ GLOBAL_OUTPUT_ADDR, 0xffff0240
 .equ GLOBAL_INPUT_ADDR, 0xffff0260
 .equ ECALL_DISPATCH_ADDR, 0xffff1000
-.equ ECALL_TABLE_SIZE, 8
+.equ ECALL_TABLE_SIZE, 9
 .equ HOST_ECALL_TERMINATE, 0
 .equ HOST_ECALL_READ, 1
 .equ HOST_ECALL_POSEIDON2, 3
@@ -82,67 +82,35 @@ _ecall_table:
     j _ecall_software
     j _ecall_sha
     j _ecall_bigint
-    unimp # user
-    j _ecall_bigint2
-    j _ecall_poseidon2
+    j _ecall_bad # user
+    j _ecall_bad # bigint2
+    j _ecall_bad # poseidon2
+    j _ecall_lez_end
 
 _ecall_dispatch:
     # load t0 from userspace
     lw a0, REG_T0 * WORD_SIZE (tp)
     # check that ecall request is within range
-    bgeu a0, s2, 1f
+    bgeu a0, s2, _ecall_bad
     # adjust index so that it points to word sized entries
     slli a0, a0, 2
     # compute the table entry
     add a1, s1, a0
     # jump into dispatch table
     jr a1
-1:
-    unimp # panic
+
+# every ending goes through `end` in main.rs, which never returns
+
+_ecall_bad:
+    call ecall_bad
+
+_ecall_lez_end:
+    lw a0, REG_A0 * WORD_SIZE (tp) # status
+    call ecall_lez_end
 
 _ecall_halt:
-    # copy output digest from pointer in a1 to GLOBAL_OUTPUT_ADDR
-    lw t0, REG_A1 * WORD_SIZE (tp) # out_state
-    li t1, GLOBAL_OUTPUT_ADDR
-    lw t2, 0(t0)
-    sw t2, 0(t1)
-    lw t2, 4(t0)
-    sw t2, 4(t1)
-    lw t2, 8(t0)
-    sw t2, 8(t1)
-    lw t2, 12(t0)
-    sw t2, 12(t1)
-    lw t2, 16(t0)
-    sw t2, 16(t1)
-    lw t2, 20(t0)
-    sw t2, 20(t1)
-    lw t2, 24(t0)
-    sw t2, 24(t1)
-    lw t2, 28(t0)
-    sw t2, 28(t1)
-
-    # a0 has the following format for v1 ABI:
-    # u8(0, 0, user_exit, halt_type)
-    # We need this format to be compatible with Rv32imV2Claim:
-    # u16(user_exit, halt_type)
-    lw a0, REG_A0 * WORD_SIZE (tp)
-    srli a1, a0, 8
-    andi a1, a1, 0xff
-    slli a1, a1, 16
-    andi a0, a0, 0xff
-    or a0, a1, a0
-    andi t0, a0, 0xff
-
-    li a1, 0
-    li a7, HOST_ECALL_TERMINATE
-    ecall
-
-    # return to userspace if halt_type != HALT (i.e. 0)
-    beq t0, zero, 1f
-    mret
-
-1:
-    unimp
+    lw a0, REG_A0 * WORD_SIZE (tp) # halt type and exit code
+    call ecall_halt
 
 # return a word of the input digest to the user
 _ecall_input:
@@ -183,45 +151,6 @@ _ecall_sha:
     lw a3, REG_A3 * WORD_SIZE (tp) # block_ptr2
     lw a4, REG_A4 * WORD_SIZE (tp) # count
     call ecall_sha
-
-    # return back to userspace
-    mret
-
-_ecall_poseidon2:
-    lw a0, REG_A0 * WORD_SIZE (tp) # state_addr
-    lw a1, REG_A1 * WORD_SIZE (tp) # buf_in_addr
-    lw a2, REG_A2 * WORD_SIZE (tp) # buf_out_addr
-    lw a3, REG_A3 * WORD_SIZE (tp) # bits_count
-    li a7, HOST_ECALL_POSEIDON2
-    ecall
-
-    # return back to userspace
-    mret
-
-_ecall_bigint2:
-    # save stack pointer
-    mv s0, sp
-
-    # prepare ecall
-    lw sp, REG_SP * WORD_SIZE (tp) # stack pointer
-    li t0, USER_MODE
-    lw t1, REG_T1 * WORD_SIZE (tp) # nondet_program_ptr
-    lw t2, REG_T2 * WORD_SIZE (tp) # verify_program_ptr
-    lw t3, REG_T3 * WORD_SIZE (tp) # consts_ptr
-    lw a0, REG_A0 * WORD_SIZE (tp) # blob_ptr
-    lw a1, REG_A1 * WORD_SIZE (tp) # a1
-    lw a2, REG_A2 * WORD_SIZE (tp) # a2
-    lw a3, REG_A3 * WORD_SIZE (tp) # a3
-    lw a4, REG_A4 * WORD_SIZE (tp) # a4
-    lw a5, REG_A5 * WORD_SIZE (tp) # a5
-    lw a6, REG_A6 * WORD_SIZE (tp) # a6
-    li a7, HOST_ECALL_BIGINT
-
-    # call the circuit
-    ecall
-
-    # restore stack pointer
-    mv sp, s0
 
     # return back to userspace
     mret

@@ -12,5 +12,10 @@ include_bytes_aligned.workspace = true
 no_std_strings.workspace = true
 risc0-zkvm-platform.workspace = true
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rust_analyzer)'] }
+[dev-dependencies]
+risc0-binfmt.workspace = true
+risc0-zkvm = { workspace = true, features = ["client"] }
+sha2 = { workspace = true, features = ["compress"] }
+
+[lints]
+workspace = true
