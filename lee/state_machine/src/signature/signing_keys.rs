@@ -104,6 +104,13 @@ impl SigningSecret {
         }
     }
 
+    const fn auth_data_len(&self) -> usize {
+        match self {
+            Self::Schnorr(_) => size_of::<super::SchnorrAuthData>(),
+            Self::Wots(_) => size_of::<super::WotsAuthData>(),
+        }
+    }
+
     fn auth_data(&self, message_with_keys: &[u8; 32]) -> Vec<u8> {
         match self {
             Self::Schnorr(sk) => Schnorr::auth_data(
@@ -196,6 +203,13 @@ impl Signer {
             .unwrap_or_default();
         auth_data.extend(self.secret.auth_data(message_with_keys));
         auth_data
+    }
+
+    /// The length of [`Self::auth_data`].
+    #[must_use]
+    pub const fn auth_data_len(&self) -> usize {
+        let initial: usize = if self.initial.is_some() { 33 } else { 0 };
+        initial.saturating_add(self.secret.auth_data_len())
     }
 }
 
@@ -491,6 +505,17 @@ mod tests {
             signature_schemes::verify(&signer.current(), &digest, &signer.auth_data(&digest)),
             Ok(())
         );
+    }
+
+    #[test]
+    fn auth_data_len_matches_auth_data() {
+        let secret = PublicAccountSecret::new([7; 32]);
+        for key_type in [KeyType::Schnorr, KeyType::Wots] {
+            for rotation_count in [RotationCount(0), RotationCount(1)] {
+                let signer = Signer::new(&secret, rotation_count, key_type, key_type);
+                assert_eq!(signer.auth_data_len(), signer.auth_data(&[0; 32]).len());
+            }
+        }
     }
 
     #[test]

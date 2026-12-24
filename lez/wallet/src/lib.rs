@@ -2253,7 +2253,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     lee::privacy_preserving_transaction::circuit::Proof::from_inner(Vec::new()),
                 ),
             );
-            let wire_bytes = signed_wire_bytes(&LeeTransaction::PrivacyPreserving(unsigned))?;
+            let wire_bytes = signed_wire_bytes(
+                &LeeTransaction::PrivacyPreserving(unsigned),
+                &acc_manager.signing_keys(self.next_key_type),
+            )?;
             let verify_gas = fee_core::market::PRIVATE_VERIFY_GAS;
             let (exec_ceiling, stor_ceiling) = self.base_fee_ceilings(&quote);
             // Given cross messages the public part is unmeasured, so it gets what an in-proof
@@ -2934,8 +2937,13 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         );
         // Measure if dry-run, or if either gas limit or max fee is unset;
         // pinning both fields skips the simulation and its revert check.
+        let mut signers = acc_manager.signing_keys(self.next_key_type);
+        signers.extend(co_signer);
         let mut measured = if self.dry_run || gas_limit.is_none() || max_fee.is_none() {
-            Some(self.measure_public(&message, budget, &acc_manager).await?)
+            Some(
+                self.measure_public(&message, budget, &acc_manager, &signers)
+                    .await?,
+            )
         } else {
             None
         };
@@ -2993,8 +3001,6 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let fee = lee::FeeDeclaration::new(payer, gas_limit, tip, max_fee);
         message.fee = Some(fee);
 
-        let mut signers = acc_manager.signing_keys(self.next_key_type);
-        signers.extend(co_signer);
         self.confirm_resends(
             signers
                 .iter()
@@ -3057,13 +3063,14 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         Ok(tx_hash)
     }
 
-    /// Simulates `message`, to be signed by the accounts in its `nonces`, within `budget` cycles
-    /// against the fetched states of its accounts, at the head fee state.
+    /// Simulates `message`, to be signed by `signers` and the other accounts in its `nonces`,
+    /// within `budget` cycles against the fetched states of its accounts, at the head fee state.
     async fn measure_public(
         &self,
         message: &lee::public_transaction::Message,
         budget: u64,
         acc_manager: &account_manager::AccountManager,
+        signers: &[Signer],
     ) -> Result<PublicMeasure, ExecutionFailureKind> {
         // Every program the transaction may call is a declared actor's; the native token and the
         // loader run as protocol code.
@@ -3135,7 +3142,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             message.clone(),
             lee::public_transaction::WitnessSet::from_raw_parts(Vec::new()),
         );
-        let wire_bytes = signed_wire_bytes(&LeeTransaction::Public(tx.clone()))?;
+        let wire_bytes = signed_wire_bytes(&LeeTransaction::Public(tx.clone()), signers)?;
         let run = PublicRun {
             tx,
             simulation,
@@ -3604,34 +3611,40 @@ pub const fn max_fee_for(gas_limit: u64) -> u128 {
 }
 
 /// The bytes settlement charges `unsigned` once `signers` sign it.
-fn signed_wire_bytes(unsigned: &LeeTransaction) -> Result<u64, ExecutionFailureKind> {
+fn signed_wire_bytes(
+    unsigned: &LeeTransaction,
+    signers: &[Signer],
+) -> Result<u64, ExecutionFailureKind> {
     let nonces = match unsigned {
         LeeTransaction::Public(tx) => &tx.message().nonces,
         LeeTransaction::PrivacyPreserving(tx) => &tx.message().nonces,
     };
-    // One Schnorr entry per signer in `nonces`, whose size does not depend on what it signs; at
-    // nonce 0 it also carries the account's initial key.
-    let key_state = lee_core::signing_key::SigningKeyState {
-        key_type: lee::signature::KeyType::Schnorr.into(),
+    let entry_bytes = |auth_data_len, next| {
+        borsh::object_length(&lee::public_transaction::WitnessEntry {
+            auth_data: vec![0; auth_data_len],
+            next,
+        })
+        .map_err(|err| ExecutionFailureKind::SignError(err.into()))
+    };
+    // A signer the wallet holds no secret for signs on a keycard, with Schnorr; at nonce 0 its
+    // entry also carries the account's initial key.
+    let schnorr = SigningKeyState {
+        key_type: KeyType::Schnorr.into(),
         key_commitment: [0; 32],
     };
-    let entry_bytes = borsh::object_length(&lee::public_transaction::WitnessEntry {
-        auth_data: vec![0; size_of::<lee::signature::SchnorrAuthData>()],
-        next: key_state,
-    })
-    .map_err(|err| ExecutionFailureKind::SignError(err.into()))?;
-    let initial_key_bytes = borsh::object_length(&key_state)
-        .map_err(|err| ExecutionFailureKind::SignError(err.into()))?;
-    let witness_bytes: usize = nonces
-        .values()
-        .map(|nonce| {
-            if *nonce == Nonce(0) {
-                entry_bytes.saturating_add(initial_key_bytes)
-            } else {
-                entry_bytes
-            }
-        })
-        .sum();
+    let schnorr_len = size_of::<lee::signature::SchnorrAuthData>();
+    let mut witness_bytes = 0_usize;
+    for (account_id, nonce) in nonces {
+        let bytes = match signers
+            .iter()
+            .find(|signer| signer.account_id() == *account_id)
+        {
+            Some(signer) => entry_bytes(signer.auth_data_len(), signer.next())?,
+            None if *nonce == Nonce(0) => entry_bytes(schnorr_len.saturating_add(33), schnorr)?,
+            None => entry_bytes(schnorr_len, schnorr)?,
+        };
+        witness_bytes = witness_bytes.saturating_add(bytes);
+    }
     let unsigned = unsigned
         .charged_bytes()
         .map_err(|err| ExecutionFailureKind::SignError(err.into()))?;
@@ -6060,5 +6073,44 @@ mod tests {
             Ok(leaves - 1)
         );
         assert_eq!(next_leaf(&wallet, account_id, RotationCount(6)), Ok(0));
+    }
+
+    fn unsigned_public(nonces: BTreeMap<AccountId, Nonce>) -> LeeTransaction {
+        let to = Actor::native_balance(AccountId::new([9; 32]));
+        LeeTransaction::Public(lee::PublicTransaction::new(
+            lee::public_transaction::Message::new(
+                to,
+                vec![1, 2, 3],
+                [(to, lee_core::execution_state::Authority::None)],
+                nonces,
+                None,
+                Vec::new(),
+            ),
+            lee::public_transaction::WitnessSet::from_raw_parts(Vec::new()),
+        ))
+    }
+
+    #[test]
+    fn a_wots_signer_prices_609_bytes_of_auth_data() {
+        let secret = lee::signature::PublicAccountSecret::new([3; 32]);
+        let bytes = |key_type| {
+            let signer = account_manager::signer(&secret, RotationCount(1), key_type, None);
+            let tx = unsigned_public(BTreeMap::from([(signer.account_id(), Nonce(1))]));
+            super::signed_wire_bytes(&tx, &[signer]).unwrap()
+        };
+        assert_eq!(
+            bytes(KeyType::Wots) - bytes(KeyType::Schnorr),
+            u64::try_from(size_of::<lee::signature::WotsAuthData>() - 96).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_private_signer_adds_no_storage_gas() {
+        // A private signer is in no public nonce: its signature stays in the proof's witness.
+        let tx = unsigned_public(BTreeMap::new());
+        assert_eq!(
+            super::signed_wire_bytes(&tx, &[]).unwrap(),
+            tx.charged_bytes().unwrap()
+        );
     }
 }
