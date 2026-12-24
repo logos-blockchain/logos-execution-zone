@@ -584,32 +584,6 @@ mod inner {
                 );
             }
 
-            /// Settlement accepts a disclosed claim only for the image an account holds now, so
-            /// once the upgrade applies, a proof of the old guest is refused.
-            #[test]
-            fn a_proof_of_the_old_guest_is_refused_after_an_upgrade() {
-                let (mut state, ids) = staged_registering(
-                    [(signature_program_id(), signature_program(), false)],
-                    [SIGNATURE_PROGRAM_NAME],
-                );
-                for (tx, block) in [
-                    (approved_schedule_tx(SIGNATURE_PROGRAM_NAME, ids[0]), 1),
-                    (
-                        apply_tx_for(SIGNATURE_PROGRAM_NAME, ACTIVATION_HEIGHT),
-                        ACTIVATION_HEIGHT,
-                    ),
-                ] {
-                    state
-                        .transition_from_public_transaction(&tx, block, 0)
-                        .unwrap();
-                }
-
-                assert_ne!(
-                    state.get_program_image_id(signature_program_id()),
-                    Some(signature_program().id())
-                );
-            }
-
             #[test]
             fn an_immutable_upgrade_freezes_the_program() {
                 let (mut state, ids) = staged();
@@ -1188,6 +1162,25 @@ mod inner {
                     state.get_program_image_id(clock_account_id()),
                     Some(clock().id())
                 );
+            }
+
+            #[test]
+            fn installing_the_signature_program_is_refused() {
+                let (mut state, ids) = staged();
+
+                let err = state
+                    .transition_from_public_transaction(
+                        &install_tx(SIGNATURE_PROGRAM_NAME, ids[0]),
+                        1,
+                        0,
+                    )
+                    .expect_err("the signature program is seeded only at genesis");
+                assert!(
+                    err.to_string()
+                        .contains("the signature program cannot be installed"),
+                    "got: {err}"
+                );
+                assert_eq!(state.get_program_image_id(signature_program_id()), None);
             }
 
             fn refused_schedule(approvals: Vec<Approval>, block: u64, expected: &str) {

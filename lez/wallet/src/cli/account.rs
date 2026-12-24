@@ -113,7 +113,8 @@ pub enum AccountSubcommand {
     /// transaction: for a key that is exhausted or unsafe. The accounts' nonces do not change.
     #[command(name = "rotate-key")]
     RotateKey {
-        /// A public account this wallet holds; repeat to rotate several at once.
+        /// A public account this wallet holds; repeat to rotate several at once. Accounts
+        /// rotated together are linked to each other on chain.
         #[arg(long = "account", required = true)]
         accounts: Vec<CliAccountMention>,
         /// A private account this wallet holds, which pays the fee and runs the rotation.
