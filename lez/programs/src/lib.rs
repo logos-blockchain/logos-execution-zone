@@ -118,14 +118,15 @@ mod inner {
             };
             use program_loader_core::{LoaderActorState as _, Message as LoaderMessage};
             use system_upgrader_core::{
-                Approval, Message, Proposal, Registry, ScheduledUpgrade, approval_message,
-                committee_actor, loader_actor, registry_account_id, registry_actor, staging_actor,
+                Approval, MIN_UPGRADE_DELAY, Message, Proposal, Registry, ScheduledUpgrade,
+                approval_message, committee_actor, loader_actor, registry_account_id,
+                registry_actor, staging_actor,
             };
 
             use super::super::*;
 
-            const ACTIVATION_HEIGHT: BlockId = 5;
-            const VALID_UNTIL: BlockId = 100;
+            const ACTIVATION_HEIGHT: BlockId = MIN_UPGRADE_DELAY + 5;
+            const VALID_UNTIL: BlockId = 1_000;
             const CHANNEL_ID: [u8; 32] = [5; 32];
             const SALT: [u8; 32] = [6; 32];
 
@@ -135,7 +136,7 @@ mod inner {
             }
 
             fn committee_config() -> (AccountId, Account) {
-                committee_config_of(1..=3)
+                committee_config_of(1..=4)
             }
 
             /// A config accrediting the committee keys `seeds`.
@@ -306,7 +307,7 @@ mod inner {
                     first_segment,
                     approvals_for(
                         &schedule_proposal(CLOCK_NAME, first_segment),
-                        &[1, 2],
+                        &[1, 2, 3],
                         VALID_UNTIL,
                     ),
                 )
@@ -360,7 +361,7 @@ mod inner {
                     immutable,
                     approvals_for(
                         &schedule_proposal_for(CLOCK_NAME, first_segment, immutable),
-                        &[1, 2],
+                        &[1, 2, 3],
                         VALID_UNTIL,
                     ),
                 )
@@ -396,7 +397,7 @@ mod inner {
                         image_id: bridge().id(),
                         immutable: false,
                         activation_height,
-                        approvals: approvals_for(&proposal, &[1, 2], VALID_UNTIL),
+                        approvals: approvals_for(&proposal, &[1, 2, 3], VALID_UNTIL),
                     },
                 )
             }
@@ -410,7 +411,7 @@ mod inner {
                     first_segment,
                     approvals_for(
                         &schedule_proposal(name, first_segment),
-                        &[1, 2],
+                        &[1, 2, 3],
                         VALID_UNTIL,
                     ),
                 )
@@ -426,6 +427,7 @@ mod inner {
                 )
             }
 
+            /// Approved by one of the four keys, as many as two thirds leaves out.
             fn cancel_tx(first_segment: AccountId) -> PublicTransaction {
                 let proposal = Proposal::Cancel {
                     name: CLOCK_NAME,
@@ -438,7 +440,7 @@ mod inner {
                         name: CLOCK_NAME,
                         first_segment,
                         activation_height: ACTIVATION_HEIGHT,
-                        approvals: approvals_for(&proposal, &[1, 2], VALID_UNTIL),
+                        approvals: approvals_for(&proposal, &[4], VALID_UNTIL),
                     },
                 )
             }
@@ -465,7 +467,7 @@ mod inner {
                         first_segment,
                         image_id: bridge().id(),
                         immutable,
-                        approvals: approvals_for(&proposal, &[1, 2], VALID_UNTIL),
+                        approvals: approvals_for(&proposal, &[1, 2, 3], VALID_UNTIL),
                     },
                 )
             }
@@ -605,7 +607,7 @@ mod inner {
 
                 let err = state
                     .transition_from_public_transaction(
-                        &schedule_tx_at(ids[0], ACTIVATION_HEIGHT + 10),
+                        &schedule_tx_at(ids[0], ACTIVATION_HEIGHT + MIN_UPGRADE_DELAY + 10),
                         ACTIVATION_HEIGHT + 1,
                         0,
                     )
@@ -631,7 +633,11 @@ mod inner {
                         &schedule_tx_with(
                             name,
                             ids[0],
-                            approvals_for(&schedule_proposal(name, ids[0]), &[1, 2], VALID_UNTIL),
+                            approvals_for(
+                                &schedule_proposal(name, ids[0]),
+                                &[1, 2, 3],
+                                VALID_UNTIL,
+                            ),
                         ),
                         1,
                         0,
@@ -734,7 +740,11 @@ mod inner {
                 );
 
                 state
-                    .transition_from_public_transaction(&schedule_tx_at(ids[0], 9), 3, 0)
+                    .transition_from_public_transaction(
+                        &schedule_tx_at(ids[0], MIN_UPGRADE_DELAY + 9),
+                        3,
+                        0,
+                    )
                     .expect("the system program can be scheduled again");
             }
 
@@ -776,13 +786,25 @@ mod inner {
             }
 
             #[test]
-            fn scheduling_at_or_past_the_activation_height_is_refused() {
+            fn scheduling_within_the_delay_of_the_activation_height_is_refused() {
                 let (mut state, ids) = staged();
 
                 state
-                    .transition_from_public_transaction(&schedule_tx(ids[0]), ACTIVATION_HEIGHT, 0)
-                    .expect_err("a schedule must land before its activation height");
+                    .transition_from_public_transaction(
+                        &schedule_tx(ids[0]),
+                        ACTIVATION_HEIGHT - MIN_UPGRADE_DELAY,
+                        0,
+                    )
+                    .expect_err("a schedule must land the delay before its activation height");
                 assert_eq!(schedule(&state), None);
+
+                state
+                    .transition_from_public_transaction(
+                        &schedule_tx(ids[0]),
+                        ACTIVATION_HEIGHT - MIN_UPGRADE_DELAY - 1,
+                        0,
+                    )
+                    .expect("one block earlier it lands");
             }
 
             #[test]
@@ -858,7 +880,7 @@ mod inner {
                         image_id,
                         immutable: false,
                         activation_height: ACTIVATION_HEIGHT,
-                        approvals: approvals_for(&proposal, &[1, 2], VALID_UNTIL),
+                        approvals: approvals_for(&proposal, &[1, 2, 3], VALID_UNTIL),
                     },
                 );
 
@@ -891,7 +913,7 @@ mod inner {
                         first_segment: ids[0],
                         image_id,
                         immutable: false,
-                        approvals: approvals_for(&proposal, &[1, 2], VALID_UNTIL),
+                        approvals: approvals_for(&proposal, &[1, 2, 3], VALID_UNTIL),
                     },
                 );
 
@@ -1018,7 +1040,7 @@ mod inner {
                         activation_height: ACTIVATION_HEIGHT,
                         approvals: approvals_for(
                             &schedule_proposal(CLOCK_NAME, ids[0]),
-                            &[1, 2],
+                            &[1, 2, 3],
                             VALID_UNTIL,
                         ),
                     },
@@ -1097,7 +1119,11 @@ mod inner {
                             name,
                             ids[0],
                             false,
-                            approvals_for(&schedule_proposal(name, ids[0]), &[1, 2], VALID_UNTIL),
+                            approvals_for(
+                                &schedule_proposal(name, ids[0]),
+                                &[1, 2, 3],
+                                VALID_UNTIL,
+                            ),
                         ),
                         2,
                         0,
@@ -1175,7 +1201,7 @@ mod inner {
             fn a_schedule_below_the_approval_threshold_is_refused() {
                 let (_, ids) = staged();
                 refused_schedule(
-                    approvals_for(&schedule_proposal(CLOCK_NAME, ids[0]), &[1], VALID_UNTIL),
+                    approvals_for(&schedule_proposal(CLOCK_NAME, ids[0]), &[1, 2], VALID_UNTIL),
                     1,
                     "fewer approvals than the threshold",
                 );
@@ -1210,7 +1236,7 @@ mod inner {
                     activation_height: ACTIVATION_HEIGHT,
                 };
                 refused_schedule(
-                    approvals_for(&cancel, &[1, 2], VALID_UNTIL),
+                    approvals_for(&cancel, &[1, 2, 3], VALID_UNTIL),
                     1,
                     "should verify against its signer",
                 );
@@ -1223,7 +1249,7 @@ mod inner {
                     approvals_under(
                         [7; 32],
                         &schedule_proposal(CLOCK_NAME, ids[0]),
-                        &[1, 2],
+                        &[1, 2, 3],
                         VALID_UNTIL,
                     ),
                     1,
@@ -1235,7 +1261,7 @@ mod inner {
             fn an_expired_approval_is_refused() {
                 let (_, ids) = staged();
                 refused_schedule(
-                    approvals_for(&schedule_proposal(CLOCK_NAME, ids[0]), &[1, 2], 3),
+                    approvals_for(&schedule_proposal(CLOCK_NAME, ids[0]), &[1, 2, 3], 3),
                     4,
                     "outside of the validity window",
                 );

@@ -326,6 +326,7 @@ mod tests {
                 domain: [0; 32],
                 payload: vec![],
                 approvals: vec![],
+                quorum: sequencer_stake_core::Quorum::TwoThirds,
             },
             Stake::VoteChannelParams {
                 sequencer_key,
@@ -338,6 +339,10 @@ mod tests {
                 },
             },
             Stake::WithdrawChannelParamsVote { sequencer_key },
+            Stake::ReplaceUnstakeDestination {
+                sequencer_key,
+                destination: account,
+            },
         ];
 
         for injected in [&slash, &finalize] {

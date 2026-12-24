@@ -47,7 +47,16 @@ pub fn no_seal(bodies: &[MessageBody]) -> Result<Vec<PublicationMode>, lee::erro
 }
 
 /// Polls `check` until it reports ready, failing with `what` on timeout.
-pub async fn wait_until<F, Fut>(what: &str, mut check: F) -> Result<()>
+pub async fn wait_until<F, Fut>(what: &str, check: F) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<bool>>,
+{
+    wait_until_within(what, PHASE_TIMEOUT, check).await
+}
+
+/// [`wait_until`], giving up after `timeout`.
+pub async fn wait_until_within<F, Fut>(what: &str, timeout: Duration, mut check: F) -> Result<()>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<bool>>,
@@ -58,7 +67,7 @@ where
         }
         Ok::<(), anyhow::Error>(())
     };
-    tokio::time::timeout(PHASE_TIMEOUT, wait)
+    tokio::time::timeout(timeout, wait)
         .await
         .with_context(|| format!("Timed out waiting for {what}"))?
 }

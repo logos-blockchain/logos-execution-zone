@@ -8,13 +8,12 @@ use lee_core::{
 };
 use sequencer_stake_core::{
     ADMISSION_DOMAIN, Admission, ChannelParams, CommitteeApproval, MAX_ENTRIES, MAX_MAX_BLOCK_SIZE,
-    MIN_MAX_BLOCK_SIZE, MIN_POSTING_TIMEOUT, Message, POSSESSION_DOMAIN, PendingUnstake,
+    MIN_MAX_BLOCK_SIZE, MIN_POSTING_TIMEOUT, Message, POSSESSION_DOMAIN, PendingUnstake, Quorum,
     SLASH_APPROVAL_DOMAIN, SequencerEntry, SequencerKey, SequencerStakeConfig, SlashApproval,
     StakeRecord, admission_payload, committee_approval_message,
     ed25519_dalek::{Signature, VerifyingKey},
     params_vote_threshold, possession_message, sequencer_stake_config_account_id,
-    slash_approval_message, slash_approval_threshold, slash_sink_account_id,
-    stake_funds_account_id, stake_funds_seed,
+    slash_approval_message, slash_sink_account_id, stake_funds_account_id, stake_funds_seed,
 };
 
 lee_core::actor_entrypoint!(handle_message);
@@ -76,7 +75,8 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             domain,
             payload,
             approvals,
-        } => verify_committee_approvals(input, domain, &payload, &approvals),
+            quorum,
+        } => verify_committee_approvals(input, domain, &payload, &approvals, quorum),
         Message::VoteChannelParams {
             sequencer_key,
             params,
@@ -93,6 +93,15 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             sequencer_key,
             ownership,
         } => drop_channel_params_vote(input, sequencer_key, ownership),
+        Message::ReplaceUnstakeDestination {
+            sequencer_key,
+            destination,
+        } => replace_unstake_destination(input, sequencer_key, destination),
+        Message::TrackUnstakeDestination {
+            sequencer_key,
+            ownership,
+            destination,
+        } => track_unstake_destination(input, sequencer_key, ownership, destination),
     }
 }
 
@@ -372,6 +381,7 @@ fn admit(
                 ),
             )
         }),
+        Quorum::TwoThirds,
         "the admission carries fewer approvals than the threshold",
     );
     admission
@@ -403,6 +413,48 @@ fn track_unstake_request(
         "unstake request must be covered by the staked total and leave the key at zero or at/above the minimum"
     );
     entry.pending_unstake = Some(pending);
+    Response::set_state(config.to_bytes())
+}
+
+fn replace_unstake_destination(
+    input: &ReceiveInput,
+    sequencer_key: SequencerKey,
+    destination: AccountId,
+) -> Response {
+    assert_root_origin(
+        input,
+        "ReplaceUnstakeDestination is only invoked as a top-level user transaction",
+    );
+    assert!(input.is_authorized(), "must sign for the ownership account");
+    let record = decode_record(&input.pre_state);
+    assert_eq!(
+        record.sequencer_key, sequencer_key,
+        "ownership account backs a different sequencer key"
+    );
+
+    Response::keep_state().send(to_config(
+        input.receiver.program_account_id,
+        &Message::TrackUnstakeDestination {
+            sequencer_key,
+            ownership: input.receiver.account_id,
+            destination,
+        },
+    ))
+}
+
+fn track_unstake_destination(
+    input: &ReceiveInput,
+    sequencer_key: SequencerKey,
+    ownership: AccountId,
+    destination: AccountId,
+) -> Response {
+    assert_bookkeeping(input);
+    let mut config = decode_config(&input.pre_state);
+    entry_of(&mut config, sequencer_key, ownership)
+        .pending_unstake
+        .as_mut()
+        .expect("no unstake request pending for this key")
+        .destination = destination;
     Response::set_state(config.to_bytes())
 }
 
@@ -609,6 +661,7 @@ fn verify_approvals(
                 message.clone(),
             )
         }),
+        Quorum::TwoThirds,
         "slash carries fewer approvals than the threshold",
     );
 }
@@ -620,6 +673,7 @@ fn verify_committee_approvals(
     domain: [u8; 32],
     payload: &[u8],
     approvals: &[CommitteeApproval],
+    quorum: Quorum,
 ) -> Response {
     assert_config_account(input);
     // Signatures under these domains authorize something else.
@@ -644,6 +698,7 @@ fn verify_committee_approvals(
                 ),
             )
         }),
+        quorum,
         "the change carries fewer approvals than the threshold",
     );
     let valid_until = approvals
@@ -659,6 +714,7 @@ fn verify_committee_approvals(
 fn verify_signatures<'approval>(
     config: &SequencerStakeConfig,
     approvals: impl IntoIterator<Item = (SequencerKey, &'approval [u8], Vec<u8>)>,
+    quorum: Quorum,
     too_few: &str,
 ) {
     let mut approvers: Vec<SequencerKey> = Vec::new();
@@ -681,7 +737,7 @@ fn verify_signatures<'approval>(
     }
 
     assert!(
-        approvers.len() >= slash_approval_threshold(config.accredited_committee_members_count()),
+        approvers.len() >= quorum.threshold(config.accredited_committee_members_count()),
         "{too_few}"
     );
 }
@@ -1112,6 +1168,110 @@ mod tests {
             Some(PROGRAM),
             &config_with(&[(key(1), entry(OWNER, 3_000, 100))]),
             track(OWNER, 500),
+        );
+    }
+
+    fn retarget(destination: AccountId) -> Message {
+        Message::TrackUnstakeDestination {
+            sequencer_key: key(1),
+            ownership: OWNER,
+            destination,
+        }
+    }
+
+    #[test]
+    fn a_signed_replacement_tracks_the_new_destination() {
+        let replace = Message::ReplaceUnstakeDestination {
+            sequencer_key: key(1),
+            destination: FUNDING,
+        };
+        let transition = at_owner(true, &record(key(1)), replace);
+
+        assert_eq!(
+            transition.response.sync_messages,
+            vec![to_config(PROGRAM, &retarget(FUNDING))]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "ReplaceUnstakeDestination is only invoked as a top-level user")]
+    fn a_replacement_sent_by_a_program_is_refused() {
+        let replace = Message::ReplaceUnstakeDestination {
+            sequencer_key: key(1),
+            destination: FUNDING,
+        };
+        let _transition = run(OWNER, true, Some(ATTACKER), &record(key(1)), replace);
+    }
+
+    #[test]
+    #[should_panic(expected = "ownership account backs a different sequencer key")]
+    fn a_replacement_cannot_name_a_key_this_account_does_not_back() {
+        let replace = Message::ReplaceUnstakeDestination {
+            sequencer_key: key(2),
+            destination: FUNDING,
+        };
+        let _transition = at_owner(true, &record(key(1)), replace);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "stake bookkeeping is only sent by this program's ownership accounts"
+    )]
+    fn a_tracked_replacement_from_another_program_is_refused() {
+        let _transition = at_config(
+            Some(ATTACKER),
+            &config_with(&[(key(1), entry(OWNER, 3_000, 3_000))]),
+            retarget(FUNDING),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "config entry points at a different ownership account")]
+    fn a_tracked_replacement_for_another_ownership_account_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[(key(1), entry(OTHER_OWNER, 3_000, 3_000))]),
+            retarget(FUNDING),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "must sign for the ownership account")]
+    fn an_unsigned_replacement_is_refused() {
+        let replace = Message::ReplaceUnstakeDestination {
+            sequencer_key: key(1),
+            destination: FUNDING,
+        };
+        let _transition = at_owner(false, &record(key(1)), replace);
+    }
+
+    #[test]
+    fn the_destination_of_a_pending_full_release_can_be_replaced() {
+        let transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[(key(1), entry(OWNER, 3_000, 3_000))]),
+            retarget(FUNDING),
+        );
+
+        assert_eq!(
+            decoded_config(&transition)
+                .entries
+                .get(&key(1))
+                .and_then(|entry| entry.pending_unstake),
+            Some(PendingUnstake {
+                amount: 3_000,
+                destination: FUNDING,
+            })
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "no unstake request pending for this key")]
+    fn a_replacement_with_nothing_pending_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[(key(1), entry(OWNER, 3_000, 0))]),
+            retarget(FUNDING),
         );
     }
 
@@ -1555,6 +1715,7 @@ mod tests {
                 domain: ADMISSION_DOMAIN,
                 payload: admission_payload(key(4), OWNER),
                 approvals: approved_by(&[1, 2]),
+                quorum: Quorum::TwoThirds,
             },
         );
     }
@@ -2196,7 +2357,53 @@ mod tests {
             domain: DOMAIN,
             payload: PAYLOAD.to_vec(),
             approvals,
+            quorum: Quorum::TwoThirds,
         }
+    }
+
+    fn verify_with(quorum: Quorum, approvals: Vec<CommitteeApproval>) -> Message {
+        Message::VerifyApprovals {
+            domain: DOMAIN,
+            payload: PAYLOAD.to_vec(),
+            approvals,
+            quorum,
+        }
+    }
+
+    fn committee_of_four() -> Vec<u8> {
+        config_with(&[
+            (key(1), entry(OWNER, 3_000, 0)),
+            (key(2), entry(OTHER_OWNER, 3_000, 0)),
+            (key(3), entry(DESTINATION, 3_000, 0)),
+            (key(4), entry(FUNDING, 3_000, 0)),
+        ])
+    }
+
+    #[test]
+    fn one_key_of_four_meets_the_minority_quorum() {
+        let transition = at_config(
+            None,
+            &committee_of_four(),
+            verify_with(Quorum::Minority, vec![committee_approval(1, PAYLOAD, 30)]),
+        );
+
+        assert_eq!(transition.response.post_state, None);
+    }
+
+    #[test]
+    #[should_panic(expected = "the change carries fewer approvals than the threshold")]
+    fn two_keys_of_four_fall_short_of_two_thirds() {
+        let _transition = at_config(
+            None,
+            &committee_of_four(),
+            verify_with(
+                Quorum::TwoThirds,
+                vec![
+                    committee_approval(1, PAYLOAD, 30),
+                    committee_approval(2, PAYLOAD, 30),
+                ],
+            ),
+        );
     }
 
     #[test]
@@ -2303,6 +2510,7 @@ mod tests {
                 domain: SLASH_APPROVAL_DOMAIN,
                 payload,
                 approvals,
+                quorum: Quorum::TwoThirds,
             },
         );
     }

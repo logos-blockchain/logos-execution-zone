@@ -320,12 +320,14 @@ pub async fn approve_admission(
     Ok(())
 }
 
-/// Requests the release of `key`'s stake to `destination`, by default all of it.
+/// Requests the release of `key`'s stake to `destination`, by default all of it, or with `redirect`
+/// sends the release already pending there.
 pub async fn unstake(
     wallet_home: Option<PathBuf>,
     key: SequencerKey,
     destination: CliAccountMention,
     amount: Option<Balance>,
+    redirect: bool,
     fee_payer: Option<CliAccountMention>,
 ) -> Result<()> {
     let wallet = open_wallet(wallet_home)?;
@@ -337,20 +339,31 @@ pub async fn unstake(
         .get(&key)
         .context("This channel signing key has no stake")?;
 
-    ensure!(
-        entry.pending_unstake.is_none(),
-        "An unstake request is already pending"
-    );
-    let amount = amount.unwrap_or_else(|| entry.net_stake());
-    ensure!(amount > 0, "Nothing staked to release");
-    let remaining = entry
-        .net_stake()
-        .checked_sub(amount)
-        .with_context(|| format!("Only {} is staked", entry.net_stake()))?;
-    ensure!(
-        remaining == 0 || remaining >= minimum,
-        "Releasing {amount} would leave {remaining}, under the minimum of {minimum}"
-    );
+    let pending = entry.pending_unstake;
+    let amount = if redirect {
+        let pending = pending.context("No release is pending to redirect")?;
+        ensure!(
+            pending.destination != destination,
+            "The pending release already goes to {destination}"
+        );
+        pending.amount
+    } else {
+        ensure!(
+            pending.is_none(),
+            "An unstake request is already pending; pass --redirect to change its destination"
+        );
+        let amount = amount.unwrap_or_else(|| entry.net_stake());
+        ensure!(amount > 0, "Nothing staked to release");
+        let remaining = entry
+            .net_stake()
+            .checked_sub(amount)
+            .with_context(|| format!("Only {} is staked", entry.net_stake()))?;
+        ensure!(
+            remaining == 0 || remaining >= minimum,
+            "Releasing {amount} would leave {remaining}, under the minimum of {minimum}"
+        );
+        amount
+    };
     // The wallet drops a signature it holds no key for without saying so.
     ensure!(
         wallet.get_account_initial_key(entry.account_id).is_some(),
@@ -361,11 +374,22 @@ pub async fn unstake(
 
     let payer = fee_payer_for(&wallet, entry.account_id, fee_payer).await?;
 
-    let tx_hash = SequencerStake(&wallet)
-        .send_unstake_request(entry.account_id, amount, destination, payer)
-        .await
-        .map_err(|err| anyhow!("Failed to submit the UnstakeRequest transaction: {err:?}"))?;
-    println!("Releasing {amount} to {destination}: {tx_hash}");
+    let stake = SequencerStake(&wallet);
+    let tx_hash = if redirect {
+        stake
+            .send_replace_unstake_destination(entry.account_id, destination, payer)
+            .await
+            .map_err(|err| {
+                anyhow!("Failed to submit the ReplaceUnstakeDestination transaction: {err:?}")
+            })?
+    } else {
+        stake
+            .send_unstake_request(entry.account_id, amount, destination, payer)
+            .await
+            .map_err(|err| anyhow!("Failed to submit the UnstakeRequest transaction: {err:?}"))?
+    };
+    let verb = if redirect { "Redirecting" } else { "Releasing" };
+    println!("{verb} {amount} to {destination}: {tx_hash}");
     confirm(&wallet, tx_hash).await
 }
 

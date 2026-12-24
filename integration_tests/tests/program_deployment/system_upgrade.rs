@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use common::{HashType, transaction::LeeTransaction};
-use integration_tests::{TestContext, get_account, get_account_view, new_account, wait_until};
+use integration_tests::{
+    TestContext, get_account, get_account_view, new_account, wait_until, wait_until_within,
+};
 use lee::{AccountId, Actor};
 use lee_core::{
     BlockId,
@@ -17,10 +19,11 @@ use test_fixtures::{
 use tokio::test;
 use wallet::program_facades::program_loader::ProgramLoader;
 
-/// Blocks between scheduling and the upgrade's activation height: room for the `Schedule` to land
-/// before it even after a reorg returns it to the mempool. The approvals outlive it.
-const UPGRADE_DELAY: BlockId = 40;
+/// The minimum delay, plus room for the `Schedule` to land even after a reorg.
+const UPGRADE_DELAY: BlockId = system_upgrader_core::MIN_UPGRADE_DELAY + 40;
 const APPROVAL_LIFETIME: BlockId = 60;
+/// Room to wait out [`UPGRADE_DELAY`] on a slow runner.
+const ACTIVATION_TIMEOUT: Duration = Duration::from_mins(15);
 
 fn fast_blocks() -> SequencerPartialConfig {
     SequencerPartialConfig {
@@ -152,6 +155,31 @@ async fn submit_approvals(
             .any(|held| held.proposal_hash.0 == proposal.hash() && held.approvals.len() == 2))
     })
     .await
+}
+
+/// Submits only the first committee key's approval of `proposal`.
+async fn submit_one_approval(
+    ctx: &TestContext,
+    proposal: &system_upgrader_core::Proposal,
+) -> Result<()> {
+    let now = ctx
+        .sequencer_client()
+        .get_last_block_id()
+        .await?
+        .unwrap_or(0);
+    let approval = committee_approvals(ctx, proposal, now.saturating_add(APPROVAL_LIFETIME))
+        .await?
+        .into_iter()
+        .next()
+        .context("the committee has a key")?;
+    let signed = system_upgrader_core::SignedApproval {
+        proposal: *proposal,
+        approval,
+    };
+    ctx.sequencer_client()
+        .submit_system_approval(sequencer_service_rpc::HexBytes(borsh::to_vec(&signed)?))
+        .await?;
+    Ok(())
 }
 
 /// `name`'s pending upgrade, as the registry holds it.
@@ -318,7 +346,7 @@ async fn an_approved_system_upgrade_goes_live_at_its_height() -> Result<()> {
         );
     }
 
-    wait_until("bridge to run the new code", || async {
+    wait_until_within("bridge to run the new code", ACTIVATION_TIMEOUT, || async {
         Ok(image_id(ctx.sequencer_client(), bridge).await? == new_code.id())
     })
     .await?;
@@ -358,8 +386,8 @@ async fn an_approved_system_upgrade_goes_live_at_its_height() -> Result<()> {
     Ok(())
 }
 
-/// The committee schedules `bridge`'s upgrade and then cancels it: the chain passes the
-/// activation height with `bridge` unchanged, and every block validates.
+/// The committee schedules `bridge`'s upgrade and then one key, the cancel quorum's floor, cancels
+/// it: the chain passes the activation height with `bridge` unchanged, and every block validates.
 #[test]
 async fn a_cancelled_system_upgrade_never_goes_live() -> Result<()> {
     let new_code = test_programs::scripted();
@@ -368,7 +396,7 @@ async fn a_cancelled_system_upgrade_never_goes_live() -> Result<()> {
     let segment_ids = upload(&mut ctx, &new_code.user_elf()?).await?;
     let activation_height = schedule_bridge_upgrade(&ctx, segment_ids[0], new_code.id()).await?;
 
-    submit_approvals(
+    submit_one_approval(
         &ctx,
         &system_upgrader_core::Proposal::Cancel {
             name: programs::BRIDGE_NAME,
@@ -382,8 +410,9 @@ async fn a_cancelled_system_upgrade_never_goes_live() -> Result<()> {
     })
     .await?;
 
-    wait_until(
+    wait_until_within(
         "the chain to pass the cancelled upgrade's height",
+        ACTIVATION_TIMEOUT,
         || async {
             Ok(ctx
                 .sequencer_client()
