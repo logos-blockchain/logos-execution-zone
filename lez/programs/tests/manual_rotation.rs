@@ -44,7 +44,7 @@ fn private_keys(seed: u8) -> TestPrivateKeys {
 }
 
 fn scripted_id() -> AccountId {
-    AccountId::from_builtin_program(test_programs::scripted().id())
+    AccountId::for_test_program(test_programs::scripted().id())
 }
 
 /// The signature guest deployed at its address, a scripted program for ordinary transactions,
