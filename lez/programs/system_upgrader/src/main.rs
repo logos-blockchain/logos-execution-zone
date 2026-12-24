@@ -13,8 +13,8 @@ use lee_core::program::{PdaSeed, ReceiveInput, Response, SyncMessage};
 use program_loader_core::Message as LoaderMessage;
 use sequencer_stake_core::Message as StakeMessage;
 use system_upgrader_core::{
-    APPROVAL_DOMAIN, Message, Registry, ScheduledUpgrade, SystemProgramName, committee_actor,
-    loader_actor, registry_account_id, staging_actor, staging_seed,
+    APPROVAL_DOMAIN, MIN_UPGRADE_DELAY, Message, Registry, ScheduledUpgrade, SystemProgramName,
+    committee_actor, loader_actor, registry_account_id, staging_actor, staging_seed,
 };
 
 lee_core::actor_entrypoint!(handle_message);
@@ -37,6 +37,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
                 domain: APPROVAL_DOMAIN,
                 payload: proposal.to_bytes(),
                 approvals: approvals.to_vec(),
+                quorum: proposal.quorum(),
             },
         )
     });
@@ -73,7 +74,7 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             // The loader checks the header is mutable, validates the chain and checks its image ID
             // is the approved one now, so `Apply` can't fail.
             Response::set_state(registry.to_bytes())
-                .block_window(..activation_height)
+                .block_window(..activation_height.saturating_sub(MIN_UPGRADE_DELAY))
                 .send(SyncMessage::new(
                     loader_actor(&name),
                     &LoaderMessage::AssertMutable,

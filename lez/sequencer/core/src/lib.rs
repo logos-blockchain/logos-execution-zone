@@ -1886,9 +1886,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     pub async fn system_proposals(&self) -> Result<system_approvals::SystemProposals> {
         let committee = committee_discovery::read_config(self.chain.lock().await.head_state())
             .context("the head state has no committee config")?;
-        let threshold = sequencer_stake_core::slash_approval_threshold(
-            committee.accredited_committee_members_count(),
-        );
+        let members = committee.accredited_committee_members_count();
+        let threshold = sequencer_stake_core::Quorum::TwoThirds.threshold(members);
+        let cancel_threshold = sequencer_stake_core::Quorum::Minority.threshold(members);
         let proposals = self
             .system_approvals
             .proposals()
@@ -1899,6 +1899,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .collect();
         Ok(system_approvals::SystemProposals {
             threshold,
+            cancel_threshold,
             proposals,
         })
     }

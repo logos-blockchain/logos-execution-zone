@@ -849,6 +849,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSys
     ) -> Self::Reply {
         let sequencer_core::system_approvals::SystemProposals {
             threshold,
+            cancel_threshold,
             proposals,
         } = self
             .state
@@ -859,6 +860,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSys
             .map_err(Error::SystemProposalsUnavailable)?;
         Ok(GetSystemProposalsReply {
             threshold,
+            cancel_threshold,
             proposals,
         })
     }

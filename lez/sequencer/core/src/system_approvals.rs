@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context as _, Result, ensure};
 use common::system_upgrades::ProposalApprovals;
 use lee_core::BlockId;
-use sequencer_stake_core::{SequencerKey, SequencerStakeConfig, slash_approval_threshold};
+use sequencer_stake_core::{SequencerKey, SequencerStakeConfig};
 use system_upgrader_core::{Approval, Proposal, SignedApproval, verify_approval};
 
 /// Distinct proposals one signer's approvals may hold in the pool at once.
@@ -28,6 +28,8 @@ pub struct SystemApprovals {
 #[derive(Debug)]
 pub struct SystemProposals {
     pub threshold: usize,
+    /// Approvals a `Cancel` must reach.
+    pub cancel_threshold: usize,
     pub proposals: Vec<ProposalApprovals>,
 }
 
@@ -124,7 +126,7 @@ impl SystemApprovals {
         });
         let after: usize = self.by_proposal.values().map(BTreeMap::len).sum();
         self.changed |= after != before;
-        let threshold = slash_approval_threshold(committee.accredited_committee_members_count());
+        let members = committee.accredited_committee_members_count();
         self.by_proposal
             .iter()
             .filter_map(|(proposal, approvals)| {
@@ -133,6 +135,7 @@ impl SystemApprovals {
                     .filter(|approval| committee.is_accredited_committee_member(&approval.signer))
                     .cloned()
                     .collect();
+                let threshold = proposal.quorum().threshold(members);
                 if usable.len() < threshold {
                     return None;
                 }
@@ -160,18 +163,13 @@ impl SystemApprovals {
 }
 
 /// Whether `approval` of `proposal` can still be carried out in block `block_id`: it hasn't
-/// expired, and a `Schedule` or `Cancel` must land before its activation height.
+/// expired, and the change can still land.
 const fn usable_at(proposal: &Proposal, approval: &Approval, block_id: BlockId) -> bool {
-    let before_height = match proposal {
-        Proposal::Schedule {
-            activation_height, ..
-        }
-        | Proposal::Cancel {
-            activation_height, ..
-        } => block_id < *activation_height,
-        Proposal::Install { .. } => true,
+    let in_time = match proposal.landing_deadline() {
+        Some(deadline) => block_id < deadline,
+        None => true,
     };
-    before_height && approval.valid_until >= block_id
+    in_time && approval.valid_until >= block_id
 }
 
 #[cfg(test)]
@@ -181,13 +179,13 @@ mod tests {
         ChannelParams, SequencerEntry,
         ed25519_dalek::{Signer as _, SigningKey},
     };
-    use system_upgrader_core::{SystemProgramName, approval_message};
+    use system_upgrader_core::{MIN_UPGRADE_DELAY, SystemProgramName, approval_message};
 
     use super::*;
 
     const CHANNEL_ID: [u8; 32] = [5; 32];
     const SALT: [u8; 32] = [6; 32];
-    const ACTIVATION_HEIGHT: BlockId = 50;
+    const ACTIVATION_HEIGHT: BlockId = MIN_UPGRADE_DELAY + 50;
 
     fn key(seed: u8) -> SigningKey {
         SigningKey::from_bytes(&[seed; 32])
@@ -199,6 +197,11 @@ mod tests {
 
     /// Three accredited members (seeds 1 to 3), so two approvals meet the threshold.
     fn committee() -> SequencerStakeConfig {
+        committee_of(3)
+    }
+
+    /// Accredited members seeded 1 to `size`.
+    fn committee_of(size: u8) -> SequencerStakeConfig {
         SequencerStakeConfig {
             next_serial: 0,
             channel_params: Some(ChannelParams {
@@ -210,7 +213,7 @@ mod tests {
             }),
             channel_id: Some(CHANNEL_ID),
             salt: SALT,
-            entries: (1..=3)
+            entries: (1..=size)
                 .map(|seed| {
                     (
                         sequencer_key(seed),
@@ -326,20 +329,41 @@ mod tests {
     }
 
     #[test]
-    fn approvals_are_dropped_once_their_height_arrives() {
-        // An approval may outlive the activation height; the change can't.
+    fn approvals_are_dropped_once_the_schedule_can_no_longer_land() {
+        // An approval may outlive the landing deadline; the change can't.
         let late = ACTIVATION_HEIGHT + 10;
+        let deadline = ACTIVATION_HEIGHT - MIN_UPGRADE_DELAY;
         let mut pool = SystemApprovals::default();
         pool.add(signed(1, late), &committee(), 1).unwrap();
         pool.add(signed(2, late), &committee(), 1).unwrap();
-        assert_eq!(pool.ready(&committee(), ACTIVATION_HEIGHT - 1).len(), 1);
+        assert_eq!(pool.ready(&committee(), deadline - 1).len(), 1);
 
-        assert!(pool.ready(&committee(), ACTIVATION_HEIGHT).is_empty());
+        assert!(pool.ready(&committee(), deadline).is_empty());
         assert!(
-            pool.add(signed(3, late), &committee(), ACTIVATION_HEIGHT)
-                .is_err(),
-            "refused at its height"
+            pool.add(signed(3, late), &committee(), deadline).is_err(),
+            "refused at its deadline"
         );
+    }
+
+    #[test]
+    fn a_cancel_is_ready_with_the_keys_two_thirds_leaves_out() {
+        let committee = committee_of(4);
+        let cancel = Proposal::Cancel {
+            name: SystemProgramName::new(b"clock"),
+            first_segment: AccountId::new([9; 32]),
+            activation_height: ACTIVATION_HEIGHT,
+        };
+        let mut pool = SystemApprovals::default();
+        pool.add(signed_of(cancel, 4, 20), &committee, 1).unwrap();
+        for seed in [1, 2] {
+            pool.add(signed(seed, 20), &committee, 1).unwrap();
+        }
+
+        let ready = pool.ready(&committee, 1);
+        let [ready] = ready.as_slice() else {
+            panic!("expected only the cancel ready, got {ready:?}");
+        };
+        assert_eq!(ready.proposal, cancel);
     }
 
     #[test]

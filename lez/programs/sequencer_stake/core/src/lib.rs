@@ -164,6 +164,8 @@ pub enum Message {
         domain: [u8; 32],
         payload: Vec<u8>,
         approvals: Vec<CommitteeApproval>,
+        /// Must be fixed by the kind of change approved, never taken from the change's sender.
+        quorum: Quorum,
     },
 
     /// Sets the standing vote of the key the ownership account backs to `params`; signed by the
@@ -190,6 +192,18 @@ pub enum Message {
     DropChannelParamsVote {
         sequencer_key: SequencerKey,
         ownership: AccountId,
+    },
+
+    /// Sends the key's pending unstake to `destination` instead; signed by the ownership account.
+    ReplaceUnstakeDestination {
+        sequencer_key: SequencerKey,
+        destination: AccountId,
+    },
+
+    TrackUnstakeDestination {
+        sequencer_key: SequencerKey,
+        ownership: AccountId,
+        destination: AccountId,
     },
 }
 
@@ -384,6 +398,28 @@ impl SequencerEntry {
         match self.net_stake().checked_sub(amount) {
             None => false,
             Some(remaining) => remaining == 0 || remaining >= minimum,
+        }
+    }
+}
+
+/// How many accredited keys a change verified by [`Message::VerifyApprovals`] needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub enum Quorum {
+    /// [`slash_approval_threshold`].
+    TwoThirds,
+    /// As many keys as two thirds leaves out, never fewer than one: the keys that did not
+    /// approve a change can stop it.
+    Minority,
+}
+
+impl Quorum {
+    #[must_use]
+    pub fn threshold(self, committee_size: usize) -> usize {
+        match self {
+            Self::TwoThirds => slash_approval_threshold(committee_size),
+            Self::Minority => committee_size
+                .saturating_sub(slash_approval_threshold(committee_size))
+                .max(1),
         }
     }
 }
@@ -816,8 +852,25 @@ mod tests {
         );
     }
 
-    /// `system_upgrader` changes only by protocol upgrade and sends `VerifyApprovals`, so its
-    /// encoding and the bytes approvers sign are fixed for as long as it is deployed.
+    #[test]
+    fn the_cancel_quorum_is_what_two_thirds_leaves_out() {
+        let thresholds: Vec<(usize, usize)> = (1..=7)
+            .map(|size| {
+                (
+                    Quorum::TwoThirds.threshold(size),
+                    Quorum::Minority.threshold(size),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            thresholds,
+            vec![(2, 1), (2, 1), (2, 1), (3, 1), (4, 1), (4, 2), (5, 2)]
+        );
+    }
+
+    /// `system_upgrader` is immutable and sends `VerifyApprovals`, so its encoding and the bytes
+    /// approvers sign change only with a new genesis.
     #[test]
     fn verify_approvals_encodings_are_pinned() {
         let signer = test_key(1);
@@ -829,6 +882,7 @@ mod tests {
                 valid_until: 5,
                 signature: vec![6; 64],
             }],
+            quorum: Quorum::Minority,
         };
 
         let mut expected = vec![7];
@@ -840,6 +894,7 @@ mod tests {
         expected.extend_from_slice(&5_u64.to_le_bytes());
         expected.extend_from_slice(&64_u32.to_le_bytes());
         expected.extend_from_slice(&[6; 64]);
+        expected.push(1);
         assert_eq!(borsh::to_vec(&message).unwrap(), expected);
 
         let mut signed = vec![2; 32];
