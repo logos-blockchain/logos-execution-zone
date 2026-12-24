@@ -66,6 +66,10 @@ enum Command {
         /// Defaults to the whole stake.
         #[clap(long)]
         amount: Option<Balance>,
+        /// Account paying the fee, as `Public/<id>` or a label. Defaults to the stake's ownership
+        /// account, which must then hold a balance.
+        #[clap(long)]
+        fee_payer: Option<CliAccountMention>,
         /// Defaults to `$LEE_WALLET_HOME_DIR`, else `~/.lee/wallet`.
         #[clap(long)]
         wallet_home: Option<PathBuf>,
@@ -80,6 +84,10 @@ enum Command {
         sequencer_key: SequencerKey,
         #[clap(flatten)]
         changes: operator::ParamsArgs,
+        /// Account paying the fee, as `Public/<id>` or a label. Defaults to the stake's ownership
+        /// account, which must then hold a balance.
+        #[clap(long)]
+        fee_payer: Option<CliAccountMention>,
         /// Defaults to `$LEE_WALLET_HOME_DIR`, else `~/.lee/wallet`.
         #[clap(long)]
         wallet_home: Option<PathBuf>,
@@ -90,6 +98,10 @@ enum Command {
         /// Channel signing public key whose vote to withdraw, in hex.
         #[clap(long, value_parser = operator::parse_sequencer_key)]
         sequencer_key: SequencerKey,
+        /// Account paying the fee, as `Public/<id>` or a label. Defaults to the stake's ownership
+        /// account, which must then hold a balance.
+        #[clap(long)]
+        fee_payer: Option<CliAccountMention>,
         /// Defaults to `$LEE_WALLET_HOME_DIR`, else `~/.lee/wallet`.
         #[clap(long)]
         wallet_home: Option<PathBuf>,
@@ -124,17 +136,20 @@ async fn main() -> Result<()> {
             sequencer_key,
             destination,
             amount,
+            fee_payer,
             wallet_home,
-        } => operator::unstake(wallet_home, sequencer_key, destination, amount).await,
+        } => operator::unstake(wallet_home, sequencer_key, destination, amount, fee_payer).await,
         Command::VoteParams {
             sequencer_key,
             changes,
+            fee_payer,
             wallet_home,
-        } => operator::vote_params(wallet_home, sequencer_key, changes).await,
+        } => operator::vote_params(wallet_home, sequencer_key, changes, fee_payer).await,
         Command::WithdrawParamsVote {
             sequencer_key,
+            fee_payer,
             wallet_home,
-        } => operator::withdraw_params_vote(wallet_home, sequencer_key).await,
+        } => operator::withdraw_params_vote(wallet_home, sequencer_key, fee_payer).await,
     }
 }
 

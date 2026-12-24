@@ -128,6 +128,7 @@ pub fn sequencer_stake_config_account(
             salt: [0; 32],
             entries: BTreeMap::new(),
             params_votes: BTreeMap::new(),
+            slashed: std::collections::BTreeSet::new(),
         }
         .to_bytes()
         .into(),

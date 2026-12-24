@@ -476,14 +476,24 @@ pub async fn setup_gossip(
     // gossip never touches the mempool directly.
     let submit_ref = executor_ref.clone();
     let submit: sequencer_gossip_actor::IngestSubmit = std::sync::Arc::new(move |transaction| {
-        let executor_submit_ref = submit_ref.clone();
+        use sequencer_executor_actor::protocol::{Transaction, TransactionOrigin};
+        let message = Transaction {
+            transaction,
+            origin: TransactionOrigin::Gossip,
+        };
+        // Queued now, not when the future is first polled, so the executor keeps arrival order.
+        let pending = submit_ref.ask(message).try_enqueue();
         Box::pin(async move {
-            use sequencer_executor_actor::protocol::{Transaction, TransactionOrigin};
-            let message = Transaction {
-                transaction,
-                origin: TransactionOrigin::Gossip,
+            let reply = match pending {
+                Ok(pending) => pending.await,
+                Err(err) => {
+                    return sequencer_gossip_actor::IngestVerdict::Refused(format!(
+                        "{:#}",
+                        anyhow::Error::from(err)
+                    ));
+                }
             };
-            match executor_submit_ref.ask(message).await {
+            match reply {
                 Ok(()) => sequencer_gossip_actor::IngestVerdict::Admitted,
                 Err(kameo::error::SendError::HandlerError(err)) if err.is_already_seen() => {
                     sequencer_gossip_actor::IngestVerdict::AlreadySeen(format!(
@@ -509,13 +519,10 @@ pub async fn setup_gossip(
     let approval_ref = executor_ref.clone();
     let submit_system_approval: sequencer_gossip_actor::SystemApprovalSubmit =
         std::sync::Arc::new(move |approval| {
-            let approval_executor_ref = approval_ref.clone();
-            Box::pin(async move {
-                approval_executor_ref
-                    .ask(sequencer_executor_actor::protocol::SubmitSystemApproval { approval })
-                    .await
-                    .map_err(Into::into)
-            })
+            let pending = approval_ref
+                .ask(sequencer_executor_actor::protocol::SubmitSystemApproval { approval })
+                .try_enqueue();
+            Box::pin(async move { Ok(pending?.await?) })
         });
 
     // note on `Box::pin` here: the swarm construction makes this awaited future large,

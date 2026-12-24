@@ -1,0 +1,39 @@
+name: Pull Git LFS files
+description: >
+  Replaces the Git LFS pointers of the checkout with their files. The objects
+  come from the Actions cache when it has them, since every LFS download counts
+  against the organization's monthly LFS bandwidth.
+
+runs:
+  using: "composite"
+  steps:
+    - name: List LFS objects
+      id: objects
+      shell: bash
+      run: |
+        set -euo pipefail
+        git lfs install --local
+        hash="$(git lfs ls-files --long | cut -d ' ' -f1 | sort | sha256sum | cut -c1-16)"
+        echo "hash=${hash}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore LFS objects
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: .git/lfs/objects
+        key: lfs-${{ steps.objects.outputs.hash }}
+        # A near match still saves the download of every unchanged object.
+        restore-keys: lfs-
+
+    - name: Check out LFS files
+      shell: bash
+      run: git lfs pull
+
+    # Saved here, not in a post step: a post step reads this action again at
+    # the end of the job, when the job may have checked out a commit without it.
+    - name: Save LFS objects
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .git/lfs/objects
+        key: lfs-${{ steps.objects.outputs.hash }}

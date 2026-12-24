@@ -8,9 +8,9 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use indexer_service::{ChannelId, IndexerHandle};
 use lee::signature::{PublicAccountSecret, public_account_id};
 use logos_blockchain_zone_sdk::key_management_system_service::keys::UnsecuredEd25519Key;
+use sequencer_bedrock_actor::protocol::ChannelId;
 use sequencer_service::{GenesisAction, SequencerConfig, SequencerHandle};
 use sequencer_service_protocol::SequencerStatus;
 use sequencer_service_rpc::{ClientError, RpcClient as _, SequencerClient, SequencerClientBuilder};
@@ -28,7 +28,6 @@ use wallet::{
 use crate::{
     BEDROCK_SERVICE_PORT, BEDROCK_SERVICE_WITH_OPEN_PORT,
     config::{self, InitialPrivateAccountForWallet},
-    indexer_client::IndexerClient,
     private_mention, public_mention,
 };
 
@@ -279,6 +278,13 @@ fn load_prebuilt_dump() -> Result<DbDump> {
     let path = prebuilt_sequencer_db_dump_path();
     let bytes = std::fs::read(&path)
         .with_context(|| format!("Failed to read prebuilt db dump at {}", path.display()))?;
+    if bytes.starts_with(b"version https://git-lfs.github.com/spec/") {
+        bail!(
+            "{} is a Git LFS pointer, not the dump: install git-lfs and run `git lfs pull`, \
+             or build the context with `from_scratch()`",
+            path.display()
+        );
+    }
     Ok(DbDump { bytes })
 }
 
@@ -290,15 +296,6 @@ pub fn sequencer_client(addr: SocketAddr) -> Result<SequencerClient> {
         .request_timeout(RPC_REQUEST_TIMEOUT)
         .build(url)
         .context("Failed to build sequencer client")
-}
-
-/// Builds a WebSocket RPC client for the indexer at `addr`.
-pub async fn indexer_client(addr: SocketAddr) -> Result<IndexerClient> {
-    let url = config::addr_to_url(config::UrlProtocol::Ws, addr)
-        .context("Failed to build indexer URL")?;
-    IndexerClient::new(&url)
-        .await
-        .context("Failed to build indexer client")
 }
 
 fn locked_logos_bedrock_node_revision() -> Result<String> {
@@ -502,41 +499,6 @@ pub async fn setup_bedrock_node_with_settings(
     }
 
     bail!("Failed to bring up Bedrock services after {max_attempts} attempts");
-}
-
-pub async fn setup_indexer(
-    bedrock_addr: SocketAddr,
-    channel_id: ChannelId,
-) -> Result<(IndexerHandle, TempDir)> {
-    let temp_indexer_dir =
-        tempfile::tempdir().context("Failed to create temp dir for indexer home")?;
-
-    let handle = setup_indexer_at(bedrock_addr, channel_id, temp_indexer_dir.path()).await?;
-
-    Ok((handle, temp_indexer_dir))
-}
-
-/// Set up the indexer in an explicit home directory owned by the caller.
-pub async fn setup_indexer_at(
-    bedrock_addr: SocketAddr,
-    channel_id: ChannelId,
-    home: &Path,
-) -> Result<IndexerHandle> {
-    std::fs::create_dir_all(home).context("Failed to create indexer home")?;
-
-    debug!(home = %home.display(), "Using indexer home");
-
-    let indexer_config = config::indexer_config(bedrock_addr, channel_id)
-        .context("Failed to create Indexer config")?;
-
-    indexer_service::run_server(
-        indexer_config,
-        home,
-        0,
-        tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .context("Failed to run Indexer Service")
 }
 
 pub fn setup_wallet(

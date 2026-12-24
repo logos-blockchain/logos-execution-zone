@@ -18,13 +18,13 @@ cargo install --path lez/wallet --force --locked
 
 ## Start a node
 
-The quickest node for writing programs is the sequencer alone, without L1 or indexer:
+The quickest node for writing programs is the sequencer alone, without L1:
 
 ```bash
 just run-sequencer-standalone
 ```
 
-It produces a block every 15 seconds. [Running a node](../integrate/running-a-node.md) has the full stack, with an L1 node and the indexer, and what standalone leaves out.
+It produces a block every 15 seconds. [Running a node](../integrate/running-a-node.md) covers the full stack, with an L1 node, and what standalone mode leaves out.
 
 ## Point the wallet at it
 

@@ -14,8 +14,7 @@ use kameo::{
     message::{Context, Message},
 };
 use logos_blockchain_zone_sdk::{
-    CommonHttpClient,
-    adapter::{Node as _, NodeHttpClient},
+    adapter::Node as _,
     common_http_client::BasicAuthCredentials,
     core::mantle::NoteId,
     sequencer::{InscriptionInfo, PendingTx},
@@ -28,7 +27,10 @@ use tracing::{info_span, warn};
 use crate::protocol::PublishRawInscription;
 use crate::{
     BedrockActorTrait, Result, Url,
-    actor::finality::{BlockSummary, ConfigIndex, L1Reader},
+    actor::{
+        finality::{BlockSummary, ConfigIndex, L1Reader},
+        node::NodeBackend,
+    },
     error::Error,
     protocol::{
         AccreditedKeys, ChangeChannelConfig, ChannelId, CheckChannelExists, CheckIsOurTurn,
@@ -44,6 +46,7 @@ use crate::{
 mod channel;
 mod delivery;
 pub(crate) mod finality;
+mod node;
 #[cfg(test)]
 mod tests;
 
@@ -75,7 +78,7 @@ pub struct Args<S: BedrockStorage> {
 pub struct BedrockActor<S: BedrockStorage> {
     channel_id: ChannelId,
     backfill_batch_slots: NonZero<u64>,
-    node: TimeoutNode<NodeHttpClient>,
+    node: TimeoutNode<NodeBackend>,
     /// [`Some`] after [`FollowChannel`] or [`InitializeChannelPublisher`] has been handled.
     channel: Option<channel::Channel>,
     /// The channel's events on their way to the [`FollowChannel::recipient`].
@@ -191,10 +194,7 @@ impl<S: BedrockStorage> Actor for BedrockActor<S> {
             backfill_batch_slots,
         } = args;
 
-        let node = TimeoutNode::new(NodeHttpClient::new(
-            CommonHttpClient::new(basic_auth),
-            node_url,
-        ));
+        let node = TimeoutNode::new(NodeBackend::new(node_url, basic_auth)?);
 
         // Following starts zone-sdk from this stored checkpoint: a cold start backfills from
         // slot 0, a restart's events start after its LIB.
@@ -640,7 +640,7 @@ impl<S: BedrockStorage> Message<FilterFinallyAbsent> for BedrockActor<S> {
 
 /// [`L1Reader`] over the node, caching the block summaries it reads by id.
 struct NodeReader<'actor> {
-    node: &'actor TimeoutNode<NodeHttpClient>,
+    node: &'actor TimeoutNode<NodeBackend>,
     block_summary_cache: &'actor mut HashMap<HeaderId, BlockSummary>,
     channel_id: ChannelId,
 }
