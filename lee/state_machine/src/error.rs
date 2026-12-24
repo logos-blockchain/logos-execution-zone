@@ -124,9 +124,6 @@ pub enum InvalidProgramBehaviorError {
     #[error("Invalid signature program message: {0}")]
     SetKeyFailed(#[from] crate::signature::program::SetKeyError),
 
-    #[error("Signer {account_id}'s key is also set by a message in the same transaction")]
-    SignerKeySetByMessage { account_id: AccountId },
-
     #[error(transparent)]
     Execution(#[from] ExecutionError),
 }
@@ -201,16 +198,8 @@ mod tests {
         assert!(!LeeError::UnknownProgram { at_root: true }.is_chargeable());
         assert!(
             LeeError::InvalidProgramBehavior(super::InvalidProgramBehaviorError::SetKeyFailed(
-                crate::signature::program::SetKeyError::ForeignSender
+                crate::signature::program::SetKeyError::NotARotation
             ))
-            .is_chargeable()
-        );
-        assert!(
-            LeeError::InvalidProgramBehavior(
-                super::InvalidProgramBehaviorError::SignerKeySetByMessage {
-                    account_id: lee_core::account::AccountId::new([1; 32])
-                }
-            )
             .is_chargeable()
         );
 

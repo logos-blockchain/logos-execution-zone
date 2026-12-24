@@ -15,7 +15,9 @@ use lee_core::{
     program::{
         MessageBody, PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader, ReceiveInput, Response, Transition,
     },
-    signing_key::signature_program_id,
+    signing_key::{
+        KeyType, SignatureRotation, SignatureState, SigningKeyState, signature_program_id,
+    },
     to_frame,
 };
 use risc0_zkvm::{
@@ -183,6 +185,40 @@ pub struct Simulation {
     pub admitted_accounts: Option<BTreeSet<AccountId>>,
 }
 
+impl Simulation {
+    /// Each signer's rotation, one past the signature state stored here, as settlement runs it.
+    fn rotations(
+        &self,
+        signers: impl IntoIterator<Item = AccountId>,
+    ) -> Result<Vec<SignatureRotation>, LeeError> {
+        // The next key is signed only after simulation, and nothing reads it.
+        const NEXT: SigningKeyState = SigningKeyState {
+            key_type: KeyType::Schnorr,
+            key_commitment: [0; 32],
+        };
+        signers
+            .into_iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|signer| {
+                let stored = self
+                    .public_actor_states
+                    .get(&Actor::new(signer, signature_program_id()))
+                    .map(SignatureState::stored)
+                    .transpose()?
+                    .flatten();
+                let mut rotation_count = SignatureState::count_of(stored);
+                rotation_count.increment();
+                Ok(SignatureRotation {
+                    signer,
+                    rotation_count,
+                    next: NEXT,
+                })
+            })
+            .collect()
+    }
+}
+
 /// What a private actor is presented as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presenting {
@@ -290,8 +326,10 @@ impl ExecutionEnvironment for Simulator<'_> {
         let runs_privately = view.runs_privately(input.receiver.account_id);
         // Publicly, a signature actor is native, as in settlement; privately, it runs the guest.
         if input.receiver.program_account_id == signature_program_id() && !runs_privately {
-            return Ok(crate::signature::program::handle_message(input)
-                .map_err(InvalidProgramBehaviorError::SetKeyFailed)?);
+            return Ok(
+                crate::signature::program::handle_message(input, view.at_root())
+                    .map_err(InvalidProgramBehaviorError::SetKeyFailed)?,
+            );
         }
         handle_message_with(self.programs, input, |program| {
             if runs_privately {
@@ -526,6 +564,7 @@ fn simulate_and_run(
         &input,
         simulation,
         programs,
+        Vec::new(),
         &mut |presenting, actor| Some(present_sender.present(presenting, actor)),
         select_promotion,
     )?;
@@ -553,12 +592,13 @@ fn claim_bodies(input: &ProvingInput) -> Vec<MessageBody> {
         .collect()
 }
 
-/// Simulates the whole transaction as [`execute_and_prove`] does and returns the cycles its
-/// public transitions metered, for pricing the fee before proving.
+/// Simulates the whole transaction as settlement runs it, `signers` rotating last, and returns
+/// the cycles its public transitions metered, for pricing the fee before proving.
 pub fn simulate_privacy_preserving_transaction(
     input: &ProvingInput,
     simulation: &Simulation,
     programs: &ProgramCatalog,
+    signers: impl IntoIterator<Item = AccountId>,
     mut present_sender: impl Presenter,
     mut select_promotion: impl FnMut(Placement, &MessageBody) -> bool,
 ) -> Result<Cycles, LeeError> {
@@ -566,13 +606,15 @@ pub fn simulate_privacy_preserving_transaction(
         input,
         simulation,
         programs,
+        simulation.rotations(signers)?,
         &mut |presenting, actor| Some(present_sender.present(presenting, actor)),
         &mut select_promotion,
     )
     .map(|simulated| simulated.cycles_used)
 }
 
-/// Runs a public transaction's action against `simulation`, as settlement charges it.
+/// Runs a public transaction's action against `simulation`, its signers rotating last, as
+/// settlement charges it.
 ///
 /// Returns the cycles it would be charged within `cycle_budget` and, if it fails, why. Its
 /// signatures, nonces and validity windows are not checked.
@@ -603,15 +645,20 @@ pub fn simulate_public_transaction(
     };
     let root = message.execution.root.clone();
     let result = if message.public_context.runs_publicly(root.to) {
-        WholeExecution::new(
-            message.public_context.clone(),
-            TransactionEntry::Sync(root),
-            Vec::new(),
-            None,
-            &[],
-        )
-        .map_err(|error| LeeError::InvalidInput(error.to_string()))
-        .and_then(|request| request.execute(&mut simulator).map(drop))
+        simulation
+            .rotations(tx.signer_account_ids())
+            .and_then(|rotations| {
+                WholeExecution::new(
+                    message.public_context.clone(),
+                    TransactionEntry::Sync(root),
+                    Vec::new(),
+                    None,
+                    rotations,
+                    &[],
+                )
+                .map_err(|error| LeeError::InvalidInput(error.to_string()))
+            })
+            .and_then(|request| request.execute(&mut simulator).map(drop))
     } else {
         Err(LeeError::InvalidInput("Root actor is not declared".into()))
     };
@@ -623,6 +670,7 @@ fn simulate_whole(
     input: &ProvingInput,
     simulation: &Simulation,
     programs: &ProgramCatalog,
+    rotations: Vec<SignatureRotation>,
     choose: &mut dyn FnMut(Presenting, Actor) -> Option<SenderPresentation>,
     select: &mut dyn FnMut(Placement, &MessageBody) -> bool,
 ) -> Result<Simulated, LeeError> {
@@ -651,6 +699,7 @@ fn simulate_whole(
         input.root.clone().map(|witness| witness.body),
         claim_bodies(input),
         input.fee,
+        rotations,
         &input.private_witnesses,
     )?
     .execute(&mut simulator)?

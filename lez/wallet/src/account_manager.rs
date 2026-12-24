@@ -20,7 +20,7 @@ use lee_core::{
     encryption::{Ciphertext, EncryptedNote, MlKem768EncapsulationKey, ViewingPublicKey},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::PdaSeed,
-    signing_key::{KeyType, RotationCount, SigningKeyState},
+    signing_key::{KeyType, RotationCount, SigningKeyState, signature_program_id},
 };
 use rand::{RngCore as _, rngs::OsRng};
 
@@ -681,6 +681,29 @@ impl AccountManager {
                 State::Public { secret: None, .. } | State::Private(_) => None,
             })
             .collect()
+    }
+
+    /// Each signer's signature actor state, which its rotation reads.
+    pub fn signer_signature_states(&self) -> impl Iterator<Item = (Actor, ActorState)> + '_ {
+        self.states.iter().filter_map(|state| match state {
+            State::Public {
+                account,
+                secret: Some(_),
+                ..
+            }
+            | State::PublicKeycard { account, .. } => {
+                let actor = Actor::new(account.account_id, signature_program_id());
+                Some((
+                    actor,
+                    account
+                        .account
+                        .data
+                        .actor_state(signature_program_id())
+                        .clone(),
+                ))
+            }
+            State::Public { secret: None, .. } | State::Private(_) => None,
+        })
     }
 
     pub fn admission_evidence(&self) -> Vec<PublicAccountEvidence> {

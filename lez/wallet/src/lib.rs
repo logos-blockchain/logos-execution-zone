@@ -9,7 +9,7 @@
 )]
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -42,7 +42,7 @@ use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, EphemeralSecretKey, FeeTransfer,
     MembershipProof, MessageWitness, Nullifier, NullifierSecretKey, PrivateAccountKind, RootCall,
     SharedSecretKey,
-    account::{Actor, Nonce},
+    account::{Actor, ActorState, Nonce},
     execution_state::{Authority, TransactionEntry},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::{MessageBody, MessageData, PROGRAM_LOADER_ACCOUNT_ID, Publication},
@@ -1920,14 +1920,20 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         if let Some(admitted) = &mut simulation.admitted_accounts {
             admitted.insert(fee_inbox);
         }
+        for (actor, state) in acc_manager.signer_signature_states() {
+            simulation.public_actor_states.entry(actor).or_insert(state);
+        }
+        let signers = acc_manager.signers();
         let (mut input, simulation, programs, cycles) = match cross_messages {
             None => {
                 let (present, mut select) = (acc_manager.presenter(None), select.clone());
+                let signers = signers.clone();
                 tokio::task::spawn_blocking(move || {
                     let cycles = lee::simulate_privacy_preserving_transaction(
                         &input,
                         &simulation,
                         &programs,
+                        signers,
                         present,
                         &mut select,
                     )?;
@@ -1938,7 +1944,6 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             // Given cross messages stand in for the simulation; the public part is priced free.
             Some(_) => (input, simulation, programs, 0),
         };
-        let signers = acc_manager.signers();
         let run_unproven = async |input: ProvingInput, present| {
             let (present, choose_publications) =
                 present_and_publish(present, seals.clone(), clear_messages.clone());
@@ -2081,9 +2086,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 );
                 let (input, programs) = (input.clone(), programs.clone());
                 let (present, select) = (acc_manager.presenter(None), select.clone());
+                let signers = signers.clone();
                 if let Err(err) = tokio::task::spawn_blocking(move || {
                     lee::simulate_privacy_preserving_transaction(
-                        &input, &held, &programs, present, select,
+                        &input, &held, &programs, signers, present, select,
                     )
                 })
                 .await?
@@ -2854,6 +2860,27 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             public_actor_states: acc_manager.public_actor_states(),
             admitted_accounts: Some(acc_manager.admitted_accounts()),
         };
+        for (actor, state) in acc_manager.signer_signature_states() {
+            simulation.public_actor_states.entry(actor).or_insert(state);
+        }
+        // A co-signing fee payer is a signer outside `acc_manager`; settlement admits and rotates
+        // it like any other.
+        for &signer in message.nonces.keys() {
+            if let Some(admitted) = &mut simulation.admitted_accounts {
+                admitted.insert(signer);
+            }
+            let actor = Actor::new(signer, signature_program_id());
+            if let Entry::Vacant(slot) = simulation.public_actor_states.entry(actor) {
+                let state = self
+                    .get_account_view(actor)
+                    .await
+                    .map_err(ExecutionFailureKind::SequencerError)?
+                    .map_or_else(ActorState::empty, |account| {
+                        account.data.actor_state(signature_program_id()).clone()
+                    });
+                slot.insert(state);
+            }
+        }
         // The loader reads segments the transaction does not declare, as settlement does.
         for (segment, state) in ProgramLoader(self)
             .undeclared_reads(&message.execution.root)

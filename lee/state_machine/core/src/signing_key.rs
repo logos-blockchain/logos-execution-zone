@@ -4,8 +4,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::{
-    account::{AccountId, ActorState},
-    program::SystemProgramName,
+    account::{AccountId, Actor, ActorState},
+    program::{MessageData, SystemProgramName},
 };
 
 pub const SIGNATURE_PROGRAM_NAME: SystemProgramName = SystemProgramName::new(b"signature");
@@ -32,6 +32,30 @@ pub enum SignatureMessage {
         rotation_count: RotationCount,
         next: SigningKeyState,
     },
+}
+
+/// A transaction signer's key rotation, delivered as a `SetKey` its signature actor sends itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignatureRotation {
+    pub signer: AccountId,
+    pub rotation_count: RotationCount,
+    pub next: SigningKeyState,
+}
+
+impl SignatureRotation {
+    #[must_use]
+    pub fn actor(&self) -> Actor {
+        Actor::new(self.signer, signature_program_id())
+    }
+
+    #[must_use]
+    pub fn message(&self) -> MessageData {
+        borsh::to_vec(&SignatureMessage::SetKey {
+            rotation_count: self.rotation_count,
+            next: self.next,
+        })
+        .expect("a signature message serializes")
+    }
 }
 
 /// Append only.
@@ -143,8 +167,8 @@ impl SignatureState {
 /// The address of `signature_program`, the `system_upgrader` PDA for its name.
 ///
 /// Its actor state holds each account's signing key. A public message there is handled natively:
-/// only `SetKey`, from the signature program itself. Run privately, its guest performs a manual
-/// rotation.
+/// only `SetKey`, either a signer's rotation its signature actor sends itself at the root, or the
+/// manual rotation its guest performs when run privately.
 #[must_use]
 pub fn signature_program_id() -> AccountId {
     AccountId::from_system_program_name(&SIGNATURE_PROGRAM_NAME)

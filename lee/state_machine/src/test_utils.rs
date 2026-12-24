@@ -282,6 +282,37 @@ pub const fn validated_state_diff_from_public_diff(
     })
 }
 
+/// Asserts that `diff` writes its signers' signature states and nothing else.
+#[cfg(test)]
+pub fn assert_rotations_only(
+    diff: &crate::ValidatedStateDiff,
+    state: &crate::V03State,
+    signers: &[AccountId],
+) {
+    use lee_core::signing_key::signature_program_id;
+
+    let written: BTreeSet<AccountId> = diff.public_diff().keys().copied().collect();
+    assert_eq!(written, signers.iter().copied().collect());
+    for account_id in written {
+        let post = &diff.public_diff()[&account_id];
+        let pre = state.get_account_by_id(account_id);
+        let unrotated = post.data.clone().with_actor_state(
+            signature_program_id(),
+            pre.data.actor_state(signature_program_id()).clone(),
+        );
+        assert_eq!(
+            (post.nonce, &unrotated),
+            (pre.nonce, &pre.data),
+            "{account_id} changed beyond its signature state"
+        );
+        assert_ne!(
+            post.data.actor_state(signature_program_id()),
+            pre.data.actor_state(signature_program_id()),
+            "{account_id} was not rotated"
+        );
+    }
+}
+
 #[must_use]
 pub fn init_witness(keys: &TestPrivateKeys) -> PrivateWitness {
     PrivateWitness {

@@ -573,8 +573,8 @@ fn of_two_manual_rotations_at_one_count_only_the_first_lands() {
     assert_eq!(state.get_account_by_id(account).nonce, Nonce(3));
 }
 
-/// An account that signs the transaction rotating it would have its rotation overwritten by its
-/// own signer rotation, so settlement refuses the transaction.
+/// The manual rotation moves the count first, so the account's own signer rotation, which runs
+/// last, finds it stale and settlement refuses the transaction.
 #[test]
 fn a_manual_rotation_of_one_of_its_own_signers_is_refused() {
     let (keys, root) = existing_root();
@@ -601,11 +601,14 @@ fn a_manual_rotation_of_one_of_its_own_signers_is_refused() {
     assert!(
         matches!(
             &error,
-            LeeError::InvalidProgramBehavior(
-                InvalidProgramBehaviorError::SignerKeySetByMessage { account_id }
-            ) if *account_id == account
+            LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::SetKeyFailed(
+                SetKeyError::StaleRotationCount {
+                    sent: RotationCount(4),
+                    stored: RotationCount(4)
+                }
+            ))
         ),
-        "expected the signer's key set by a message, got {error:?}"
+        "expected the signer's rotation to find its count stale, got {error:?}"
     );
     assert_eq!(state.get_account_by_id(account), before);
     assert!(!state.is_spent(&proven.root_nullifier));
