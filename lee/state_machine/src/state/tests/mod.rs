@@ -103,11 +103,11 @@ enum FlashSwapMessage {
 }
 
 pub fn scripted_id() -> AccountId {
-    AccountId::from_builtin_program(crate::test_methods::scripted().id())
+    AccountId::for_test_program(crate::test_methods::scripted().id())
 }
 
 pub fn synthetic_program(program: Program) -> ProgramCatalog {
-    ProgramCatalog::from([(AccountId::from_builtin_program(program.id()), program)])
+    ProgramCatalog::from([(AccountId::for_test_program(program.id()), program)])
 }
 
 pub fn scripted_programs() -> ProgramCatalog {
@@ -254,7 +254,7 @@ fn flash_swap_tx(
 ) -> PublicTransaction {
     let initiator = Actor::new(
         vault_id,
-        AccountId::from_builtin_program(crate::test_methods::flash_swap_initiator().id()),
+        AccountId::for_test_program(crate::test_methods::flash_swap_initiator().id()),
     );
     // No signers: the vault is PDA-authorised.
     public_tx(

@@ -1722,7 +1722,7 @@ async fn block_production_aborts_when_clock_account_data_is_corrupted() {
 /// initialized, and the clock advanced to `clock_timestamp` so that reads of the clock
 /// observe it.
 fn state_with_clock_and_program(program: Program, clock_timestamp: u64) -> V03State {
-    let program_id = AccountId::from_builtin_program(program.id());
+    let program_id = AccountId::for_test_program(program.id());
     let mut state = V03State::new().with_programs_at([
         (programs::clock_account_id(), programs::clock(), true),
         (program_id, program, true),
@@ -1749,7 +1749,7 @@ fn time_locked_transfer_transaction(
     amount: u128,
     deadline: u64,
 ) -> PublicTransaction {
-    let program_id = AccountId::from_builtin_program(test_programs::time_locked_transfer().id());
+    let program_id = AccountId::for_test_program(test_programs::time_locked_transfer().id());
     let payer = Actor::new(from, program_id);
     let message = lee::public_transaction::Message::try_new(
         payer,
@@ -1859,7 +1859,7 @@ fn clock_reply_to_guest(
     message: clock_core::Message,
 ) -> clock_core::Reply {
     let clock_reader = test_programs::clock_reader();
-    let clock_reader_id = AccountId::from_builtin_program(clock_reader.id());
+    let clock_reader_id = AccountId::for_test_program(clock_reader.id());
     let mut state = V03State::new().with_programs_at([
         (programs::clock_account_id(), programs::clock(), true),
         (clock_reader_id, clock_reader, true),
@@ -1922,7 +1922,7 @@ fn cooldown_data(cooldown_ms: u64, last_run_timestamp: u64) -> Vec<u8> {
 }
 
 fn cooldown_transaction(state_id: AccountId) -> PublicTransaction {
-    let program_id = AccountId::from_builtin_program(test_programs::cooldown().id());
+    let program_id = AccountId::for_test_program(test_programs::cooldown().id());
     let state = Actor::new(state_id, program_id);
     let message = lee::public_transaction::Message::try_new(
         state,
@@ -1951,7 +1951,7 @@ fn cooldown_opens_after_the_cooldown_elapses() {
     state.force_insert_account(
         state_id,
         Account::default().with_actor_state(
-            AccountId::from_builtin_program(test_programs::cooldown().id()),
+            AccountId::for_test_program(test_programs::cooldown().id()),
             cooldown_data(cooldown_ms, last_run_timestamp).into(),
         ),
     );
@@ -1966,9 +1966,7 @@ fn cooldown_opens_after_the_cooldown_elapses() {
         state
             .get_account_by_id(state_id)
             .data
-            .actor_state(AccountId::from_builtin_program(
-                test_programs::cooldown().id()
-            ))
+            .actor_state(AccountId::for_test_program(test_programs::cooldown().id()))
             .as_ref(),
         cooldown_data(cooldown_ms, block_timestamp)
     );
@@ -1989,7 +1987,7 @@ fn cooldown_rejects_before_the_cooldown_elapses() {
     state.force_insert_account(
         state_id,
         Account::default().with_actor_state(
-            AccountId::from_builtin_program(test_programs::cooldown().id()),
+            AccountId::for_test_program(test_programs::cooldown().id()),
             cooldown_data(cooldown_ms, last_run_timestamp).into(),
         ),
     );
@@ -2006,9 +2004,7 @@ fn cooldown_rejects_before_the_cooldown_elapses() {
         state
             .get_account_by_id(state_id)
             .data
-            .actor_state(AccountId::from_builtin_program(
-                test_programs::cooldown().id()
-            ))
+            .actor_state(AccountId::for_test_program(test_programs::cooldown().id()))
             .as_ref(),
         cooldown_data(cooldown_ms, last_run_timestamp)
     );

@@ -67,7 +67,7 @@ mod tests {
         Message::try_new_with_fees(
             Actor::new(
                 keys().0.account_id(),
-                AccountId::from_builtin_program([0_u32; 8]),
+                AccountId::for_test_program([0_u32; 8]),
             ),
             vec![(
                 Actor::native_balance(keys().0.account_id()),
@@ -84,7 +84,7 @@ mod tests {
         Message::try_new(
             Actor::new(
                 keys().0.account_id(),
-                AccountId::from_builtin_program([0_u32; 8]),
+                AccountId::for_test_program([0_u32; 8]),
             ),
             vec![(
                 Actor::native_balance(keys().0.account_id()),

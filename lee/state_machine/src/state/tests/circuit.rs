@@ -916,7 +916,7 @@ fn a_private_balance_decrease_without_the_credential_is_refused_when_proving() {
 
 #[test]
 fn a_forged_echo_is_caught_before_proving() {
-    let program_id = AccountId::from_builtin_program(crate::test_methods::forges_echo().id());
+    let program_id = AccountId::for_test_program(crate::test_methods::forges_echo().id());
     let keys = test_private_account_keys_1();
 
     for field in [
