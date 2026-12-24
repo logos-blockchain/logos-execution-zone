@@ -1,6 +1,6 @@
 use std::{path::Path, process::Command};
 
-use era_core::{EraId, PastEra};
+use era_core::{EraId, PAST_ERAS, PastEra};
 
 use super::*;
 
@@ -47,6 +47,24 @@ fn nested_commands_see_only_the_tools_homes_and_network_settings() {
 }
 
 #[test]
+fn the_eras_are_listed_with_their_ids_commits_and_abis() {
+    let listed: Value = serde_json::from_str(&eras_json(&[era("abc")])).unwrap();
+    assert_eq!(
+        listed,
+        json!([{ "id": 0, "commit": "abc", "abi_version": era_core::abi::ABI_VERSION }])
+    );
+}
+
+#[test]
+fn the_committed_list_is_up_to_date() {
+    assert_eq!(
+        include_str!("../../past_eras.json").trim_end(),
+        eras_json(PAST_ERAS),
+        "Run `cargo run -p era_builder -- --list > lez/eras/past_eras.json`"
+    );
+}
+
+#[test]
 fn the_eras_dir_is_shared_by_every_profile() {
     assert_eq!(
         eras_dir_for(Path::new("/w/target/debug/build/era_host-1/out")),
@@ -76,6 +94,17 @@ fn a_library_counts_as_built_only_for_its_commit() {
     assert!(!builder.is_built(&era), "a library of another commit");
     fs::write(builder.library_path(&era), b"library").unwrap();
     assert!(builder.is_built(&era));
+}
+
+#[test]
+fn a_built_library_is_returned_without_writing_to_its_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let builder = builder(dir.path(), None);
+    let era = era(&"a".repeat(40));
+    fs::write(builder.library_path(&era), b"library").unwrap();
+
+    assert_eq!(builder.build(&era).unwrap(), builder.library_path(&era));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[test]

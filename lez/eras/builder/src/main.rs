@@ -1,5 +1,7 @@
 //! `era_builder [--out DIR] [ERA...]`: builds the libraries of the past eras named, or of every
 //! past era, into `DIR`: by default `$LEZ_ERAS_DIR`, else `eras`.
+//!
+//! `era_builder --list`: prints the table of past eras as JSON.
 
 use std::{
     env,
@@ -10,7 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use era_builder::{BuildOutput, Builder, ERAS_DIR_VAR};
 use era_core::{EraId, PAST_ERAS, PastEra};
 
-const USAGE: &str = "Usage: era_builder [--out DIR] [ERA...]";
+const USAGE: &str = "Usage: era_builder [--out DIR] [ERA...]\n       era_builder --list";
 
 #[expect(clippy::print_stdout, reason = "the binary reports what it built")]
 fn main() -> Result<()> {
@@ -22,6 +24,10 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!("{USAGE}");
+                return Ok(());
+            }
+            "--list" => {
+                println!("{}", era_builder::eras_json(PAST_ERAS));
                 return Ok(());
             }
             "--out" => eras_dir = args.next().context(USAGE)?.into(),

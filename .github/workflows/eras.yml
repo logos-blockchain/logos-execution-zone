@@ -28,8 +28,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .eras
-          # The file with the table of past eras.
-          key: eras-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lez/eras/core/src/lib.rs') }}
+          key: eras-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lez/eras/past_eras.json') }}
           # The libraries of an older table are kept, so only the missing ones are built.
           restore-keys: eras-${{ runner.os }}-${{ runner.arch }}-
 

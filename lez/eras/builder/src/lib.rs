@@ -15,6 +15,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail, ensure};
 use era_core::PastEra;
+use serde_json::{Value, json};
 
 #[cfg(test)]
 mod tests;
@@ -91,13 +92,20 @@ impl Builder {
     /// Builds and installs the library of `era` unless it is built already, and returns its path.
     /// Installing it removes the era's libraries of other commits.
     pub fn build(&self, era: &PastEra) -> Result<PathBuf> {
+        let library = self.library_path(era);
+        // Before anything is written, as the directory of a built library may be read-only.
+        if self.is_built(era) {
+            return Ok(library);
+        }
+
         fs::create_dir_all(&self.eras_dir)
             .with_context(|| format!("Creating {}", self.eras_dir.display()))?;
         // Held until return, so concurrent builds into the same directory take turns.
-        let lock = File::create(self.eras_dir.join(".lock"))?;
+        let lock_path = self.eras_dir.join(".lock");
+        let lock = File::create(&lock_path)
+            .with_context(|| format!("Creating {}", lock_path.display()))?;
         lock.lock()?;
-
-        let library = self.library_path(era);
+        // Another build may have installed it meanwhile.
         if self.is_built(era) {
             return Ok(library);
         }
@@ -261,6 +269,22 @@ impl Builder {
 #[must_use]
 pub fn default_source() -> OsString {
     env::var_os(SOURCE_VAR).unwrap_or_else(|| env!("CARGO_PKG_REPOSITORY").into())
+}
+
+/// `eras` as JSON, for what can't read the Rust table.
+#[must_use]
+pub fn eras_json(eras: &[PastEra]) -> String {
+    let rows: Vec<_> = eras
+        .iter()
+        .map(|era| {
+            json!({
+                "id": era.id.0,
+                "commit": era.commit,
+                "abi_version": era.abi_version,
+            })
+        })
+        .collect();
+    format!("{:#}", Value::from(rows))
 }
 
 /// The `eras` directory of the target directory that holds `out_dir`, a build script's

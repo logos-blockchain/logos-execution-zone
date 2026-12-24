@@ -12,6 +12,8 @@ pub mod abi;
 pub const CURRENT_ERA: EraId = EraId(0);
 
 /// Every past era, oldest first and without gaps: each one migrates from the era before it.
+///
+/// After a change, run `cargo run -p era_builder -- --list > lez/eras/past_eras.json`.
 pub const PAST_ERAS: &[PastEra] = &[];
 
 /// A LEZ era. Not Bedrock's era, which is a separate schedule of L1 parameters.

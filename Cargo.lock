@@ -2979,6 +2979,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "era_core",
+ "serde_json",
  "tempfile",
 ]
 
