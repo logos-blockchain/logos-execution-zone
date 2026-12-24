@@ -42,14 +42,17 @@ A submission can be refused before it reaches the mempool:
 |---|---|
 | the decoded size its base64 implies exceeds 1,835,008 (the largest block size any chain can set) | `-32602`, message `Invalid params`, with `payload of up to N bytes exceeds 1835008` in the error's `data`, since it fails while the parameters are being decoded |
 | it is malformed or calls a sequencer-only program | `InvalidParams` (`-32602`), the cause in the message |
+| it is a system injection only the sequencer builds: a bridge deposit, a system upgrade, a slash or a stake release | the same |
 | it would not fit in a block under this chain's `max_block_size` | the same |
 | its fee fails the fee screen | the same |
 | a signer's nonce is below its account's, or a signer fails authentication at the head or against a pending transaction | the same |
 | a slot it claims is already pending, or a signer is at its pending limit | the same |
 | a private transaction's commitment, nullifier or recovery binding is already in the head | the same |
-| the mempool is full | `-31900` |
+| the mempool is full and nothing in it can be evicted | `-31900` |
 | a private fee reserve the head base fee has outgrown | `-31901`: price it again and resubmit |
 | the sequencer is not online yet | `-31902` |
+| the mempool is full and it does not raise the tip per gas enough over the pending transaction it would evict | `-31903`: raise the tip and resubmit |
+| its nonces order it both before and after a pending transaction | `-31904` |
 
 The sequencer also answers reads at its head, so a client needing only current state can talk to one service: `getAccount`, `getAccountView`, `getAccountBalance`, `getAccountsNonces`, `getBlock(block_id)`, `getBlockRange(start, end)`, `getLastBlockId`, `getTransaction(hash)` (the transaction and its block id), and `getTransactionReceipt(hash)`, plus `checkHealth`. Blocks and transactions come back as base64 of their borsh bytes, not JSON, so reading them takes the Rust types.
 
