@@ -15,5 +15,5 @@ jsonrpsee = { workspace = true, features = ["macros"] }
 serde.workspace = true
 
 [features]
-client = ["jsonrpsee/client"]
+client = ["jsonrpsee/client", "jsonrpsee/ws-client"]
 server = ["jsonrpsee/server"]

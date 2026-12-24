@@ -3,17 +3,21 @@ use std::collections::BTreeMap;
 use common::event_filter::EventRecord;
 pub use jsonrpsee::types::ErrorObjectOwned;
 #[cfg(feature = "client")]
-pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
+pub use jsonrpsee::{
+    core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder,
+    ws_client::PingConfig, ws_client::WsClientBuilder as SequencerWsClientBuilder,
+};
 use jsonrpsee::{
     core::{Serialize, SubscriptionResult},
     proc_macros::rpc,
 };
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
-    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    EventSubscriptionFilter, Finality, GetEventsFilter, HashType, LeeTransaction, MembershipProof,
-    Nonce, PageLimit, ProgramId, PublicationsPage, SequencerStatus, SubmittedTransaction,
-    SystemProposalReport, TransactionReceipt, TransactionSubscriptionFilter, ZoneId,
+    Block, BlockFinalitySubscriptionFilter, BlockId, ChannelId, Commitment, CommitmentPosition,
+    CommitmentSetDigest, EncryptedNote, EventSubscriptionFilter, Finality, GetEventsFilter,
+    HashType, LeeTransaction, MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage,
+    SequencerStatus, SubmittedTransaction, SystemProposalReport, TransactionReceipt,
+    TransactionSubscriptionFilter, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
 use serde::Deserialize;
@@ -59,23 +63,24 @@ pub const MEMPOOL_NONCE_CYCLE_ERROR_CODE: i32 = -31904;
 #[cfg(feature = "client")]
 pub type SequencerClient = jsonrpsee::http_client::HttpClient;
 
+#[cfg(feature = "client")]
+pub type SequencerWsClient = jsonrpsee::ws_client::WsClient;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StreamingBlockResponse {
-    #[serde(flatten)]
-    block: Option<Block>,
-    #[serde(flatten)]
-    error: Option<ErrorObjectOwned>,
+pub struct StreamingFinalizedBlockIdResponse {
+    pub block_id: Option<BlockId>,
+    pub error: Option<ErrorObjectOwned>,
 }
 
-impl From<Result<Block, ErrorObjectOwned>> for StreamingBlockResponse {
-    fn from(value: Result<Block, ErrorObjectOwned>) -> Self {
+impl From<Result<BlockId, ErrorObjectOwned>> for StreamingFinalizedBlockIdResponse {
+    fn from(value: Result<BlockId, ErrorObjectOwned>) -> Self {
         match value {
-            Ok(block) => Self {
-                block: Some(block),
+            Ok(block_id) => Self {
+                block_id: Some(block_id),
                 error: None,
             },
             Err(err) => Self {
-                block: None,
+                block_id: None,
                 error: Some(err),
             },
         }
@@ -84,12 +89,9 @@ impl From<Result<Block, ErrorObjectOwned>> for StreamingBlockResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StreamingTransactionResponse {
-    #[serde(flatten)]
-    tx: Option<LeeTransaction>,
-    #[serde(flatten)]
-    included_in: Option<u64>,
-    #[serde(flatten)]
-    error: Option<ErrorObjectOwned>,
+    pub tx: Option<LeeTransaction>,
+    pub included_in: Option<u64>,
+    pub error: Option<ErrorObjectOwned>,
 }
 
 impl From<Result<(LeeTransaction, u64), ErrorObjectOwned>> for StreamingTransactionResponse {
@@ -111,10 +113,8 @@ impl From<Result<(LeeTransaction, u64), ErrorObjectOwned>> for StreamingTransact
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StreamingEventsResponse {
-    #[serde(flatten)]
-    events: Option<EventRecord>,
-    #[serde(flatten)]
-    error: Option<ErrorObjectOwned>,
+    pub events: Option<EventRecord>,
+    pub error: Option<ErrorObjectOwned>,
 }
 
 impl From<Result<EventRecord, ErrorObjectOwned>> for StreamingEventsResponse {
@@ -315,8 +315,11 @@ pub trait Rpc {
         filter: GetEventsFilter,
     ) -> Result<Vec<EventRecord>, ErrorObjectOwned>;
 
-    #[subscription(name = "subscribeToBlocks", item = StreamingBlockResponse)]
-    async fn subscribe_to_blocks(&self) -> SubscriptionResult;
+    #[subscription(name = "subscribeToBlocksFinality", item = StreamingFinalizedBlockIdResponse)]
+    async fn subscribe_to_blocks_finality(
+        &self,
+        filter: BlockFinalitySubscriptionFilter,
+    ) -> SubscriptionResult;
 
     #[subscription(name = "subscribeToTransactions", item = StreamingTransactionResponse)]
     async fn subscribe_to_transactions(

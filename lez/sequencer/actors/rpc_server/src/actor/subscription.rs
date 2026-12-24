@@ -277,6 +277,13 @@ impl<T: Clone + Serialize + Send + 'static> Actor for StreamerActor<T> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::shadow_unrelated,
+    clippy::integer_division_remainder_used,
+    clippy::manual_is_multiple_of,
+    clippy::let_underscore_must_use,
+    reason = "Fine for tests"
+)]
 mod tests {
     use jsonrpsee::{RpcModule, SubscriptionSink, core::server::Subscription, rpc_params};
     use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -297,7 +304,7 @@ mod tests {
         }
     }
 
-    async fn make_module() -> (
+    fn make_module() -> (
         RpcModule<UnboundedSender<SubscriptionSink>>,
         UnboundedReceiver<SubscriptionSink>,
     ) {
@@ -320,7 +327,7 @@ mod tests {
     }
 
     async fn make_sink(
-        module: &mut RpcModule<UnboundedSender<SubscriptionSink>>,
+        module: &RpcModule<UnboundedSender<SubscriptionSink>>,
         rx: &mut UnboundedReceiver<SubscriptionSink>,
     ) -> (SubscriptionSink, Subscription) {
         // Client side of the subscription, fully in-process
@@ -335,8 +342,8 @@ mod tests {
 
     #[tokio::test]
     async fn sink_actor_receives_sends() {
-        let (mut module, mut rx) = make_module().await;
-        let (sink, mut sub) = make_sink(&mut module, &mut rx).await;
+        let (module, mut rx) = make_module();
+        let (sink, mut sub) = make_sink(&module, &mut rx).await;
         let sink = SubscriptionSinkTyped::<u32>::new(sink);
 
         let sink_actor =
@@ -353,8 +360,8 @@ mod tests {
 
     #[tokio::test]
     async fn sink_actor_stops_when_sink_closes() {
-        let (mut module, mut rx) = make_module().await;
-        let (sink, sub) = make_sink(&mut module, &mut rx).await;
+        let (module, mut rx) = make_module();
+        let (sink, sub) = make_sink(&module, &mut rx).await;
         let sink = SubscriptionSinkTyped::<u32>::new(sink);
 
         let sink_actor =
@@ -376,8 +383,8 @@ mod tests {
 
     #[tokio::test]
     async fn sink_holder_add_one_sink_distribute() {
-        let (mut module, mut rx) = make_module().await;
-        let (sink, mut sub) = make_sink(&mut module, &mut rx).await;
+        let (module, mut rx) = make_module();
+        let (sink, mut sub) = make_sink(&module, &mut rx).await;
         let sink = SubscriptionSinkTyped::<u32>::new(sink);
 
         let holder = SinkHolderActor::spawn(SinkHolderActor::new());
@@ -400,9 +407,9 @@ mod tests {
 
     #[tokio::test]
     async fn sink_holder_add_two_sinks_distribute() {
-        let (mut module, mut rx) = make_module().await;
-        let (sink1, mut sub1) = make_sink(&mut module, &mut rx).await;
-        let (sink2, mut sub2) = make_sink(&mut module, &mut rx).await;
+        let (module, mut rx) = make_module();
+        let (sink1, mut sub1) = make_sink(&module, &mut rx).await;
+        let (sink2, mut sub2) = make_sink(&module, &mut rx).await;
         let sink1 = SubscriptionSinkTyped::<u32>::new(sink1);
         let sink2 = SubscriptionSinkTyped::<u32>::new(sink2);
 
@@ -439,9 +446,9 @@ mod tests {
 
     #[tokio::test]
     async fn sink_holder_add_two_sinks_one_ends_get_removed() {
-        let (mut module, mut rx) = make_module().await;
-        let (sink1, mut sub1) = make_sink(&mut module, &mut rx).await;
-        let (sink2, sub2) = make_sink(&mut module, &mut rx).await;
+        let (module, mut rx) = make_module();
+        let (sink1, mut sub1) = make_sink(&module, &mut rx).await;
+        let (sink2, sub2) = make_sink(&module, &mut rx).await;
         let sink1 = SubscriptionSinkTyped::<u32>::new(sink1);
         let sink2 = SubscriptionSinkTyped::<u32>::new(sink2);
 
@@ -487,9 +494,9 @@ mod tests {
 
     #[tokio::test]
     async fn streamer_streams_to_holder() {
-        let (mut module, mut rx) = make_module().await;
-        let (sink1, mut sub1) = make_sink(&mut module, &mut rx).await;
-        let (sink2, mut sub2) = make_sink(&mut module, &mut rx).await;
+        let (module, mut rx) = make_module();
+        let (sink1, mut sub1) = make_sink(&module, &mut rx).await;
+        let (sink2, mut sub2) = make_sink(&module, &mut rx).await;
         let sink1 = SubscriptionSinkTyped::<u32>::new(sink1);
         let sink2 = SubscriptionSinkTyped::<u32>::new(sink2);
 

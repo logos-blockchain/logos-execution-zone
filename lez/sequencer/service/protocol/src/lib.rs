@@ -317,9 +317,14 @@ pub struct SystemProposalApproval {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockFinalitySubscriptionFilter {
+    pub after: Option<BlockId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransactionSubscriptionFilter {
     pub tx_hash: Option<HashType>,
-    pub program_account_id: Option<AccountId>,
+    pub affects_account: Option<AccountId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

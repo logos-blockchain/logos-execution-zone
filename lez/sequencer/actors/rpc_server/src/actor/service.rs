@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::RangeInclusive};
 
 use common::{
     Finality,
-    event_filter::EventRecord,
+    event_filter::{EventRecord, MAX_EVENT_QUERY_BLOCK_SPAN},
     transaction::{LeeTransaction, SubmittedTransaction},
 };
 use futures::StreamExt as _;
@@ -16,27 +16,31 @@ use kameo::{
 };
 use sequencer_executor_actor::{
     ExecutorActorTrait,
-    protocol::{ExecutorStatus, GetEventsAtBlock, GetEventsRange, GetStatus},
+    protocol::{
+        BoundedRangeInclusive, ExecutorStatus, GetEventsAtBlock, GetEventsRange, GetStatus,
+        MAX_BLOCK_RANGE_LEN,
+    },
 };
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
-    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    EventFilterKinds, EventFilterPlan, EventSubscriptionFilter, FeeStateQuote, GetEventsFilter,
-    HashType, HexBytes, MembershipProof, Nonce, PageLimit, PlanError, ProgramId, PublicationsPage,
-    SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
-    SystemProposalReport, TransactionReceipt, TransactionSubscriptionFilter, ZoneId,
+    Block, BlockFinalitySubscriptionFilter, BlockId, ChannelId, Commitment, CommitmentPosition,
+    CommitmentSetDigest, EncryptedNote, EventFilterKinds, EventFilterPlan, EventSubscriptionFilter,
+    FeeStateQuote, GetEventsFilter, HashType, HexBytes, MembershipProof, Nonce, PageLimit,
+    PlanError, ProgramId, PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal,
+    SystemProposalApproval, SystemProposalReport, TransactionReceipt,
+    TransactionSubscriptionFilter, ZoneId,
 };
 use sequencer_service_rpc::{
-    StreamingBlockResponse, StreamingEventsResponse, StreamingTransactionResponse,
+    StreamingEventsResponse, StreamingFinalizedBlockIdResponse, StreamingTransactionResponse,
 };
 use tracing::debug;
 
 use crate::actor::subscription::{AddSink, SinkHolderActor, StreamerActor, SubscriptionSinkTyped};
 
 pub struct Service<E: ExecutorActorTrait> {
-    _block_streamer: ActorRef<StreamerActor<StreamingBlockResponse>>,
-    block_sink: ActorRef<SinkHolderActor<StreamingBlockResponse>>,
+    _block_streamer: ActorRef<StreamerActor<StreamingFinalizedBlockIdResponse>>,
+    block_sink: ActorRef<SinkHolderActor<StreamingFinalizedBlockIdResponse>>,
     _tx_streamer: ActorRef<StreamerActor<StreamingTransactionResponse>>,
     tx_sink: ActorRef<SinkHolderActor<StreamingTransactionResponse>>,
     _event_streamer: ActorRef<StreamerActor<StreamingEventsResponse>>,
@@ -59,10 +63,10 @@ impl<E: ExecutorActorTrait> Service<E> {
 
         Self::wait_executor_online(&executor_ref, poll_interval).await;
 
-        let block_stream = Self::produce_block_stream(executor_ref.clone(), poll_interval)
+        let block_stream = Self::produce_block_id_stream(executor_ref.clone(), poll_interval)
             .await
             .unwrap()
-            .map(StreamingBlockResponse::from)
+            .map(StreamingFinalizedBlockIdResponse::from)
             .boxed();
         let block_streamer =
             StreamerActor::spawn(StreamerActor::new(block_sink.clone(), block_stream));
@@ -114,13 +118,12 @@ impl<E: ExecutorActorTrait> Service<E> {
         }
     }
 
-    async fn produce_block_stream(
+    async fn produce_block_id_stream(
         executor_ref: ActorRef<E>,
         poll_interval: std::time::Duration,
-    ) -> Result<impl futures::Stream<Item = Result<Block, ErrorObjectOwned>>, ErrorObjectOwned>
-    {
+    ) -> Result<impl futures::Stream<Item = Result<u64, ErrorObjectOwned>>, ErrorObjectOwned> {
         let mut tip = executor_ref
-            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+            .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
             .await
             .map_err(map_executor_error)?
             .ok_or_else(|| {
@@ -136,21 +139,14 @@ impl<E: ExecutorActorTrait> Service<E> {
         Ok(async_stream::try_stream! {
             loop {
                 let tip_next_opt = stream_ref
-                            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+                            .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
                             .await
                             .map_err(map_executor_error)?;
 
                 let Some(tip_next) = tip_next_opt else { break };
 
                 for block_id in tip..=tip_next {
-                    let block_opt = stream_ref
-                                .ask(sequencer_executor_actor::protocol::GetBlock { block_id })
-                                .await
-                                .map_err(map_executor_error)?;
-
-                    let Some(block) = block_opt else { break };
-
-                    yield block;
+                    yield block_id;
                 }
 
                 tip = tip_next;
@@ -190,16 +186,20 @@ impl<E: ExecutorActorTrait> Service<E> {
 
                 let Some(tip_next) = tip_next_opt else { break };
 
-                for block_id in tip..=tip_next {
-                    let block_opt = stream_ref
-                                .ask(sequencer_executor_actor::protocol::GetBlock { block_id })
+                for block_chunk in split_range(tip, tip_next, MAX_BLOCK_RANGE_LEN) {
+                    let block_range = stream_ref
+                                .ask(
+                                    sequencer_executor_actor::protocol::GetBlockRange {
+                                        range: BoundedRangeInclusive::try_from(block_chunk).expect("Fits by construction")
+                                    }
+                                )
                                 .await
                                 .map_err(map_executor_error)?;
 
-                    let Some(block) = block_opt else { break };
-
-                    for tx in block.body.transactions {
-                        yield (tx, block_id);
+                    for block in block_range {
+                        for tx in block.body.transactions {
+                            yield (tx, block.header.block_id);
+                        }
                     }
                 }
 
@@ -238,9 +238,15 @@ impl<E: ExecutorActorTrait> Service<E> {
 
                 let Some(tip_next) = tip_next_opt else { break };
 
-                for block_id in tip..=tip_next {
+                for block_chunk in split_range(tip, tip_next, MAX_EVENT_QUERY_BLOCK_SPAN) {
                     let events = stream_ref
-                                .ask(sequencer_executor_actor::protocol::GetEventsAtBlock { block_id, program_account_id: None, selector: None })
+                                .ask(
+                                    sequencer_executor_actor::protocol::GetEventsRange {
+                                        range: BoundedRangeInclusive::try_from(block_chunk).expect("Fits by construction"),
+                                        program_account_id: None,
+                                        selector: None
+                                    }
+                                )
                                 .await
                                 .map_err(map_executor_error)?;
 
@@ -792,9 +798,10 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         Ok(events)
     }
 
-    async fn subscribe_to_blocks(
+    async fn subscribe_to_blocks_finality(
         &self,
         subscription_sink: jsonrpsee::PendingSubscriptionSink,
+        filter: BlockFinalitySubscriptionFilter,
     ) -> SubscriptionResult {
         let sink = subscription_sink.accept().await?;
 
@@ -802,7 +809,11 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .block_sink
             .ask(AddSink {
                 sink: SubscriptionSinkTyped::new(sink),
-                filter: |_block| true,
+                filter: move |block_id: &StreamingFinalizedBlockIdResponse| {
+                    block_id
+                        .block_id
+                        .is_none_or(|block_id| filter.after.is_none_or(|after| block_id > after))
+                },
             })
             .await
             .map_err(|_err| {
@@ -821,7 +832,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn subscribe_to_transactions(
         &self,
         subscription_sink: jsonrpsee::PendingSubscriptionSink,
-        _filter: TransactionSubscriptionFilter,
+        filter: TransactionSubscriptionFilter,
     ) -> SubscriptionResult {
         let sink = subscription_sink.accept().await?;
 
@@ -829,7 +840,14 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .tx_sink
             .ask(AddSink {
                 sink: SubscriptionSinkTyped::new(sink),
-                filter: |_tx| true,
+                filter: move |tx: &StreamingTransactionResponse| {
+                    tx.tx.as_ref().is_none_or(|tx| {
+                        filter.tx_hash.is_none_or(|tx_hash| tx_hash == tx.hash())
+                            && filter.affects_account.is_none_or(|affected_account| {
+                                tx.affected_public_account_ids().contains(&affected_account)
+                            })
+                    })
+                },
             })
             .await
             .map_err(|_err| {
@@ -848,7 +866,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn subscribe_to_events(
         &self,
         subscription_sink: jsonrpsee::PendingSubscriptionSink,
-        _filter: EventSubscriptionFilter,
+        filter: EventSubscriptionFilter,
     ) -> SubscriptionResult {
         let sink = subscription_sink.accept().await?;
 
@@ -856,7 +874,14 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
             .event_sink
             .ask(AddSink {
                 sink: SubscriptionSinkTyped::new(sink),
-                filter: |_event| true,
+                filter: move |event: &StreamingEventsResponse| {
+                    event.events.as_ref().is_none_or(|event| {
+                        filter
+                            .tx_hash
+                            .is_none_or(|tx_hash| event.tx_hash == tx_hash)
+                            && event.matches_fields(filter.program_account_id, filter.selector)
+                    })
+                },
             })
             .await
             .map_err(|_err| {
@@ -871,6 +896,21 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
 
         Ok(())
     }
+}
+
+fn split_range(
+    start: u64,
+    end: u64,
+    chunk_size: usize,
+) -> impl Iterator<Item = RangeInclusive<u64>> {
+    let chunk_size_u64 = u64::try_from(chunk_size).expect("For all use cases will fit");
+
+    (start..=end).step_by(chunk_size).map(move |chunk_start| {
+        let chunk_end = chunk_start
+            .saturating_add(chunk_size_u64.saturating_sub(1))
+            .min(end);
+        chunk_start..=chunk_end
+    })
 }
 
 #[expect(clippy::needless_pass_by_value, reason = "More convenient mapping")]
@@ -1008,12 +1048,65 @@ fn map_plan_error(err: &PlanError) -> ErrorObjectOwned {
 
 #[cfg(test)]
 mod tests {
+    use futures::stream::BoxStream;
+    use jsonrpsee::rpc_params;
     use sequencer_executor_actor::mock::MockExecutorActor;
     use sequencer_service_rpc::RpcServer as _;
 
     use super::*;
 
     const POLL_INTERVAL: u64 = 10;
+
+    impl Service<MockExecutorActor> {
+        pub async fn new_mocked_streams(
+            executor_ref: ActorRef<MockExecutorActor>,
+            gossip: Option<Recipient<Publish>>,
+            block_stream: BoxStream<'static, StreamingFinalizedBlockIdResponse>,
+            tx_stream: BoxStream<'static, StreamingTransactionResponse>,
+            event_stream: BoxStream<'static, StreamingEventsResponse>,
+        ) -> Self {
+            sequencer_rpc_server_actor_metrics::init();
+
+            let block_sink = SinkHolderActor::spawn(SinkHolderActor::new());
+            let tx_sink = SinkHolderActor::spawn(SinkHolderActor::new());
+            let event_sink = SinkHolderActor::spawn(SinkHolderActor::new());
+
+            Self::wait_executor_online(
+                &executor_ref,
+                std::time::Duration::from_secs(POLL_INTERVAL),
+            )
+            .await;
+
+            let block_streamer =
+                StreamerActor::spawn(StreamerActor::new(block_sink.clone(), block_stream));
+            let tx_streamer = StreamerActor::spawn(StreamerActor::new(tx_sink.clone(), tx_stream));
+            let event_streamer =
+                StreamerActor::spawn(StreamerActor::new(event_sink.clone(), event_stream));
+
+            Self {
+                executor_ref,
+                gossip,
+                block_sink,
+                tx_sink,
+                event_sink,
+                _block_streamer: block_streamer,
+                _tx_streamer: tx_streamer,
+                _event_streamer: event_streamer,
+            }
+        }
+    }
+
+    fn default_mocked_streams() -> (
+        BoxStream<'static, StreamingFinalizedBlockIdResponse>,
+        BoxStream<'static, StreamingTransactionResponse>,
+        BoxStream<'static, StreamingEventsResponse>,
+    ) {
+        (
+            futures::stream::pending().boxed(),
+            futures::stream::pending().boxed(),
+            futures::stream::pending().boxed(),
+        )
+    }
 
     fn make_mock_executor() -> MockExecutorActor {
         let mut executor = MockExecutorActor::new();
@@ -1031,10 +1124,13 @@ mod tests {
     #[tokio::test]
     async fn health_fails_once_the_executor_actor_is_stopped() {
         let executor_ref = MockExecutorActor::spawn(make_mock_executor());
-        let service = Service::new(
+        let (block_stream, tx_stream, event_stream) = default_mocked_streams();
+        let service = Service::new_mocked_streams(
             executor_ref.clone(),
             None,
-            std::time::Duration::from_secs(POLL_INTERVAL),
+            block_stream,
+            tx_stream,
+            event_stream,
         )
         .await;
 
@@ -1075,10 +1171,13 @@ mod tests {
                     },
                 ))
             });
-        let service = Service::new(
+        let (block_stream, tx_stream, event_stream) = default_mocked_streams();
+        let service = Service::new_mocked_streams(
             MockExecutorActor::spawn(executor),
             None,
-            std::time::Duration::from_secs(POLL_INTERVAL),
+            block_stream,
+            tx_stream,
+            event_stream,
         )
         .await;
 
@@ -1110,10 +1209,13 @@ mod tests {
                     actor_state_lens: BTreeMap::from([(program, 3)]),
                 }))
             });
-        let service = Service::new(
+        let (block_stream, tx_stream, event_stream) = default_mocked_streams();
+        let service = Service::new_mocked_streams(
             MockExecutorActor::spawn(executor),
             None,
-            std::time::Duration::from_secs(POLL_INTERVAL),
+            block_stream,
+            tx_stream,
+            event_stream,
         )
         .await;
 
@@ -1138,10 +1240,13 @@ mod tests {
         executor
             .expect_handle_get_block_by_hash()
             .returning(|_, _| Ok(None));
-        let service = Service::new(
+        let (block_stream, tx_stream, event_stream) = default_mocked_streams();
+        let service = Service::new_mocked_streams(
             MockExecutorActor::spawn(executor),
             None,
-            std::time::Duration::from_secs(POLL_INTERVAL),
+            block_stream,
+            tx_stream,
+            event_stream,
         )
         .await;
 
@@ -1179,10 +1284,13 @@ mod tests {
                 12,
             )))
         });
-        let service = Service::new(
+        let (block_stream, tx_stream, event_stream) = default_mocked_streams();
+        let service = Service::new_mocked_streams(
             MockExecutorActor::spawn(executor),
             None,
-            std::time::Duration::from_secs(POLL_INTERVAL),
+            block_stream,
+            tx_stream,
+            event_stream,
         )
         .await;
 
@@ -1198,5 +1306,56 @@ mod tests {
         let ev_records_error = event_records_vec.expect_err("Must error");
         assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
         assert_eq!(ev_records_error.message(), "transaction not finalized yet");
+    }
+
+    #[tokio::test]
+    async fn block_finality_stream_filtered_to_the_required_block() {
+        let executor = make_mock_executor();
+
+        let block_stream = async_stream::stream! {
+            for i in 0..10 {
+                yield StreamingFinalizedBlockIdResponse {
+                        block_id: Some(i),
+                        error: None,
+                    };
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        }
+        .chain(futures::stream::pending())
+        .boxed();
+
+        let (_, tx_stream, event_stream) = default_mocked_streams();
+        let service = Service::new_mocked_streams(
+            MockExecutorActor::spawn(executor),
+            None,
+            block_stream,
+            tx_stream,
+            event_stream,
+        )
+        .await;
+
+        let module = service.into_rpc();
+
+        let mut sub = module
+            .subscribe_unbounded(
+                "subscribeToBlocksFinality",
+                rpc_params![BlockFinalitySubscriptionFilter { after: Some(6) }],
+            )
+            .await
+            .expect("subscription should be accepted");
+
+        for expected in 7..10 {
+            let (item, _sub_id) = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                sub.next::<StreamingFinalizedBlockIdResponse>(),
+            )
+            .await
+            .expect("timed out waiting for item")
+            .expect("stream ended")
+            .expect("deserialization failed");
+
+            assert_eq!(item.block_id, Some(expected));
+            assert!(item.error.is_none());
+        }
     }
 }
