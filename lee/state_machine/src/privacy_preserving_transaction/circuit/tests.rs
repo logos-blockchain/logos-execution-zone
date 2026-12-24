@@ -1039,3 +1039,21 @@ fn preparation_meters_a_public_self_call_chain_as_settlement_does() {
     assert!(matches!(settle(budget), Err(LeeError::OutOfGas { .. })));
     assert!(matches!(simulate(budget), Err(LeeError::OutOfGas { .. })));
 }
+
+#[test]
+fn a_session_past_the_journal_cap_is_refused() {
+    let program = crate::test_methods::writes_large();
+    let run = |len: u64| {
+        run_session(false, &program, |env| {
+            env.write(&(3_u32, u32::try_from(len).unwrap(), 1_u32))
+                .map_err(|e| LeeError::ProgramWriteInputFailed(e.to_string()))?;
+            Ok(())
+        })
+    };
+    let (journal, _) = run(crate::MAX_JOURNAL).unwrap();
+    assert_eq!(u64::try_from(journal.len()).unwrap(), crate::MAX_JOURNAL);
+    let Err(LeeError::ProgramProveFailed(message)) = run(crate::MAX_JOURNAL + 1) else {
+        panic!("a journal past the cap cannot be proven");
+    };
+    assert!(message.contains("past its cap"), "{message}");
+}
