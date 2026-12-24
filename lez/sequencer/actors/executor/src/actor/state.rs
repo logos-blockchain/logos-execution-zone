@@ -75,7 +75,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             check_startup_channel_params(&genesis.channel_params, &config)?;
         }
 
-        let chain = Self::restore_chain_state(&storage_ref, *channel_id.as_ref()).await?;
+        let chain =
+            Self::restore_chain_state(&storage_ref, *channel_id.as_ref(), config.dev_proofs())
+                .await?;
         let get_channel_tip_slot = || async {
             bedrock_pool_ref
                 .ask(sequencer_bedrock_actor::protocol::GetChannelTipSlot { channel_id })
@@ -228,6 +230,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
     async fn restore_chain_state(
         storage_ref: &ActorRef<S>,
         channel_id: [u8; 32],
+        dev_proofs: lee::DevProofs,
     ) -> Result<ChainState> {
         let final_snapshot = storage_ref
             .ask(Get::<FinalSnapshotRecord>::default())
@@ -239,7 +242,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             None => (sequencer_genesis::build_initial_state(channel_id), None),
         };
 
-        let mut chain = ChainState::from_final(final_state, final_tip);
+        let mut chain = ChainState::from_final(final_state, final_tip).with_dev_proofs(dev_proofs);
         let restored = match storage_ref.ask(Get::<ChannelViewRecord>::default()).await? {
             // Nothing the channel reported yet: the view fills from the
             // channel, or from our bootstrap publishes.

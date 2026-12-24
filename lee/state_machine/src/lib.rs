@@ -26,7 +26,7 @@ pub use privacy_preserving_circuit::{
 pub use privacy_preserving_transaction::{
     PrivacyPreservingTransaction,
     circuit::{
-        Presenter, Presenting, Simulation, execute_and_prove,
+        DevProofs, Presenter, Presenting, Simulation, execute_and_prove,
         execute_and_prove_with_cross_messages, execute_and_prove_with_stats, execute_unproven,
         execute_unproven_with_cross_messages, simulate_privacy_preserving_transaction,
         simulate_public_transaction,

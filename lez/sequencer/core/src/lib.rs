@@ -1179,6 +1179,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         opening: &fee_core::state::FeeState,
         tx_index: u64,
         summary: &mut fee_core::BlockFeeSummary,
+        dev_proofs: lee::DevProofs,
     ) -> Result<Option<TransactionReceipt>, BlockIngestError> {
         let tx_hash = tx.hash();
         if !matches!(origin, TransactionOrigin::Sequencer) {
@@ -1222,6 +1223,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             timestamp,
             tx_index,
             &mut scratch_summary,
+            dev_proofs,
         ) {
             Ok((_events, receipt)) => {
                 if receipt.success
@@ -1279,6 +1281,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         taken: &mut Vec<(TransactionOrigin, LeeTransaction)>,
     ) -> Result<BlockWithMeta> {
         let now = Instant::now();
+        let dev_proofs = self.sequencer_config.dev_proofs();
         self.expire_mempool();
         self.mempool.unpark();
 
@@ -1624,6 +1627,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 &opening,
                 valid_transactions.len().try_into().expect("fits u64"),
                 &mut summary,
+                dev_proofs,
             );
             #[cfg(test)]
             let applied = if self.host_failure_on == Some(tx_hash) {
@@ -1768,6 +1772,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 &opening,
                 valid_transactions.len().try_into().expect("fits u64"),
                 &mut summary,
+                dev_proofs,
             ) {
                 Ok(applied) => applied,
                 Err(err) => {
@@ -1904,7 +1909,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         };
         if admission == pending::Admission::New
             && let LeeTransaction::PrivacyPreserving(tx) = tx
-            && !tx.has_valid_proof()
+            && !tx.has_valid_proof(self.sequencer_config.dev_proofs())
         {
             return Err(AdmissionError::InvalidProof);
         }

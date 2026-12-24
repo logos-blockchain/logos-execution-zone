@@ -109,6 +109,7 @@ fn a_deeply_nested_composite_receipt_is_rejected() {
             proof.is_valid_for(
                 &PublicExecutionContext::default(),
                 &ProvenExecution::default(),
+                DevProofs::Allowed,
             )
         })
         .unwrap()
@@ -170,7 +171,24 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
     )
     .unwrap();
 
-    assert!(proof.is_valid_for(&output.public_context, &output.execution));
+    assert!(proof.is_valid_for(
+        &output.public_context,
+        &output.execution,
+        DevProofs::Allowed
+    ));
+    let verify =
+        |dev_proofs| proof.is_valid_for(&output.public_context, &output.execution, dev_proofs);
+    if matches!(borsh::from_slice(&proof.0), Ok(InnerReceipt::Fake(_))) {
+        assert!(
+            !verify(DevProofs::Refused) && verify(DevProofs::Allowed),
+            "two verifiers in one process each keep their own policy on a fake proof"
+        );
+    } else {
+        assert!(
+            verify(DevProofs::Refused),
+            "a real proof passes either policy"
+        );
+    }
     // The same receipt with its claim unpruned verifies, but is not the one encoding accepted.
     let journal = lee_core::to_borsh_frame(&(&output.public_context, &output.execution));
     let claim = MaybePruned::Value(risc0_zkvm::ReceiptClaim::ok(
@@ -196,8 +214,11 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
             .is_ok()
     );
     assert!(
-        !Proof::from_inner(borsh::to_vec(&unpruned).unwrap())
-            .is_valid_for(&output.public_context, &output.execution)
+        !Proof::from_inner(borsh::to_vec(&unpruned).unwrap()).is_valid_for(
+            &output.public_context,
+            &output.execution,
+            DevProofs::Allowed
+        )
     );
     // A native transfer runs no guest, so it claims no program image.
     assert!(output.execution.program_image_claims.is_empty());
@@ -313,7 +334,11 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
     )
     .unwrap();
 
-    assert!(proof.is_valid_for(&output.public_context, &output.execution));
+    assert!(proof.is_valid_for(
+        &output.public_context,
+        &output.execution,
+        DevProofs::Allowed
+    ));
     assert_eq!(output.execution.boundary, Boundary::default());
     let sender_nullifier = expected_new_nullifiers[0].0;
     let recipient_nullifier = expected_new_nullifiers[1].0;
@@ -377,7 +402,11 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
     )
     .unwrap();
 
-    assert!(proof.is_valid_for(&padded.public_context, &padded.execution));
+    assert!(proof.is_valid_for(
+        &padded.public_context,
+        &padded.execution,
+        DevProofs::Allowed
+    ));
     assert_eq!(padded.execution.private_actions.len(), 1);
     let ciphertext = &padded.execution.private_actions[0]
         .encrypted_post_state
@@ -644,7 +673,11 @@ fn the_prover_never_reads_a_public_actor_state() {
     )
     .unwrap();
 
-    assert!(proof.is_valid_for(&output.public_context, &output.execution));
+    assert!(proof.is_valid_for(
+        &output.public_context,
+        &output.execution,
+        DevProofs::Allowed
+    ));
     assert_eq!(
         output.execution.public_root,
         Some(RootCall {

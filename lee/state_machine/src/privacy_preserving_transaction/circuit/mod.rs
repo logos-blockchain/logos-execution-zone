@@ -20,7 +20,7 @@ use lee_core::{
 };
 use risc0_zkvm::{
     AssumptionReceipt, ExecutorEnv, ExecutorEnvBuilder, InnerReceipt, MaybePruned, ProverOpts,
-    Receipt, SessionStats, default_executor, default_prover, sha::Digestible as _,
+    Receipt, SessionStats, VerifierContext, default_executor, default_prover, sha::Digestible as _,
 };
 
 use crate::{
@@ -35,6 +35,13 @@ use crate::{
 
 /// Borsh tag of `InnerReceipt::Composite`, the only receipt variant that nests in risc0-zkvm 3.1.0.
 const COMPOSITE_RECEIPT_TAG: u8 = 0;
+
+/// Whether a verifier may accept fake proofs, which it then does only under `RISC0_DEV_MODE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevProofs {
+    Refused,
+    Allowed,
+}
 
 /// Proof of the privacy preserving execution circuit.
 #[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -67,6 +74,7 @@ impl Proof {
         &self,
         public_context: &PublicExecutionContext,
         execution: &ProvenExecution,
+        dev_proofs: DevProofs,
     ) -> bool {
         // Refused by tag: decoding a composite receipt recurses without bound.
         if self.0.first() == Some(&COMPOSITE_RECEIPT_TAG) {
@@ -89,7 +97,14 @@ impl Proof {
             inner,
             lee_core::to_borsh_frame(&(public_context, execution)),
         );
-        receipt.verify(PRIVACY_PRESERVING_CIRCUIT_ID).is_ok()
+        let context = VerifierContext::default();
+        let dev_mode = context.dev_mode() && dev_proofs == DevProofs::Allowed;
+        receipt
+            .verify_with_context(
+                &context.with_dev_mode(dev_mode),
+                PRIVACY_PRESERVING_CIRCUIT_ID,
+            )
+            .is_ok()
     }
 }
 
