@@ -3,7 +3,7 @@ use lee_core::{
     EphemeralSecretKey, FeeFallback, FeeTransfer, ML_KEM_768_CIPHERTEXT_LEN, Nullifier,
     PrivacyPreservingCircuitOutput, PrivateAction, PrivateWitness, ProgramImageClaim,
     ProvenExecution, ProvenFee, PublicationMode, RecipientEncryption, RootCall, SharedSecretKey,
-    account::{Account, AccountData, Actor, Nonce},
+    account::{Account, AccountData, AccountId, Actor, Nonce},
     execution_state::{Boundary, BoundaryStep, PrivatePartOutcome, PublicExecutionContext},
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
 };
@@ -16,10 +16,12 @@ pub struct MessageSpend {
     pub filler: DummyOutput,
 }
 
-/// The key a private account's note is encrypted under, and the nonce of the state it carries.
+/// The key a private account's note is encrypted under, and the account and nonce of the state
+/// it carries.
 struct NoteKey {
     esk: EphemeralSecretKey,
     shared_secret: SharedSecretKey,
+    account_id: AccountId,
     nonce: Nonce,
 }
 
@@ -64,11 +66,12 @@ pub fn compute_circuit_output(
     let mut fallback = None;
     let mut note_keys = Vec::with_capacity(private_witnesses.len());
     for witness in private_witnesses {
-        let post_data = private_accounts.remove(&witness.account_id()).expect(
+        let account_id = witness.account_id();
+        let post_data = private_accounts.remove(&account_id).expect(
             "every witness is declared as a private account and the private part emits each one",
         );
-        let (action, key) = private_action(witness, post_data, ciphertext_padding);
-        if let Some(fee) = fee.as_ref().filter(|fee| fee.payer == witness.account_id()) {
+        let (action, key) = private_action(witness, account_id, post_data, ciphertext_padding);
+        if let Some(fee) = fee.as_ref().filter(|fee| fee.payer == account_id) {
             fallback = fee_fallback(
                 fee,
                 &output.boundary,
@@ -228,7 +231,7 @@ fn fee_fallback(
         nonce: key.nonce,
         data: post,
     };
-    let commitment = Commitment::new(&witness.account_id(), &post_state);
+    let commitment = Commitment::new(&key.account_id, &post_state);
     let ciphertext = EncryptionScheme::encrypt_fee_fallback(
         &post_state,
         &witness.kind.account_kind(),
@@ -252,6 +255,7 @@ fn fee_fallback(
 /// successor's nonce derives. Also returns that key.
 fn private_action(
     witness: &PrivateWitness,
+    account_id: AccountId,
     post_data: AccountData,
     ciphertext_padding: Option<u32>,
 ) -> (PrivateAction, NoteKey) {
@@ -263,7 +267,6 @@ fn private_action(
         address_openings: _,
         signer_programs: _,
     } = witness;
-    let account_id = witness.account_id();
     let (nullifier, root, nonce) = witness
         .transition()
         .expect("a private account's membership proof must fit its path");
@@ -297,6 +300,7 @@ fn private_action(
     let key = NoteKey {
         esk,
         shared_secret,
+        account_id,
         nonce: post_state.nonce,
     };
     (action, key)
@@ -564,7 +568,12 @@ mod tests {
         };
         let boundary = vec![fee_crossing(inbox, 30), BoundaryStep::EndPublicSubtree];
 
-        let (main, key) = private_action(&witness, Account::funded(70).data, None);
+        let (main, key) = private_action(
+            &witness,
+            witness.account_id(),
+            Account::funded(70).data,
+            None,
+        );
         let fallback = fee_fallback(&fee, &boundary, &witness, &main, &key, None)
             .expect("the pre-state covers the fee");
         let expected = Account {
@@ -611,7 +620,12 @@ mod tests {
             last.update_witness(Account::funded(50)),
         ];
         let inbox = AccountId::new([8; 32]);
-        let (_, key) = private_action(&witnesses[1], Account::funded(40).data, None);
+        let (_, key) = private_action(
+            &witnesses[1],
+            witnesses[1].account_id(),
+            Account::funded(40).data,
+            None,
+        );
         let recovery = RecipientEncryption {
             recipient: lee_core::Recipient {
                 npk: NullifierPublicKey::from(&payer.nsk()),
@@ -692,7 +706,12 @@ mod tests {
     fn a_recovery_under_a_notes_ephemeral_key_shares_its_encapsulation() {
         let owner = Owner::new(3);
         let witness = owner.update_witness(Account::funded(100));
-        let (action, key) = private_action(&witness, Account::funded(100).data, None);
+        let (action, key) = private_action(
+            &witness,
+            witness.account_id(),
+            Account::funded(100).data,
+            None,
+        );
         let recovery = |vpk, esk| RecipientEncryption {
             recipient: lee_core::Recipient {
                 npk: NullifierPublicKey::from(&owner.nsk()),
