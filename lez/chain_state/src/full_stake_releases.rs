@@ -106,6 +106,7 @@ mod tests {
 
     fn entry(total_staked: u128, pending: Option<u128>) -> SequencerEntry {
         SequencerEntry {
+            serial: 0,
             account_id: AccountId::new([1; 32]),
             total_staked,
             pending_unstake: pending.map(|amount| PendingUnstake {

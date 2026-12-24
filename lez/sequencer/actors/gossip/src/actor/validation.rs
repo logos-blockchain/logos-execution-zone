@@ -206,9 +206,11 @@ mod tests {
             CHANNEL,
             SALT,
             offence.offender,
+            0,
             offence.inscription,
         );
         let approval = Approval {
+            serial: 0,
             offence,
             signer,
             signature: key.sign_payload(&message).to_bytes(),

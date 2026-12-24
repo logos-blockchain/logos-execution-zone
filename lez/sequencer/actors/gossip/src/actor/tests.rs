@@ -144,10 +144,12 @@ fn approval(secret: [u8; 32], inscription: [u8; 32]) -> Approval {
         CHANNEL,
         SALT,
         offence.offender,
+        0,
         offence.inscription,
     );
 
     Approval {
+        serial: 0,
         offence,
         signer,
         signature: key.sign_payload(&message).to_bytes(),

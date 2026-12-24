@@ -1,4 +1,7 @@
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 use anyhow::Context as _;
 use common::transaction::LeeTransaction;
@@ -29,8 +32,10 @@ use crate::{
 
 /// Cap on signatures kept per offence.
 const MAX_APPROVERS_PER_OFFENCE: usize = 64;
-/// Cap on distinct offences held in `early`, which are still only a peer's word.
+/// Cap on distinct offences not in `found` held in `early`, which are still only a peer's word.
 const MAX_EARLY_OFFENCES: usize = 64;
+/// Least time between re-sends of own approval of a pending offence.
+const REPUBLISH_AFTER: Duration = Duration::from_secs(120);
 
 pub struct SlasherActor<S: SlasherStorage> {
     storage_ref: ActorRef<S>,
@@ -44,7 +49,8 @@ pub struct SlasherActor<S: SlasherStorage> {
     /// Peer approvals, for offences in `found` only.
     approvals: Approvals,
     /// Approvals that arrived before this node followed the offence itself, or
-    /// before it had a committee to screen them against. In memory only: the
+    /// before it had a committee to screen them against, or while the offender
+    /// holds no stake to check them against. In memory only: the
     /// offences are unverified and must not reach disk. Those that arrived before
     /// the first committee are unverified too, as only it names the salt they sign.
     early: Approvals,
@@ -53,6 +59,9 @@ pub struct SlasherActor<S: SlasherStorage> {
     config: Option<SequencerStakeConfig>,
     /// Where own approvals go. `None` until gossip is up, or when it is off.
     publisher: Option<mpsc::Sender<Approval>>,
+    /// When own approval of each offence was last published.
+    published: BTreeMap<Offence, Instant>,
+    republish_after: Duration,
 }
 
 impl<S: SlasherStorage> SlasherActor<S> {
@@ -84,6 +93,8 @@ impl<S: SlasherStorage> SlasherActor<S> {
             early: Approvals::new(),
             config: None,
             publisher: None,
+            published: BTreeMap::new(),
+            republish_after: REPUBLISH_AFTER,
         }
     }
 
@@ -98,19 +109,42 @@ impl<S: SlasherStorage> SlasherActor<S> {
         Ok(())
     }
 
-    fn own_approval(&self, offence: Offence, salt: [u8; 32]) -> Approval {
+    /// `None` while the offender has no stake to slash.
+    fn own_approval(&self, offence: Offence, config: &SequencerStakeConfig) -> Option<Approval> {
+        let serial = config.entries.get(&offence.offender)?.serial;
         let message = sequencer_stake_core::slash_approval_message(
             self.channel_id,
-            salt,
+            config.salt,
             offence.offender,
+            serial,
             offence.inscription,
         );
 
-        Approval {
+        Some(Approval {
             offence,
             signer: self.own_key,
+            serial,
             signature: self.approver.sign_payload(&message).to_bytes(),
-        }
+        })
+    }
+
+    /// Whether `signature` is `signer`'s over `offence` against the offender's stake in `config`.
+    fn signs_current_stake(
+        channel_id: [u8; 32],
+        config: &SequencerStakeConfig,
+        offence: Offence,
+        signer: SequencerKey,
+        signature: [u8; 64],
+    ) -> bool {
+        config.entries.get(&offence.offender).is_some_and(|entry| {
+            Approval {
+                offence,
+                signer,
+                serial: entry.serial,
+                signature,
+            }
+            .verify(channel_id, config.salt)
+        })
     }
 
     /// This node's approval plus the accredited peer ones. Signers are
@@ -124,24 +158,39 @@ impl<S: SlasherStorage> SlasherActor<S> {
             signer,
             signature: signature.to_vec(),
         };
-        let own = self.own_approval(*offence, config.salt);
+        let own = self.own_approval(*offence, config);
         let collected = self
             .approvals
             .get(offence)
             .into_iter()
             .flatten()
-            .filter(|(signer, _)| config.is_accredited_committee_member(signer))
+            .filter(|(signer, signature)| {
+                config.is_accredited_committee_member(signer)
+                    && Self::signs_current_stake(
+                        self.channel_id,
+                        config,
+                        *offence,
+                        **signer,
+                        **signature,
+                    )
+            })
             .map(|(signer, signature)| approval(*signer, signature));
 
-        std::iter::once(approval(own.signer, &own.signature))
+        own.iter()
+            .map(|own| approval(own.signer, &own.signature))
             .chain(collected)
             .collect()
     }
 
-    /// Buffers an approval for an offence this node has not followed yet.
+    /// Buffers an approval that cannot be screened yet: see `early`.
     /// A full buffer drops the newcomer rather than evicting a signature held.
     fn hold_early(&mut self, offence: Offence, signer: SequencerKey, signature: [u8; 64]) {
-        if self.early.len() >= MAX_EARLY_OFFENCES && !self.early.contains_key(&offence) {
+        let unfound = |held: &Offence| !self.found.contains(held);
+        // Junk for offences never found cannot crowd out a followed one.
+        if unfound(&offence)
+            && !self.early.contains_key(&offence)
+            && self.early.keys().filter(|held| unfound(held)).count() >= MAX_EARLY_OFFENCES
+        {
             return;
         }
         let signers = self.early.entry(offence).or_default();
@@ -151,13 +200,19 @@ impl<S: SlasherStorage> SlasherActor<S> {
         signers.insert(signer, signature);
     }
 
-    /// Moves buffered approvals for offences now in `found` into `approvals`,
-    /// screened against `config`. Returns whether anything moved.
+    /// Moves buffered approvals that now count into `approvals`. Returns whether anything moved.
     fn drain_early(&mut self, config: &SequencerStakeConfig) -> bool {
+        for signers in self.early.values_mut() {
+            signers.retain(|signer, _| config.is_accredited_committee_member(signer));
+        }
+        self.early.retain(|_, signers| !signers.is_empty());
+        // An offender with no entry yet keeps its buffer for the config that holds its next stake.
         let ready: Vec<Offence> = self
             .early
             .keys()
-            .filter(|offence| self.found.contains(offence))
+            .filter(|offence| {
+                self.found.contains(offence) && config.entries.contains_key(&offence.offender)
+            })
             .copied()
             .collect();
 
@@ -166,21 +221,22 @@ impl<S: SlasherStorage> SlasherActor<S> {
             let Some(signers) = self.early.remove(&offence) else {
                 continue;
             };
+            let channel_id = self.channel_id;
             let accredited = signers.into_iter().filter(|(signer, signature)| {
-                config.is_accredited_committee_member(signer)
-                    && Approval {
-                        offence,
-                        signer: *signer,
-                        signature: *signature,
-                    }
-                    .verify(self.channel_id, config.salt)
+                Self::signs_current_stake(channel_id, config, offence, *signer, *signature)
             });
             let held = self.approvals.entry(offence).or_default();
             for (signer, signature) in accredited {
-                if held.len() >= MAX_APPROVERS_PER_OFFENCE && !held.contains_key(&signer) {
+                let counts = |stored: &[u8; 64]| {
+                    Self::signs_current_stake(channel_id, config, offence, signer, *stored)
+                };
+                if held.get(&signer).is_some_and(counts)
+                    || (held.len() >= MAX_APPROVERS_PER_OFFENCE && !held.contains_key(&signer))
+                {
                     continue;
                 }
-                moved |= held.insert(signer, signature).is_none();
+                held.insert(signer, signature);
+                moved = true;
             }
         }
 
@@ -193,14 +249,26 @@ impl<S: SlasherStorage> SlasherActor<S> {
         // Ahead of the accreditation gate, so a key not accredited yet still
         // collects what its peers sent.
         let moved = self.drain_early(&config);
-        let first = self.config.is_none();
+        let serial = |held: &SequencerStakeConfig, offence: &Offence| {
+            held.entries
+                .get(&offence.offender)
+                .map(|entry| entry.serial)
+        };
+        // Offences this node could not sign for under the previous config are announced now.
+        let unannounced: Vec<Offence> = self
+            .found
+            .iter()
+            .filter(|offence| {
+                self.config
+                    .as_ref()
+                    .is_none_or(|previous| serial(previous, offence) != serial(&config, offence))
+            })
+            .copied()
+            .collect();
         // Kept so the next inbound approval can be screened on arrival.
         self.config = Some(config);
-        // Offences found before the first committee went unannounced, with no salt to sign.
-        if first {
-            for offence in &self.found {
-                self.publish_own(*offence);
-            }
+        for offence in unannounced {
+            self.publish_own(offence);
         }
 
         if moved && let Err(err) = self.persist().await {
@@ -209,19 +277,86 @@ impl<S: SlasherStorage> SlasherActor<S> {
     }
 
     /// Publishes this node's approval of `offence`, once a committee names the salt to sign.
-    fn publish_own(&self, offence: Offence) {
-        if let Some(config) = &self.config {
-            self.publish(self.own_approval(offence, config.salt));
+    fn publish_own(&mut self, offence: Offence) {
+        if let Some(approval) = self
+            .config
+            .as_ref()
+            .and_then(|config| self.own_approval(offence, config))
+            && self.publish(approval)
+        {
+            self.published.insert(offence, Instant::now());
+        }
+    }
+
+    /// Publishes own approval again, for each staked offender, of the offence with the most
+    /// accredited approvals held when it was not sent lately, so a peer that missed it heals.
+    fn republish_stale(&mut self) {
+        if self
+            .publisher
+            .as_ref()
+            .is_none_or(|publisher| publisher.is_closed() || publisher.capacity() == 0)
+        {
+            return;
+        }
+        let Some(config) = self
+            .config
+            .as_ref()
+            .filter(|config| config.is_accredited_committee_member(&self.own_key))
+        else {
+            return;
+        };
+        self.published
+            .retain(|offence, _| config.entries.contains_key(&offence.offender));
+        let held = |offence: &Offence| {
+            self.approvals.get(offence).map_or(0, |signers| {
+                signers
+                    .keys()
+                    .filter(|signer| config.is_accredited_committee_member(signer))
+                    .count()
+            })
+        };
+        let mut best: BTreeMap<SequencerKey, Offence> = BTreeMap::new();
+        for offence in self
+            .found
+            .iter()
+            .filter(|offence| config.entries.contains_key(&offence.offender))
+        {
+            best.entry(offence.offender)
+                .and_modify(|chosen| {
+                    if held(offence) > held(chosen) {
+                        *chosen = *offence;
+                    }
+                })
+                .or_insert(*offence);
+        }
+        // Offences never sent go out too, whichever one is chosen.
+        let unsent = self.found.iter().filter(|offence| {
+            config.entries.contains_key(&offence.offender) && !self.published.contains_key(offence)
+        });
+        let stale: BTreeSet<Offence> = best
+            .into_values()
+            .filter(|offence| {
+                self.published
+                    .get(offence)
+                    .is_some_and(|at| at.elapsed() >= self.republish_after)
+            })
+            .chain(unsent.copied())
+            .collect();
+        for offence in stale {
+            self.publish_own(offence);
         }
     }
 
     /// Best effort: without gossip this node only ever has its own approval.
-    fn publish(&self, approval: Approval) {
-        if let Some(publisher) = &self.publisher
-            && publisher.try_send(approval).is_err()
-        {
+    fn publish(&self, approval: Approval) -> bool {
+        let Some(publisher) = &self.publisher else {
+            return false;
+        };
+        let sent = publisher.try_send(approval).is_ok();
+        if !sent {
             debug!("Dropped an outbound slash approval");
         }
+        sent
     }
 }
 
@@ -295,6 +430,7 @@ impl<S: SlasherStorage> Message<Propose> for SlasherActor<S> {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.adopt_config(config).await;
+        self.republish_stale();
         let Some(committee) = &self.config else {
             return Vec::new();
         };
@@ -347,6 +483,7 @@ impl<S: SlasherStorage> Message<SetCommittee> for SlasherActor<S> {
         _ctx: &mut Context<Self, Self::Reply>,
     ) {
         self.adopt_config(config).await;
+        self.republish_stale();
     }
 }
 
@@ -366,8 +503,13 @@ impl<S: SlasherStorage> Message<Approval> for SlasherActor<S> {
             return;
         }
         // A peer is trusted for its signature, never for the offence itself.
+        // A stake this config does not hold yet is checked again when the approval is used.
         if let Some(config) = &self.config
-            && !msg.verify(self.channel_id, config.salt)
+            && (config
+                .entries
+                .get(&msg.offence.offender)
+                .is_some_and(|entry| entry.serial != msg.serial)
+                || !msg.verify(self.channel_id, config.salt))
         {
             return;
         }
@@ -375,22 +517,43 @@ impl<S: SlasherStorage> Message<Approval> for SlasherActor<S> {
             offence,
             signer,
             signature,
+            ..
         } = msg;
 
         // Not followed here yet, or no committee to screen it against, so hold
         // it: nothing would re-send it.
-        if self.config.is_none() || !self.found.contains(&offence) {
+        let Some(config) = &self.config else {
+            self.hold_early(offence, signer, signature);
+            return;
+        };
+        if !self.found.contains(&offence) {
             self.hold_early(offence, signer, signature);
             return;
         }
 
+        // Replaced only once it no longer counts for a held stake, so fresh signatures cost no
+        // writes.
+        if let Some(stored) = self
+            .approvals
+            .get(&offence)
+            .and_then(|signers| signers.get(&signer))
+        {
+            if !config.entries.contains_key(&offence.offender) {
+                // May sign the stake to come; held in memory so a replacement cannot force writes.
+                if *stored != signature {
+                    self.hold_early(offence, signer, signature);
+                }
+                return;
+            }
+            if Self::signs_current_stake(self.channel_id, config, offence, signer, *stored) {
+                return;
+            }
+        }
         let signers = self.approvals.entry(offence).or_default();
         if signers.len() >= MAX_APPROVERS_PER_OFFENCE && !signers.contains_key(&signer) {
             return;
         }
-        if signers.insert(signer, signature).is_some() {
-            return;
-        }
+        signers.insert(signer, signature);
 
         if let Err(err) = self.persist().await {
             warn!(error = %err, "Failed to persist a peer's slash approval");
@@ -410,8 +573,9 @@ impl<S: SlasherStorage> Message<SetApprovalPublisher> for SlasherActor<S> {
     ) {
         self.publisher = Some(publisher);
         // Gossip comes up late, so restored offences were never announced.
-        for offence in &self.found {
-            self.publish_own(*offence);
+        let found: Vec<Offence> = self.found.iter().copied().collect();
+        for offence in found {
+            self.publish_own(offence);
         }
     }
 }
@@ -467,7 +631,10 @@ mod tests {
 
     use kameo::actor::Spawn as _;
     use sequencer_stake_core::{PendingUnstake, SequencerEntry, SequencerStakeConfig};
-    use sequencer_storage_actor::mock::MockStorageActor;
+    use sequencer_storage_actor::{
+        encoding::SingletonKey,
+        mock::{MockStorageActor, StoredValues},
+    };
 
     use super::*;
 
@@ -582,6 +749,7 @@ mod tests {
     /// A config accrediting every key with a stake to burn.
     fn config_staking(keys: &[SequencerKey]) -> SequencerStakeConfig {
         SequencerStakeConfig {
+            next_serial: 0,
             channel_params: Some(sequencer_stake_core::ChannelParams {
                 minimum_sequencer_stake: 1,
                 posting_timeframe: 300,
@@ -597,6 +765,7 @@ mod tests {
                     (
                         *key,
                         SequencerEntry {
+                            serial: 0,
                             account_id: AccountId::new([8; 32]),
                             total_staked: 1,
                             pending_unstake: None,
@@ -640,6 +809,17 @@ mod tests {
         offender: SequencerKey,
         inscription: [u8; 32],
     ) -> Approval {
+        approval_of_serial(salt, secret, offender, inscription, 0)
+    }
+
+    /// [`approval_under`], for the offender's stake `serial`.
+    fn approval_of_serial(
+        salt: [u8; 32],
+        secret: [u8; 32],
+        offender: SequencerKey,
+        inscription: [u8; 32],
+        serial: u64,
+    ) -> Approval {
         let key = Ed25519Key::from_bytes(&secret);
         let offence = Offence {
             offender,
@@ -649,14 +829,29 @@ mod tests {
             CHANNEL,
             salt,
             offence.offender,
+            serial,
             offence.inscription,
         );
 
         Approval {
             offence,
             signer: SequencerKey::new(key.public_key().to_bytes()).expect("valid key"),
+            serial,
             signature: key.sign_payload(&message).to_bytes(),
         }
+    }
+
+    async fn publisher(slasher: &Slasher) -> mpsc::Receiver<Approval> {
+        let (tx, rx) = mpsc::channel(8);
+        slasher
+            .tell(SetApprovalPublisher(tx))
+            .await
+            .expect("the slasher should accept a publisher");
+        rx
+    }
+
+    fn drain(published: &mut mpsc::Receiver<Approval>) -> Vec<Approval> {
+        std::iter::from_fn(|| published.try_recv().ok()).collect()
     }
 
     async fn send(slasher: &Slasher, approval: Approval) {
@@ -668,6 +863,13 @@ mod tests {
 
     /// The approvals the one proposed tx carries.
     fn approvals_in(txs: &[LeeTransaction]) -> Vec<SequencerKey> {
+        signed_approvals_in(txs)
+            .into_iter()
+            .map(|approval| approval.signer)
+            .collect()
+    }
+
+    fn signed_approvals_in(txs: &[LeeTransaction]) -> Vec<SlashApproval> {
         let [LeeTransaction::Public(tx)] = txs else {
             panic!("expected exactly one public slash transaction");
         };
@@ -678,7 +880,7 @@ mod tests {
             panic!("expected a Slash message");
         };
 
-        approvals.into_iter().map(|a| a.signer).collect()
+        approvals
     }
 
     #[tokio::test]
@@ -872,6 +1074,205 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_approval_for_another_stake_of_the_offender_is_dropped() {
+        let slasher = slasher(approver_signing_key()).await;
+        let mut published = publisher(&slasher).await;
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        drain(&mut published);
+
+        send(
+            &slasher,
+            approval_of_serial(SALT, PEER_SECRET, offender(), INSCRIPTION, 1),
+        )
+        .await;
+        report(&slasher, Vec::new()).await;
+
+        assert!(drain(&mut published).is_empty(), "nothing was answered");
+        assert!(propose(&slasher, committee()).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn own_approval_of_a_waiting_offence_is_not_published_again_while_fresh() {
+        let slasher = slasher(approver_signing_key()).await;
+        let mut published = publisher(&slasher).await;
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        drain(&mut published);
+
+        assert!(propose(&slasher, committee()).await.is_empty());
+
+        assert!(drain(&mut published).is_empty());
+    }
+
+    /// A slasher that republishes on every round, handed `config` and a publisher.
+    async fn eager_slasher(config: SequencerStakeConfig) -> (Slasher, mpsc::Receiver<Approval>) {
+        let mut actor = SlasherActor::load(storage(), approver_signing_key(), CHANNEL).await;
+        actor.republish_after = Duration::ZERO;
+        let slasher = SlasherActor::spawn(actor);
+        refresh(&slasher, config).await;
+        let published = publisher(&slasher).await;
+
+        (slasher, published)
+    }
+
+    #[tokio::test]
+    async fn own_approval_of_a_waiting_offence_is_published_again_once_stale() {
+        let (slasher, mut published) = eager_slasher(committee()).await;
+        report(
+            &slasher,
+            vec![signed_by_offender(INSCRIPTION), signed_by_offender([8; 32])],
+        )
+        .await;
+        drain(&mut published);
+
+        assert!(propose(&slasher, committee()).await.is_empty());
+
+        let again = drain(&mut published);
+        assert_eq!(again.len(), 1, "one offence per offender");
+        assert_eq!(again[0].offence.inscription, INSCRIPTION);
+        assert!(again[0].verify(CHANNEL, SALT));
+    }
+
+    #[tokio::test]
+    async fn the_offence_peers_approved_is_the_one_published_again() {
+        let four = config_staking(&[approver(), offender(), peer(), second_peer()]);
+        let (slasher, mut published) = eager_slasher(four.clone()).await;
+        let later = [8; 32];
+        report(
+            &slasher,
+            vec![signed_by_offender(INSCRIPTION), signed_by_offender(later)],
+        )
+        .await;
+        send(&slasher, peer_approval(PEER_SECRET, later)).await;
+        report(&slasher, Vec::new()).await;
+        drain(&mut published);
+
+        assert!(propose(&slasher, four).await.is_empty());
+
+        let again = drain(&mut published);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].offence.inscription, later);
+    }
+
+    #[tokio::test]
+    async fn an_approval_dropped_on_a_full_channel_is_sent_on_the_next_head() {
+        let slasher = slasher(approver_signing_key()).await;
+        let (tx, mut published) = mpsc::channel(1);
+        tx.try_send(peer_approval(PEER_SECRET, INSCRIPTION))
+            .expect("the channel has room");
+        slasher
+            .tell(SetApprovalPublisher(tx))
+            .await
+            .expect("the slasher should accept a publisher");
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        drain(&mut published);
+
+        refresh(&slasher, committee()).await;
+        report(&slasher, Vec::new()).await;
+
+        let sent = drain(&mut published);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].signer, approver());
+    }
+
+    #[tokio::test]
+    async fn an_offence_never_sent_is_sent_though_another_is_chosen() {
+        let four = config_staking(&[approver(), offender(), peer(), second_peer()]);
+        let mut actor = SlasherActor::load(storage(), approver_signing_key(), CHANNEL).await;
+        actor.republish_after = Duration::from_secs(3600);
+        let slasher = SlasherActor::spawn(actor);
+        refresh(&slasher, four.clone()).await;
+        let later = [8; 32];
+        let (tx, mut published) = mpsc::channel(1);
+        tx.try_send(peer_approval(PEER_SECRET, INSCRIPTION))
+            .expect("the channel has room");
+        slasher
+            .tell(SetApprovalPublisher(tx))
+            .await
+            .expect("the slasher should accept a publisher");
+        report(&slasher, vec![signed_by_offender(later)]).await;
+        drain(&mut published);
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        drain(&mut published);
+
+        assert!(propose(&slasher, four).await.is_empty());
+
+        let sent = drain(&mut published);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].offence.inscription, later);
+    }
+
+    #[tokio::test]
+    async fn an_unaccredited_node_does_not_publish_again() {
+        let (slasher, mut published) = eager_slasher(committee()).await;
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        drain(&mut published);
+
+        refresh(&slasher, config_staking(&[offender(), peer()])).await;
+        report(&slasher, Vec::new()).await;
+
+        assert!(drain(&mut published).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_offence_follows_the_key_to_its_next_stake() {
+        let slasher = slasher(approver_signing_key()).await;
+        let (tx, mut rx) = mpsc::channel(8);
+        slasher
+            .tell(SetApprovalPublisher(tx))
+            .await
+            .expect("the slasher should accept a publisher");
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        send(&slasher, peer_approval(PEER_SECRET, INSCRIPTION)).await;
+        refresh(
+            &slasher,
+            config_staking(&[approver(), peer(), second_peer()]),
+        )
+        .await;
+
+        let mut restaked = committee();
+        restaked
+            .entries
+            .get_mut(&offender())
+            .expect("the offender is staked")
+            .serial = 1;
+        refresh(&slasher, restaked.clone()).await;
+        assert!(
+            propose(&slasher, restaked.clone()).await.is_empty(),
+            "the peer's approval of the old stake no longer counts"
+        );
+
+        let mut serials = Vec::new();
+        while let Ok(approval) = rx.try_recv() {
+            serials.push(approval.serial);
+        }
+        assert_eq!(serials.last(), Some(&1), "the new stake is announced");
+
+        send(
+            &slasher,
+            approval_of_serial(SALT, PEER_SECRET, offender(), INSCRIPTION, 1),
+        )
+        .await;
+        let proposed = propose(&slasher, restaked).await;
+
+        assert_eq!(approvals_in(&proposed), vec![approver(), peer()]);
+        for approval in signed_approvals_in(&proposed) {
+            let signed = Approval {
+                offence: Offence {
+                    offender: offender(),
+                    inscription: INSCRIPTION,
+                },
+                signer: approval.signer,
+                serial: 1,
+                signature: approval.signature.try_into().expect("a 64-byte signature"),
+            };
+            assert!(
+                signed.verify(CHANNEL, SALT),
+                "each approval signs the new stake"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_approval_for_another_genesis_on_the_channel_is_dropped() {
         let slasher = slasher(approver_signing_key()).await;
         report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
@@ -1002,6 +1403,142 @@ mod tests {
         assert_eq!(
             approvals_in(&propose(&slasher, committee()).await),
             vec![approver(), peer()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_repeated_approval_is_not_answered() {
+        let slasher = slasher(approver_signing_key()).await;
+        let mut published = publisher(&slasher).await;
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        send(&slasher, peer_approval(PEER_SECRET, INSCRIPTION)).await;
+        report(&slasher, Vec::new()).await;
+        drain(&mut published);
+
+        send(&slasher, peer_approval(PEER_SECRET, INSCRIPTION)).await;
+        report(&slasher, Vec::new()).await;
+
+        assert!(drain(&mut published).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_approval_of_the_next_stake_replaces_the_stored_one_before_the_stake_is_held() {
+        let values = StoredValues::default();
+        let storage = MockStorageActor::spawn(MockStorageActor::with_values(values.clone()));
+        let slasher =
+            SlasherActor::spawn(SlasherActor::load(storage, approver_signing_key(), CHANNEL).await);
+        let stored = || {
+            values
+                .get::<SlashRecord>(&SingletonKey)
+                .expect("the record should decode")
+                .and_then(|record| record.approvals.into_values().next())
+                .map(|signers| signers[&peer()])
+        };
+        refresh(&slasher, committee()).await;
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        let old = peer_approval(PEER_SECRET, INSCRIPTION);
+        send(&slasher, old.clone()).await;
+        refresh(&slasher, config_staking(&[approver(), peer()])).await;
+
+        let new = approval_of_serial(SALT, PEER_SECRET, offender(), INSCRIPTION, 1);
+        send(&slasher, new.clone()).await;
+        // A head that still lacks the new stake.
+        assert!(
+            propose(&slasher, config_staking(&[approver(), peer()]))
+                .await
+                .is_empty()
+        );
+        assert_eq!(
+            stored(),
+            Some(old.signature),
+            "no write while no stake is held"
+        );
+
+        let mut restaked = committee();
+        restaked
+            .entries
+            .get_mut(&offender())
+            .expect("the offender is staked")
+            .serial = 1;
+        let proposed = propose(&slasher, restaked).await;
+
+        assert_eq!(approvals_in(&proposed), vec![approver(), peer()]);
+        assert_eq!(stored(), Some(new.signature));
+    }
+
+    #[tokio::test]
+    async fn approvals_of_offences_never_found_do_not_crowd_out_a_followed_one() {
+        let slasher = slasher(approver_signing_key()).await;
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        send(&slasher, peer_approval(PEER_SECRET, INSCRIPTION)).await;
+        refresh(&slasher, config_staking(&[approver(), peer()])).await;
+        for inscription in 0..=u8::try_from(MAX_EARLY_OFFENCES).expect("a small cap") {
+            send(
+                &slasher,
+                approval_of(PEER_SECRET, second_offender(), [inscription; 32]),
+            )
+            .await;
+        }
+
+        send(
+            &slasher,
+            approval_of_serial(SALT, PEER_SECRET, offender(), INSCRIPTION, 1),
+        )
+        .await;
+        let mut restaked = committee();
+        restaked
+            .entries
+            .get_mut(&offender())
+            .expect("the offender is staked")
+            .serial = 1;
+
+        assert_eq!(
+            approvals_in(&propose(&slasher, restaked).await),
+            vec![approver(), peer()]
+        );
+    }
+
+    #[tokio::test]
+    async fn approvals_held_for_the_first_committee_from_keys_it_does_not_accredit_free_room() {
+        let slasher = slasher_without_committee(approver_signing_key()).await;
+        for inscription in 0..u8::try_from(MAX_EARLY_OFFENCES).expect("a small cap") {
+            send(
+                &slasher,
+                approval_of([11; 32], offender(), [inscription; 32]),
+            )
+            .await;
+        }
+        refresh(&slasher, committee()).await;
+
+        send(&slasher, approval_of(PEER_SECRET, offender(), [200; 32])).await;
+        report(&slasher, vec![signed_by_offender([200; 32])]).await;
+
+        assert_eq!(
+            approvals_in(&propose(&slasher, committee()).await),
+            vec![approver(), peer()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_buffered_approval_already_stored_is_not_written_again() {
+        let values = StoredValues::default();
+        let storage = MockStorageActor::spawn(MockStorageActor::with_values(values.clone()));
+        let slasher =
+            SlasherActor::spawn(SlasherActor::load(storage, approver_signing_key(), CHANNEL).await);
+        refresh(&slasher, committee()).await;
+        send(&slasher, peer_approval(PEER_SECRET, INSCRIPTION)).await;
+        report(&slasher, vec![signed_by_offender(INSCRIPTION)]).await;
+        send(&slasher, peer_approval(PEER_SECRET, INSCRIPTION)).await;
+        report(&slasher, Vec::new()).await;
+        // Any later write brings the record back.
+        values.delete::<SlashRecord>(&SingletonKey);
+
+        assert_eq!(propose(&slasher, committee()).await.len(), 1);
+        assert!(
+            values
+                .get::<SlashRecord>(&SingletonKey)
+                .expect("the record should decode")
+                .is_none()
         );
     }
 

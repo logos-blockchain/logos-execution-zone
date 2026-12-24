@@ -300,6 +300,7 @@ fn stake_entries(sequencer_key: SequencerKey) -> BTreeMap<SequencerKey, Sequence
     [(
         sequencer_key,
         SequencerEntry {
+            serial: 0,
             account_id: testnet_initial_state::initial_public_user_accounts()[0].account_id,
             total_staked: 1,
             pending_unstake: None,
@@ -324,6 +325,7 @@ fn prepare_mock_storage_with_stake(
         Account::default().with_actor_state(
             programs::sequencer_stake_account_id(),
             sequencer_stake_core::SequencerStakeConfig {
+                next_serial: 0,
                 channel_params: Some(sequencer_stake_core::ChannelParams {
                     minimum_sequencer_stake: 0,
                     posting_timeframe: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEFRAME,
