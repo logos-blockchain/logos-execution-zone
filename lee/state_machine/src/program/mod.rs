@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::{
@@ -7,7 +7,8 @@ use lee_core::{
     program::{MessageData, ProgramId, ReceiveInput, Transition},
     to_frame,
 };
-use program_loader_core::get_program_via;
+use program_loader_core::{MAX_LOADABLE_MEMORY, get_program_via, loadable_memory};
+use risc0_binfmt::MemoryImage;
 use risc0_zkvm::{ExecutorEnvBuilder, ExitCode};
 
 use crate::error::LeeError;
@@ -25,6 +26,14 @@ mod tests;
 /// `gas_limit` instead.
 pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
 
+/// Fixed part of [`Program::resolution_cycles`]: header read, kernel attach and cache lookup.
+pub const RESOLVE_BASE: Cycles = 25_000;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CACHE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The most bytes a run's guest writes, every descriptor but the journal together, and kept of its
 /// failure message. The host reads guest writes without metering them in cycles.
 const GUEST_OUTPUT_CAP: usize = 4096;
@@ -32,8 +41,9 @@ const GUEST_OUTPUT_CAP: usize = 4096;
 /// One past the highest output descriptor, as risc0's `MAX_FD`.
 const GUEST_FDS: u32 = 1000;
 
-/// risc0's own journal cap.
-const MAX_JOURNAL: usize = 100 << 20;
+/// The most bytes a program's journal holds; it carries the actor's state twice, so a state over
+/// about 2 MiB cannot be updated.
+pub const MAX_JOURNAL: u64 = 4 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Program {
@@ -76,6 +86,25 @@ impl Program {
             .to_vec())
     }
 
+    /// Charged once per address per transaction, see `docs/benchmarks/cycle_bench.md`.
+    #[must_use]
+    pub fn resolution_cycles(&self) -> Cycles {
+        // The user ELF as the segment chain stores it; the fixed kernel is inside the base.
+        let (elf_len, memory) = risc0_binfmt::ProgramBinary::decode(&self.elf).map_or(
+            (self.elf.len(), None),
+            |binary| {
+                (
+                    binary.user_elf.len(),
+                    loadable_memory(binary.user_elf).map(|(_, memory)| memory),
+                )
+            },
+        );
+        let elf_len = u64::try_from(elf_len).expect("an ELF's length fits u64");
+        RESOLVE_BASE
+            .saturating_add(elf_len.div_ceil(32))
+            .saturating_add(memory.unwrap_or(MAX_LOADABLE_MEMORY))
+    }
+
     pub fn serialize_message<T: BorshSerialize>(message: T) -> Result<MessageData, LeeError> {
         borsh::to_vec(&message).map_err(|e| LeeError::MessageSerializationError(e.to_string()))
     }
@@ -85,7 +114,16 @@ impl Program {
         input: &ReceiveInput,
         cycle_budget: Cycles,
     ) -> Result<(Transition, Cycles), LeeError> {
-        let result = self.run_public(input, cycle_budget);
+        self.handle_message_with_image(input, cycle_budget, &mut None)
+    }
+
+    fn handle_message_with_image(
+        &self,
+        input: &ReceiveInput,
+        cycle_budget: Cycles,
+        image: &mut Option<Arc<MemoryImage>>,
+    ) -> Result<(Transition, Cycles), LeeError> {
+        let result = self.run_public(input, cycle_budget, image);
         #[cfg(test)]
         risc0_reference::same_run(
             &self.run(|env| Self::write_receive_input(input, env), cycle_budget),
@@ -99,19 +137,27 @@ impl Program {
         &self,
         input: &ReceiveInput,
         cycle_budget: Cycles,
+        memo: &mut Option<Arc<MemoryImage>>,
     ) -> Result<(Vec<u8>, Cycles), LeeError> {
         let payload =
             borsh::to_vec(input).map_err(|e| LeeError::ProgramWriteInputFailed(e.to_string()))?;
         let stdin = to_frame(&payload);
-        let (image, miss) = image_cache::image(self.elf())
-            .map_err(|e| LeeError::ProgramExecutionFailed(e.to_string()))?;
+        let (image, miss) = if let Some(image) = memo {
+            (Arc::clone(image), None)
+        } else {
+            #[cfg(test)]
+            CACHE_LOOKUPS.with(|lookups| lookups.set(lookups.get().saturating_add(1)));
+            image_cache::image(self.elf())
+                .map_err(|e| LeeError::ProgramExecutionFailed(e.to_string()))?
+        };
+        *memo = Some(Arc::clone(&image));
         let run = std::panic::catch_unwind(|| {
             public_executor::execute(
                 (*image).clone(),
                 &stdin,
                 cycle_budget,
                 GUEST_OUTPUT_CAP,
-                MAX_JOURNAL,
+                journal_cap(),
             )
         })
         .map_err(executor_panic)?
@@ -124,14 +170,19 @@ impl Program {
         Ok((run.journal, run.cycles))
     }
 
+    /// `image` keeps the transaction's resolved image so repeat calls skip the cache lookup.
     pub(crate) fn handle_message_metered(
         &self,
         input: &ReceiveInput,
         cycle_budget: Cycles,
         cycles_used: &mut Cycles,
+        image: &mut Option<Arc<MemoryImage>>,
     ) -> Result<Transition, LeeError> {
-        let (transition, cycles) =
-            self.handle_message(input, cycle_budget.saturating_sub(*cycles_used))?;
+        let (transition, cycles) = self.handle_message_with_image(
+            input,
+            cycle_budget.saturating_sub(*cycles_used),
+            image,
+        )?;
         *cycles_used = cycles_used
             .checked_add(cycles)
             .expect("cycle sums fit u64: overflow would need ~2^64 executed cycles");
@@ -147,6 +198,23 @@ impl Program {
         env_builder.write_slice(&to_frame(&payload));
         Ok(())
     }
+}
+
+pub(crate) fn journal_cap() -> usize {
+    usize::try_from(MAX_JOURNAL).expect("MAX_JOURNAL fits usize")
+}
+
+pub(crate) fn charge(
+    cycles: Cycles,
+    cycle_budget: Cycles,
+    cycles_used: &mut Cycles,
+) -> Result<(), LeeError> {
+    let budget = cycle_budget.saturating_sub(*cycles_used);
+    crate::ensure!(cycles <= budget, LeeError::OutOfGas { budget });
+    *cycles_used = cycles_used
+        .checked_add(cycles)
+        .expect("cycle sums fit u64: the charge is within the budget");
+    Ok(())
 }
 
 /// A panic in the executor as lee's error. A guest can panic the executor, which is its own

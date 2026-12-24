@@ -20,6 +20,9 @@ use crate::HashType;
 /// The largest `max_block_size` any chain can set, so no includable transaction is bigger.
 pub const MAX_SUBMITTED_LEN: u64 = sequencer_stake_core::MAX_MAX_BLOCK_SIZE;
 
+// A journal echoes the message it answers, so any submittable message leaves room to answer it.
+const _: () = assert!(2 * MAX_SUBMITTED_LEN < lee::MAX_JOURNAL);
+
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[expect(
     clippy::large_enum_variant,

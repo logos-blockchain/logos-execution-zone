@@ -6,8 +6,8 @@ use std::{
 };
 
 use lee_core::{
-    BlockId, Commitment, CommitmentSetDigest, Nullifier, ProgramImageClaim, ProvenExecution,
-    RecoveryBinding, RootCall, Timestamp,
+    BlockId, Commitment, CommitmentSetDigest, FeeFallback, Nullifier, ProgramImageClaim,
+    ProvenExecution, RecoveryBinding, RootCall, Timestamp,
     account::{Account, AccountId, Actor, ActorState, Cycles, Nonce},
     execution_state::{
         Authority, BoundaryStep, PublicExecutionContext, PublicOutcome, PublicPart,
@@ -31,6 +31,12 @@ mod public_backend;
 /// Cycles charged per loader actor state byte read, as the native loader records none. ~3.7x
 /// below measured cost, kept so the default wallet gas limit covers any legal chain.
 pub const LOADER_CYCLES_PER_BYTE: Cycles = 1;
+
+/// The measured cold build rate; header writes pay it in full as deploys are rare.
+pub const DEPLOY_CYCLES_PER_LOADABLE_BYTE: Cycles = 6;
+
+/// An image build's fixed cost (kernel, image and id work), whatever the user ELF size.
+pub const HEADER_BUILD_BASE: Cycles = 150_000;
 
 /// A signer and its next key.
 type Signer = (AccountId, SigningKeyState);
@@ -449,49 +455,18 @@ impl ValidatedStateDiff {
             .and_then(|fee| fee.fallback.as_ref());
         let (diff, revert) = match (result, fallback) {
             (Ok(diff), _) => (diff, None),
-            (Err(err), Some(fallback)) if err.is_chargeable() => {
-                state.check_commitments_are_new(&[fallback.commitment])?;
-                let fallback_request = PublicPart::new(
-                    message.public_context.clone(),
-                    None,
-                    fallback.boundary.clone(),
-                )
-                .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
-                let payer = if let Some(BoundaryStep::PrivateToPublic(crossing)) =
-                    fallback.boundary.first()
-                {
-                    Some(crossing.envelope.from.account_id)
-                } else {
-                    None
-                };
-                let mut fallback_cycles = 0;
-                let fallback_backend = PublicBackend::new(
+            (Err(err), Some(fallback)) if err.is_chargeable() => (
+                fee_fallback_diff(
+                    tx,
+                    fallback,
+                    signers,
                     state,
-                    cycle_budget,
-                    &mut fallback_cycles,
-                    BTreeSet::new(),
-                    evidence(&signers, &message.admission_evidence),
-                );
-                let diff = settle(
-                    fallback_backend,
-                    |replay| fallback_request.execute(replay),
                     block_id,
                     timestamp,
-                    StateDiff {
-                        signers,
-                        new_commitments: vec![fallback.commitment],
-                        new_nullifiers: vec![(fallback.nullifier, fallback.root)],
-                        recovery_bindings: execution
-                            .recovery_bindings
-                            .iter()
-                            .filter(|binding| Some(binding.address) == payer)
-                            .cloned()
-                            .collect(),
-                        ..StateDiff::default()
-                    },
-                )?;
-                (diff, Some(err.to_string()))
-            }
+                    cycle_budget,
+                )?,
+                Some(err.to_string()),
+            ),
             // A declared fee is paid outside the proof: the revert keeps only the signers' nonce
             // advances and key rotations.
             (Err(err), None) if err.is_chargeable() && message.fee.is_some() => (
@@ -525,9 +500,100 @@ impl ValidatedStateDiff {
         })
     }
 
+    /// The proof's fee fallback in place of this diff, keeping its signers; `None` if the proof
+    /// has none. `tx` must be this diff's transaction.
+    pub fn into_fee_fallback(
+        self,
+        tx: &PrivacyPreservingTransaction,
+        state: &V03State,
+        block_id: BlockId,
+        timestamp: Timestamp,
+        cycle_budget: Cycles,
+    ) -> Result<Option<Self>, LeeError> {
+        debug_assert!(
+            self.0
+                .signers
+                .iter()
+                .map(|(account_id, _)| *account_id)
+                .eq(tx.message.nonces.keys().copied()),
+            "the diff came from another transaction"
+        );
+        let Some(fallback) = tx
+            .message
+            .execution
+            .proven_fee
+            .as_ref()
+            .and_then(|fee| fee.fallback.as_ref())
+        else {
+            return Ok(None);
+        };
+        fee_fallback_diff(
+            tx,
+            fallback,
+            self.0.signers,
+            state,
+            block_id,
+            timestamp,
+            cycle_budget,
+        )
+        .map(|diff| Some(Self(diff)))
+    }
+
     pub(crate) fn into_state_diff(self) -> StateDiff {
         self.0
     }
+}
+
+/// The diff the proof's fee fallback settles to, keeping `signers`.
+fn fee_fallback_diff(
+    tx: &PrivacyPreservingTransaction,
+    fallback: &FeeFallback,
+    signers: Vec<Signer>,
+    state: &V03State,
+    block_id: BlockId,
+    timestamp: Timestamp,
+    cycle_budget: Cycles,
+) -> Result<StateDiff, LeeError> {
+    let message = &tx.message;
+    let execution = &message.execution;
+    state.check_commitments_are_new(&[fallback.commitment])?;
+    let fallback_request = PublicPart::new(
+        message.public_context.clone(),
+        None,
+        fallback.boundary.clone(),
+    )
+    .map_err(|error| LeeError::InvalidInput(error.to_string()))?;
+    let payer = if let Some(BoundaryStep::PrivateToPublic(crossing)) = fallback.boundary.first() {
+        Some(crossing.envelope.from.account_id)
+    } else {
+        None
+    };
+    let mut fallback_cycles = 0;
+    let fallback_backend = PublicBackend::new(
+        state,
+        cycle_budget,
+        &mut fallback_cycles,
+        BTreeSet::new(),
+        evidence(&signers, &message.admission_evidence),
+    );
+    settle(
+        fallback_backend,
+        |replay| fallback_request.execute(replay),
+        block_id,
+        timestamp,
+        StateDiff {
+            signers,
+            new_commitments: vec![fallback.commitment],
+            new_nullifiers: vec![(fallback.nullifier, fallback.root)],
+            recovery_bindings: execution
+                .recovery_bindings
+                .iter()
+                .filter(|binding| Some(binding.address) == payer)
+                .cloned()
+                .collect(),
+            ..StateDiff::default()
+        },
+    )
 }
 
 /// The same lookup `get_program_via` uses, which is what keeps deploy-then-call working within
@@ -560,7 +626,7 @@ pub const fn charged_cycles<T>(
 }
 
 /// Runs a loader message as Rust, charging [`LOADER_CYCLES_PER_BYTE`] for its pre-state and
-/// every actor state it reads.
+/// every actor state it reads, and [`header_build_cycles`] for a header write's image build.
 pub fn run_program_loader<'state>(
     input: &ReceiveInput,
     actor_state: impl Fn(AccountId) -> &'state ActorState,
@@ -569,19 +635,28 @@ pub fn run_program_loader<'state>(
 ) -> Result<(Transition, Option<Commitment>), LeeError> {
     let bytes_read = Cell::new(byte_len(&input.pre_state));
     let output = catch_program_loader_panic(|| {
-        program_loader_core::handle_message(input, |account_id| {
-            let read = actor_state(account_id);
-            bytes_read.set(bytes_read.get().saturating_add(byte_len(read)));
-            read
-        })
-    })?;
-    let call_cycles = bytes_read.get().saturating_mul(LOADER_CYCLES_PER_BYTE);
-    let budget = cycle_budget.saturating_sub(*cycles_used);
-    ensure!(call_cycles <= budget, LeeError::OutOfGas { budget });
-    *cycles_used = cycles_used
-        .checked_add(call_cycles)
-        .expect("cycle sums fit u64: the charge is within the budget");
+        program_loader_core::handle_message_with(
+            input,
+            |account_id| {
+                let read = actor_state(account_id);
+                bytes_read.set(bytes_read.get().saturating_add(byte_len(read)));
+                read
+            },
+            |memory| crate::program::charge(header_build_cycles(memory), cycle_budget, cycles_used),
+        )
+    })??;
+    crate::program::charge(
+        bytes_read.get().saturating_mul(LOADER_CYCLES_PER_BYTE),
+        cycle_budget,
+        cycles_used,
+    )?;
     Ok(output)
+}
+
+#[must_use]
+pub const fn header_build_cycles(loadable_memory: u64) -> Cycles {
+    HEADER_BUILD_BASE
+        .saturating_add(loadable_memory.saturating_mul(DEPLOY_CYCLES_PER_LOADABLE_BYTE))
 }
 
 fn byte_len(actor_state: &ActorState) -> u64 {

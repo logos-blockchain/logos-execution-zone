@@ -98,6 +98,13 @@ pub fn image(elf: &[u8]) -> Result<(Arc<MemoryImage>, Option<u64>)> {
     Ok((Arc::new(binary.to_image()?), Some(key)))
 }
 
+#[cfg(test)]
+pub fn clear() {
+    let mut guard = cache();
+    guard.entries.clear();
+    guard.bytes = 0;
+}
+
 /// Records under the slot [`image`] returned an image that has just executed cleanly, evicting to
 /// stay inside the budget.
 pub fn remember(key: u64, elf: &[u8], image: &Arc<MemoryImage>) {

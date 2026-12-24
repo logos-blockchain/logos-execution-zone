@@ -8,7 +8,7 @@ use lee_core::{
     program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramId, Publication, TransactionEvent},
     signing_key::signature_program_id,
 };
-use program_loader_core::get_program_via;
+use program_loader_core::{LoaderActorState as _, ProgramHeader};
 use rpds::{HashTrieMapSync, HashTrieSetSync, RedBlackTreeMapSync, RedBlackTreeSetSync};
 
 pub use self::genesis::GenesisBuilder;
@@ -437,7 +437,9 @@ impl V03State {
     /// [`ProgramImageClaim`]: lee_core::ProgramImageClaim
     #[must_use]
     pub fn get_program_image_id(&self, account_id: AccountId) -> Option<ProgramId> {
-        get_program_via(account_id, |id| self.loader_actor_state(id)).map(|(image_id, _)| image_id)
+        // Written only after its chain's image id was computed, by the loader or at genesis.
+        ProgramHeader::from_loader_actor_state(self.loader_actor_state(account_id)?)
+            .map(|header| header.image_id)
     }
 
     pub(crate) fn loader_actor_state(&self, account_id: AccountId) -> Option<&ActorState> {

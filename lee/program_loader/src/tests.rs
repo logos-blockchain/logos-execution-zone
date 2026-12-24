@@ -698,7 +698,7 @@ fn create_header_over(elf: Vec<u8>) {
 #[test]
 fn loadable_memory_counts_every_load_segment() {
     assert_eq!(
-        loadable_memory(&elf_with_loads(&[512 << 10; 8])),
+        loadable_memory(&elf_with_loads(&[128 << 10; 8])),
         Some((MAX_LOAD_SEGMENTS, MAX_LOADABLE_MEMORY))
     );
 }
@@ -710,7 +710,39 @@ fn create_header_rejects_a_program_over_the_memory_cap() {
 }
 
 #[test]
+#[should_panic(expected = "loadable memory exceeds")]
+fn create_header_rejects_a_program_one_byte_over_one_mib_of_memory() {
+    create_header_over(elf_with_loads(&[(1 << 20) + 1]));
+}
+
+#[test]
 #[should_panic(expected = "loadable segments exceed")]
 fn create_header_rejects_a_program_with_too_many_loadable_segments() {
     create_header_over(elf_with_loads(&[4; 9]));
+}
+
+#[test]
+#[should_panic(expected = "loadable memory exceeds")]
+fn update_header_rejects_a_program_one_byte_over_one_mib_of_memory() {
+    let target_id = AccountId::new([1; 32]);
+    let first_segment = AccountId::new([2; 32]);
+    let actor_states = ActorStates::default()
+        .header(
+            target_id,
+            &ProgramHeader {
+                image_id: [0; 8],
+                program_first_segment: first_segment,
+                immutable: false,
+            },
+        )
+        .segment(first_segment, elf_with_loads(&[(1 << 20) + 1]), None);
+    let pre_state = actor_states.read()(target_id).clone();
+    let message = Message::UpdateHeader {
+        first_segment,
+        immutable: false,
+    };
+    let _transition = handle_message(
+        &input(target_id, true, pre_state, &message),
+        actor_states.read(),
+    );
 }

@@ -11,12 +11,14 @@ use test_guest_core::Script;
 use crate::{
     V03State,
     error::{InvalidProgramBehaviorError, LeeError},
-    state::tests::{public_tx, scripted_id, transfer},
+    state::tests::{TWIN, public_tx, scripted_id, transfer},
     test_utils::TestSigner,
     validated_state_diff::ValidatedStateDiff,
 };
 
 const SENDS: usize = 3;
+const SEGMENT_A: AccountId = AccountId::new([0xa0; 32]);
+const SEGMENT_B: AccountId = AccountId::new([0xb0; 32]);
 
 #[test]
 fn public_diff_reflects_a_successful_transfer() {
@@ -166,6 +168,130 @@ fn exhausted_budget_surfaces_out_of_gas() {
     let result =
         ValidatedStateDiff::from_public_transaction_with_cycle_budget(&tx, &state, 1, 0, 1_024);
     assert!(matches!(result, Err(LeeError::OutOfGas { budget: 1_024 })));
+}
+
+fn resolution_cycles() -> u64 {
+    crate::test_methods::scripted().resolution_cycles()
+}
+
+#[test]
+fn resolution_cycles_follow_their_formula() {
+    let program = crate::test_methods::scripted();
+    let user_elf = program.user_elf().unwrap();
+    let (_, memory) = program_loader_core::loadable_memory(&user_elf).unwrap();
+    assert_eq!(
+        program.resolution_cycles(),
+        crate::program::RESOLVE_BASE + u64::try_from(user_elf.len()).unwrap().div_ceil(32) + memory
+    );
+}
+
+#[test]
+fn exhausted_budget_inside_the_program_surfaces_out_of_gas() {
+    let (state, tx) = metering_write_fixture();
+    let budget = resolution_cycles() + 1_024;
+    let result =
+        ValidatedStateDiff::from_public_transaction_with_cycle_budget(&tx, &state, 1, 0, budget);
+    assert!(matches!(result, Err(LeeError::OutOfGas { budget: 1_024 })));
+    assert_eq!(
+        charged_alike(&tx, &state, &scripted_catalog(), budget),
+        (budget, true)
+    );
+}
+
+#[test]
+fn a_resolution_over_the_remaining_budget_is_out_of_gas_at_the_whole_budget() {
+    let (state, tx) = metering_write_fixture();
+    let budget = resolution_cycles() - 1;
+    let result =
+        ValidatedStateDiff::from_public_transaction_with_cycle_budget(&tx, &state, 1, 0, budget);
+    assert!(matches!(result, Err(LeeError::OutOfGas { budget: b }) if b == budget));
+    assert_eq!(
+        charged_alike(&tx, &state, &scripted_catalog(), budget),
+        (budget, true)
+    );
+}
+
+#[test]
+fn resolution_is_charged_once_per_program_address() {
+    const CALLEE: AccountId = AccountId::new([7; 32]);
+    let (from_key, from) = signer();
+    let state = V03State::new()
+        .with_public_account_balances([(from, 1_000)])
+        .with_empty_public_accounts([CALLEE])
+        .with_programs([crate::test_methods::scripted()])
+        .with_programs_at([(TWIN, crate::test_methods::scripted(), true)]);
+    let sender = Actor::new(from, scripted_id());
+    let catalog = [
+        (scripted_id(), crate::test_methods::scripted()),
+        (TWIN, crate::test_methods::scripted()),
+    ];
+    // The same bytecode runs the same cycles at either address, so the difference is resolution.
+    let charge = |callee_program: AccountId, sends: usize| {
+        let callee = Actor::new(CALLEE, callee_program);
+        let script = (0..sends).fold(Script::default(), |script, _| {
+            script.send(SyncMessage::new(callee, &Script::default()))
+        });
+        let tx = public_tx(
+            sender,
+            vec![sender, callee],
+            vec![Nonce(0)],
+            script,
+            &[&from_key],
+        );
+        let (cycles, reverts) = charged_alike(
+            &tx,
+            &state,
+            &catalog,
+            crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        );
+        assert!(!reverts);
+        cycles
+    };
+
+    for sends in [1, SENDS] {
+        assert_eq!(
+            charge(TWIN, sends) - charge(scripted_id(), sends),
+            resolution_cycles(),
+            "{sends} send(s): one more address is one more resolution, however many calls"
+        );
+    }
+}
+
+#[test]
+fn the_resolution_charge_does_not_depend_on_cache_warmth() {
+    let (state, tx) = metering_write_fixture();
+    let charge = || {
+        ValidatedStateDiff::from_public_transaction_metered(
+            &tx,
+            &state,
+            1,
+            0,
+            crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        )
+        .0
+        .cycles
+    };
+    crate::program::image_cache::clear();
+    let cold = charge();
+    let warm = charge();
+    crate::program::image_cache::clear();
+    assert_eq!((cold, warm), (charge(), charge()));
+    assert_eq!(cold, warm);
+}
+
+#[test]
+fn repeat_calls_in_a_transaction_reuse_the_built_image() {
+    let (from_key, from) = signer();
+    let state = V03State::new()
+        .with_public_account_balances([(from, 1_000)])
+        .with_programs([crate::test_methods::scripted()]);
+    let sender = Actor::new(from, scripted_id());
+    let callee = SyncMessage::new(sender, &Script::default());
+    let script = (0..SENDS).fold(Script::default(), |script, _| script.send(callee.clone()));
+    let tx = public_tx(sender, vec![sender], vec![Nonce(0)], script, &[&from_key]);
+    crate::program::CACHE_LOOKUPS.with(|lookups| lookups.set(0));
+    ValidatedStateDiff::from_public_transaction(&tx, &state, 1, 0).expect("the chain settles");
+    assert_eq!(crate::program::CACHE_LOOKUPS.with(std::cell::Cell::get), 1);
 }
 
 #[test]
@@ -702,5 +828,252 @@ fn a_simulated_loader_call_runs_as_rust_at_no_cycles_as_settled() {
             crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET
         ),
         (0, false)
+    );
+}
+
+/// A minimal RISC-V executable whose one `PT_LOAD` carries 24 file bytes and `bss` zeroed bytes.
+fn minimal_elf(bss: u32) -> Vec<u8> {
+    const VADDR: u32 = 0x0001_0000;
+    const CODE: u32 = 24;
+    let mut elf = vec![0x7f, b'E', b'L', b'F', 1, 1, 1];
+    elf.resize(16, 0);
+    for half in [2_u16, 0xf3] {
+        elf.extend_from_slice(&half.to_le_bytes());
+    }
+    for word in [1_u32, VADDR, 52, 0, 0] {
+        elf.extend_from_slice(&word.to_le_bytes());
+    }
+    for half in [52_u16, 32, 1, 0, 0, 0] {
+        elf.extend_from_slice(&half.to_le_bytes());
+    }
+    for word in [
+        1,
+        84,
+        VADDR,
+        VADDR,
+        CODE,
+        CODE.checked_add(bss).unwrap(),
+        5,
+        4,
+    ] {
+        elf.extend_from_slice(&u32::to_le_bytes(word));
+    }
+    elf.resize(108, 0x13);
+    elf
+}
+
+fn segment_account(elf: Vec<u8>) -> lee_core::account::Account {
+    use program_loader_core::{LoaderActorState as _, ProgramSegment};
+    lee_core::account::Account::default().with_actor_state(
+        lee_core::program::PROGRAM_LOADER_ACCOUNT_ID,
+        ProgramSegment {
+            bytecode: elf,
+            next_segment: None,
+        }
+        .to_loader_actor_state()
+        .into(),
+    )
+}
+
+fn create_header_charge(bss: u32) -> (u64, bool) {
+    use lee_core::program::PROGRAM_LOADER_ACCOUNT_ID;
+
+    let key = TestSigner::new(3);
+    let header = Actor::new(key.account_id(), PROGRAM_LOADER_ACCOUNT_ID);
+    let segment = Actor::new(SEGMENT_A, PROGRAM_LOADER_ACCOUNT_ID);
+    let state =
+        V03State::new().with_public_accounts([(SEGMENT_A, segment_account(minimal_elf(bss)))]);
+    let tx = public_tx(
+        header,
+        vec![header, segment],
+        vec![Nonce(0)],
+        program_loader_core::Message::CreateHeader {
+            first_segment: SEGMENT_A,
+            immutable: false,
+        },
+        &[&key],
+    );
+    charged_alike(
+        &tx,
+        &state,
+        &[],
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+    )
+}
+
+#[test]
+fn a_header_write_pays_its_image_build_by_loadable_memory() {
+    let bss = (1 << 20) - 24;
+    let (lean, lean_reverts) = create_header_charge(0);
+    let (at_cap, at_cap_reverts) = create_header_charge(bss);
+    assert_eq!(
+        (lean_reverts, at_cap_reverts),
+        (false, false),
+        "1 MiB deploys"
+    );
+    assert_eq!(
+        at_cap - lean,
+        u64::from(bss) * super::DEPLOY_CYCLES_PER_LOADABLE_BYTE
+    );
+    assert!(lean >= super::header_build_cycles(24));
+}
+
+#[test]
+fn an_unaffordable_header_build_is_out_of_gas_at_the_whole_budget() {
+    use lee_core::program::PROGRAM_LOADER_ACCOUNT_ID;
+
+    let key = TestSigner::new(3);
+    let header = Actor::new(key.account_id(), PROGRAM_LOADER_ACCOUNT_ID);
+    let state =
+        V03State::new().with_public_accounts([(SEGMENT_A, segment_account(minimal_elf(1 << 19)))]);
+    let tx = public_tx(
+        header,
+        vec![header],
+        vec![Nonce(0)],
+        program_loader_core::Message::CreateHeader {
+            first_segment: SEGMENT_A,
+            immutable: false,
+        },
+        &[&key],
+    );
+    let budget = super::header_build_cycles(24 + (1 << 19)) - 1;
+    let result =
+        ValidatedStateDiff::from_public_transaction_with_cycle_budget(&tx, &state, 1, 0, budget);
+    assert!(matches!(result, Err(LeeError::OutOfGas { budget: b }) if b == budget));
+    let (charge, _) =
+        ValidatedStateDiff::from_public_transaction_metered(&tx, &state, 1, 0, budget);
+    assert_eq!(charge.cycles, budget);
+}
+
+fn header_update_state(key: &TestSigner, bss: u32) -> V03State {
+    use lee_core::program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader};
+    use program_loader_core::LoaderActorState as _;
+
+    V03State::new()
+        .with_programs([crate::test_methods::scripted()])
+        .with_public_accounts([
+            (SEGMENT_A, segment_account(minimal_elf(0))),
+            (SEGMENT_B, segment_account(minimal_elf(bss))),
+            (
+                key.account_id(),
+                lee_core::account::Account::default().with_actor_state(
+                    PROGRAM_LOADER_ACCOUNT_ID,
+                    ProgramHeader {
+                        image_id: [0; 8],
+                        program_first_segment: SEGMENT_A,
+                        immutable: false,
+                    }
+                    .to_loader_actor_state()
+                    .into(),
+                ),
+            ),
+        ])
+}
+
+fn update_headers_charge(
+    state: &V03State,
+    key: &TestSigner,
+    first_segment: AccountId,
+    updates: usize,
+) -> u64 {
+    use lee_core::program::PROGRAM_LOADER_ACCOUNT_ID;
+
+    let header = Actor::new(key.account_id(), PROGRAM_LOADER_ACCOUNT_ID);
+    let root = Actor::new(key.account_id(), scripted_id());
+    let update = SyncMessage::new(
+        header,
+        &program_loader_core::Message::UpdateHeader {
+            first_segment,
+            immutable: false,
+        },
+    )
+    .with_grants([header]);
+    let script = (0..updates).fold(Script::default(), |script, _| script.send(update.clone()));
+    let tx = public_tx(
+        root,
+        vec![
+            root,
+            header,
+            Actor::new(SEGMENT_A, PROGRAM_LOADER_ACCOUNT_ID),
+            Actor::new(SEGMENT_B, PROGRAM_LOADER_ACCOUNT_ID),
+        ],
+        vec![Nonce(0)],
+        script,
+        &[key],
+    );
+    let (cycles, reverts) = charged_alike(
+        &tx,
+        state,
+        &scripted_catalog(),
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+    );
+    assert!(!reverts);
+    cycles
+}
+
+#[test]
+fn every_update_header_in_a_transaction_pays_its_image_build() {
+    let bss = 1 << 19;
+    let (key, _) = signer();
+    let state = header_update_state(&key, bss);
+    for updates in [1, SENDS] {
+        assert_eq!(
+            update_headers_charge(&state, &key, SEGMENT_B, updates)
+                - update_headers_charge(&state, &key, SEGMENT_A, updates),
+            u64::try_from(updates).unwrap()
+                * u64::from(bss)
+                * super::DEPLOY_CYCLES_PER_LOADABLE_BYTE,
+        );
+    }
+}
+
+#[test]
+fn every_update_header_over_a_tiny_chain_pays_the_build_base() {
+    use lee_core::program::PROGRAM_LOADER_ACCOUNT_ID;
+
+    let (key, from) = signer();
+    let state = header_update_state(&key, 0);
+    let loader_state = |account_id| {
+        u64::try_from(
+            state
+                .get_account_by_id(account_id)
+                .data
+                .actor_state(PROGRAM_LOADER_ACCOUNT_ID)
+                .len(),
+        )
+        .unwrap()
+    };
+    let one_update = (loader_state(from) + loader_state(SEGMENT_A)) * super::LOADER_CYCLES_PER_BYTE
+        + super::HEADER_BUILD_BASE
+        + 24 * super::DEPLOY_CYCLES_PER_LOADABLE_BYTE;
+
+    let header = Actor::new(from, PROGRAM_LOADER_ACCOUNT_ID);
+    let direct = public_tx(
+        header,
+        vec![header, Actor::new(SEGMENT_A, PROGRAM_LOADER_ACCOUNT_ID)],
+        vec![Nonce(0)],
+        program_loader_core::Message::UpdateHeader {
+            first_segment: SEGMENT_A,
+            immutable: false,
+        },
+        &[&key],
+    );
+    assert_eq!(
+        charged_alike(
+            &direct,
+            &state,
+            &[],
+            crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET
+        ),
+        (one_update, false)
+    );
+
+    // Two more sends add the root's own cycles for them, well under one build base.
+    let two_more = update_headers_charge(&state, &key, SEGMENT_A, SENDS)
+        - update_headers_charge(&state, &key, SEGMENT_A, 1);
+    assert!(two_more >= 2 * one_update, "{two_more}");
+    assert!(
+        3 * two_more < 3 * 2 * one_update + super::HEADER_BUILD_BASE,
+        "{two_more}"
     );
 }
