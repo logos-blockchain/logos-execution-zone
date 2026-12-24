@@ -68,6 +68,21 @@ pub fn range_bounds<T: Storable>(
     lower..upper
 }
 
+/// Key range of a [`GetRangeBack`](crate::protocol::GetRangeBack) from `start` down to `end`.
+pub fn back_bounds<T: Storable>(
+    start: &RangeStart<T>,
+    end: Option<&T::Key>,
+) -> std::ops::Range<Vec<u8>> {
+    let all = key_range::<T>();
+    let lower = end.map_or(all.start, |key| encode_key::<T>(key));
+    let upper = match start {
+        RangeStart::First => all.end,
+        RangeStart::At(key) => past(encode_key::<T>(key)),
+        RangeStart::After(key) => encode_key::<T>(key),
+    };
+    lower..upper
+}
+
 /// The first encoded key past `encoded`: a zero byte appended.
 fn past(mut encoded: Vec<u8>) -> Vec<u8> {
     encoded.push(0);
