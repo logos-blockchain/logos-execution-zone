@@ -68,6 +68,23 @@ impl StoredValues {
             .collect()
     }
 
+    /// Up to `limit` of the `T` in `bounds`, highest key first.
+    pub(crate) fn read_range_back<T: Storable>(
+        &self,
+        bounds: std::ops::Range<Vec<u8>>,
+        limit: usize,
+    ) -> Result<Vec<(T::Key, T)>> {
+        if bounds.start >= bounds.end {
+            return Ok(Vec::new());
+        }
+        self.lock()
+            .range((T::COLUMN_FAMILY, bounds.start)..(T::COLUMN_FAMILY, bounds.end))
+            .rev()
+            .take(limit)
+            .map(|((_family, key), bytes)| decode_entry::<T>(key, bytes))
+            .collect()
+    }
+
     /// The `T` with the highest key, with its key.
     pub fn last<T: Storable>(&self) -> Result<Option<(T::Key, T)>> {
         let keys = key_range::<T>();

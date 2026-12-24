@@ -626,18 +626,22 @@ mod tests {
                         },
                     )
             })
-            .returning(|_, _| {
-                Ok(Some(
-                    sequencer_executor_actor::protocol::AccountTransactionsPage {
-                        transactions: Vec::new(),
-                        next_cursor: Some(
-                            sequencer_executor_actor::protocol::AccountTransactionsCursor {
-                                entry: 3,
-                                tx: 0,
-                            },
-                        ),
-                    },
-                ))
+            .returning(|_, ctx| {
+                let (reply, sender) = ctx.reply_sender();
+                if let Some(sender) = sender {
+                    sender.send(Ok(Some(
+                        sequencer_executor_actor::protocol::AccountTransactionsPage {
+                            transactions: Vec::new(),
+                            next_cursor: Some(
+                                sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                                    entry: 3,
+                                    tx: 0,
+                                },
+                            ),
+                        },
+                    )));
+                }
+                reply
             });
         let service = Service::new(MockExecutorActor::spawn(executor), None);
 
