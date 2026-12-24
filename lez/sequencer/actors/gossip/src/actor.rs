@@ -2,7 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     convert::Infallible,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, anyhow};
@@ -46,7 +46,7 @@ mod validation;
 
 /// How long to wait for the first listen address before failing startup.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(5);
-/// How often the watchdog warns that gossip is down and the node is L1-only.
+/// How often a node without gossip warns that it is L1-only.
 const OUTAGE_WARN_INTERVAL: Duration = Duration::from_secs(300);
 /// Recently-seen gossiped transaction hashes kept for dedup.
 const SEEN_CACHE_CAPACITY: usize = 4096;
@@ -82,6 +82,8 @@ pub struct GossipActor {
     /// freed as soon as the actor is stopped, not when it is dropped.
     swarm: Option<Swarm<GossipBehaviour>>,
     connected: HashSet<PeerId>,
+    isolation_warned_at: Option<Instant>,
+    had_channel_peer: bool,
     /// This node's channel, which an inbound approval must be signed over.
     channel_id: [u8; 32],
     /// Ed25519 public keys of peers seen via Identify, keyed by `PeerId`.
@@ -332,6 +334,8 @@ impl GossipActor {
         Ok(Self {
             swarm: Some(swarm),
             connected: HashSet::new(),
+            isolation_warned_at: None,
+            had_channel_peer: false,
             channel_id,
             pubkeys: HashMap::new(),
             topic,
@@ -413,6 +417,54 @@ impl GossipActor {
             .expect("swarm is present until the actor stops")
     }
 
+    fn record_peer_counts(&self) {
+        let mesh_peers = self.swarm.as_ref().map_or(0, |swarm| {
+            swarm
+                .behaviour()
+                .gossipsub
+                .mesh_peers(&self.topic.hash())
+                .count()
+        });
+        sequencer_gossip_actor_metrics::record_connected_peers(self.connected.len());
+        sequencer_gossip_actor_metrics::record_mesh_peers(mesh_peers);
+    }
+
+    /// Asks for a subscriber, not a mesh peer, since a full mesh may leave us out.
+    fn has_channel_peer(&self) -> bool {
+        let topic = self.topic.hash();
+        self.swarm.as_ref().is_some_and(|swarm| {
+            swarm
+                .behaviour()
+                .gossipsub
+                .all_peers()
+                .any(|(_, topics)| topics.contains(&&topic))
+        })
+    }
+
+    fn warn_if_isolated(&mut self, now: Instant) {
+        if self.has_channel_peer() {
+            self.isolation_warned_at = None;
+            self.had_channel_peer = true;
+            return;
+        }
+        // Such a node may be alone on purpose.
+        if self.bootstrap.is_empty() && !self.had_channel_peer {
+            return;
+        }
+        if self
+            .isolation_warned_at
+            .is_some_and(|at| now.saturating_duration_since(at) < OUTAGE_WARN_INTERVAL)
+        {
+            return;
+        }
+        self.isolation_warned_at = Some(now);
+        tracing::warn!(
+            connected_peers = self.connected.len(),
+            bootstrap_peers = self.bootstrap.len(),
+            "No gossip peer on this channel; continuing L1-only until one connects"
+        );
+    }
+
     /// Sorted Ed25519 public keys of currently connected, identified peers.
     fn connected_pubkeys(&self) -> Vec<Ed25519PublicKey> {
         let mut peers: Vec<Ed25519PublicKey> = self
@@ -426,7 +478,8 @@ impl GossipActor {
 
     #[expect(
         clippy::wildcard_enum_match_arm,
-        reason = "SwarmEvent is non_exhaustive; only connection and behaviour events are handled"
+        reason = "SwarmEvent is non_exhaustive; only connection, listener and behaviour events are \
+                  handled"
     )]
     fn on_swarm_event(
         &mut self,
@@ -434,16 +487,65 @@ impl GossipActor {
         gossip: &WeakActorRef<Self>,
     ) {
         match event {
-            SwarmEvent::ConnectionEstablished { peer_id, .. } => {
-                self.connected.insert(peer_id);
+            SwarmEvent::ConnectionEstablished {
+                peer_id,
+                connection_id,
+                endpoint,
+                num_established,
+                ..
+            } => {
+                tracing::debug!(%peer_id, %connection_id, ?endpoint, %num_established, "Gossip connection opened");
+                if self.connected.insert(peer_id) {
+                    tracing::info!(
+                        %peer_id,
+                        address = %endpoint.get_remote_address(),
+                        connected_peers = self.connected.len(),
+                        "Gossip peer connected"
+                    );
+                }
+                self.record_peer_counts();
             }
             SwarmEvent::ConnectionClosed {
                 peer_id,
-                num_established: 0,
-                ..
+                connection_id,
+                endpoint,
+                num_established,
+                cause,
             } => {
-                self.connected.remove(&peer_id);
-                self.pubkeys.remove(&peer_id);
+                tracing::debug!(%peer_id, %connection_id, ?endpoint, %num_established, ?cause, "Gossip connection closed");
+                if num_established == 0 {
+                    self.connected.remove(&peer_id);
+                    self.pubkeys.remove(&peer_id);
+                    tracing::info!(
+                        %peer_id,
+                        address = %endpoint.get_remote_address(),
+                        ?cause,
+                        connected_peers = self.connected.len(),
+                        "Gossip peer disconnected"
+                    );
+                }
+                self.record_peer_counts();
+            }
+            SwarmEvent::OutgoingConnectionError {
+                peer_id,
+                connection_id,
+                error,
+            } => {
+                tracing::debug!(?peer_id, %connection_id, %error, "Failed to connect to gossip peer");
+            }
+            SwarmEvent::NewListenAddr { address, .. } => {
+                tracing::info!(%address, "Gossip listening on a new address");
+            }
+            SwarmEvent::ExpiredListenAddr { address, .. } => {
+                tracing::info!(%address, "Gossip no longer listening on an address");
+            }
+            SwarmEvent::ListenerError { error, .. } => {
+                tracing::warn!(%error, "Gossip listener error");
+            }
+            SwarmEvent::ListenerClosed {
+                addresses, reason, ..
+            } => {
+                tracing::error!(?addresses, ?reason, "Gossip listener closed");
             }
             SwarmEvent::Behaviour(behaviour_event) => {
                 self.on_behaviour_event(behaviour_event, gossip);
@@ -944,6 +1046,8 @@ impl Actor for GossipActor {
         // the struct itself is dropped, and an observer of that shutdown must
         // be able to e.g. rebind the listen address immediately.
         drop(self.swarm.take());
+        self.connected.clear();
+        self.record_peer_counts();
         Ok(())
     }
 }
@@ -1017,6 +1121,8 @@ impl Message<RetryBootstrap> for GossipActor {
         RetryBootstrap: RetryBootstrap,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        self.warn_if_isolated(Instant::now());
+        self.record_peer_counts();
         self.retry_bootstrap();
     }
 }

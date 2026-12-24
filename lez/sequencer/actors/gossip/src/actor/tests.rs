@@ -26,8 +26,8 @@ use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_us
 use tokio::sync::{Notify, mpsc};
 
 use super::{
-    GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY, SystemApprovalSubmit,
-    peer_id_from_ed25519, transaction_message_id,
+    GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY, OUTAGE_WARN_INTERVAL,
+    SystemApprovalSubmit, peer_id_from_ed25519, transaction_message_id,
 };
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig};
 
@@ -399,6 +399,49 @@ async fn kill_stops_the_swarm_and_frees_the_socket() {
     .await
     .expect("freed listen address should be rebindable");
     assert_eq!(rebound.listen_addrs()[0], bound_addr);
+}
+
+async fn unspawned_actor(bootstrap_peers: Vec<libp2p::Multiaddr>) -> GossipActor {
+    GossipActor::new(
+        GossipConfig {
+            bootstrap_peers,
+            ..test_config()
+        },
+        CHANNEL,
+        Ed25519Key::from_bytes(&[13; 32]),
+        test_approval_sink(),
+        unscreened_mempool_submit(test_mempool_handle()),
+        test_config_sink(),
+        channel_system_approval_submit(mpsc::unbounded_channel().0),
+    )
+    .await
+    .expect("node should start")
+}
+
+#[tokio::test]
+async fn an_isolated_node_warns_once_per_interval() {
+    let mut actor = unspawned_actor(vec!["/ip4/127.0.0.1/udp/1/quic-v1".parse().unwrap()]).await;
+    let start = Instant::now();
+    let soon = start.checked_add(Duration::from_secs(30)).unwrap();
+    let later = start.checked_add(OUTAGE_WARN_INTERVAL).unwrap();
+
+    actor.warn_if_isolated(start);
+    actor.warn_if_isolated(soon);
+    assert_eq!(actor.isolation_warned_at, Some(start));
+    actor.warn_if_isolated(later);
+    assert_eq!(actor.isolation_warned_at, Some(later));
+}
+
+#[tokio::test]
+async fn a_node_without_bootstrap_peers_warns_only_once_it_lost_a_peer() {
+    let mut actor = unspawned_actor(vec![]).await;
+    let now = Instant::now();
+    actor.warn_if_isolated(now);
+    assert_eq!(actor.isolation_warned_at, None);
+
+    actor.had_channel_peer = true;
+    actor.warn_if_isolated(now);
+    assert_eq!(actor.isolation_warned_at, Some(now));
 }
 
 #[tokio::test]
