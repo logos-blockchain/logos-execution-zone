@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn an_unknown_next_type_is_refused() {
         let mut unknown_type = set_key(key(KeyType::Schnorr, 3));
-        unknown_type[17] = 1;
+        unknown_type[17] = 2;
         assert_eq!(
             handle_message_call(&input(Some(signature_sender()), unknown_type)).err(),
             Some(SetKeyError::DisallowedRotation)

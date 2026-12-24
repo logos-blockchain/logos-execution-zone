@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     HeadAuthError, ValidatedStateDiff, authenticate_transaction_at_head,
     public_transaction::WitnessEntry,
-    signature::{AuthError, authenticate, current_key},
+    signature::{AuthError, KeyType, authenticate, current_key},
     validated_state_diff::StateDiff,
 };
 
@@ -97,11 +97,14 @@ fn without_initial_key(signer: &TestSigner, mut entry: WitnessEntry) -> WitnessE
     entry
 }
 
-// `key` with byte `byte` of its encoding changed: byte 0 is the key type, the rest the
-// commitment. Byte 0 has no other value while Schnorr is the only key type.
+// `key` with byte `byte` of its encoding changed: byte 0 is the key type, flipped between Schnorr
+// and WOTS+, the rest the commitment.
 fn with_changed_byte(mut key: SigningKeyState, byte: usize) -> SigningKeyState {
-    assert_ne!(byte, 0, "there is no other key type to change to");
-    key.key_commitment[byte - 1] ^= 1;
+    if byte == 0 {
+        key.key_type ^= 1;
+    } else {
+        key.key_commitment[byte - 1] ^= 1;
+    }
     key
 }
 
@@ -237,6 +240,29 @@ fn public_a_signer_at_nonce_zero_authenticates_with_the_key_giving_its_account_i
 
     assert_eq!(state.get_account_by_id(sender.account_id()).nonce, Nonce(1));
     assert_eq!(stored_key(&state, sender.account_id()), key_at(&sender, 1));
+}
+
+#[test]
+fn a_public_transaction_signed_with_wots_verifies() {
+    let sender = TestSigner::new(51).rotating_to(KeyType::Wots, Nonce(1));
+    let recipient = AccountId::new([52; 32]);
+    let mut state =
+        V03State::new().with_public_account_balances([(sender.account_id(), 100), (recipient, 0)]);
+
+    for nonce in 0..2 {
+        state
+            .transition_from_public_transaction(
+                &native_transfer(&sender, recipient, Nonce(nonce), 10),
+                1,
+                0,
+            )
+            .unwrap();
+        assert_eq!(
+            stored_key(&state, sender.account_id()),
+            key_at(&sender, nonce + 1)
+        );
+    }
+    assert_eq!(sender.key_state(Nonce(1)).key_type, u8::from(KeyType::Wots));
 }
 
 #[test]
@@ -476,7 +502,7 @@ fn public_a_changed_byte_in_any_signers_next_key_breaks_every_signature() {
     signers.sort_by_key(|signer| signer.account_id());
 
     for changed in 0..signers.len() {
-        for byte in 1..33 {
+        for byte in 0..33 {
             let mut tx = honest.clone();
             tx.witness_set.entries[changed].next =
                 with_changed_byte(tx.witness_set.entries[changed].next, byte);
@@ -916,7 +942,7 @@ fn privacy_a_changed_byte_in_any_signers_next_key_breaks_every_signature() {
     signers.sort_by_key(|signer| signer.account_id());
 
     for changed in 0..signers.len() {
-        for byte in 1..33 {
+        for byte in 0..33 {
             let mut tx = honest.clone();
             tx.witness_set.entries[changed].next =
                 with_changed_byte(tx.witness_set.entries[changed].next, byte);

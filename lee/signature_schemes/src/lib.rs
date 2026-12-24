@@ -7,8 +7,10 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::signing_key::{RotationCount, SigningKeyState};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
+use zeroize::Zeroize as _;
 
 pub mod schnorr;
+pub mod wots;
 
 const DS_KEY_SEED: &[u8; 32] =
     b"/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
@@ -24,6 +26,7 @@ pub const INITIAL_KEY_TYPE: KeyType = KeyType::Schnorr;
 #[repr(u8)]
 pub enum KeyType {
     Schnorr = 0,
+    Wots = 1,
 }
 
 impl KeyType {
@@ -38,6 +41,7 @@ impl From<KeyType> for u8 {
     fn from(key_type: KeyType) -> Self {
         match key_type {
             KeyType::Schnorr => 0,
+            KeyType::Wots => 1,
         }
     }
 }
@@ -52,6 +56,7 @@ impl TryFrom<u8> for KeyType {
     fn try_from(byte: u8) -> Result<Self, Self::Error> {
         match byte {
             0 => Ok(Self::Schnorr),
+            1 => Ok(Self::Wots),
             other => Err(UnknownKeyType(other)),
         }
     }
@@ -99,6 +104,7 @@ pub fn verify(
                 schnorr::AuthData::try_from(auth_data).map_err(|_err| AuthError::Malformed)?;
             schnorr::verify(&current.key_commitment, digest, &auth)
         }
+        KeyType::Wots => wots::verify(&current.key_commitment, digest, auth_data),
     }
 }
 
@@ -107,6 +113,7 @@ pub fn verify(
 pub fn is_auth_data(key_type: u8, auth_data: &[u8]) -> bool {
     match KeyType::try_from(key_type) {
         Ok(KeyType::Schnorr) => schnorr::is_auth_data(auth_data),
+        Ok(KeyType::Wots) => wots::is_auth_data(auth_data),
         Err(_) => false,
     }
 }
@@ -142,10 +149,13 @@ pub fn key_state(
     key_type: KeyType,
     rotation_count: RotationCount,
 ) -> SigningKeyState {
-    let seed = key_seed(domain, secret, key_type, rotation_count);
-    match key_type {
+    let mut seed = key_seed(domain, secret, key_type, rotation_count);
+    let state = match key_type {
         KeyType::Schnorr => schnorr::key_state(&schnorr::public_key(&schnorr::secret_key(&seed))),
-    }
+        KeyType::Wots => wots::key_state(&wots::Tree::from_seed(&seed).public_key()),
+    };
+    seed.zeroize();
+    state
 }
 
 /// The key an account starts with.
@@ -160,10 +170,12 @@ mod tests {
 
     #[test]
     fn key_type_round_trips_through_its_byte() {
-        assert_eq!(u8::from(KeyType::Schnorr), 0);
-        assert_eq!(KeyType::try_from(0), Ok(KeyType::Schnorr));
-        assert_eq!(KeyType::try_from(1), Err(UnknownKeyType(1)));
-        assert_eq!(borsh::to_vec(&KeyType::Schnorr).unwrap(), [0]);
+        for (key_type, byte) in [(KeyType::Schnorr, 0), (KeyType::Wots, 1)] {
+            assert_eq!(u8::from(key_type), byte);
+            assert_eq!(KeyType::try_from(byte), Ok(key_type));
+            assert_eq!(borsh::to_vec(&key_type).unwrap(), [byte]);
+        }
+        assert_eq!(KeyType::try_from(2), Err(UnknownKeyType(2)));
     }
 
     #[test]
@@ -192,6 +204,32 @@ mod tests {
         assert_eq!(
             verify(&current, &digest, &auth[..95]),
             Err(AuthError::Malformed)
+        );
+
+        let tree = wots::Tree::from_seed(&[3; 32]);
+        let wots_auth = tree.sign(0, &digest);
+        let wots_current = wots::key_state(&tree.public_key());
+        assert_eq!(verify(&wots_current, &digest, &wots_auth), Ok(()));
+        assert!(is_auth_data(KeyType::Wots.into(), &wots_auth));
+        assert!(!is_auth_data(KeyType::Schnorr.into(), &wots_auth));
+    }
+
+    #[test]
+    fn key_state_derives_the_wots_tree_at_its_seed() {
+        let seed = key_seed(
+            SecretDomain::Private,
+            &[5; 32],
+            KeyType::Wots,
+            RotationCount(1),
+        );
+        assert_eq!(
+            key_state(
+                SecretDomain::Private,
+                &[5; 32],
+                KeyType::Wots,
+                RotationCount(1)
+            ),
+            wots::key_state(&wots::Tree::from_seed(&seed).public_key())
         );
     }
 

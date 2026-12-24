@@ -78,7 +78,9 @@ pub fn current_key(
 /// authentication data, or after an initial key giving the account id.
 #[must_use]
 pub fn is_well_formed(account_id: AccountId, auth_data: &[u8]) -> bool {
-    signature_schemes::is_auth_data(KeyType::Schnorr.into(), auth_data)
+    [KeyType::Schnorr, KeyType::Wots]
+        .into_iter()
+        .any(|key_type| signature_schemes::is_auth_data(key_type.into(), auth_data))
         || current_key(None, account_id, auth_data)
             .is_ok_and(|(initial, rest)| signature_schemes::is_auth_data(initial.key_type, rest))
 }
@@ -119,7 +121,7 @@ mod tests {
     use super::*;
     use crate::{
         PublicKey,
-        signature::{Schnorr, SchnorrAuthData},
+        signature::{Schnorr, SchnorrAuthData, Wots},
     };
 
     fn signed(seed: u8, message: &[u8; 32]) -> (PublicKey, SchnorrAuthData) {
@@ -251,5 +253,54 @@ mod tests {
             }),
             Err(AuthError::DisallowedRotation)
         );
+    }
+
+    #[test]
+    fn authenticate_dispatches_a_wots_key() {
+        let message = [1; 32];
+        let (sk, pk) = Wots::keygen(&[3; 32]);
+        let current = Wots::key_state(&pk);
+        let auth = Wots::sign(&sk, &message);
+        let next = Schnorr::key_state(&Schnorr::keygen(&[2; 32]).1);
+        assert_eq!(authenticate(&current, &message, &auth, &next), Ok(next));
+        assert_eq!(
+            authenticate(&current, &[2; 32], &auth, &next),
+            Err(AuthError::InvalidSignature)
+        );
+        assert_eq!(
+            authenticate(&current, &message, &auth[1..], &next),
+            Err(AuthError::Malformed)
+        );
+        let (_pk, schnorr_auth) = signed(0, &message);
+        assert_eq!(
+            authenticate(&current, &message, &schnorr_auth, &next),
+            Err(AuthError::Malformed),
+            "Schnorr authentication data against a WOTS+ key"
+        );
+    }
+
+    #[test]
+    fn a_wots_initial_key_authenticates_at_nonce_zero() {
+        let message = [1; 32];
+        let (sk, pk) = Wots::keygen(&[3; 32]);
+        let key = Wots::key_state(&pk);
+        let account_id = AccountId::for_initial_key(&key);
+        let auth_data = [
+            borsh::to_vec(&key).unwrap(),
+            Wots::sign(&sk, &message).to_vec(),
+        ]
+        .concat();
+        assert!(is_well_formed(account_id, &auth_data));
+        let (current, rest) = current_key(None, account_id, &auth_data).unwrap();
+        assert_eq!(current, key);
+        assert_eq!(authenticate(&current, &message, rest, &key), Ok(key));
+    }
+
+    #[test]
+    fn wots_authentication_data_is_well_formed() {
+        let (sk, _pk) = Wots::keygen(&[3; 32]);
+        let auth = Wots::sign(&sk, &[1; 32]);
+        assert!(is_well_formed(AccountId::new([1; 32]), &auth));
+        assert!(!is_well_formed(AccountId::new([1; 32]), &auth[1..]));
     }
 }

@@ -58,7 +58,7 @@ const _: fn(&PublicAccountEvidence) = |evidence| match evidence {
 };
 
 const _: fn(&KeyType) = |key_type| match key_type {
-    KeyType::Schnorr => {}
+    KeyType::Schnorr | KeyType::Wots => {}
 };
 
 pub(super) fn id(seed: u8) -> AccountId {
@@ -128,9 +128,9 @@ fn binding(seed: u8) -> RecoveryBinding {
     }
 }
 
-fn key_state(seed: u8) -> SigningKeyState {
+fn key_state(key_type: KeyType, seed: u8) -> SigningKeyState {
     SigningKeyState {
-        key_type: KeyType::Schnorr.into(),
+        key_type: key_type.into(),
         key_commitment: [seed; 32],
     }
 }
@@ -184,7 +184,7 @@ fn message<E>(seed: u8, execution: E) -> TransactionMessage<E> {
             max_fee: 5,
         }),
         admission_evidence: vec![
-            PublicAccountEvidence::Key(key_state(seed.wrapping_add(13))),
+            PublicAccountEvidence::Key(key_state(KeyType::Schnorr, seed.wrapping_add(13))),
             PublicAccountEvidence::Pda {
                 program: id(seed.wrapping_add(14)),
                 seed: PdaSeed::new([seed.wrapping_add(15); 32]),
@@ -197,11 +197,11 @@ fn witness_entries(seed: u8) -> Vec<WitnessEntry> {
     vec![
         WitnessEntry {
             auth_data: vec![seed],
-            next: key_state(seed.wrapping_add(1)),
+            next: key_state(KeyType::Schnorr, seed.wrapping_add(1)),
         },
         WitnessEntry {
             auth_data: vec![seed.wrapping_add(2)],
-            next: key_state(seed.wrapping_add(3)),
+            next: key_state(KeyType::Wots, seed.wrapping_add(3)),
         },
     ]
 }

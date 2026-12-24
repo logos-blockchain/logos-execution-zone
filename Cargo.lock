@@ -4086,6 +4086,7 @@ checksum = "9155a582abd142abc056962c29e3ce5ff2ad5469f4246b537ed42c5deba857da"
 dependencies = [
  "ctutils",
  "typenum",
+ "zeroize",
 ]
 
 [[package]]
@@ -5159,6 +5160,7 @@ source = "git+https://github.com/logos-blockchain/sponges?rev=3a56e99771beedf049
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
+ "hybrid-array",
  "risc0-zkvm",
 ]
 
@@ -10074,7 +10076,7 @@ dependencies = [
  "postcard",
  "rand 0.9.4",
  "risc0-zkp",
- "risc0-zkvm-platform",
+ "risc0-zkvm-platform 2.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "ruint",
  "semver",
  "serde",
@@ -10096,7 +10098,7 @@ dependencies = [
  "risc0-binfmt",
  "risc0-zkos-v1compat",
  "risc0-zkp",
- "risc0-zkvm-platform",
+ "risc0-zkvm-platform 2.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "rzup",
  "semver",
  "serde",
@@ -10320,7 +10322,7 @@ checksum = "b8b0b598ba7946354b10ca5c56e382de801e6c7fce9fccad0396ec436bc5072b"
 dependencies = [
  "include_bytes_aligned",
  "no_std_strings",
- "risc0-zkvm-platform",
+ "risc0-zkvm-platform 2.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -10347,7 +10349,7 @@ dependencies = [
  "rayon",
  "risc0-core",
  "risc0-sys",
- "risc0-zkvm-platform",
+ "risc0-zkvm-platform 2.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "sha2 0.10.9",
  "stability",
@@ -10390,7 +10392,7 @@ dependencies = [
  "risc0-groth16",
  "risc0-zkos-v1compat",
  "risc0-zkp",
- "risc0-zkvm-platform",
+ "risc0-zkvm-platform 2.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "rrs-lib",
  "rustc-demangle",
  "rzup",
@@ -10414,6 +10416,17 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "libm",
+ "num_enum",
+ "paste",
+ "stability",
+]
+
+[[package]]
+name = "risc0-zkvm-platform"
+version = "2.2.3"
+source = "git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b#b66f2ac0218b2fd51c80c483552062dbe27c5c9b"
+dependencies = [
+ "cfg-if",
  "num_enum",
  "paste",
  "stability",
@@ -11684,6 +11697,9 @@ name = "signature"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
+dependencies = [
+ "rand_core 0.10.1",
+]
 
 [[package]]
 name = "signature_core"
@@ -11712,6 +11728,7 @@ dependencies = [
  "k256",
  "lee_core",
  "sha2 0.10.9",
+ "slh-dsa",
  "thiserror 2.0.18",
  "zeroize",
 ]
@@ -11761,6 +11778,26 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "slh-dsa"
+version = "0.2.0"
+source = "git+https://github.com/logos-blockchain/signatures?rev=1447e54ef7b0b9260849d427ca18909c9cbc8bc7#1447e54ef7b0b9260849d427ca18909c9cbc8bc7"
+dependencies = [
+ "ctutils",
+ "digest 0.11.3",
+ "hmac 0.13.0",
+ "hybrid-array",
+ "keccak 0.2.0",
+ "rand_core 0.10.1",
+ "risc0-zkvm-platform 2.2.3 (git+https://github.com/logos-blockchain/risc0?rev=b66f2ac0218b2fd51c80c483552062dbe27c5c9b)",
+ "sha2 0.11.0",
+ "shake",
+ "signature 3.0.0",
+ "typenum",
+ "zerocopy",
+ "zeroize",
+]
 
 [[package]]
 name = "slotmap"

@@ -233,6 +233,10 @@ logos-blockchain-zone-sdk-module-backend = { git = "https://github.com/logos-blo
 logos-rust-sdk = { git = "https://github.com/logos-co/logos-rust-sdk", rev = "b572e8172ca512b41c102d555f00258b859629c0" }
 
 keycard-rs = { git = "https://github.com/keycard-tech/keycard-rs", rev = "9535a657ba04b1e6916de51777e22b4837c1a84d" }
+slh-dsa = { git = "https://github.com/logos-blockchain/signatures", rev = "1447e54ef7b0b9260849d427ca18909c9cbc8bc7", default-features = false, features = [
+  "hazmat",
+  "zeroize",
+] }
 
 rocksdb = { version = "0.24.0", default-features = false, features = [
   "snappy",

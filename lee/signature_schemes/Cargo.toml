@@ -13,6 +13,7 @@ lee_core.workspace = true
 borsh.workspace = true
 k256.workspace = true
 sha2.workspace = true
+slh-dsa.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
 

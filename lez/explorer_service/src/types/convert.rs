@@ -317,6 +317,7 @@ impl From<lee::public_transaction::WitnessEntry> for WitnessEntry {
             next: SigningKeyState {
                 key_type: match lee::signature::KeyType::try_from(key_type) {
                     Ok(lee::signature::KeyType::Schnorr) => KeyType::Schnorr,
+                    Ok(lee::signature::KeyType::Wots) => KeyType::Wots,
                     Err(_) => KeyType::Unknown(key_type),
                 },
                 key_commitment,

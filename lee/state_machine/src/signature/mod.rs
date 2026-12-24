@@ -14,6 +14,7 @@ pub use signing_keys::{
     PrivateSigner, PublicAccountSecret, Signer, initial_key, key_state, private_initial_key,
     private_key_state, public_account_id, signing_key,
 };
+pub use wots::{WOTS_LEAVES, Wots, WotsAuthData, WotsPublicKey, WotsSecretKey};
 
 mod private_key;
 pub mod program;
@@ -21,6 +22,7 @@ mod public_key;
 mod scheme;
 mod schnorr;
 mod signing_keys;
+mod wots;
 
 #[derive(
     Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize, SerializeDisplay, DeserializeFromStr,

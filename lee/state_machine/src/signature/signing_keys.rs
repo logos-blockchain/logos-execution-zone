@@ -10,7 +10,9 @@ use serde_with::{DeserializeFromStr, SerializeDisplay};
 use signature_schemes::SecretDomain;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use super::{INITIAL_KEY_TYPE, KeyScheme, KeyType, Schnorr, SignatureScheme as _};
+use super::{
+    INITIAL_KEY_TYPE, KeyScheme, KeyType, Schnorr, SignatureScheme as _, Wots, WotsSecretKey,
+};
 use crate::{PrivateKey, PublicKey};
 
 /// A public account's secret: the root its signing keys are derived from, one per rotation count.
@@ -58,6 +60,7 @@ impl PublicAccountSecret {
 
 enum SigningSecret {
     Schnorr(PrivateKey),
+    Wots(WotsSecretKey),
 }
 
 /// One signer of a transaction: its key at its account's rotation count, and the key it rotates to.
@@ -93,6 +96,10 @@ impl SigningSecret {
                 let (sk, pk) = keygen::<Schnorr>(domain, secret, rotation_count);
                 (Self::Schnorr(sk), Schnorr::key_state(&pk))
             }
+            KeyType::Wots => {
+                let (sk, pk) = keygen::<Wots>(domain, secret, rotation_count);
+                (Self::Wots(sk), Wots::key_state(&pk))
+            }
         }
     }
 
@@ -103,7 +110,19 @@ impl SigningSecret {
                 &Schnorr::sign(sk, message_with_keys),
             )
             .to_vec(),
+            Self::Wots(sk) => Wots::sign(sk, message_with_keys).to_vec(),
         }
+    }
+
+    fn with_leaf(self, leaf: u8) -> Self {
+        match self {
+            Self::Wots(sk) => Self::Wots(sk.with_leaf(leaf)),
+            Self::Schnorr(_) => self,
+        }
+    }
+
+    const fn has_leaves(&self) -> bool {
+        matches!(self, Self::Wots(_))
     }
 }
 
@@ -131,6 +150,23 @@ impl Signer {
             initial,
             next: key_state(secret, next, next_count),
         }
+    }
+
+    /// Signs with leaf `leaf` of a WOTS+ key's tree; any other key has one key per rotation count.
+    ///
+    /// # Panics
+    ///
+    /// If the key is WOTS+ and `leaf` is not below [`super::WOTS_LEAVES`].
+    #[must_use]
+    pub fn with_leaf(mut self, leaf: u8) -> Self {
+        self.secret = self.secret.with_leaf(leaf);
+        self
+    }
+
+    /// Whether the key signs with one of a tree's leaves, see [`Self::with_leaf`].
+    #[must_use]
+    pub const fn has_leaves(&self) -> bool {
+        self.secret.has_leaves()
     }
 
     #[must_use]
@@ -182,6 +218,23 @@ impl PrivateSigner {
             current: current_key,
             next: private_key_state(ask, next, next_count),
         }
+    }
+
+    /// Signs with leaf `leaf` of a WOTS+ key's tree, as [`Signer::with_leaf`].
+    ///
+    /// # Panics
+    ///
+    /// If the key is WOTS+ and `leaf` is not below [`super::WOTS_LEAVES`].
+    #[must_use]
+    pub fn with_leaf(mut self, leaf: u8) -> Self {
+        self.secret = self.secret.with_leaf(leaf);
+        self
+    }
+
+    /// Whether the key signs with one of a tree's leaves.
+    #[must_use]
+    pub const fn has_leaves(&self) -> bool {
+        self.secret.has_leaves()
     }
 
     #[must_use]
@@ -279,7 +332,7 @@ mod tests {
     use hex_literal::hex;
 
     use super::*;
-    use crate::signature::{Schnorr, authenticate, current_key};
+    use crate::signature::{Schnorr, WOTS_LEAVES, authenticate, current_key};
 
     #[test]
     fn signing_key_is_deterministic() {
@@ -420,6 +473,57 @@ mod tests {
         );
         assert_eq!(
             signature_schemes::verify(&signer.current(), &digest, &signer.auth_data(&digest)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_wots_signer_signs_with_the_chosen_leaf() {
+        let secret = PublicAccountSecret::new([7; 32]);
+        let signer = || Signer::new(&secret, RotationCount(1), KeyType::Wots, KeyType::Wots);
+        assert!(signer().has_leaves());
+        let last = WOTS_LEAVES - 1;
+        let auth_data = signer().with_leaf(last).auth_data(&[1; 32]);
+        assert_eq!(auth_data[0], last);
+        assert_ne!(auth_data, signer().auth_data(&[1; 32]));
+        let current = key_state(&secret, KeyType::Wots, RotationCount(1));
+        assert_eq!(
+            authenticate(&current, &[1; 32], &auth_data, &signer().next()),
+            Ok(signer().next())
+        );
+    }
+
+    #[test]
+    fn a_schnorr_signer_ignores_the_leaf() {
+        let secret = PublicAccountSecret::new([7; 32]);
+        let signer = || {
+            Signer::new(
+                &secret,
+                RotationCount(1),
+                KeyType::Schnorr,
+                KeyType::Schnorr,
+            )
+        };
+        assert!(!signer().has_leaves());
+        let current = key_state(&secret, KeyType::Schnorr, RotationCount(1));
+        let auth_data = signer().with_leaf(WOTS_LEAVES).auth_data(&[1; 32]);
+        assert_eq!(
+            authenticate(&current, &[1; 32], &auth_data, &signer().next()),
+            Ok(signer().next())
+        );
+    }
+
+    #[test]
+    fn a_wots_private_signer_signs_with_the_chosen_leaf() {
+        let ask = AuthorizationSecretKey([7; 32]);
+        let digest = [1; 32];
+        let signer = PrivateSigner::new(&ask, RotationCount(2), KeyType::Wots, KeyType::Wots)
+            .with_leaf(WOTS_LEAVES - 1);
+        assert!(signer.has_leaves());
+        let auth_data = signer.auth_data(&digest);
+        assert_eq!(auth_data[0], WOTS_LEAVES - 1);
+        assert_eq!(
+            signature_schemes::verify(&signer.current(), &digest, &auth_data),
             Ok(())
         );
     }
