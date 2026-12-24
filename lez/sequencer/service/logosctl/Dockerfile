@@ -20,7 +20,7 @@ FROM scratch AS lez_core_lgx
 # BUILD IMAGE
 # ===========================
 
-FROM debian:trixie-slim AS builder
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS builder
 
 ARG LOGOSCTL_VERSION
 ARG LOGOSCTL_SHA256_X86_64
@@ -63,7 +63,7 @@ RUN --mount=type=bind,from=lez_core_lgx,target=/local-lgx \
 # SEQUENCER IMAGE
 # ===========================
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 LABEL source="https://github.com/logos-blockchain/logos-execution-zone" \
   description="LEZ sequencer, run by logosctl with the lez_core module"
