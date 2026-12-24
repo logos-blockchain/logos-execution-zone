@@ -15,20 +15,23 @@ use lee::{
     },
     public_transaction,
     signature::{
-        KeyType, PublicAccountSecret, Signer, initial_key, key_state, program::SetKeyError,
+        KeyType, PrivateSigner, PublicAccountSecret, Signer, initial_key, key_state,
+        private_key_state, program::SetKeyError,
     },
     test_utils::{
-        TestPrivateKeys, TestSigner, execute_and_prove, init_witness, no_seal, update_witness,
+        TestPrivateKeys, TestSigner, execute_and_prove, init_witness, no_seal, private_witness,
+        update_witness,
     },
 };
 use lee_core::{
-    AuthorizationSecretKey, Commitment, Nullifier, ProvingInput, RootCall, SenderPresentation,
+    AuthorizationSecretKey, Commitment, Nullifier, NullifierWitness, ProvingInput, RegularKey,
+    RootCall, SenderPresentation, WitnessKind,
     account::{Actor, ActorState, Nonce},
     execution_state::{Authority, BoundaryStep, PublicExecutionContext, TransactionEntry},
     signing_key::{RotationCount, SignatureState, signature_program_id},
 };
 use programs::signature_program;
-use signature_core::{AccountRotation, Message as SignatureGuestMessage};
+use signature_core::{AccountRotation, Message as SignatureGuestMessage, PrivateAccountRotation};
 use test_guest_core::Script;
 
 /// Where the guest runs: the root actor's private account, and how it enters the proof.
@@ -715,4 +718,276 @@ fn the_disclosed_sender_is_the_signature_program() {
             &signature_state(&secret, RotationCount(4))
         );
     }
+}
+
+/// Both private accounts in state at their initialization commitments.
+fn private_state(accounts: &[(&TestPrivateKeys, &Account)]) -> V03State {
+    V03State::new()
+        .with_programs([test_programs::scripted()])
+        .with_programs_at([(signature_program_id(), signature_program(), false)])
+        .with_private_accounts(accounts.iter().map(|(keys, account)| {
+            (
+                Commitment::new(&keys.account_id(), account),
+                Nullifier::for_account_initialization(&keys.account_id(), &keys.nsk()),
+            )
+        }))
+}
+
+fn membership(
+    state: &V03State,
+    keys: &TestPrivateKeys,
+    account: &Account,
+) -> lee_core::MembershipProof {
+    state
+        .get_proof_for_commitment(&Commitment::new(&keys.account_id(), account))
+        .expect("the account's commitment is in state")
+}
+
+/// `account` after a spend by `keys` whose signature actor ends at `key` and `rotation_count`.
+fn private_after(
+    keys: &TestPrivateKeys,
+    account: &Account,
+    key: lee_core::signing_key::SigningKeyState,
+    rotation_count: RotationCount,
+) -> Account {
+    Account {
+        nonce: account.nonce.private_account_nonce_increment(&keys.nsk()),
+        ..account.clone()
+    }
+    .with_actor_state(
+        signature_program_id(),
+        SignatureState {
+            key,
+            rotation_count,
+        }
+        .encode(),
+    )
+}
+
+fn holds(state: &V03State, keys: &TestPrivateKeys, account: &Account) -> bool {
+    state
+        .get_proof_for_commitment(&Commitment::new(&keys.account_id(), account))
+        .is_some()
+}
+
+/// Proves `input` with the signature guest and the scripted program, with no public signers.
+fn prove_private(state_input: ProvingInput) -> PrivacyPreservingTransaction {
+    let (output, proof) = execute_and_prove(
+        state_input,
+        &Simulation::default(),
+        &ProgramCatalog::from([
+            (signature_program_id(), signature_program()),
+            (scripted_id(), test_programs::scripted()),
+        ]),
+        |_| SenderPresentation::Canonical,
+        |_, _| false,
+        no_seal,
+    )
+    .unwrap();
+    let message = Message::from_circuit_output(BTreeMap::new(), output);
+    PrivacyPreservingTransaction::new(
+        message.clone(),
+        WitnessSet::sign(&message, proof, &[0; 32], &[]),
+    )
+}
+
+fn private_rotation_input(
+    payer_witness: lee_core::PrivateWitness,
+    payer: &TestPrivateKeys,
+    rotated: Vec<lee_core::PrivateWitness>,
+    rotations: Vec<PrivateAccountRotation>,
+) -> ProvingInput {
+    let mut private_witnesses = vec![payer_witness];
+    private_witnesses.extend(rotated);
+    ProvingInput {
+        claims: Vec::new(),
+        root: TransactionEntry::Sync(RootCall {
+            to: Actor::new(payer.account_id(), signature_program_id()),
+            message: borsh::to_vec(&SignatureGuestMessage::PrivateManualRotation { rotations })
+                .unwrap(),
+        }),
+        public_context: PublicExecutionContext::default(),
+        private_witnesses,
+        dummy_inputs: Vec::new(),
+        ciphertext_padding: None,
+        recoveries: Vec::new(),
+        private_promotions: std::collections::BTreeSet::new(),
+        fee: None,
+    }
+}
+
+fn rotation_of(keys: &TestPrivateKeys, rotation_count: RotationCount) -> PrivateAccountRotation {
+    PrivateAccountRotation {
+        ask: keys.ask.0,
+        vpk: keys.vpk(),
+        account: keys.account_id(),
+        rotation_count,
+        next: private_key_state(&keys.ask, KeyType::Schnorr, rotation_count),
+    }
+}
+
+#[test]
+fn a_private_manual_rotation_rewrites_the_private_signature_actor() {
+    let (payer, payer_account) = (private_keys(13), Account::funded(100));
+    let (target, target_account) = (private_keys(31), Account::funded(50));
+    let mut state = private_state(&[(&payer, &payer_account), (&target, &target_account)]);
+
+    let target_witness = private_witness(
+        &target,
+        RegularKey::Nullifying(target.nsk()),
+        NullifierWitness::Update {
+            account: target_account.clone(),
+            membership_proof: membership(&state, &target, &target_account),
+        },
+    );
+    let tx = prove_private(private_rotation_input(
+        update_witness(
+            &payer,
+            payer_account.clone(),
+            membership(&state, &payer, &payer_account),
+        ),
+        &payer,
+        vec![target_witness],
+        vec![rotation_of(&target, RotationCount(1))],
+    ));
+    state
+        .transition_from_privacy_preserving_transaction(&tx, 1, 0)
+        .unwrap();
+
+    let next = private_key_state(&target.ask, KeyType::Schnorr, RotationCount(1));
+    assert!(holds(
+        &state,
+        &target,
+        &private_after(&target, &target_account, next, RotationCount(1))
+    ));
+}
+
+#[test]
+fn the_rotated_private_account_signs_with_its_new_key_next() {
+    let (payer, payer_account) = (private_keys(13), Account::funded(100));
+    let (target, target_account) = (private_keys(31), Account::funded(50));
+    let mut state = private_state(&[(&payer, &payer_account), (&target, &target_account)]);
+    let target_witness = private_witness(
+        &target,
+        RegularKey::Nullifying(target.nsk()),
+        NullifierWitness::Update {
+            account: target_account.clone(),
+            membership_proof: membership(&state, &target, &target_account),
+        },
+    );
+    let rotation = prove_private(private_rotation_input(
+        update_witness(
+            &payer,
+            payer_account.clone(),
+            membership(&state, &payer, &payer_account),
+        ),
+        &payer,
+        vec![target_witness],
+        vec![rotation_of(&target, RotationCount(1))],
+    ));
+    state
+        .transition_from_privacy_preserving_transaction(&rotation, 1, 0)
+        .unwrap();
+    let rotated = private_after(
+        &target,
+        &target_account,
+        private_key_state(&target.ask, KeyType::Schnorr, RotationCount(1)),
+        RotationCount(1),
+    );
+
+    // The target authorizes a root call: the guest verifies its signature under the key the
+    // rotation wrote, at count 1, and moves it to count 2.
+    let mut witness = update_witness(
+        &target,
+        rotated.clone(),
+        membership(&state, &target, &rotated),
+    );
+    witness.signer_programs = std::collections::BTreeSet::from([scripted_id()]);
+    let spend = prove_private(ProvingInput {
+        root: TransactionEntry::Sync(RootCall {
+            to: Actor::new(target.account_id(), scripted_id()),
+            message: borsh::to_vec(&Script::default()).unwrap(),
+        }),
+        ..private_rotation_input(witness, &target, Vec::new(), Vec::new())
+    });
+    state
+        .transition_from_privacy_preserving_transaction(&spend, 2, 0)
+        .unwrap();
+
+    assert!(holds(
+        &state,
+        &target,
+        &private_after(
+            &target,
+            &rotated,
+            private_key_state(&target.ask, KeyType::Schnorr, RotationCount(2)),
+            RotationCount(2),
+        )
+    ));
+}
+
+#[test]
+fn a_payer_rotating_itself_must_sign_with_the_new_key() {
+    let (payer, payer_account) = (private_keys(13), Account::funded(100));
+    let state = private_state(&[(&payer, &payer_account)]);
+    let input = || {
+        private_rotation_input(
+            update_witness(
+                &payer,
+                payer_account.clone(),
+                membership(&state, &payer, &payer_account),
+            ),
+            &payer,
+            Vec::new(),
+            vec![rotation_of(&payer, RotationCount(1))],
+        )
+    };
+
+    // Signed under the key it held before: the `Authorize` entry runs last, after the
+    // rotation's `SetKey`, and verifies under the new key.
+    let stale = execute_and_prove(
+        input(),
+        &Simulation::default(),
+        &ProgramCatalog::from([(signature_program_id(), signature_program())]),
+        |_| SenderPresentation::Canonical,
+        |_, _| false,
+        no_seal,
+    );
+    assert!(stale.is_err());
+
+    // Signed under the rotated-in key, the transaction proves and lands at count 2.
+    let mut signed = input();
+    let signer = PrivateSigner::new(
+        &payer.ask,
+        RotationCount(1),
+        KeyType::Schnorr,
+        KeyType::Schnorr,
+    );
+    let WitnessKind::Regular {
+        key: RegularKey::Authorized { auth, .. },
+        ..
+    } = &mut signed.private_witnesses[0].kind
+    else {
+        panic!("the payer's witness signs");
+    };
+    auth.next = signer.next();
+    let digest = signed.private_authorization_digest();
+    let WitnessKind::Regular {
+        key: RegularKey::Authorized { auth, .. },
+        ..
+    } = &mut signed.private_witnesses[0].kind
+    else {
+        panic!("the payer's witness signs");
+    };
+    auth.auth_data = signer.auth_data(&digest);
+    let mut state = state;
+    let tx = prove_private(signed);
+    state
+        .transition_from_privacy_preserving_transaction(&tx, 1, 0)
+        .unwrap();
+    assert!(holds(
+        &state,
+        &payer,
+        &private_after(&payer, &payer_account, signer.next(), RotationCount(2))
+    ));
 }

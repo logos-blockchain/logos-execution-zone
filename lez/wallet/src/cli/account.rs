@@ -110,12 +110,13 @@ pub enum AccountSubcommand {
         #[arg(long)]
         account_id: CliAccountMention,
     },
-    /// Replace the keys of public accounts without signing with them, in one privacy
-    /// transaction: for a key that is exhausted or unsafe. The accounts' nonces do not change.
+    /// Replace the keys of public or private accounts without signing with them, in one privacy
+    /// transaction: for a key that is exhausted or unsafe. A public account's nonce does not
+    /// change. Public and private accounts rotate in separate transactions.
     #[command(name = "rotate-key")]
     RotateKey {
-        /// A public account this wallet holds; repeat to rotate several at once. Accounts
-        /// rotated together are linked to each other on chain.
+        /// An account this wallet holds, all public or all private; repeat to rotate several at
+        /// once. Public accounts rotated together are linked to each other on chain.
         #[arg(long = "account", required = true)]
         accounts: Vec<CliAccountMention>,
         /// A private account this wallet holds, which pays the fee and runs the rotation.
@@ -364,15 +365,20 @@ impl AccountSubcommand {
         fee_payer: &CliAccountMention,
         wallet_core: &mut WalletCore<C>,
     ) -> Result<SubcommandReturnValue> {
-        let accounts = accounts
-            .iter()
-            .map(|mention| match mention.resolve(wallet_core.storage())? {
-                AccountIdWithPrivacy::Public(account) => Ok(account),
-                AccountIdWithPrivacy::Private(_) => {
-                    anyhow::bail!("Only a public account's key can be rotated: {mention}")
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut public = Vec::new();
+        let mut private = Vec::new();
+        for mention in accounts {
+            match mention.resolve(wallet_core.storage())? {
+                AccountIdWithPrivacy::Public(account) => public.push(account),
+                AccountIdWithPrivacy::Private(account) => private.push(account),
+            }
+        }
+        if !public.is_empty() && !private.is_empty() {
+            anyhow::bail!(
+                "Rotate public and private accounts in separate transactions: one manual rotation \
+                 takes one kind"
+            );
+        }
         let AccountIdWithPrivacy::Private(fee_payer) = fee_payer.resolve(wallet_core.storage())?
         else {
             anyhow::bail!(
@@ -380,9 +386,15 @@ impl AccountSubcommand {
                  rotated accounts"
             );
         };
-        let tx_hash = Signature(wallet_core)
-            .manual_rotation(&accounts, fee_payer)
-            .await?;
+        let tx_hash = if private.is_empty() {
+            Signature(wallet_core)
+                .manual_rotation(&public, fee_payer)
+                .await?
+        } else {
+            Signature(wallet_core)
+                .private_manual_rotation(&private, fee_payer)
+                .await?
+        };
         wallet_core.finish_transaction(tx_hash).await
     }
 

@@ -8,27 +8,43 @@
 use anyhow::{Context as _, Result};
 use integration_tests::{
     TestContext, private_mention, public_mention,
-    utils::{get_account, new_account, send, wait_for_inclusion},
+    utils::{get_account, new_account, send, sync_private, wait_for_inclusion},
 };
 use lee::{
     AccountId,
-    signature::{KeyType, PublicAccountSecret},
+    signature::{KeyType, PublicAccountSecret, private_key_state},
 };
 use lee_core::{
     account::{ActorState, Nonce},
     signing_key::{RotationCount, SignatureState, signature_program_id},
 };
 use tokio::test;
-use wallet::cli::{Command, SubcommandReturnValue, account::AccountSubcommand, execute_subcommand};
+use wallet::cli::{
+    CliAccountMention, Command, SubcommandReturnValue, account::AccountSubcommand,
+    execute_subcommand,
+};
 
-/// Rotates `accounts`, paid by `fee_payer`, and waits for inclusion.
+/// Rotates the public `accounts`, paid by `fee_payer`, and waits for inclusion.
 async fn rotate_key(
     ctx: &mut TestContext,
     accounts: &[AccountId],
     fee_payer: AccountId,
 ) -> Result<()> {
+    rotate_mentions(
+        ctx,
+        accounts.iter().copied().map(public_mention).collect(),
+        fee_payer,
+    )
+    .await
+}
+
+async fn rotate_mentions(
+    ctx: &mut TestContext,
+    accounts: Vec<CliAccountMention>,
+    fee_payer: AccountId,
+) -> Result<()> {
     let command = Command::Account(AccountSubcommand::RotateKey {
-        accounts: accounts.iter().copied().map(public_mention).collect(),
+        accounts,
         fee_payer: private_mention(fee_payer),
     });
     let SubcommandReturnValue::TransactionExecuted { tx_hash } =
@@ -179,6 +195,67 @@ async fn a_fresh_account_is_rotated_manually_at_nonce_zero() -> Result<()> {
     assert_eq!(
         ctx.wallet().current_signing_key(account).await?,
         (KeyType::Schnorr, RotationCount(1))
+    );
+    Ok(())
+}
+
+/// The signature state the wallet holds for its private `account`.
+fn private_signature_state(
+    ctx: &TestContext,
+    account: AccountId,
+) -> Result<Option<SignatureState>> {
+    let found = ctx
+        .wallet()
+        .storage()
+        .key_chain()
+        .private_account(account)
+        .context("the wallet owns the private account")?;
+    Ok(SignatureState::stored(
+        found.account.data.actor_state(signature_program_id()),
+    )?)
+}
+
+#[test]
+async fn a_private_account_is_rotated_manually_then_spends() -> Result<()> {
+    let mut ctx = TestContext::new().await?;
+    let account = ctx.existing_private_accounts()[1];
+    let fee_payer = ctx.existing_private_accounts()[0];
+    let receiver = ctx.existing_public_accounts()[0];
+    let ask = ctx
+        .wallet()
+        .storage()
+        .key_chain()
+        .private_account(account)
+        .context("the wallet owns the private account")?
+        .key_chain
+        .private_key_holder
+        .authorization_secret_key;
+    let count = SignatureState::count_of(private_signature_state(&ctx, account)?);
+
+    rotate_mentions(&mut ctx, vec![private_mention(account)], fee_payer).await?;
+    sync_private(&mut ctx).await?;
+    assert_eq!(
+        private_signature_state(&ctx, account)?,
+        Some(SignatureState {
+            key: private_key_state(&ask, KeyType::Schnorr, plus(count, 1)),
+            rotation_count: plus(count, 1),
+        }),
+        "the private key is replaced"
+    );
+
+    let tx_hash = send(
+        &mut ctx,
+        private_mention(account),
+        public_mention(receiver),
+        1,
+    )
+    .await?;
+    wait_for_inclusion(&ctx, tx_hash).await?;
+    sync_private(&mut ctx).await?;
+    assert_eq!(
+        private_signature_state(&ctx, account)?.map(|state| state.rotation_count),
+        Some(plus(count, 2)),
+        "the rotated key signed"
     );
     Ok(())
 }

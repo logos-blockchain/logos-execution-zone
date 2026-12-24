@@ -3,7 +3,7 @@
 
 use lee_core::{
     program::{ReceiveInput, Response, Transition},
-    signing_key::{RotationCount, SignatureMessage, SignatureState},
+    signing_key::{RotationCount, SetKeyRefusal, SignatureMessage, SignatureState},
 };
 use signature_schemes::KeyType;
 use thiserror::Error;
@@ -23,6 +23,17 @@ pub enum SetKeyError {
         sent: RotationCount,
         stored: RotationCount,
     },
+}
+
+impl From<SetKeyRefusal> for SetKeyError {
+    fn from(refusal: SetKeyRefusal) -> Self {
+        match refusal {
+            SetKeyRefusal::InvalidState => Self::InvalidState,
+            SetKeyRefusal::StaleRotationCount { sent, stored } => {
+                Self::StaleRotationCount { sent, stored }
+            }
+        }
+    }
 }
 
 /// Handles a message to an account's signature actor.
@@ -60,19 +71,7 @@ fn handle_message_with(
     if !KeyType::try_from(next.key_type).is_ok_and(is_allowed) {
         return Err(SetKeyError::DisallowedRotation);
     }
-    let stored = SignatureState::count_of(
-        SignatureState::stored(&input.pre_state).map_err(|_err| SetKeyError::InvalidState)?,
-    );
-    if stored.0.checked_add(1) != Some(rotation_count.0) {
-        return Err(SetKeyError::StaleRotationCount {
-            sent: rotation_count,
-            stored,
-        });
-    }
-    let state = SignatureState {
-        key: next,
-        rotation_count,
-    };
+    let state = SignatureState::after_set_key(&input.pre_state, rotation_count, next)?;
     Ok(Response::set_state(state.encode()).into_transition(input.clone()))
 }
 

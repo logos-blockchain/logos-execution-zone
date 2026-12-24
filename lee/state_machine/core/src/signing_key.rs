@@ -169,6 +169,38 @@ impl SignatureState {
     pub fn count_of(stored: Option<Self>) -> RotationCount {
         stored.map_or(RotationCount(0), |state| state.rotation_count)
     }
+
+    /// The state a `SetKey` at `rotation_count` writes over `pre_state`. The caller checks the
+    /// next key's type.
+    pub fn after_set_key(
+        pre_state: &ActorState,
+        rotation_count: RotationCount,
+        next: SigningKeyState,
+    ) -> Result<Self, SetKeyRefusal> {
+        let stored =
+            Self::count_of(Self::stored(pre_state).map_err(|_err| SetKeyRefusal::InvalidState)?);
+        if stored.0.checked_add(1) != Some(rotation_count.0) {
+            return Err(SetKeyRefusal::StaleRotationCount {
+                sent: rotation_count,
+                stored,
+            });
+        }
+        Ok(Self {
+            key: next,
+            rotation_count,
+        })
+    }
+}
+
+#[derive(thiserror::Error, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetKeyRefusal {
+    #[error("undecodable signature actor state")]
+    InvalidState,
+    #[error("rotation count {sent} is not one past the stored count {stored}", sent = .sent.0, stored = .stored.0)]
+    StaleRotationCount {
+        sent: RotationCount,
+        stored: RotationCount,
+    },
 }
 
 /// What every authorizing private witness signs: `SHA256(DS_PRIVATE_AUTH || SHA256(borsh(root))
@@ -322,6 +354,46 @@ mod tests {
         assert_eq!(
             borsh::from_slice::<SignatureMessage>(&bytes).unwrap(),
             message
+        );
+    }
+
+    #[test]
+    fn a_set_key_applies_only_at_one_past_the_stored_count() {
+        let next = SigningKeyState {
+            key_type: 0,
+            key_commitment: [4; 32],
+        };
+        let stored = SignatureState {
+            key: TEST_INITIAL_KEY,
+            rotation_count: RotationCount(3),
+        }
+        .encode();
+        assert_eq!(
+            SignatureState::after_set_key(&stored, RotationCount(4), next),
+            Ok(SignatureState {
+                key: next,
+                rotation_count: RotationCount(4),
+            })
+        );
+        for sent in [3, 5] {
+            assert_eq!(
+                SignatureState::after_set_key(&stored, RotationCount(sent), next),
+                Err(SetKeyRefusal::StaleRotationCount {
+                    sent: RotationCount(sent),
+                    stored: RotationCount(3),
+                })
+            );
+        }
+        assert_eq!(
+            SignatureState::after_set_key(&ActorState::empty(), RotationCount(1), next),
+            Ok(SignatureState {
+                key: next,
+                rotation_count: RotationCount(1),
+            })
+        );
+        assert_eq!(
+            SignatureState::after_set_key(&ActorState::from(vec![1, 2, 3]), RotationCount(1), next),
+            Err(SetKeyRefusal::InvalidState)
         );
     }
 

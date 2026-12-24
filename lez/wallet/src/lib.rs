@@ -4408,6 +4408,45 @@ mod tests {
         assert!(error.contains("named twice"), "{error}");
     }
 
+    #[tokio::test]
+    async fn private_manual_rotation_refuses_the_fee_payer_as_a_rotated_account() {
+        let (mut wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        let (payer, _) = wallet.create_new_account_private(None);
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .private_manual_rotation(&[payer], payer)
+                .await,
+        );
+        assert!(error.contains("would pay the fee and be rotated"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn private_manual_rotation_refuses_an_account_the_wallet_does_not_own() {
+        let (mut wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        let (payer, _) = wallet.create_new_account_private(None);
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .private_manual_rotation(&[AccountId::new([2; 32])], payer)
+                .await,
+        );
+        assert!(error.contains("does not own"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn private_manual_rotation_refuses_no_accounts() {
+        let (mut wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        let (payer, _) = wallet.create_new_account_private(None);
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .private_manual_rotation(&[], payer)
+                .await,
+        );
+        assert!(error.contains("at least one account"), "{error}");
+    }
+
     #[test]
     fn a_transaction_setting_one_of_its_signers_keys_is_refused() {
         let signer = AccountId::new([2; 32]);
