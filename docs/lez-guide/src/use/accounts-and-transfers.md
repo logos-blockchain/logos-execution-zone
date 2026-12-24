@@ -193,6 +193,16 @@ Dave's account held nothing and still paid its own fee: 20,000,000 less its rese
 
 So a payment to a stranger usually costs two fees, one on each side; here the recipient's came out of what they were sent. A credit swept into a later private send of theirs costs no extra fee.
 
+## Rotating a key
+
+```bash
+wallet account rotate-key --account <account> --fee-payer Private/<payer>
+```
+
+Every spend already moves an account to a fresh key. `rotate-key` replaces a key without one, for a key that is exhausted or unsafe ([Rotating a key manually](../build/keys-and-rotation.md#rotating-a-key-manually)). Repeat `--account` to rotate several accounts at once, all public or all private: a mix fails with `Rotate public and private accounts in separate transactions`. Public accounts rotated together are linked to each other on chain.
+
+The fee payer is a private account this wallet holds, and not one being rotated, since paying signs with the key being replaced: `<id> would pay the fee and be rotated: paying signs with the key being replaced. Pay from another private account`. A private account must be a regular one this wallet owns. Run `wallet account sync-private --yes` afterwards to pick up a rotated private account's new state.
+
 ## Reading the result
 
 ```bash

@@ -56,9 +56,19 @@ The nonce went from 9 to 10, the key changed from `00e927d5…` to `005cf79f…`
 
 A regular private account signs too, inside its proof. Its id commits to its initial key, derived from its authorization secret key `ask` ([Derivations](../reference/derivations.md#keys)), and the signature program holds its current key and rotation count in the account's private state, so the record and every rotation stay off chain.
 
-`ask` never reaches the prover. A [private witness](transactions.md#private-transactions) that authorizes carries the nullifier secret key, a signature and the account's next key (`PrivateAuthorization`, `lee/state_machine/core/src/circuit_io.rs`). For each such witness the executor sends the account's signature actor one `Authorize` message, after the root call and the fee and before any other rotation. All private signers sign one digest, covering the transaction's root call and every private signer's next key in witness order (`private_authorization_digest`, `lee/state_machine/core/src/signing_key.rs`). The signature program's guest, run in the proof, checks the signature against the stored key, or against the initial key when none is stored, and stores the next key at one past the rotation count (`lez/programs/signature/core/src/lib.rs`). A wrong signature fails the proof.
+Signing does not hand `ask` to the prover. A [private witness](transactions.md#private-transactions) that authorizes carries the nullifier secret key, a signature and the account's next key (`PrivateAuthorization`, `lee/state_machine/core/src/circuit_io.rs`). For each such witness the executor sends the account's signature actor one `Authorize` message, after the root call and the fee and before any other rotation. All private signers sign one digest, covering the transaction's root call and every private signer's next key in witness order (`private_authorization_digest`, `lee/state_machine/core/src/signing_key.rs`). The signature program's guest, run in the proof, checks the signature against the stored key, or against the initial key when none is stored, and stores the next key at one past the rotation count (`lez/programs/signature/core/src/lib.rs`). A wrong signature fails the proof.
 
 A witness that only nullifies, as a recipient's does, does not sign, and its key does not rotate.
+
+A private transaction whose public part fails still rotates its fee payer: the [fee fallback](transactions.md#private-fees) holds the payer's state after the fee and its rotation. The other private signers keep their keys.
+
+A group's shared account is a regular account whose members derive one `ask`, so any member signs for it. Nothing checks that its next key is the one derived from `ask`, so one member can rotate it to a key the others lack.
+
+## Rotating a key manually
+
+`wallet account rotate-key` replaces keys without a spend, for a key that is exhausted or unsafe. The root call is a message to the signature program, whose guest runs in the proof. From each account's secret, a public account's key secret or a private account's `ask`, it rebuilds the account id, refuses a secret that does not own it, and sends the account's signature actor `SetKey { rotation_count, next }` (`ManualRotation`, `PrivateManualRotation`, `lez/programs/signature/core/src/lib.rs`). The prover therefore sees the secret; the reference wallet proves on the owner's machine. `SetKey` applies only at one past the stored rotation count, so it cannot be replayed (`SignatureState::after_set_key`, `lee/state_machine/core/src/signing_key.rs`). A public account's nonce does not change.
+
+Another private account pays the fee, because paying signs with the payer's current key, the one a rotation retires. The wallet refuses a payer among the rotated accounts. The protocol accepts one: the root call's `SetKey` runs before the payer's `Authorize`, so the payer signs with the key it rotates to. Public and private accounts rotate in separate transactions, and public accounts rotated together are linked to each other on chain.
 
 ## What a transaction carries
 
