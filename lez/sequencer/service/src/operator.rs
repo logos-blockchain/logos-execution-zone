@@ -1,8 +1,10 @@
-//! The `setup`, `stake`, `approve-admission`, `unstake`, `vote-params` and
+//! The `setup`, `genesis-stake`, `stake`, `approve-admission`, `unstake`, `vote-params` and
 //! `withdraw-params-vote` commands.
 #![expect(
     clippy::print_stdout,
-    reason = "these commands report to the operator on stdout"
+    clippy::print_stderr,
+    reason = "these commands report to the operator on stdout, and on stderr beside output meant \
+              for a file"
 )]
 
 use std::path::{Path, PathBuf};
@@ -10,7 +12,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use lee::{AccountId, Actor, Balance};
 use lee_core::BlockId;
-use sequencer_service::SetupArgs;
+use sequencer_genesis::GenesisAction;
+use sequencer_service::{SequencerConfig, SetupArgs};
 use sequencer_service_rpc::SequencerClient;
 use sequencer_stake_core::{
     ADMISSION_DOMAIN, Admission, ChannelParams, CommitteeApproval, MAX_ENTRIES, SequencerKey,
@@ -108,6 +111,60 @@ fn channel_key(
     let sequencer_key = SequencerKey::new(key.public_key().to_bytes())
         .context("The channel signing key is not a valid sequencer key")?;
     Ok((key, sequencer_key))
+}
+
+/// Prints [`genesis_stake`] as JSON, and what it signs on stderr.
+pub fn print_genesis_stake(
+    home: &Path,
+    config: &Path,
+    index: usize,
+    channel_signing_key_file: Option<&Path>,
+) -> Result<()> {
+    let stake = genesis_stake(home, config, index, channel_signing_key_file)?;
+    let network = SequencerConfig::from_path(config)?;
+    eprintln!(
+        "Founder {index} on channel {}, staking {}",
+        network.bedrock_config.channel_id,
+        network
+            .genesis
+            .map_or(0, |genesis| genesis.channel_params.minimum_sequencer_stake)
+    );
+    println!("{}", serde_json::to_string_pretty(&stake)?);
+    Ok(())
+}
+
+/// The founding stake of `home`'s channel signing key, the `index`th stake of `config`'s genesis,
+/// owned by the home's stake secret.
+pub fn genesis_stake(
+    home: &Path,
+    config: &Path,
+    index: usize,
+    channel_signing_key_file: Option<&Path>,
+) -> Result<GenesisAction> {
+    ensure!(
+        index < MAX_ENTRIES,
+        "Genesis stakes at most {MAX_ENTRIES} founders"
+    );
+    let network = SequencerConfig::from_path(config)
+        .with_context(|| format!("Failed to read {}", config.display()))?;
+    let genesis = network
+        .genesis
+        .context("The config has no genesis to stake in")?;
+    let key_path = channel_signing_key_file.map_or_else(
+        || home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE),
+        Path::to_path_buf,
+    );
+    let channel_secret = sequencer_core::load_key_bytes(&key_path)?;
+    let owner = sequencer_core::load_or_create_stake_secret(
+        &home.join(sequencer_core::STAKE_SIGNING_KEY_FILE),
+    )?;
+    Ok(sequencer_genesis::founding_stake(
+        index,
+        &channel_secret,
+        network.bedrock_config.channel_id.as_ref(),
+        &owner,
+        genesis.channel_params.minimum_sequencer_stake,
+    ))
 }
 
 /// Stakes the key in `home`; without approvals it only prepares the ownership account.
@@ -565,6 +622,62 @@ mod tests {
             valid_until,
             signature: vec![0; 64],
         }
+    }
+
+    #[test]
+    fn founders_genesis_stakes_build_a_genesis_staking_them_all() {
+        let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("networks/testnet.json");
+        let network = SequencerConfig::from_path(&config).unwrap();
+        let homes: Vec<_> = (1..=3_u8)
+            .map(|seed| {
+                let home = tempfile::tempdir().unwrap();
+                std::fs::write(
+                    home.path().join(sequencer_core::CHANNEL_SIGNING_KEY_FILE),
+                    [seed; 32],
+                )
+                .unwrap();
+                home
+            })
+            .collect();
+        let stakes: Vec<_> = homes
+            .iter()
+            .enumerate()
+            .map(|(index, home)| genesis_stake(home.path(), &config, index, None).unwrap())
+            .collect();
+        let mut supplies = sequencer_genesis::test_account_supplies().into_iter();
+        let actions = vec![
+            supplies.next().unwrap(),
+            stakes[0].clone(),
+            supplies.next().unwrap(),
+            stakes[1].clone(),
+            stakes[2].clone(),
+        ];
+
+        let printed = serde_json::to_string(&stakes).unwrap();
+        for (seed, home) in (1..=3_u8).zip(&homes) {
+            let owner =
+                std::fs::read(home.path().join(sequencer_core::STAKE_SIGNING_KEY_FILE)).unwrap();
+            for secret in [vec![seed; 32], owner] {
+                assert!(!printed.contains(&hex::encode(&secret)));
+                assert!(!printed.contains(&serde_json::to_string(&secret).unwrap()));
+            }
+        }
+        assert!(genesis_stake(homes[0].path(), &config, MAX_ENTRIES, None).is_err());
+        let (_, state, _) =
+            sequencer_genesis::genesis_block_and_state(&sequencer_genesis::GenesisSpec {
+                channel_id: *network.bedrock_config.channel_id.as_ref(),
+                salt: [9; 32],
+                channel_params: network.genesis.unwrap().channel_params,
+                actions,
+            });
+        let staked = sequencer_stake_core::SequencerStakeConfig::from_bytes(
+            state
+                .get_account_by_id(system_accounts::sequencer_stake_config_account_id())
+                .data
+                .actor_state(programs::sequencer_stake_account_id()),
+        )
+        .unwrap();
+        assert_eq!(staked.accredited_committee_members_count(), 3);
     }
 
     #[test]

@@ -65,7 +65,7 @@ pub struct GossipConfig {
 #[serde(deny_unknown_fields)]
 pub struct SequencerConfig {
     /// Home dir of sequencer storage. Holds `channel_signing_key`, and
-    /// `sequencer_stake_signing_key` when a solo sequencer creates the channel.
+    /// `sequencer_stake_signing_key` when this home stakes at genesis.
     ///
     /// `sequencer_service`'s `setup` and `start` always set it to the home they are given, so a
     /// config passed to them may leave it out.
@@ -199,7 +199,7 @@ impl SequencerConfig {
             let channel_secret = crate::load_key_bytes(&self.channel_signing_key_path())
                 .context("Failed to load the channel signing key")?;
             let secret =
-                crate::load_or_create_stake_secret(&self.home.join("sequencer_stake_signing_key"))
+                crate::load_or_create_stake_secret(&self.home.join(crate::STAKE_SIGNING_KEY_FILE))
                     .context("Failed to load or create the stake secret")?;
             let stake = sequencer_genesis::founding_stake(
                 0,

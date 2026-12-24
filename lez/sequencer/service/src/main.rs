@@ -65,6 +65,22 @@ enum Command {
         #[clap(long)]
         wallet_home: Option<PathBuf>,
     },
+    /// Prints, as a founder, the genesis stake of a home's channel signing key, for the
+    /// network config's `genesis.actions`. Holds no secret.
+    GenesisStake {
+        /// Founder's sequencer home, whose channel signing key is staked.
+        #[clap(long)]
+        home: PathBuf,
+        /// The network config the genesis is built from.
+        #[clap(long)]
+        config: PathBuf,
+        /// This founder's position among the genesis stakes, from 0, as the founders agree it.
+        #[clap(long)]
+        index: usize,
+        /// The channel signing key, when it is not in the home.
+        #[clap(long, env = "SEQUENCER_CHANNEL_SIGNING_KEY_FILE")]
+        channel_signing_key_file: Option<PathBuf>,
+    },
     /// Signs, as a committee member, the admission of a new key staked from an ownership account.
     ApproveAdmission {
         /// This member's sequencer home, whose channel signing key signs.
@@ -179,6 +195,17 @@ async fn main() -> Result<()> {
             )
             .await
         }
+        Command::GenesisStake {
+            home,
+            config,
+            index,
+            channel_signing_key_file,
+        } => operator::print_genesis_stake(
+            &home,
+            &config,
+            index,
+            channel_signing_key_file.as_deref(),
+        ),
         Command::ApproveAdmission {
             home,
             channel_signing_key_file,
