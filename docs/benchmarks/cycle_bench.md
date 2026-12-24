@@ -58,6 +58,19 @@ The fit is not a good one at the low end. Its intercept is above the whole wall 
 
 The bench calls `default_executor().execute(env, elf)` with the raw ELF bytes per call. The table is from a `prove` build, where that executor runs in-process. Without the feature it spawns an `r0vm` process per call, which raised the fixed overhead to 22.21 ms on the same machine; `Program::execute_session` in `lee/state_machine/src/program/mod.rs` takes that path when built without `prove`, so it pays the overhead per transaction there. Public execution is cycle-capped at `DEFAULT_PUBLIC_CYCLE_BUDGET`.
 
+## Signature guest
+
+The signature program's guest verifies a private signer's `Authorize` and checks manual rotation ownership. Executor cycles per transition, deterministic across machines:
+
+| Instruction | user_cycles | segments |
+|---|---:|---:|
+| Authorize (Schnorr) | 5,678,840 | 6 |
+| Authorize (WOTS+) | 129,517 | 1 |
+| ManualRotation (1 account, Schnorr initial key) | 3,410,458 | 4 |
+| PrivateManualRotation (1 account, Schnorr initial key) | 3,600,967 | 4 |
+
+`Authorize` runs as the executor's self-sent entry, with the signer's key stored at rotation count 1. Schnorr verification is secp256k1 arithmetic in software. WOTS+ verification hashes its chains through the RISC Zero SHA-256 accelerator; its message hash `H_msg` (MGF1-SHA-256) goes through `sha2` in software and takes about 30k of its cycles, from a `RISC0_PPROF_OUT` profile. A manual rotation's cost is the account's initial key, derived from the secret in the guest.
+
 ## Real proving (`--prove`)
 
 `prover.prove(env, elf)` wall time per transition on CPU. `total_cycles` is what proving pays for: each segment's user and paging cycles, rounded up to a power of two.

@@ -210,7 +210,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use lee_core::account::ActorState;
-    use signature_schemes::{KeyType, schnorr};
+    use signature_schemes::{KeyType, schnorr, wots};
 
     use super::*;
 
@@ -260,6 +260,25 @@ mod tests {
         schnorr::auth_data(&schnorr::public_key(&secret), &signature).to_vec()
     }
 
+    fn wots_key_at(rotation_count: u128) -> SigningKeyState {
+        signature_schemes::key_state(
+            SecretDomain::Private,
+            &PRIVATE_SECRET,
+            KeyType::Wots,
+            RotationCount(rotation_count),
+        )
+    }
+
+    fn wots_sign_at(rotation_count: u128, leaf: u8, digest: &[u8; 32]) -> Vec<u8> {
+        let seed = signature_schemes::key_seed(
+            SecretDomain::Private,
+            &PRIVATE_SECRET,
+            KeyType::Wots,
+            RotationCount(rotation_count),
+        );
+        wots::Tree::from_seed(&seed).sign(leaf, digest).to_vec()
+    }
+
     fn authorize_message(auth_data: Vec<u8>, next: SigningKeyState) -> SignatureMessage {
         SignatureMessage::Authorize {
             digest: DIGEST,
@@ -305,6 +324,47 @@ mod tests {
     #[test]
     fn authorize_uses_the_initial_key_when_nothing_is_stored() {
         let message = authorize_message(sign_at(0, &DIGEST), key(4));
+        let response = handle_message(&entry(ActorState::empty(), &message)).unwrap();
+        assert_eq!(
+            post_state(&response),
+            SignatureState {
+                key: key(4),
+                rotation_count: RotationCount(1),
+            }
+        );
+    }
+
+    #[test]
+    fn authorize_accepts_a_wots_signature_under_the_stored_key() {
+        let stored = SignatureState {
+            key: wots_key_at(3),
+            rotation_count: RotationCount(3),
+        }
+        .encode();
+        let message = authorize_message(wots_sign_at(3, 2, &DIGEST), wots_key_at(4));
+        let response = handle_message(&entry(stored.clone(), &message)).unwrap();
+        assert_eq!(
+            post_state(&response),
+            SignatureState {
+                key: wots_key_at(4),
+                rotation_count: RotationCount(4),
+            }
+        );
+        let other_digest = authorize_message(wots_sign_at(3, 2, &[8; 32]), wots_key_at(4));
+        assert_eq!(
+            refusal(&entry(stored, &other_digest)),
+            Error::Auth(AuthError::InvalidSignature)
+        );
+    }
+
+    #[test]
+    fn authorize_uses_a_wots_initial_key() {
+        let message = SignatureMessage::Authorize {
+            digest: DIGEST,
+            auth_data: wots_sign_at(0, 0, &DIGEST),
+            initial_key: wots_key_at(0),
+            next: key(4),
+        };
         let response = handle_message(&entry(ActorState::empty(), &message)).unwrap();
         assert_eq!(
             post_state(&response),

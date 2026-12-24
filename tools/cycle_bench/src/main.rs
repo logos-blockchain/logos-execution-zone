@@ -590,7 +590,7 @@ fn schedule_case(label: &'static str, committee_size: usize) -> Result<Case> {
     )
 }
 
-fn cases() -> Result<[Case; 11]> {
+fn cases() -> Result<[Case; 12]> {
     Ok([
         tick_case("Tick", 1)?,
         Case::new(
@@ -620,11 +620,12 @@ fn cases() -> Result<[Case; 11]> {
         schedule_case("Schedule (committee 10)", 10)?,
         schedule_case("Schedule (committee 20)", 20)?,
         manual_rotation_case()?,
+        private_manual_rotation_case()?,
     ])
 }
 
-/// One account's manual rotation: the guest derives the account's Schnorr initial key (its cost)
-/// and sends `SetKey`, which the sequencer handles natively.
+/// One account's manual rotation: the guest derives the account's initial key (its cost) and
+/// sends `SetKey`, which the sequencer handles natively.
 fn manual_rotation_case() -> Result<Case> {
     let secret = lee::signature::PublicAccountSecret::new([7; 32]);
     let account = lee::signature::public_account_id(&secret);
@@ -654,6 +655,93 @@ fn manual_rotation_case() -> Result<Case> {
     )
 }
 
+/// One private account's manual rotation: the guest derives the account's initial key and its
+/// nullifier key, rebuilds its id and sends `SetKey`, which the sequencer handles natively.
+fn private_manual_rotation_case() -> Result<Case> {
+    use lee_core::{
+        AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey,
+        encryption::ViewingPublicKey,
+    };
+
+    let ask = AuthorizationSecretKey([7; 32]);
+    let vpk = ViewingPublicKey::from_seed(&[6; 32], &[7; 32]);
+    let account = AccountId::for_regular_private_account(
+        &NullifierPublicKey::from(&NullifierSecretKey::from(&ask)),
+        &vpk,
+        &lee::signature::private_initial_key(&ask),
+    );
+    let rotation_count = lee_core::signing_key::RotationCount(1);
+    let next =
+        lee::signature::private_key_state(&ask, lee::signature::INITIAL_KEY_TYPE, rotation_count);
+    let root = Actor::new(AccountId::new([81; 32]), signature_program_id());
+    Case::new(
+        "PrivateManualRotation (1 account)",
+        root,
+        vec![
+            Fixture::new(
+                root.account_id,
+                true,
+                signature_program_id(),
+                ActorState::empty(),
+            ),
+            Fixture::new(account, false, signature_program_id(), ActorState::empty()),
+        ],
+        &signature_core::Message::PrivateManualRotation {
+            rotations: vec![signature_core::PrivateAccountRotation {
+                ask: ask.0,
+                vpk,
+                account,
+                rotation_count,
+                next,
+            }],
+        },
+    )
+}
+
+/// A private signer's `Authorize` under a key of `key_type` stored at rotation count 1: the
+/// executor's self-sent entry, run straight through the signature guest.
+fn authorize_row(
+    label: &'static str,
+    key_type: lee::signature::KeyType,
+    prove: bool,
+    exec_iters: usize,
+) -> Result<BenchResult> {
+    use lee_core::{
+        AuthorizationSecretKey,
+        signing_key::{RotationCount, SignatureMessage, SignatureState},
+    };
+
+    let ask = AuthorizationSecretKey([7; 32]);
+    let signer = lee::signature::PrivateSigner::new(&ask, RotationCount(1), key_type, key_type);
+    let digest = [9; 32];
+    let receiver = Actor::new(AccountId::new([82; 32]), signature_program_id());
+    let input = ReceiveInput {
+        receiver,
+        from: Some(receiver),
+        grants: BTreeSet::from([receiver]),
+        pre_state: SignatureState {
+            key: signer.current(),
+            rotation_count: RotationCount(1),
+        }
+        .encode(),
+        message: borsh::to_vec(&SignatureMessage::Authorize {
+            digest,
+            auth_data: signer.auth_data(&digest),
+            initial_key: lee::signature::private_initial_key(&ask),
+            next: signer.next(),
+        })?,
+    };
+    let (_, row) = sample(
+        "signature",
+        label,
+        &programs::signature_program(),
+        prove,
+        exec_iters,
+        |env| Ok(Program::write_receive_input(&input, env)?),
+    )?;
+    Ok(row)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let prove = cli.prove;
@@ -676,6 +764,12 @@ fn main() -> Result<()> {
         .into_iter()
         .flatten()
         .collect();
+    for (label, key_type) in [
+        ("Authorize (Schnorr)", lee::signature::KeyType::Schnorr),
+        ("Authorize (WOTS+)", lee::signature::KeyType::Wots),
+    ] {
+        results.push(authorize_row(label, key_type, prove, exec_iters)?);
+    }
 
     let calibration = Calibration::fit(&results);
     if let Some(cal) = calibration {
