@@ -153,12 +153,20 @@ async fn a_committee_update_needs_a_peer_signature() -> Result<()> {
         sequencer_key = %hex::encode(joiner_key.to_bytes()),
         "Staking sequencer key"
     );
+    let admission = integration_tests::admission(
+        ctx.sequencer_client(),
+        &JOINER_SIGNING_KEY,
+        ownership_id,
+        &[0, 1],
+    )
+    .await?;
     SequencerStake(ctx.wallet())
         .send_stake(
             AccountIdentity::Public(ownership_id),
             AccountIdentity::Public(funding_id),
             joiner_stake_key,
             FUNDING_BALANCE,
+            Some(admission),
         )
         .await
         .map_err(|err| anyhow::anyhow!("Failed to submit Stake transaction: {err:?}"))?;

@@ -940,7 +940,7 @@ fn dir_size_bytes(path: &Path) -> u64 {
     total
 }
 
-async fn wait_until_genesis(client: &SequencerClient) -> Result<()> {
+pub async fn wait_until_genesis(client: &SequencerClient) -> Result<()> {
     info!("Waiting for leader to send genesis");
 
     let wait = async {
@@ -986,7 +986,10 @@ pub fn spawn_channel_observer(
     spawn_standalone_bedrock_actor(bedrock_addr, channel_id)
 }
 
-async fn wait_until_channel_exists(bedrock_addr: SocketAddr, channel_id: ChannelId) -> Result<()> {
+pub async fn wait_until_channel_exists(
+    bedrock_addr: SocketAddr,
+    channel_id: ChannelId,
+) -> Result<()> {
     info!("Waiting for the channel to land on Bedrock");
 
     let bedrock_ref = spawn_channel_observer(bedrock_addr, channel_id)?;

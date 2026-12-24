@@ -15,6 +15,13 @@ const SEQUENCER_STAKE_CONFIG_SEED_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/MinSequencerSt
 /// Names the fault, so a second fault gets its own domain and its own signatures.
 pub const SLASH_APPROVAL_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/SlashApproval/NonBlock";
 const SLASH_SINK_SEED_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/SlashedStakeSink/00000";
+/// Committee approvals of a new key are signed under this domain.
+pub const ADMISSION_DOMAIN: [u8; 32] = *b"/LEZ/v0.5/CommitteeAdmission/000";
+/// A sequencer key signs under this domain to prove it backs a stake.
+pub const POSSESSION_DOMAIN: [u8; 32] = *b"/LEZ/v0.5/SequencerKeyPossession";
+
+/// Most entries the config holds, so an admission's threshold of approvals fits `MAX_GAS_EXEC`.
+pub const MAX_ENTRIES: usize = 10;
 
 pub const SEQUENCER_STAKE_NAME: lee_core::program::SystemProgramName =
     lee_core::program::SystemProgramName::new(b"sequencer_stake");
@@ -88,11 +95,14 @@ pub enum Message {
     /// Locks `amount` into the stake funds account of `sequencer_key`'s ownership account.
     /// First use initializes the ownership account's actor state for this program. Refused for
     /// a key that was slashed.
+    ///
+    /// A key with no config entry needs `admission`; a top-up must not carry one.
     Stake {
         sequencer_key: SequencerKey,
         amount: Balance,
         has_record: bool,
         funding: AccountId,
+        admission: Option<Admission>,
     },
 
     /// Records a request to release `amount` to `destination`; no balance
@@ -135,6 +145,7 @@ pub enum Message {
         ownership: AccountId,
         amount: Balance,
         has_record: bool,
+        admission: Option<Admission>,
     },
     TrackUnstakeRequest {
         sequencer_key: SequencerKey,
@@ -180,6 +191,16 @@ pub enum Message {
         sequencer_key: SequencerKey,
         ownership: AccountId,
     },
+}
+
+/// What a key with no config entry needs to get one.
+#[derive(Clone, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct Admission {
+    /// Ed25519 signature by the sequencer key over [`possession_message`].
+    pub possession: Vec<u8>,
+    /// Approvals of [`admission_payload`] under [`ADMISSION_DOMAIN`] at
+    /// [`slash_approval_threshold`]; empty only in the genesis block.
+    pub approvals: Vec<CommitteeApproval>,
 }
 
 /// One accredited sequencer's approval of a payload, usable through block `valid_until`.
@@ -429,6 +450,24 @@ pub fn committee_approval_message(
     message.extend_from_slice(payload);
     message.extend_from_slice(&valid_until.to_le_bytes());
     message
+}
+
+/// Bytes a sequencer key signs to back the stake of `ownership`. The genesis salt is left out, as
+/// founders sign before the chain draws it.
+#[must_use]
+pub fn possession_message(channel_id: [u8; 32], ownership: AccountId) -> Vec<u8> {
+    let mut message = POSSESSION_DOMAIN.to_vec();
+    message.extend_from_slice(&channel_id);
+    message.extend_from_slice(ownership.value());
+    message
+}
+
+/// What the committee approves to admit `sequencer_key` staked from `ownership`.
+#[must_use]
+pub fn admission_payload(sequencer_key: SequencerKey, ownership: AccountId) -> Vec<u8> {
+    let mut payload = sequencer_key.to_bytes().to_vec();
+    payload.extend_from_slice(ownership.value());
+    payload
 }
 
 /// Seed of the PDA burned stakes move into. Nothing moves balance out of it.
