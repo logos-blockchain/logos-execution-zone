@@ -13,10 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
     NullifierSecretKey, NullifierWitness, PrivateWitness, PublicationMode, RegularKey, WitnessKind,
-    account::Nonce,
+    account::{ActorState, Nonce},
     encryption::ViewingPublicKey,
     program::MessageBody,
-    signing_key::{KeyType, SigningKeyState},
+    signing_key::{KeyType, RotationCount, SignatureState, SigningKeyState},
 };
 
 #[cfg(feature = "test-utils")]
@@ -30,6 +30,16 @@ use crate::{
         INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key, key_state, public_account_id,
     },
 };
+
+/// A public account secret whose account id is pinned as [`PINNED_ACCOUNT_ID`]. `lee`, the wallet
+/// and the signature guest each derive the id their own way and compare it with the pin.
+pub const PINNED_SECRET: [u8; 32] = [7; 32];
+
+/// The account id [`PINNED_SECRET`] owns.
+pub const PINNED_ACCOUNT_ID: AccountId = AccountId::new([
+    163, 181, 49, 165, 102, 63, 116, 130, 91, 42, 173, 232, 19, 197, 63, 225, 192, 66, 161, 167,
+    193, 81, 46, 25, 102, 244, 189, 180, 62, 49, 170, 123,
+]);
 
 /// A public account's signing key material, as tests sign with it: its initial key type at
 /// nonce 0, and any rotations to other types from given nonces on.
@@ -80,7 +90,17 @@ impl TestSigner {
     /// The key state of the account's key at `nonce`.
     #[must_use]
     pub fn key_state(&self, nonce: Nonce) -> SigningKeyState {
-        key_state(&self.secret, self.key_type(nonce), nonce)
+        key_state(&self.secret, self.key_type(nonce), count_at(nonce))
+    }
+
+    /// The signature actor state holding the account's key at `nonce`.
+    #[must_use]
+    pub fn signature_state(&self, nonce: Nonce) -> ActorState {
+        SignatureState {
+            key: self.key_state(nonce),
+            rotation_count: count_at(nonce),
+        }
+        .encode()
     }
 
     /// The account as a signer at `nonce`, rotating to its key at the next nonce.
@@ -88,7 +108,7 @@ impl TestSigner {
     pub fn signer(&self, nonce: Nonce) -> Signer {
         Signer::new(
             &self.secret,
-            nonce,
+            count_at(nonce),
             self.key_type(nonce),
             self.key_type(next_nonce(nonce)),
         )
@@ -233,6 +253,11 @@ fn signing_keys(nonces: &BTreeMap<AccountId, Nonce>, signers: &[&TestSigner]) ->
             signer.signer(nonce)
         })
         .collect()
+}
+
+/// A test signer is never rotated manually, so its rotation count is its nonce.
+const fn count_at(nonce: Nonce) -> RotationCount {
+    RotationCount(nonce.0)
 }
 
 const fn next_nonce(mut nonce: Nonce) -> Nonce {

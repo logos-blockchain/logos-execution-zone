@@ -63,7 +63,7 @@ mod tests {
 
     use lee_core::{
         account::{Actor, Nonce},
-        signing_key::KeyType,
+        signing_key::{KeyType, RotationCount},
     };
 
     use super::*;
@@ -90,13 +90,13 @@ mod tests {
         let mut expected = vec![
             (
                 addr1,
-                key_state(&secret1, KeyType::Schnorr, Nonce(1)),
-                key_state(&secret1, KeyType::Schnorr, Nonce(2)),
+                key_state(&secret1, KeyType::Schnorr, RotationCount(1)),
+                key_state(&secret1, KeyType::Schnorr, RotationCount(2)),
             ),
             (
                 addr2,
-                key_state(&secret2, KeyType::Schnorr, Nonce(2)),
-                key_state(&secret2, KeyType::Schnorr, Nonce(3)),
+                key_state(&secret2, KeyType::Schnorr, RotationCount(2)),
+                key_state(&secret2, KeyType::Schnorr, RotationCount(3)),
             ),
         ];
         expected.sort_by_key(|(account_id, ..)| *account_id);
@@ -105,8 +105,18 @@ mod tests {
             &message,
             &[0; 32],
             &[
-                Signer::new(&secret2, Nonce(2), KeyType::Schnorr, KeyType::Schnorr),
-                Signer::new(&secret1, Nonce(1), KeyType::Schnorr, KeyType::Schnorr),
+                Signer::new(
+                    &secret2,
+                    RotationCount(2),
+                    KeyType::Schnorr,
+                    KeyType::Schnorr,
+                ),
+                Signer::new(
+                    &secret1,
+                    RotationCount(1),
+                    KeyType::Schnorr,
+                    KeyType::Schnorr,
+                ),
             ],
         );
 
