@@ -19,7 +19,7 @@ use lee_core::{
 use public_backend::PublicBackend;
 
 use crate::{
-    PublicAccountEvidence, SignedTransaction, V03State, ensure,
+    DevProofs, PublicAccountEvidence, SignedTransaction, V03State, ensure,
     error::LeeError,
     privacy_preserving_transaction::{PrivacyPreservingTransaction, circuit::Proof},
     public_transaction::{PublicTransaction, WitnessEntry},
@@ -320,6 +320,8 @@ impl ValidatedStateDiff {
         .map(Self)
     }
 
+    /// Accepts a fake proof whenever `RISC0_DEV_MODE` is set: a node passes its own [`DevProofs`]
+    /// to [`Self::from_privacy_preserving_transaction_metered`].
     pub fn from_privacy_preserving_transaction(
         tx: &PrivacyPreservingTransaction,
         state: &V03State,
@@ -332,6 +334,7 @@ impl ValidatedStateDiff {
             block_id,
             timestamp,
             crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+            DevProofs::Allowed,
         )
         .map(|(diff, _charge)| diff)
     }
@@ -351,6 +354,7 @@ impl ValidatedStateDiff {
         block_id: BlockId,
         timestamp: Timestamp,
         cycle_budget: Cycles,
+        dev_proofs: DevProofs,
     ) -> Result<(Self, ExecutionCharge), LeeError> {
         let message = &tx.message;
         let execution = &message.execution;
@@ -399,6 +403,7 @@ impl ValidatedStateDiff {
             &tx.witness_set.proof,
             &message.public_context,
             execution,
+            dev_proofs,
         )?;
 
         // 6. Entry: the public part runs a public root; a privately received message is spent by
@@ -834,6 +839,7 @@ fn check_privacy_preserving_circuit_proof_is_valid(
     proof: &Proof,
     public_context: &PublicExecutionContext,
     execution: &ProvenExecution,
+    dev_proofs: DevProofs,
 ) -> Result<(), LeeError> {
     // Anchor each `Disclosed` claim to real chain state: the message must name the image its
     // account holds now, which is also what the receipt has to have committed to.
@@ -859,7 +865,7 @@ fn check_privacy_preserving_circuit_proof_is_valid(
         }
     }
     proof
-        .is_valid_for(public_context, execution)
+        .is_valid_for(public_context, execution, dev_proofs)
         .then_some(())
         .ok_or(LeeError::InvalidPrivacyPreservingProof)
 }

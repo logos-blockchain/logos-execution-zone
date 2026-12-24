@@ -336,6 +336,8 @@ impl V03State {
         self.apply_state_diff(diff)
     }
 
+    /// Accepts a fake proof whenever `RISC0_DEV_MODE` is set, as
+    /// [`ValidatedStateDiff::from_privacy_preserving_transaction`] does.
     pub fn transition_from_privacy_preserving_transaction(
         &mut self,
         tx: &PrivacyPreservingTransaction,

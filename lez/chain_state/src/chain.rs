@@ -13,7 +13,7 @@ use common::{
     block::Block,
     transaction::{TxEvents, injected_deposit_op_id},
 };
-use lee::V03State;
+use lee::{DevProofs, V03State};
 use logos_blockchain_zone_sdk::core::mantle::{NoteId, ops::channel::MsgId};
 use sequencer_stake_core::SequencerKey;
 use tracing::{error, warn};
@@ -139,6 +139,7 @@ pub struct ChainState {
     l1_deposits: BTreeMap<[u8; 32], L1Deposit>,
     /// Where the entry being finalized sits on L1, set only during [`Self::apply_finalized_at`].
     finalizing_at: Option<L1Order>,
+    dev_proofs: DevProofs,
 }
 
 /// The head after folding one view entry.
@@ -168,7 +169,15 @@ impl ChainState {
             folds: Vec::new(),
             l1_deposits: BTreeMap::new(),
             finalizing_at: None,
+            dev_proofs: DevProofs::Refused,
         }
+    }
+
+    /// Lets its blocks carry fake proofs under `RISC0_DEV_MODE`, which it refuses by default.
+    #[must_use]
+    pub const fn with_dev_proofs(mut self, dev_proofs: DevProofs) -> Self {
+        self.dev_proofs = dev_proofs;
+        self
     }
 
     /// State the sequencer builds its next block on.
@@ -671,6 +680,7 @@ impl ChainState {
                 &entry.finally_absent_keys,
                 &entry.pinned_notes,
                 &self.l1_deposits,
+                self.dev_proofs,
             )
         {
             return Fold {
@@ -729,6 +739,7 @@ impl ChainState {
                 block,
                 &self.final_state,
                 finally_absent_keys,
+                self.dev_proofs,
             ),
         };
         match applied {
@@ -792,6 +803,7 @@ fn fold_block(
     finally_absent_keys: &BTreeSet<SequencerKey>,
     pinned_notes: &BTreeSet<[u8; 32]>,
     l1_deposits: &BTreeMap<[u8; 32], L1Deposit>,
+    dev_proofs: DevProofs,
 ) -> Option<(V03State, Vec<TxEvents>)> {
     validate_against_tip(tip, block).ok()?;
     check_injected_deposits(block, |op_id| {
@@ -804,7 +816,7 @@ fn fold_block(
             })
             .map(|deposit| deposit.mint)
     })
-    .and_then(|()| apply_with_retries(tip, block, state, finally_absent_keys))
+    .and_then(|()| apply_with_retries(tip, block, state, finally_absent_keys, dev_proofs))
     .inspect_err(|err| {
         warn!(
             block_id = block.header.block_id,
@@ -822,13 +834,14 @@ fn apply_with_retries(
     block: &Block,
     state: &V03State,
     finally_absent_keys: &BTreeSet<SequencerKey>,
+    dev_proofs: DevProofs,
 ) -> Result<(V03State, Vec<TxEvents>), BlockIngestError> {
     let mut attempt = 1;
     loop {
         let mut next = state.clone();
-        match validate_against_tip(tip, block)
-            .and_then(|()| apply_judged_block_to_state(block, &mut next, Some(finally_absent_keys)))
-        {
+        match validate_against_tip(tip, block).and_then(|()| {
+            apply_judged_block_to_state(block, &mut next, Some(finally_absent_keys), dev_proofs)
+        }) {
             Ok(block_events) => return Ok((next, block_events)),
             Err(err) if err.is_retryable() && attempt < APPLY_ATTEMPTS => {
                 warn!(
@@ -978,7 +991,7 @@ mod tests {
         };
         let timestamp = id.saturating_mul(100);
         let (summary, payout, receipts) =
-            crate::apply::derive_block_summary(state, &txs, id, timestamp)
+            crate::apply::derive_block_summary(state, &txs, id, timestamp, DevProofs::Allowed)
                 .expect("test transactions settle");
         let producer = producer_account_for_testing();
         let mut transactions = txs;

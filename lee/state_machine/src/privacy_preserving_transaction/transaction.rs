@@ -8,7 +8,7 @@ use lee_core::{
 use sha2::{Digest as _, digest::FixedOutput as _};
 
 use super::{message::Message, witness_set::WitnessSet};
-use crate::{InvalidTransaction, SignedTransaction, public_transaction::WitnessEntry};
+use crate::{DevProofs, InvalidTransaction, SignedTransaction, public_transaction::WitnessEntry};
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct PrivacyPreservingTransaction {
@@ -76,10 +76,12 @@ impl PrivacyPreservingTransaction {
     /// Whether the proof verifies against the message: the part of its check that no head state
     /// changes.
     #[must_use]
-    pub fn has_valid_proof(&self) -> bool {
-        self.witness_set
-            .proof
-            .is_valid_for(&self.message.public_context, &self.message.execution)
+    pub fn has_valid_proof(&self, dev_proofs: DevProofs) -> bool {
+        self.witness_set.proof.is_valid_for(
+            &self.message.public_context,
+            &self.message.execution,
+            dev_proofs,
+        )
     }
 }
 

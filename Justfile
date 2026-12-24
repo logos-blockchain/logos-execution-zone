@@ -114,7 +114,7 @@ run-monitoring:
 
 # ---- Decentralized sequencing tools ----
 
-# Run a Sequencer out of the given home (default lez/sequencer/service/sequencer_home, the one `just clean` wipes), setting it up from the debug config first if needed. Extra args go to `sequencer_service start`. Run with RISC0_DEV_MODE=1 to disable proof verification for faster iteration.
+# Run a Sequencer out of the given home (default lez/sequencer/service/sequencer_home, the one `just clean` wipes), setting it up from the debug config first if needed. Extra args go to `sequencer_service start`. Run with RISC0_DEV_MODE=1 to disable proof verification for faster iteration; a home set up before `insecure_dev_proofs` needs it added to its config.
 [group('decentralized sequencing')]
 run-sequencer home="lez/sequencer/service/sequencer_home" *args:
     @test -f {{home}}/sequencer_config.json || cargo run --release -q -p sequencer_service -- setup {{home}} --config lez/sequencer/service/networks/local.json --funding-public-key {{BEDROCK_FUNDING_PUBLIC_KEY}} --create-channel

@@ -10978,6 +10978,7 @@ dependencies = [
  "program_loader_core",
  "programs",
  "rand 0.8.6",
+ "risc0-zkvm",
  "sequencer_bedrock_actor",
  "sequencer_bridge",
  "sequencer_channel_signing_actor",

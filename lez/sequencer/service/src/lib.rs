@@ -274,6 +274,7 @@ pub fn run(
     listen_addr: SocketAddr,
 ) -> impl Future<Output = Result<SequencerHandle>> + Send + 'static {
     Box::pin(async move {
+        config.check_dev_mode()?;
         let block_timeout = config.block_create_timeout;
 
         let gossip_config = config.gossip.clone();

@@ -1,5 +1,6 @@
 {
     "home": ".",
+    "insecure_dev_proofs": true,
     "max_num_tx_in_block": 20,
     "mempool_max_size": 1000,
     "block_create_timeout": "15s",

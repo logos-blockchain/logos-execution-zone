@@ -253,6 +253,7 @@ pub(in crate::actor) fn block_at(id: u64, prev: HashType, timestamp: u64) -> Blo
 
 pub(in crate::actor) fn applied(state: &V03State, block: &Block) -> V03State {
     let mut next = state.clone();
-    chain_state::apply_block_to_state(block, &mut next).expect("test block applies");
+    chain_state::apply_block_to_state(block, &mut next, lee::DevProofs::Allowed)
+        .expect("test block applies");
     next
 }
