@@ -81,7 +81,9 @@ Both services shut down on Ctrl-C or on SIGTERM, which a container runtime sends
 
 ## Every flag is also an environment variable
 
-Each `start` option also reads `SEQUENCER_<OPTION>`. A flag wins over its environment variable, and both win over the config file. A test checks the mapping for every argument, so the list cannot drift: `SEQUENCER_HOME`, `_CONFIG`, `_CREATE_CHANNEL`, `_WAIT_FOR_CHANNEL`, `_CHANNEL_SIGNING_KEY_FILE`, `_FUNDING_PUBLIC_KEY`, `_BEDROCK_NODE_URL`, `_CHANNEL_ID`, `_RPC_LISTEN_ADDRESS`, `_METRICS_LISTEN_ADDRESS`, `_GOSSIP_LISTEN_ADDR` and `_GOSSIP_BOOTSTRAP_PEER`.
+Each `start` option also reads `SEQUENCER_<OPTION>`. A flag wins over its environment variable, and both win over the config file. A test checks the mapping for every argument, so the list cannot drift: `SEQUENCER_HOME`, `_CONFIG`, `_CREATE_CHANNEL`, `_WAIT_FOR_CHANNEL`, `_CHANNEL_SIGNING_KEY_FILE`, `_FUNDING_PUBLIC_KEY`, `_BEDROCK_NODE_URL`, `_CHANNEL_ID`, `_RPC_LISTEN_ADDRESS`, `_METRICS_LISTEN_ADDRESS`, `_GOSSIP_LISTEN_ADDR`, `_GOSSIP_BOOTSTRAP_PEER` and `_GOSSIP_EXTERNAL_ADDR`.
+
+A node with a public IP or a forwarded UDP port should set `--gossip-external-addr`, so other nodes can dial it. A node behind NAT can leave it out: it is reached through the bootstrap peers it dials, which it redials whenever one is missing.
 
 `--wait-for-channel` makes a node with no genesis poll until the channel's creator opens it instead of failing, so startup order does not have to be exact; a node that finds the channel already there drops its own genesis and replays the channel's, so a restarting creator cannot diverge from it. The RPC has no caller authentication, so `--rpc-listen-address` should only be widened past `127.0.0.1` behind a firewall.
 

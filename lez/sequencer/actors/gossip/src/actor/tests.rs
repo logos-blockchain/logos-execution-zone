@@ -58,6 +58,20 @@ struct NodeSinks {
     system_approvals: mpsc::UnboundedReceiver<SignedApproval>,
 }
 
+struct Dials(&'static str);
+
+impl Message<Dials> for GossipActor {
+    type Reply = bool;
+
+    async fn handle(
+        &mut self,
+        Dials(addr): Dials,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.local_scopes.allows(&addr.parse().unwrap())
+    }
+}
+
 struct DialAgain(libp2p::Multiaddr);
 
 impl Message<DialAgain> for GossipActor {
@@ -154,6 +168,28 @@ impl Message<BoundListener> for GossipActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.listener.id().map(|id| id.to_string())
+    }
+}
+
+struct KnownAddresses(libp2p::PeerId);
+
+impl Message<KnownAddresses> for GossipActor {
+    type Reply = Vec<String>;
+
+    async fn handle(
+        &mut self,
+        KnownAddresses(peer_id): KnownAddresses,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let mut known = vec![];
+        for bucket in self.swarm_mut().behaviour_mut().kademlia.kbuckets() {
+            for entry in bucket.iter() {
+                if *entry.node.key.preimage() == peer_id {
+                    known.extend(entry.node.value.iter().map(ToString::to_string));
+                }
+            }
+        }
+        known
     }
 }
 
@@ -322,6 +358,7 @@ fn test_config() -> GossipConfig {
     GossipConfig {
         listen_addr: "/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap(),
         bootstrap_peers: vec![],
+        external_addr: None,
     }
 }
 
@@ -528,6 +565,7 @@ async fn kill_stops_the_swarm_and_frees_the_socket() {
         GossipConfig {
             listen_addr: bound_addr.clone(),
             bootstrap_peers: vec![],
+            external_addr: None,
         },
         [1; 32],
         Ed25519Key::from_bytes(&[10; 32]),
@@ -810,6 +848,57 @@ async fn a_listener_is_kept_while_any_peer_is_connected() {
     assert_eq!(bound_listener(&node).await, old);
 }
 
+#[tokio::test]
+async fn only_a_bootstrap_peer_opens_the_scope_it_is_reached_in() {
+    const PEER: &str = "/ip4/127.0.0.1/udp/1/quic-v1";
+    const OTHER: &str = "/ip4/127.0.0.2/udp/1/quic-v1";
+    let (bootstrap, _bootstrap_sinks) = start_node([39; 32], vec![]).await;
+    let port = udp_port(&bootstrap.listen_addrs[0]);
+    let by_name = format!("/dns4/localhost/udp/{port}/quic-v1");
+    let (node, _node_sinks) = start_node([40; 32], vec![by_name.parse().unwrap()]).await;
+    assert!(is_connected(&node, [39; 32]).await);
+    assert!(is_connected(&bootstrap, [40; 32]).await);
+    // Dialing by IP, it reports through Identify that it sees the bootstrap peer at 127.0.0.1.
+    let (by_ip, _by_ip_sinks) = start_node([41; 32], bootstrap.listen_addrs.clone()).await;
+    assert!(is_connected(&bootstrap, [41; 32]).await);
+
+    assert!(node.actor_ref.ask(Dials(OTHER)).await.unwrap());
+    assert!(bootstrap.actor_ref.ask(Dials(PEER)).await.unwrap());
+    assert!(!bootstrap.actor_ref.ask(Dials(OTHER)).await.unwrap());
+
+    for (stopped, still_dialed) in [(by_ip, true), (node, false)] {
+        stopped.actor_ref.kill();
+        let remaining = usize::from(still_dialed);
+        assert!(
+            wait_for(Duration::from_secs(20), async || {
+                bootstrap.connected_peers().await.len() == remaining
+            })
+            .await
+        );
+        let dials = bootstrap.actor_ref.ask(Dials(PEER)).await.unwrap();
+        assert_eq!(dials, still_dialed);
+    }
+}
+
+#[tokio::test]
+async fn peers_of_a_bootstrap_peer_dialed_by_name_find_each_other() {
+    let (bootstrap, _bootstrap_sinks) = start_node([36; 32], vec![]).await;
+    let port = udp_port(&bootstrap.listen_addrs[0]);
+    let by_name: libp2p::Multiaddr = format!("/dns4/localhost/udp/{port}/quic-v1")
+        .parse()
+        .unwrap();
+    let (node_b, _sinks_b) = start_node([37; 32], vec![by_name.clone()]).await;
+    let (node_c, _sinks_c) = start_node([38; 32], vec![by_name]).await;
+    assert!(
+        wait_for(Duration::from_secs(30), async || {
+            node_b.connected_peers().await.contains(&pubkey([38; 32]))
+                || node_c.connected_peers().await.contains(&pubkey([37; 32]))
+        })
+        .await,
+        "peers never found each other"
+    );
+}
+
 async fn relay(
     target: std::net::SocketAddr,
     mut drops: impl FnMut(std::net::SocketAddr) -> bool + Send + 'static,
@@ -858,6 +947,45 @@ async fn a_node_whose_port_died_reaches_its_peers_from_another() {
     assert!(is_connected(&node, [30; 32]).await);
     assert_deliver_to_each_other((&node, &mut node_sinks), (&bootstrap, &mut bootstrap_sinks))
         .await;
+}
+
+#[tokio::test]
+async fn a_peer_keeps_only_the_addresses_it_can_reach() {
+    let external_addr = "/ip4/65.21.205.58/udp/4040/quic-v1";
+    let (bootstrap, _bootstrap_sinks) = start_node([32; 32], vec![]).await;
+    let config = GossipConfig {
+        listen_addr: "/ip4/0.0.0.0/udp/0/quic-v1".parse().unwrap(),
+        bootstrap_peers: vec![bootstrap.listen_addrs[0].clone()],
+        external_addr: Some(external_addr.parse().unwrap()),
+    };
+    let (node, _node_sinks) =
+        start_node_with_config(config, [33; 32], unscreened_mempool_submit).await;
+
+    let known = async || {
+        bootstrap
+            .actor_ref
+            .ask(KnownAddresses(node.local_peer_id))
+            .await
+            .unwrap()
+    };
+    assert!(
+        wait_for(Duration::from_secs(10), async || {
+            known()
+                .await
+                .iter()
+                .any(|addr| addr.starts_with(external_addr))
+        })
+        .await,
+        "external address never advertised"
+    );
+    assert!(
+        known()
+            .await
+            .iter()
+            .all(|addr| { addr.starts_with(external_addr) || addr.starts_with("/ip4/127.0.0.1/") }),
+        "kept an unreachable address: {:?}",
+        known().await
+    );
 }
 
 #[tokio::test]

@@ -58,6 +58,9 @@ pub struct GossipConfig {
     /// Peer multiaddrs to dial at startup, optionally with `/p2p/<peer_id>`.
     #[serde(default)]
     pub bootstrap_peers: Vec<libp2p::Multiaddr>,
+    /// Where other nodes can reach this one, with a public IP or a forwarded port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_addr: Option<libp2p::Multiaddr>,
 }
 
 // TODO: Provide default values
@@ -238,6 +241,7 @@ impl Default for GossipConfig {
         Self {
             listen_addr: default_gossip_listen_addr(),
             bootstrap_peers: Vec::new(),
+            external_addr: None,
         }
     }
 }

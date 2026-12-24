@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     convert::Infallible,
+    net::IpAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -37,12 +38,14 @@ use system_upgrader_core::SignedApproval;
 use tokio::select;
 
 use self::{
+    addresses::{LocalScopes, check_external_addr, ip_of, is_reachable, scoped_transport},
     bootstrap::{BootstrapPeers, embedded_peer_id},
     listener::Listener,
     seen_cache::SeenCache,
 };
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig, RetryBootstrap};
 
+mod addresses;
 mod bootstrap;
 mod listener;
 mod seen_cache;
@@ -123,6 +126,8 @@ pub struct GossipActor {
     submit: IngestSubmit,
     bootstrap: BootstrapPeers,
     listener: Listener,
+    local_scopes: LocalScopes,
+    remote_ips: HashMap<ConnectionId, IpAddr>,
     /// Local transactions whose publish failed, retried when a peer
     /// subscribes to the topic; the oldest is dropped on overflow.
     pending_publish: BoundedVecDeque<LeeTransaction>,
@@ -210,6 +215,10 @@ impl GossipActor {
 
         let listen_addr = config.listen_addr;
         let bootstrap = config.bootstrap_peers;
+        let external_addr = config
+            .external_addr
+            .map(|addr| check_external_addr(addr, local_peer_id))
+            .transpose()?;
 
         // An approval and a channel-config message are both re-announced
         // verbatim, so a content digest would make every re-announcement a
@@ -260,11 +269,12 @@ impl GossipActor {
         let mdns_behaviour = mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id)
             .map_err(|err| anyhow!("Failed to build mdns behaviour: {err}"))?;
 
+        let local_scopes = LocalScopes::default();
+        let transport = scoped_transport(&keypair, &bootstrap, &local_scopes)?;
         let mut swarm = SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
-            .with_quic()
-            .with_dns()
-            .context("Failed to set up DNS resolution for gossip")?
+            .with_other_transport(|_key| transport)
+            .expect("transport constructor is infallible")
             .with_behaviour(|_key| GossipBehaviour {
                 gossipsub: gossipsub_behaviour,
                 identify: identify_behaviour,
@@ -315,6 +325,16 @@ impl GossipActor {
         let listen_addrs = vec![bound_addr];
         tracing::info!(?listen_addrs, peer_id = %local_peer_id, "Gossip listening");
 
+        // Before any dial, since a peer is told only once it connects.
+        if let Some(addr) = external_addr {
+            if is_reachable(&addr, None) {
+                tracing::info!(%addr, "Advertising the configured gossip address");
+            } else {
+                tracing::warn!(%addr, "The configured gossip address is not public, most peers will ignore it");
+            }
+            swarm.add_external_address(addr);
+        }
+
         // Kademlia can't route to an address without a known peer id.
         for addr in &bootstrap {
             if let Some(peer_id) = embedded_peer_id(addr) {
@@ -354,6 +374,8 @@ impl GossipActor {
             submit,
             bootstrap,
             listener,
+            local_scopes,
+            remote_ips: HashMap::new(),
             pending_publish: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
             pending_approvals: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
             pending_system_approvals: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
@@ -497,6 +519,11 @@ impl GossipActor {
             } => {
                 tracing::debug!(%peer_id, %connection_id, ?endpoint, %num_established, "Gossip connection opened");
                 self.listener.on_connected();
+                let remote_addr = endpoint.get_remote_address();
+                if let Some(ip) = ip_of(remote_addr) {
+                    self.local_scopes.allow_ip(ip);
+                    self.remote_ips.insert(connection_id, ip);
+                }
                 self.bootstrap
                     .on_connected(connection_id, peer_id, Instant::now());
                 if self.connected.insert(peer_id) {
@@ -518,6 +545,11 @@ impl GossipActor {
                 cause,
             } => {
                 tracing::debug!(%peer_id, %connection_id, ?endpoint, %num_established, ?cause, "Gossip connection closed");
+                if let Some(ip) = self.remote_ips.remove(&connection_id)
+                    && !self.remote_ips.values().any(|other| *other == ip)
+                {
+                    self.local_scopes.forget_ip(ip);
+                }
                 if num_established > 0 {
                     self.on_connection_lost(peer_id, connection_id);
                 } else {
@@ -642,16 +674,21 @@ impl GossipActor {
             {
                 self.flush_pending_configs();
             }
-            GossipBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. }) => {
+            GossipBehaviourEvent::Identify(identify::Event::Received {
+                connection_id,
+                peer_id,
+                info,
+            }) => {
                 if let Ok(pubkey) = info.public_key.try_into_ed25519()
                     && let Ok(pubkey) = Ed25519PublicKey::from_bytes(&pubkey.to_bytes())
                 {
                     self.pubkeys.insert(peer_id, pubkey);
                 }
+                let connected_from = self.remote_ips.get(&connection_id).copied();
                 for addr in info
                     .listen_addrs
                     .into_iter()
-                    .filter(|addr| !is_unspecified(addr))
+                    .filter(|addr| is_reachable(addr, connected_from))
                 {
                     self.swarm_mut()
                         .behaviour_mut()
@@ -662,6 +699,7 @@ impl GossipActor {
             #[cfg(feature = "mdns")]
             GossipBehaviourEvent::Mdns(mdns::Event::Discovered(peers)) => {
                 for (peer_id, addr) in peers {
+                    self.local_scopes.allow_scope_of(&addr);
                     if let Err(err) = self.swarm_mut().dial(addr) {
                         tracing::debug!(%peer_id, error = %err, "Failed to dial mdns-discovered peer");
                     }
@@ -1242,21 +1280,6 @@ async fn sleep_until(deadline: Option<Instant>) {
         Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
         None => std::future::pending().await,
     }
-}
-
-/// True if `addr` carries an unspecified (`0.0.0.0` / `::`) IP component.
-/// Peers behind a default `0.0.0.0` listen address advertise these; feeding
-/// them to Kademlia would pollute the routing table with unroutable entries.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "Protocol is non_exhaustive; only the IP variants matter here"
-)]
-fn is_unspecified(addr: &Multiaddr) -> bool {
-    addr.iter().any(|proto| match proto {
-        Protocol::Ip4(ip) => ip.is_unspecified(),
-        Protocol::Ip6(ip) => ip.is_unspecified(),
-        _ => false,
-    })
 }
 
 /// A digest of the whole payload, so no other payload, decodable or not, can take a transaction's
