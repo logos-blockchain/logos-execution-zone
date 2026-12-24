@@ -46,6 +46,7 @@ pub use validated_state_diff::{
 pub mod encoding;
 pub mod error;
 pub mod fees;
+mod merkle_map;
 mod merkle_tree;
 pub mod privacy_preserving_transaction;
 pub mod program;

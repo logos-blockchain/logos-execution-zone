@@ -1,4 +1,5 @@
 use super::*;
+use crate::merkle_map::MerkleMap;
 
 #[test]
 fn new_works() {
@@ -6,7 +7,7 @@ fn new_works() {
     let key2 = TestSigner::new(2);
     let addr1 = key1.account_id();
     let addr2 = key2.account_id();
-    let expected_public_state: rpds::HashTrieMapSync<_, _> =
+    let expected_public_state: MerkleMap<_, _> =
         [(addr1, Account::funded(100)), (addr2, Account::funded(151))]
             .into_iter()
             .collect();
@@ -38,8 +39,8 @@ fn new_includes_nullifiers_for_private_accounts() {
 
     let state = V03State::new().with_private_accounts(initial_private_accounts);
 
-    assert!(state.private_state.1.contains(&init_nullifier1));
-    assert!(state.private_state.1.contains(&init_nullifier2));
+    assert!(state.private_state.1.contains_key(&init_nullifier1));
+    assert!(state.private_state.1.contains_key(&init_nullifier2));
 }
 
 #[test]
@@ -53,13 +54,10 @@ fn the_genesis_fingerprint_changes_when_a_nullifier_is_added() {
         .extend(&[Commitment::new(&account_id, &Account::funded(100))]);
     let fingerprint = state.genesis_fingerprint();
 
-    state
-        .private_state
-        .1
-        .extend(&[Nullifier::for_account_initialization(
-            &account_id,
-            &keys.nsk(),
-        )]);
+    state.private_state.1.insert(
+        Nullifier::for_account_initialization(&account_id, &keys.nsk()),
+        (),
+    );
 
     assert_ne!(state.genesis_fingerprint(), fingerprint);
 }
@@ -88,7 +86,10 @@ fn genesis_immutable_program_lands_immutable_mirror_commitment() {
     let header_account_id =
         lee_core::account::AccountId::from_builtin_program(crate::test_methods::scripted().id());
     let program_header = lee_core::program::ProgramHeader::from_loader_actor_state(
-        state.public_state[&header_account_id]
+        state
+            .public_state
+            .get(&header_account_id)
+            .unwrap()
             .data
             .actor_state(PROGRAM_LOADER_ACCOUNT_ID),
     )
@@ -97,7 +98,7 @@ fn genesis_immutable_program_lands_immutable_mirror_commitment() {
 
     let expected_commitment =
         lee_core::program::immutable_mirror_commitment(header_account_id, &program_header);
-    assert!(state.private_state.0.contains(&expected_commitment));
+    assert!(state.has_commitment(&expected_commitment));
 }
 
 #[test]
@@ -110,7 +111,10 @@ fn genesis_mutable_program_lands_no_immutable_mirror_commitment() {
         false,
     )]);
     let program_header = lee_core::program::ProgramHeader::from_loader_actor_state(
-        state.public_state[&header_account_id]
+        state
+            .public_state
+            .get(&header_account_id)
+            .unwrap()
             .data
             .actor_state(PROGRAM_LOADER_ACCOUNT_ID),
     )
@@ -119,12 +123,7 @@ fn genesis_mutable_program_lands_no_immutable_mirror_commitment() {
 
     let commitment_if_it_were_immutable =
         lee_core::program::immutable_mirror_commitment(header_account_id, &program_header);
-    assert!(
-        !state
-            .private_state
-            .0
-            .contains(&commitment_if_it_were_immutable)
-    );
+    assert!(!state.has_commitment(&commitment_if_it_were_immutable));
 }
 
 #[test]
@@ -133,7 +132,7 @@ fn get_account_by_account_id_non_default_account() {
     let account_id = key.account_id();
     let initial_data = [(account_id, Account::funded(100))];
     let state = V03State::new().with_public_accounts(initial_data);
-    let expected_account = &state.public_state[&account_id];
+    let expected_account = state.public_state.get(&account_id).unwrap();
 
     let account = state.get_account_by_id(account_id);
 

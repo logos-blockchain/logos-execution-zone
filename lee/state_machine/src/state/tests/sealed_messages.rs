@@ -116,6 +116,7 @@ fn a_private_async_message_to_a_private_account_is_sealed_and_received_by_its_re
     state
         .transition_from_privacy_preserving_transaction(&private_tx(proven, vec![], &[]), 1, 0)
         .unwrap();
+    state.close_block();
 
     let [(position, Publication::Sealed(sealed))] =
         <[_; 1]>::try_from(state.publications_from(0).collect::<Vec<_>>()).unwrap()

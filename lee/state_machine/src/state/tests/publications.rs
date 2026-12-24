@@ -188,6 +188,7 @@ fn the_recipient_recovers_and_receives_an_async_message_at_an_alias_it_never_rec
             0,
         )
         .unwrap();
+    state.close_block();
     let page = state.publications_page(0, usize::MAX);
     let [(position, Publication::Clear(body))] = <[_; 1]>::try_from(page.publications).unwrap()
     else {
@@ -374,6 +375,7 @@ fn a_private_sender_pays_a_bound_alias_in_clear_and_the_alias_holder_receives_it
     .unwrap();
     assert_eq!(charge.revert, None);
     state.apply_state_diff(diff).unwrap();
+    state.close_block();
 
     let note = state
         .recovery_binding(bob().address())
@@ -491,6 +493,30 @@ fn a_clear_credit_to_an_unbound_alias_reverts_its_transaction_to_the_fee_fallbac
         state.get_account_by_id(INBOX).data.native_balance(),
         Ok(FEE)
     );
+}
+
+#[test]
+fn a_settled_or_reverted_private_transaction_is_refused_when_replayed() {
+    let unbound = funded_state();
+    let bound = unbound
+        .clone()
+        .with_recovery_bindings([recovery(5).bind_recovery()]);
+    let tx = clear_credit(&unbound);
+
+    // The payment settles when Bob's alias is bound, and reverts to its fee fallback otherwise.
+    for (mut state, published) in [(bound, 1), (unbound, 0)] {
+        state
+            .transition_from_privacy_preserving_transaction(&tx, 1, 0)
+            .unwrap();
+        assert_eq!(publications(&state).len(), published);
+
+        let before = state.clone();
+        assert!(matches!(
+            state.transition_from_privacy_preserving_transaction(&tx, 2, 0),
+            Err(LeeError::InvalidInput(message)) if message == "Nullifier already seen"
+        ));
+        assert_eq!(state, before);
+    }
 }
 
 #[test]

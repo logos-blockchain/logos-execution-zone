@@ -354,7 +354,6 @@ impl ValidatedStateDiff {
     ) -> Result<(Self, ExecutionCharge), LeeError> {
         let message = &tx.message;
         let execution = &message.execution;
-        let commitments = execution.commitments();
         let nullifiers = execution.nullifiers();
 
         // 1. Private actions or recovery bindings are non empty
@@ -371,12 +370,6 @@ impl ValidatedStateDiff {
             LeeError::InvalidInput("Duplicate nullifiers found in message".into())
         );
 
-        // Check there are no duplicate commitments in the new_commitments list
-        ensure!(
-            n_unique(&commitments) == commitments.len(),
-            LeeError::InvalidInput("Duplicate commitments found in message".into())
-        );
-
         // 3. Nonce checks and Valid signatures
         tx.check_stateless()?;
         let signers =
@@ -390,7 +383,7 @@ impl ValidatedStateDiff {
             LeeError::OutOfValidityWindow
         );
 
-        // 4. Commitment, nullifier and recovery binding freshness
+        // 4. Nullifier and recovery binding freshness
         tx.check_unspent(state)?;
 
         // 5. Proof verification, after the state lookups a replayed transaction fails
@@ -424,7 +417,7 @@ impl ValidatedStateDiff {
             timestamp,
             StateDiff {
                 signers: signers.clone(),
-                new_commitments: commitments,
+                new_commitments: execution.commitments(),
                 new_nullifiers: nullifiers,
                 recovery_bindings: execution.recovery_bindings.clone(),
                 ..StateDiff::default()
@@ -450,7 +443,6 @@ impl ValidatedStateDiff {
         let (diff, revert) = match (result, fallback) {
             (Ok(diff), _) => (diff, None),
             (Err(err), Some(fallback)) if err.is_chargeable() => {
-                state.check_commitments_are_new(&[fallback.commitment])?;
                 let fallback_request = PublicPart::new(
                     message.public_context.clone(),
                     None,

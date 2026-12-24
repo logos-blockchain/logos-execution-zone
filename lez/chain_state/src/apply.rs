@@ -328,6 +328,8 @@ pub fn apply_judged_block_to_state(
         clock_events,
     );
 
+    state.close_block();
+
     if is_genesis {
         let zone = genesis_zone(&state.zone(), &block.header.hash);
         *state = std::mem::take(state).with_zone(zone);
@@ -3015,6 +3017,26 @@ mod tests {
             native_balance(&state, system_accounts::fee_escrow_account_id()) + producer_gain,
             2 * required + 2
         );
+    }
+
+    #[test]
+    fn a_private_transaction_anchors_to_the_root_of_the_last_block() {
+        let (mut state, senders) = private_sender_state(&[0x54, 0x55]);
+        let recipient = initial_pub_accounts_private_keys()[0].account_id;
+        let mut last_block = produce_dummy_block(1, None, vec![]);
+        apply_block(None, &last_block, &mut state).expect("genesis applies");
+
+        // The first sender's block changes the root that the second sender's proof anchors to.
+        for (id, sender) in (2..).zip(&senders) {
+            let paying = |amount| {
+                let fee = inbox_fee(amount, sender.0.account_id());
+                private_tx(&state, sender, recipient, 10, Some(fee))
+            };
+            let tx = paying(required_for(0, paying));
+            let block = settled_block(id, last_block.header.hash, vec![tx], &state);
+            apply_block(Some(&tip_of(&last_block)), &block, &mut state).expect("the block applies");
+            last_block = block;
+        }
     }
 
     /// A block whose forced fee transaction carries the summary its user
