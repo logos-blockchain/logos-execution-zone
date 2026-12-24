@@ -3624,6 +3624,61 @@ async fn follow_adopted_peer_block_applies_and_persists() {
 }
 
 #[tokio::test]
+async fn a_peer_block_prunes_the_pending_transactions_it_used_the_nonces_of() {
+    let config = setup_sequencer_config();
+    let mut sequencer = start_sequencer(config.clone()).await;
+    let zone = head_zone(&sequencer).await;
+    let genesis_hash = block_at(&sequencer, 1)
+        .await
+        .expect("genesis is stored")
+        .header
+        .hash;
+
+    let acc1 = initial_public_user_accounts()[0].account_id;
+    let acc2 = initial_public_user_accounts()[1].account_id;
+    let transfer_at = |nonce| {
+        common::test_utils::create_transaction_native_token_transfer_in(
+            &zone,
+            acc1,
+            nonce,
+            acc2,
+            10,
+            &create_signing_key_for_account1(),
+        )
+    };
+    let included = transfer_at(0);
+    let next = transfer_at(1);
+    for tx in [&included, &next] {
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::Gossip, tx.clone()))
+            .unwrap();
+    }
+    let peer_block = settled_peer_block(
+        &sequencer.with_state(Clone::clone, None).await,
+        2,
+        genesis_hash,
+        vec![included],
+        bootstrap_stake_account_id(&config),
+    );
+
+    let pin = sequencer.chain().lock().await.pin();
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            view: ViewChange::Extension(vec![entry_of(&peer_block, pin)]),
+            ..empty_channel_update()
+        })
+        .await;
+
+    assert_eq!(sequencer.mempool.len(), 1);
+    assert_eq!(
+        sequencer.mempool.pop().map(|(_, tx)| tx.hash()),
+        Some(next.hash()),
+        "only the transaction whose nonce the peer block used is pruned"
+    );
+}
+
+#[tokio::test]
 async fn an_extension_repeating_our_own_entry_is_deduped() {
     let config = setup_sequencer_config();
     let mut sequencer = start_sequencer(config).await;

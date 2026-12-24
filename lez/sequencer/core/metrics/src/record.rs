@@ -44,6 +44,8 @@ pub enum DropReason {
     Expired,
     /// A transaction given back from a block took its slots.
     Replaced,
+    /// The head already used one of its nonces.
+    Stale,
 }
 
 impl From<common::transaction::TxKind> for TxKind {

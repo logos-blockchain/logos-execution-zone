@@ -204,6 +204,22 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
             .collect()
     }
 
+    /// Drops and returns every item holding a slot below its lane's `floor`, e.g. a nonce a
+    /// block already used. O(l·log n) per call, `l` being the lanes.
+    pub fn prune(&mut self, mut floor: impl FnMut(&G) -> N) -> Vec<T> {
+        let mut stale: Vec<i64> = self
+            .lanes
+            .iter()
+            .flat_map(|(lane, queue)| queue.range(..floor(lane)).map(|(_, &arrival)| arrival))
+            .collect();
+        stale.sort_unstable();
+        stale.dedup();
+        stale
+            .into_iter()
+            .filter_map(|arrival| self.remove(arrival))
+            .collect()
+    }
+
     /// Pops the ready item that goes first.
     pub fn pop(&mut self) -> Option<T> {
         self.pop_unless(|_| false)
@@ -545,6 +561,31 @@ mod tests {
         );
 
         assert_eq!(drain(&mut pool), vec!["c", "a0", "a1"]);
+    }
+
+    #[test]
+    fn prunes_every_item_holding_a_slot_below_its_lane_floor() {
+        let mut pool = laned_pool(10);
+
+        pool.insert((1, vec![('A', 0)], "a0")).unwrap();
+        pool.insert((1, vec![('A', 1)], "a1")).unwrap();
+        pool.insert((1, vec![('A', 2), ('B', 0)], "ab")).unwrap();
+        pool.insert((1, vec![('B', 1)], "b1")).unwrap();
+        pool.give_back((1, vec![('C', 0)], "c0")).unwrap();
+
+        // `ab` goes for its slot in `A`, though `B` keeps it above the floor
+        let floor = |lane: &char| if *lane == 'B' { 0 } else { 3 };
+        let mut pruned: Vec<_> = pool
+            .prune(floor)
+            .into_iter()
+            .map(|(_, _, tag)| tag)
+            .collect();
+        pruned.sort_unstable();
+        assert_eq!(pruned, vec!["a0", "a1", "ab", "c0"]);
+        assert!(pool.prune(floor).is_empty());
+
+        pool.unpark();
+        assert_eq!(drain(&mut pool), vec!["b1"]);
     }
 
     #[test]

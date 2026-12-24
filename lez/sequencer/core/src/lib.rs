@@ -526,6 +526,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         log_unmatched_withdrawals(&unmatched_withdrawals);
 
         self.resubmit_orphaned(resubmit_txs);
+        if moved_head {
+            self.prune_mempool().await;
+            self.expire_mempool();
+        }
 
         self.finalized_config = *finalized_config;
         self.forget_dropped_deposits().await;
@@ -534,6 +538,34 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             self.refresh_committee()
                 .await
                 .expect("Failed to refresh committee");
+        }
+    }
+
+    /// Drops pending txs a nonce of which the head already used: one a peer's block included, or
+    /// another at its nonce. Orphaned ones are given back first, so a reorg loses none.
+    async fn prune_mempool(&mut self) {
+        let chain = self.chain.lock().await;
+        let state = chain.head_state();
+        let stale = self.mempool.prune(|&account_id| {
+            state
+                .get_account_by_id_ref(account_id)
+                .map_or(0, |account| account.nonce.0)
+        });
+        drop(chain);
+        for (_, tx) in stale {
+            debug!(tx_hash = %tx.hash(), "Dropping a pending transaction the head already used a nonce of");
+            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                sequencer_core_metrics::DropReason::Stale,
+            );
+        }
+    }
+
+    fn expire_mempool(&mut self) {
+        for (_, expired) in self.mempool.expire(self.sequencer_config.mempool_ttl) {
+            debug!(tx_hash = %expired.hash(), "Dropping a pending transaction past the mempool TTL");
+            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                sequencer_core_metrics::DropReason::Expired,
+            );
         }
     }
 
@@ -1228,12 +1260,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         taken: &mut Vec<(TransactionOrigin, LeeTransaction)>,
     ) -> Result<BlockWithMeta> {
         let now = Instant::now();
-        for (_, expired) in self.mempool.expire(self.sequencer_config.mempool_ttl) {
-            debug!(tx_hash = %expired.hash(), "Dropping a pending transaction past the mempool TTL");
-            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
-                sequencer_core_metrics::DropReason::Expired,
-            );
-        }
+        self.expire_mempool();
         self.mempool.unpark();
 
         // Build on the head: its tip is the parent, its state the validation
