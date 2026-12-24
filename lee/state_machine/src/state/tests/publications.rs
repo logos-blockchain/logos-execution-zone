@@ -470,10 +470,14 @@ fn a_clear_credit_to_an_unbound_alias_reverts_its_transaction_to_the_fee_fallbac
     let alice_after = |balance| {
         Commitment::new(
             &alice(),
-            &Account {
-                nonce: Nonce::default().private_account_nonce_increment(&keys.nsk()),
-                ..Account::funded(balance)
-            },
+            &crate::test_utils::rotated(
+                Account {
+                    nonce: Nonce::default().private_account_nonce_increment(&keys.nsk()),
+                    ..Account::funded(balance)
+                },
+                &keys.ask,
+                1,
+            ),
         )
     };
     assert!(publications(&state).is_empty());

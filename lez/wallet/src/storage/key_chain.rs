@@ -510,7 +510,7 @@ impl UserKeyChain {
     }
 
     /// Applies the fee fallback's action of a reverted `message`, if the index watches its
-    /// nullifier: the payer's state after the fee alone.
+    /// nullifier: the payer's state after the fee and its key rotation.
     pub fn sync_reverted_via_nullifier(&mut self, message: &Message, index: &mut NullifierIndex) {
         let Some(action) = message
             .execution

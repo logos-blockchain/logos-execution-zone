@@ -3,9 +3,10 @@ use lee_core::{
     EphemeralSecretKey, FeeFallback, FeeTransfer, ML_KEM_768_CIPHERTEXT_LEN, Nullifier,
     PrivacyPreservingCircuitOutput, PrivateAction, PrivateWitness, ProgramImageClaim,
     ProvenExecution, ProvenFee, PublicationMode, RecipientEncryption, RootCall, SharedSecretKey,
-    account::{Account, AccountData, Actor, Nonce},
+    account::{Account, AccountData, Actor, ActorState, Nonce},
     execution_state::{Boundary, BoundaryStep, PrivatePartOutcome, PublicExecutionContext},
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
+    signing_key::signature_program_id,
 };
 
 /// A nullifier spent with no private action of its own, a received message's or a dummy
@@ -67,12 +68,15 @@ pub fn compute_circuit_output(
         let post_data = private_accounts.remove(&witness.account_id()).expect(
             "every witness is declared as a private account and the private part emits each one",
         );
+        let payer_fee = fee.as_ref().filter(|fee| fee.payer == witness.account_id());
+        let rotated = payer_fee.map(|_| post_data.actor_state(signature_program_id()).clone());
         let (action, key) = private_action(witness, post_data, ciphertext_padding);
-        if let Some(fee) = fee.as_ref().filter(|fee| fee.payer == witness.account_id()) {
+        if let (Some(payer_fee), Some(rotated)) = (payer_fee, rotated) {
             fallback = fee_fallback(
-                fee,
+                payer_fee,
                 &output.boundary,
                 witness,
+                rotated,
                 &action,
                 &key,
                 ciphertext_padding,
@@ -186,6 +190,8 @@ fn emit_dummy_output(
 
 /// The payer's transition after the fee transfer alone, for settlement to apply when the public
 /// part fails: `None` when its pre-state does not cover the transfer or nothing crosses with it.
+/// It also carries `rotated`, the payer's signature actor state after its authorization, so the
+/// payer's key rotates even when the public part fails.
 ///
 /// This enables us to include reverted pptx'es, like how we do for public tx'es
 /// so that we can charge the user for sending (potentially spamming) wrong tx'es.
@@ -196,6 +202,7 @@ fn fee_fallback(
     fee: &FeeTransfer,
     boundary: &Boundary,
     witness: &PrivateWitness,
+    rotated: ActorState,
     main: &PrivateAction,
     key: &NoteKey,
     ciphertext_padding: Option<u32>,
@@ -204,10 +211,14 @@ fn fee_fallback(
     let balance = native_token::decode_balance(pre.data.actor_state(NATIVE_TOKEN_PROGRAM_ID))
         .ok()?
         .checked_sub(fee.amount)?;
-    let post = pre.data.clone().with_actor_state(
-        NATIVE_TOKEN_PROGRAM_ID,
-        native_token::encode_balance(balance),
-    );
+    let post = pre
+        .data
+        .clone()
+        .with_actor_state(
+            NATIVE_TOKEN_PROGRAM_ID,
+            native_token::encode_balance(balance),
+        )
+        .with_actor_state(signature_program_id(), rotated);
     let credit = borsh::to_vec(&native_token::Message::Credit(fee.amount))
         .expect("a native message serializes");
     // The fee entry runs last, so searching from the end finds its own crossing; settlement
@@ -314,7 +325,7 @@ mod tests {
         encryption::ViewingPublicKey,
         execution_state::Boundary,
         program::ValidityWindows,
-        signing_key::TEST_INITIAL_KEY,
+        signing_key::{RotationCount, SignatureState, TEST_INITIAL_KEY},
     };
 
     use super::*;
@@ -567,7 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fee_fallback_is_the_payers_state_after_the_transfer_alone() {
+    fn the_fee_fallback_is_the_payers_state_after_the_transfer_and_its_rotation() {
         let owner = Owner::new(3);
         let account = Account::funded(100);
         let witness = owner.update_witness(account.clone());
@@ -581,12 +592,32 @@ mod tests {
         };
         let boundary = vec![fee_crossing(inbox, 30), BoundaryStep::EndPublicSubtree];
 
-        let (main, key) = private_action(&witness, Account::funded(70).data, None);
-        let fallback = fee_fallback(&fee, &boundary, &witness, &main, &key, None)
-            .expect("the pre-state covers the fee");
+        let rotated = SignatureState {
+            key: TEST_INITIAL_KEY,
+            rotation_count: RotationCount(1),
+        }
+        .encode();
+        // The main action spends more than the fee; the fallback keeps only the fee and the
+        // rotation.
+        let main_post = Account::funded(40)
+            .data
+            .with_actor_state(signature_program_id(), rotated.clone());
+        let (main, key) = private_action(&witness, main_post, None);
+        let fallback = fee_fallback(
+            &fee,
+            &boundary,
+            &witness,
+            rotated.clone(),
+            &main,
+            &key,
+            None,
+        )
+        .expect("the pre-state covers the fee");
         let expected = Account {
             nonce: account.nonce.private_account_nonce_increment(&owner.nsk()),
-            data: Account::funded(70).data,
+            data: Account::funded(70)
+                .data
+                .with_actor_state(signature_program_id(), rotated.clone()),
         };
         assert_eq!(
             fallback.commitment,
@@ -617,8 +648,19 @@ mod tests {
 
         // A fee the pre-state does not cover, or whose credit does not cross, has no fallback.
         let unaffordable = FeeTransfer { amount: 101, ..fee };
-        assert!(fee_fallback(&unaffordable, &boundary, &witness, &main, &key, None).is_none());
-        assert!(fee_fallback(&fee, &Vec::new(), &witness, &main, &key, None).is_none());
+        assert!(
+            fee_fallback(
+                &unaffordable,
+                &boundary,
+                &witness,
+                rotated.clone(),
+                &main,
+                &key,
+                None
+            )
+            .is_none()
+        );
+        assert!(fee_fallback(&fee, &Vec::new(), &witness, rotated, &main, &key, None).is_none());
     }
 
     #[test]
@@ -633,7 +675,17 @@ mod tests {
             last.update_witness(Account::funded(50)),
         ];
         let inbox = AccountId::new([8; 32]);
-        let (_, key) = private_action(&witnesses[1], Account::funded(40).data, None);
+        let rotated = SignatureState {
+            key: TEST_INITIAL_KEY,
+            rotation_count: RotationCount(1),
+        }
+        .encode();
+        let with_rotation = |balance| {
+            Account::funded(balance)
+                .data
+                .with_actor_state(signature_program_id(), rotated.clone())
+        };
+        let (_, key) = private_action(&witnesses[1], with_rotation(40), None);
         let recovery = RecipientEncryption {
             recipient: lee_core::Recipient {
                 npk: NullifierPublicKey::from(&payer.nsk()),
@@ -651,7 +703,7 @@ mod tests {
                 validity: ValidityWindows::new_unbounded(),
                 private_accounts: [
                     (other.account_id(), Account::funded(50).data),
-                    (payer.account_id(), Account::funded(40).data),
+                    (payer.account_id(), with_rotation(40)),
                     (last.account_id(), Account::funded(50).data),
                 ]
                 .into(),
@@ -688,7 +740,7 @@ mod tests {
 
         let nonce = account.nonce.private_account_nonce_increment(&payer.nsk());
         let state = |balance| {
-            let data = Account::funded(balance).data;
+            let data = with_rotation(balance);
             (
                 PrivateAccountKind::Regular {
                     initial_key: TEST_INITIAL_KEY,
