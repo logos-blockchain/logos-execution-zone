@@ -797,7 +797,8 @@ impl AccountManager {
         })
     }
 
-    /// Builds a witness for each private account, including all its actor states.
+    /// Builds a witness for each private account, including all its actor states. A witness that
+    /// may encapsulate its note on the host does.
     pub fn private_witnesses(&self) -> Result<Vec<PrivateWitness>, ExecutionFailureKind> {
         self.private_states()
             .map(|pre| {
@@ -822,7 +823,8 @@ impl AccountManager {
                     address_openings: pre.address_openings.clone(),
                     signer_programs: pre.signer_programs.clone(),
                     encapsulation: NoteEncapsulation::Guest,
-                })
+                }
+                .with_host_encapsulation())
             })
             .collect()
     }
@@ -1911,8 +1913,47 @@ mod tests {
             WitnessKind::Regular(RegularKey::Nullifying(kept)) if kept == nsk
         ));
         assert!(matches!(
+            witnesses[0].encapsulation,
+            NoteEncapsulation::Guest
+        ));
+        assert!(matches!(
             &witnesses[0].nullifier,
             NullifierWitness::Update { .. }
+        ));
+    }
+
+    #[test]
+    fn an_authorizing_regular_account_encapsulates_its_note_on_the_host() {
+        let keys = TestPrivateAccount::from_parts(
+            [5; 32],
+            [[2; 32], [3; 32]].concat().try_into().unwrap(),
+        );
+        let state = |kind: &PrivateAccountKind| {
+            State::Private(Box::new(AccountPreparedData {
+                kind: witness_kind(kind, regular_key(keys.ask(), true)),
+                vpk: keys.vpk(),
+                pre_state: PreparedAccount {
+                    account_id: keys.account_id(),
+                    account: Account::funded(5),
+                },
+                proof: Some((0, Vec::new())),
+                random_seed: [0; 32],
+                address_openings: BTreeSet::new(),
+                signer_programs: BTreeSet::new(),
+            }))
+        };
+
+        let regular = manager(vec![state(&PrivateAccountKind::Regular)]);
+        let witnesses = regular.private_witnesses().unwrap();
+        assert!(matches!(
+            &witnesses[0].encapsulation,
+            NoteEncapsulation::Host { shared_secret, .. } if shared_secret.0 == regular.shared_secrets()[0].0
+        ));
+
+        let shared = manager(vec![state(&PrivateAccountKind::Shared)]);
+        assert!(matches!(
+            shared.private_witnesses().unwrap()[0].encapsulation,
+            NoteEncapsulation::Guest
         ));
     }
 
