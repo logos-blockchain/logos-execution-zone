@@ -357,8 +357,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
 
         online
             .sequencer_mut()
-            .mempool_mut()
-            .insert((origin.into(), transaction))
+            .admit_to_mempool(origin.into(), transaction)
             .map_err(|rejected| match rejected {
                 Rejected::Full => Error::MempoolIsFull,
                 Rejected::Occupied => {

@@ -261,7 +261,10 @@ async fn start_sequencer_bare_on(
         crate::inscribed_block_deposits,
     ));
 
-    let mempool = crate::new_mempool(config.mempool_max_size);
+    let mempool = crate::new_mempool(
+        config.mempool_max_size,
+        config.mempool_eviction_bump_percent,
+    );
     SequencerCore::new(
         config,
         mempool,
@@ -369,6 +372,8 @@ fn setup_sequencer_config() -> SequencerConfig {
         max_num_tx_in_block: 10,
         mempool_max_size: 10000,
         mempool_max_per_account: crate::config::default_mempool_max_per_account(),
+        mempool_ttl: crate::config::default_mempool_ttl(),
+        mempool_eviction_bump_percent: crate::config::default_mempool_eviction_bump_percent(),
         block_create_timeout: Duration::from_secs(1),
         bedrock_config: BedrockConfig {
             channel_id: ChannelId::from([0; 32]),
@@ -788,10 +793,10 @@ async fn the_builder_orders_by_tip_without_breaking_a_nonce_sequence() {
 
 #[test]
 fn an_eviction_must_raise_the_priority_by_the_bump() {
-    assert!(crate::outbids(&110, &100));
-    assert!(!crate::outbids(&109, &100));
-    assert!(crate::outbids(&1, &0));
-    assert!(!crate::outbids(&0, &0));
+    assert!(crate::outbids(110, 100, 10));
+    assert!(!crate::outbids(109, 100, 10));
+    assert!(crate::outbids(1, 0, 10));
+    assert!(!crate::outbids(0, 0, 10));
 }
 
 #[tokio::test]
@@ -1278,8 +1283,11 @@ async fn push_tx_into_mempool_fails_until_a_turn_frees_it() {
         &create_signing_key_for_account1(),
     );
     assert_eq!(
-        sequencer.mempool.insert((TransactionOrigin::User, other)),
-        Err(crate::Rejected::Underpriced),
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, other))
+            .err(),
+        Some(crate::Rejected::Underpriced),
         "a full mempool evicts only what a tx outbids"
     );
 
@@ -1422,8 +1430,9 @@ async fn replay_transactions_are_rejected_in_the_same_block() {
     assert_eq!(
         sequencer
             .mempool
-            .insert((TransactionOrigin::User, tx.clone())),
-        Err(crate::Rejected::Occupied)
+            .insert((TransactionOrigin::User, tx.clone()))
+            .err(),
+        Some(crate::Rejected::Occupied)
     );
 
     // Create block

@@ -132,7 +132,8 @@ mod tests {
     }
 
     fn pool_of(txs: &[&LeeTransaction]) -> SequencerMemPool {
-        let mut pool = crate::new_mempool(16);
+        let mut pool =
+            crate::new_mempool(16, crate::config::default_mempool_eviction_bump_percent());
         for tx in txs {
             pool.insert((TransactionOrigin::User, (*tx).clone()))
                 .unwrap();

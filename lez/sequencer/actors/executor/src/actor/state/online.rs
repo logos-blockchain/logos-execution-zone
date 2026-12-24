@@ -220,7 +220,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
             info!(%reward_account, "Producer reward account (stake ownership)");
         }
 
-        let mempool = sequencer_core::new_mempool(config.mempool_max_size);
+        let mempool = sequencer_core::new_mempool(
+            config.mempool_max_size,
+            config.mempool_eviction_bump_percent,
+        );
 
         let is_our_turn = bedrock_pool_ref
             .ask(sequencer_bedrock_actor::protocol::CheckIsOurTurn {

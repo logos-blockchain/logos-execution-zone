@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use anyhow::{Context as _, Result, anyhow};
@@ -78,17 +78,10 @@ pub mod release_finality;
 pub mod storage;
 pub mod system_approvals;
 
-/// How far, in percent, a transaction must raise the tip per declared gas of the pending one it
-/// evicts from a full mempool, so a dust raise cannot churn it.
-const EVICTION_BUMP_PERCENT: u128 = 10;
-
 /// How many execution gas units one storage gas unit counts for in priority: the ratio of the
 /// per-block caps, rounded up, so each budget weighs by how scarce it is.
 const STOR_GAS_WEIGHT: u64 =
     fee_core::market::MAX_GAS_EXEC.div_ceil(fee_core::market::MAX_GAS_STOR);
-
-/// How long a transaction may wait in the mempool, e.g. on a nonce gap that never fills.
-const MEMPOOL_TTL: Duration = Duration::from_mins(10);
 
 /// File in a sequencer home holding the Ed25519 key the node signs its channel inscriptions with,
 /// which is the key its stake accredits.
@@ -1235,7 +1228,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         taken: &mut Vec<(TransactionOrigin, LeeTransaction)>,
     ) -> Result<BlockWithMeta> {
         let now = Instant::now();
-        self.mempool.expire(MEMPOOL_TTL);
+        for (_, expired) in self.mempool.expire(self.sequencer_config.mempool_ttl) {
+            debug!(tx_hash = %expired.hash(), "Dropping a pending transaction past the mempool TTL");
+            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                sequencer_core_metrics::DropReason::Expired,
+            );
+        }
         self.mempool.unpark();
 
         // Build on the head: its tip is the parent, its state the validation
@@ -1836,6 +1834,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                         tx_hash = %dropped.hash(),
                         "Dropping a pending transaction a given back one replaces"
                     );
+                    sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                        sequencer_core_metrics::DropReason::Replaced,
+                    );
                 }
             }
             Err((_, tx)) => warn!(
@@ -1843,6 +1844,21 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 "Dropping a given back transaction whose nonces would deadlock pending ones"
             ),
         }
+    }
+
+    /// Adds an admitted transaction to the mempool, logging what it evicts.
+    pub fn admit_to_mempool(
+        &mut self,
+        origin: TransactionOrigin,
+        tx: LeeTransaction,
+    ) -> Result<(), Rejected> {
+        if let Some((_, evicted)) = self.mempool.insert((origin, tx))? {
+            debug!(tx_hash = %evicted.hash(), "Evicting a pending transaction from a full mempool");
+            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                sequencer_core_metrics::DropReason::Evicted,
+            );
+        }
+        Ok(())
     }
 
     pub const fn mempool_mut(&mut self) -> &mut SequencerMemPool {
@@ -2078,22 +2094,22 @@ fn retain_on_branch(
 }
 
 #[must_use]
-pub fn new_mempool(max_size: usize) -> SequencerMemPool {
+pub fn new_mempool(max_size: usize, eviction_bump_percent: u64) -> SequencerMemPool {
     MemPool::new(
         max_size,
         |(_, tx)| priority(tx),
         |(_, tx)| nonce_slots(tx),
-        outbids,
+        move |new, old| outbids(*new, *old, eviction_bump_percent),
     )
 }
 
-/// Whether a priority clears the one it would evict by [`EVICTION_BUMP_PERCENT`].
-fn outbids(new: &u128, old: &u128) -> bool {
+/// Whether a priority clears the one it would evict by `bump_percent`.
+fn outbids(new: u128, old: u128, bump_percent: u64) -> bool {
     let bump = old
         .checked_div(100)
         .expect("nonzero divisor")
-        .saturating_mul(EVICTION_BUMP_PERCENT);
-    new > old && *new >= old.saturating_add(bump)
+        .saturating_mul(u128::from(bump_percent));
+    new > old && new >= old.saturating_add(bump)
 }
 
 /// Tip per declared gas, storage weighted by [`STOR_GAS_WEIGHT`], as a 64.64 fixed-point number.

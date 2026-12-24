@@ -92,6 +92,9 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
         max_num_tx_in_block: 10,
         mempool_max_size: 10,
         mempool_max_per_account: sequencer_core::config::default_mempool_max_per_account(),
+        mempool_ttl: sequencer_core::config::default_mempool_ttl(),
+        mempool_eviction_bump_percent:
+            sequencer_core::config::default_mempool_eviction_bump_percent(),
         block_create_timeout: std::time::Duration::from_secs(5),
         retry_pending_blocks_timeout: std::time::Duration::from_secs(5),
         bedrock_config: BedrockConfig {

@@ -19,6 +19,9 @@ pub enum Rejected {
     Cycle,
 }
 
+/// Whether a bid may evict another from a full pool.
+type Outbids<K> = Box<dyn Fn(&K, &K) -> bool + Send + Sync>;
+
 /// A held item and the lane slots it takes.
 struct Entry<T, K, G, N> {
     item: T,
@@ -49,7 +52,7 @@ pub struct MemPool<T, K = (), G = (), N = ()> {
     max_size: usize,
     priority: fn(&T) -> K,
     slots_of: fn(&T) -> Vec<(G, N)>,
-    outbids: fn(&K, &K) -> bool,
+    outbids: Outbids<K>,
     /// Arrival numbers: counting up from 0 for inserted items, down from -1 for given back ones.
     next_arrival: i64,
     next_given_back: i64,
@@ -79,13 +82,13 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         max_size: usize,
         priority: fn(&T) -> K,
         slots_of: fn(&T) -> Vec<(G, N)>,
-        outbids: fn(&K, &K) -> bool,
+        outbids: impl Fn(&K, &K) -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
             max_size,
             priority,
             slots_of,
-            outbids,
+            outbids: Box::new(outbids),
             next_arrival: 0,
             next_given_back: -1,
             items: HashMap::new(),
@@ -123,8 +126,8 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
     }
 
     /// Adds an item at its slots, if no other item holds any of them. Into a full pool, it takes
-    /// the place of a stuck lane tail, else of the lowest one it outbids.
-    pub fn insert(&mut self, item: T) -> Result<(), Rejected> {
+    /// the place of a stuck lane tail, else of the lowest one it outbids, and returns that one.
+    pub fn insert(&mut self, item: T) -> Result<Option<T>, Rejected> {
         let slots = (self.slots_of)(&item);
         if !self.holders(&slots).is_empty() {
             return Err(Rejected::Occupied);
@@ -146,13 +149,11 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         if self.closes_cycle(&slots, &[]) {
             return Err(Rejected::Cycle);
         }
-        if let Some(victim) = evicted {
-            self.remove(victim);
-        }
+        let evicted = evicted.and_then(|victim| self.remove(victim));
         let arrival = self.next_arrival;
         self.next_arrival = arrival.saturating_add(1);
         self.add(arrival, item, slots, false);
-        Ok(())
+        Ok(evicted)
     }
 
     /// Gives an item back past the size bound, replacing whatever holds its slots. It holds them
@@ -188,18 +189,19 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         }
     }
 
-    /// Drops every item held for `ttl` or longer, given back ones counting from when they were
-    /// given back. O(n) per call.
-    pub fn expire(&mut self, ttl: Duration) {
+    /// Drops and returns every item held for `ttl` or longer, given back ones counting from when
+    /// they were given back. O(n) per call.
+    pub fn expire(&mut self, ttl: Duration) -> Vec<T> {
         let expired: Vec<i64> = self
             .items
             .iter()
             .filter(|(_, entry)| entry.born.elapsed() >= ttl)
             .map(|(&arrival, _)| arrival)
             .collect();
-        for arrival in expired {
-            self.remove(arrival);
-        }
+        expired
+            .into_iter()
+            .filter_map(|arrival| self.remove(arrival))
+            .collect()
     }
 
     /// Pops the ready item that goes first.
@@ -532,7 +534,10 @@ mod tests {
         pool.insert((1, vec![('A', 0)], "a0")).unwrap();
         pool.insert((5, vec![('A', 1)], "a1")).unwrap();
         pool.insert((2, vec![('B', 0)], "b0")).unwrap();
-        pool.insert((3, vec![('C', 0)], "c")).unwrap();
+        assert_eq!(
+            pool.insert((3, vec![('C', 0)], "c")),
+            Ok(Some((2, vec![('B', 0)], "b0")))
+        );
         // now `c` is the lowest tail, and it is not outbid
         assert_eq!(
             pool.insert((0, vec![('D', 0)], "d")),
@@ -548,10 +553,16 @@ mod tests {
 
         pool.insert((1, vec![('A', 0)], "a0")).unwrap();
         pool.give_back((1, vec![('B', 0)], "b0")).unwrap();
-        pool.expire(Duration::from_secs(60));
+        assert!(pool.expire(Duration::from_secs(60)).is_empty());
         assert_eq!(pool.len(), 2);
 
-        pool.expire(Duration::ZERO);
+        let mut expired: Vec<_> = pool
+            .expire(Duration::ZERO)
+            .into_iter()
+            .map(|(_, _, tag)| tag)
+            .collect();
+        expired.sort_unstable();
+        assert_eq!(expired, vec!["a0", "b0"]);
         assert!(pool.is_empty());
         assert!(pool.lanes.is_empty());
         pool.unpark();
