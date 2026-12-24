@@ -53,8 +53,6 @@ thiserror.workspace = true
 
 [features]
 default = []
-# Proves in process instead of through r0vm; only tests that build private transactions prove.
-prove = ["lee/prove", "chain_state/prove"]
 
 [dev-dependencies]
 chain_state = { workspace = true, features = ["test-utils"] }
@@ -68,5 +66,5 @@ sequencer_storage_actor = { workspace = true, features = [
 sequencer_bedrock_actor = { workspace = true, features = ["mock"] }
 test_programs.workspace = true
 program_loader_core.workspace = true
-lee = { workspace = true, features = ["test-utils"] }
+lee = { workspace = true, features = ["test-utils", "prove"] }
 key_protocol.workspace = true
