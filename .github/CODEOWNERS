@@ -74,6 +74,7 @@
 
 ## LEE state machine
 /lee/state_machine/                           @agureev @jonesmarvin8 @moudyellaz @schouhy
+/lee/signature_schemes/                       @agureev @jonesmarvin8 @moudyellaz @schouhy
 /test_guest_core/                             @agureev @jonesmarvin8
 /test_programs/                               @agureev @jonesmarvin8
 

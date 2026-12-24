@@ -18,7 +18,10 @@ use core_ffi::{
     wallet::lifecycle::FfiCreateWalletOutput,
 };
 use integration_tests::{
-    config::{INITIAL_PRIVATE_BALANCES_FOR_WALLET, INITIAL_PUBLIC_BALANCES_FOR_WALLET},
+    config::{
+        INITIAL_PRIVATE_BALANCES_FOR_WALLET, INITIAL_PUBLIC_BALANCES_FOR_WALLET,
+        default_public_accounts_for_wallet, private_funder_account_id,
+    },
     ffi_helpers::{
         primitives as primitives_ffi_helpers, sequencer as sequencer_ffi_helpers, wallet::*,
     },
@@ -90,7 +93,11 @@ fn test_wallet_ffi_get_account_public() -> Result<()> {
 
     tracing::info!(?sequencer_home, "Joining sequencer home");
 
-    let account_id: AccountId = ctx.ctx().existing_public_accounts()[0];
+    let account_id = private_funder_account_id();
+    let (secret, balance) = default_public_accounts_for_wallet()
+        .into_iter()
+        .find(|(secret, _)| lee::signature::public_account_id(secret) == account_id)
+        .expect("the funder is a default public account");
     let home = tempfile::tempdir()?;
     let FfiCreateWalletOutput {
         wallet: wallet_ffi_handle,
@@ -109,18 +116,11 @@ fn test_wallet_ffi_get_account_public() -> Result<()> {
         (&out_account).try_into().unwrap()
     };
 
-    // Genesis credits the account, and its key rotated with each of its two signatures.
-    let signer = TestSigner::from(
-        ctx.ctx()
-            .wallet()
-            .storage()
-            .key_chain()
-            .pub_account_secret(account_id)
-            .expect("the wallet holds the account"),
-    );
+    // Genesis credits the funder, and its key rotated with each of its two funding signatures.
+    let signer = TestSigner::from(&secret);
     assert_eq!(
         account.data,
-        Account::funded(INITIAL_PUBLIC_BALANCES_FOR_WALLET[0])
+        Account::funded(balance)
             .with_actor_state(signature_program_id(), signer.signature_state(Nonce(2)))
             .data
     );
@@ -140,10 +140,7 @@ fn test_wallet_ffi_get_account_public() -> Result<()> {
         (&out_balance_only).try_into().unwrap()
     };
 
-    assert_eq!(
-        balance_only.data,
-        Account::funded(INITIAL_PUBLIC_BALANCES_FOR_WALLET[0]).data
-    );
+    assert_eq!(balance_only.data, Account::funded(balance).data);
     assert_eq!(balance_only.nonce.0, 2);
 
     let program_id = programs::clock_account_id();

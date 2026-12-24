@@ -4418,7 +4418,10 @@ mod tests {
                 .private_manual_rotation(&[payer], payer)
                 .await,
         );
-        assert!(error.contains("would pay the fee and be rotated"), "{error}");
+        assert!(
+            error.contains("would pay the fee and be rotated"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
