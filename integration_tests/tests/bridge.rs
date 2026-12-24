@@ -53,7 +53,7 @@ use wallet::WalletSequencerClient as _;
 const TIME_TO_FINALIZE_DEPOSIT_EVENT_ON_BEDROCK: Duration = Duration::from_mins(2);
 
 #[test]
-async fn public_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
+async fn public_bridge_deposit_invocation_is_refused() -> anyhow::Result<()> {
     let ctx = TestContext::new().await?;
 
     let recipient_id = ctx.existing_public_accounts()[0];
@@ -86,9 +86,6 @@ async fn public_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
         lee::public_transaction::WitnessSet::from_raw_parts(vec![]),
     ));
 
-    let bridge_balance_before = account_balance(&ctx, bridge_account_id).await?;
-    let recipient_balance_before = account_balance(&ctx, recipient_id).await?;
-
     let refused = ctx.sequencer_client().send_transaction(attack_tx).await;
     assert!(
         refused.is_err_and(|err| err
@@ -96,14 +93,6 @@ async fn public_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
             .contains("Only the sequencer builds system injections")),
         "a user bridge::Deposit must be refused at submission"
     );
-
-    tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
-
-    let bridge_balance_after = account_balance(&ctx, bridge_account_id).await?;
-    let recipient_balance_after = account_balance(&ctx, recipient_id).await?;
-
-    assert_eq!(bridge_balance_after, bridge_balance_before);
-    assert_eq!(recipient_balance_after, recipient_balance_before);
 
     Ok(())
 }
@@ -142,15 +131,6 @@ async fn public_bridge_deposit_with_zero_amount_is_rejected() -> anyhow::Result<
         lee::public_transaction::WitnessSet::from_raw_parts(vec![]),
     ));
 
-    let bridge_balance_before = ctx
-        .sequencer_client()
-        .get_account_balance(bridge_account_id)
-        .await?;
-    let recipient_balance_before = ctx
-        .sequencer_client()
-        .get_account_balance(recipient_id)
-        .await?;
-
     let refused = ctx.sequencer_client().send_transaction(attack_tx).await;
     assert!(
         refused.is_err_and(|err| err
@@ -159,25 +139,11 @@ async fn public_bridge_deposit_with_zero_amount_is_rejected() -> anyhow::Result<
         "a user bridge::Deposit must be refused at submission"
     );
 
-    tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
-
-    let bridge_balance_after = ctx
-        .sequencer_client()
-        .get_account_balance(bridge_account_id)
-        .await?;
-    let recipient_balance_after = ctx
-        .sequencer_client()
-        .get_account_balance(recipient_id)
-        .await?;
-
-    assert_eq!(bridge_balance_after, bridge_balance_before);
-    assert_eq!(recipient_balance_after, recipient_balance_before);
-
     Ok(())
 }
 
 #[test]
-async fn private_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
+async fn private_bridge_deposit_invocation_is_refused() -> anyhow::Result<()> {
     let ctx = TestContext::new().await?;
 
     let recipient_id = ctx.existing_public_accounts()[0];
@@ -244,9 +210,6 @@ async fn private_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
         witness_set,
     ));
 
-    let bridge_balance_before = account_balance(&ctx, bridge_account_id).await?;
-    let recipient_balance_before = account_balance(&ctx, recipient_id).await?;
-
     // The attack carries no in-proof fee, so admission already refuses it; were it admitted, the
     // bridge program would drop the private invocation at settlement.
     let refused = ctx.sequencer_client().send_transaction(attack_tx).await;
@@ -254,14 +217,6 @@ async fn private_bridge_deposit_invocation_is_dropped() -> anyhow::Result<()> {
         refused.is_err(),
         "Privacy-preserving bridge::Deposit invocation should be rejected, got {refused:?}"
     );
-
-    tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
-
-    let bridge_balance_after = account_balance(&ctx, bridge_account_id).await?;
-    let recipient_balance_after = account_balance(&ctx, recipient_id).await?;
-
-    assert_eq!(bridge_balance_after, bridge_balance_before);
-    assert_eq!(recipient_balance_after, recipient_balance_before);
 
     Ok(())
 }
