@@ -1,5 +1,5 @@
 ---
-source: lez/sequencer/core/src/storage/bridge/pending_withdrawal/v1.rs
+source: lez/sequencer/actors/bridge/src/storage/pending_withdrawal/v1.rs
 ---
 pending_withdrawal v1 in ShortLived
 

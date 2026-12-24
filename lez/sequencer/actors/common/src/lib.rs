@@ -10,7 +10,7 @@ pub mod mock;
 mod marker {
     use kameo::error::SendError;
 
-    /// Sealed maker trait used for some shenanigans.
+    /// Sealed marker trait used for some shenanigans.
     pub trait SendErrorMarker {
         type Error;
         type Message;

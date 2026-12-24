@@ -11,9 +11,9 @@ use common::{
 };
 use lee::V03State;
 use sequencer_bedrock_actor::{mock::mock_msg_of, protocol::MsgId};
+use sequencer_bridge_actor::storage::PendingDepositEventRecord;
 use sequencer_core::storage::{
     ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord, ZoneAnchorRecord, blocks::BlockRecord,
-    bridge::PendingDepositEventRecord,
 };
 use sequencer_storage_actor::{
     encoding::{BigEndian, BorshArc, SingletonKey},

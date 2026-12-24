@@ -24,6 +24,7 @@ use fee_core::{
 };
 use lee::{GENESIS_BLOCK_ID, V03State};
 use lee_core::{BlockId, Timestamp, program::TransactionEvent};
+use sequencer_bridge::DepositOpId;
 use sequencer_stake_core::SequencerKey;
 use sha2::{Digest as _, Sha256};
 
@@ -153,7 +154,7 @@ pub fn apply_block_to_state(
 /// this node's own view of L1, by deposit op id. Genesis mints are exempt.
 pub fn check_injected_deposits(
     block: &Block,
-    expected: impl Fn(&[u8; 32]) -> Option<HashType>,
+    expected: impl Fn(&DepositOpId) -> Option<HashType>,
 ) -> Result<(), BlockIngestError> {
     if block.header.block_id == GENESIS_BLOCK_ID {
         return Ok(());

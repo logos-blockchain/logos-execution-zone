@@ -1,0 +1,46 @@
+[package]
+name = "sequencer_bridge_actor"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Adds mock actor implementation.
+mock = ["sequencer_actors_common/mock", "dep:mockall"]
+
+[dependencies]
+chain_state.workspace = true
+common.workspace = true
+lee.workspace = true
+sequencer_bridge.workspace = true
+sequencer_actors_common.workspace = true
+sequencer_bedrock_actor.workspace = true
+sequencer_channel_signing_actor.workspace = true
+sequencer_storage_actor.workspace = true
+sharding_pool_actor = { workspace = true, features = ["actor"] }
+
+logos-blockchain-zone-sdk.workspace = true
+kameo.workspace = true
+anyhow.workspace = true
+borsh.workspace = true
+hex.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+trait-set.workspace = true
+mockall = { workspace = true, optional = true }
+
+[dev-dependencies]
+bridge_core = { workspace = true, features = ["host"] }
+fee_core.workspace = true
+lee = { workspace = true, features = ["test-utils"] }
+programs.workspace = true
+num-bigint.workspace = true
+sequencer_storage_actor = { workspace = true, features = [
+  "mock",
+  "test-utils",
+] }
+sequencer_bedrock_actor = { workspace = true, features = ["mock"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

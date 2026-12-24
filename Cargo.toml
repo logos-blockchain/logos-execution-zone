@@ -25,6 +25,7 @@ members = [
   "lez/sequencer/service/metrics",
   "lez/sequencer/service/protocol",
   "lez/sequencer/service/rpc",
+  "lez/sequencer/actors/bridge",
   "lez/sequencer/actors/channel_signing",
   "lez/sequencer/actors/common",
   "lez/sequencer/actors/executor",
@@ -92,6 +93,7 @@ sequencer_bridge = { path = "lez/sequencer/bridge" }
 sequencer_genesis = { path = "lez/sequencer/genesis" }
 sequencer_service_protocol = { path = "lez/sequencer/service/protocol" }
 sequencer_service_rpc = { path = "lez/sequencer/service/rpc" }
+sequencer_bridge_actor = { path = "lez/sequencer/actors/bridge" }
 sequencer_channel_signing_actor = { path = "lez/sequencer/actors/channel_signing" }
 sequencer_actors_common = { path = "lez/sequencer/actors/common" }
 sequencer_executor_actor = { path = "lez/sequencer/actors/executor" }

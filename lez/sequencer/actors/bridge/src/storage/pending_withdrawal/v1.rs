@@ -1,4 +1,5 @@
 use borsh::{BorshDeserialize, BorshSerialize};
+use chain_state::NoteKey;
 use sequencer_storage_actor::{ColumnFamily, Storable};
 
 /// Identity of one withdrawal: the id of the channel note it releases.
@@ -7,7 +8,7 @@ use sequencer_storage_actor::{ColumnFamily, Storable};
 /// the Bedrock event that later reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WithdrawalReconciliationKey {
-    pub released_note_id: [u8; 32],
+    pub released_note_id: NoteKey,
 }
 
 impl AsRef<[u8]> for WithdrawalReconciliationKey {

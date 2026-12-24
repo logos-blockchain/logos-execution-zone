@@ -109,7 +109,7 @@ impl Anchor {
     }
 
     /// Probes a channel message read at/after the anchor slot, `block` being [`None`] for one
-    /// that is not a decodable block. See [`verify_chain_consistency`].
+    /// that is not a decodable block.
     fn probe_anchor_slot(&self, block: Option<&Block>, slot: Slot) -> AnchorProbe {
         if slot < self.slot {
             return AnchorProbe::KeepLooking;
@@ -158,12 +158,8 @@ impl Anchor {
 
 /// Classifies a stored chain against the channel one message at a time.
 ///
-/// The shared driver behind both consistency consumers:
-/// [`verify_chain_consistency`] runs it over a channel it reads itself, while a
-/// caller that already streams the channel history (e.g. a reconstructing
-/// sequencer) feeds it the same messages it replays. Run [`Self::check_frontier`]
-/// once the channel tip is known, then feed messages in slot order via
-/// [`Self::observe`] until a verdict is reached.
+/// Run [`Self::check_frontier`] once the channel tip is known, then feed
+/// messages in slot order via [`Self::observe`] until a verdict is reached.
 pub struct AnchorConsistencyCheck {
     anchor: Anchor,
     verdict: Option<ChainConsistency>,

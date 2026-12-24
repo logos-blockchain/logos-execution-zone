@@ -556,6 +556,7 @@ fn map_executor_error<M>(
             | sequencer_executor_actor::error::Error::BedrockActorStartFailed
             | sequencer_executor_actor::error::Error::BedrockRequestFailed(_)
             | sequencer_executor_actor::error::Error::SlasherRequestFailed(_)
+            | sequencer_executor_actor::error::Error::BridgeRequestFailed(_)
             | sequencer_executor_actor::error::Error::SystemProposalsUnavailable(_)
             | sequencer_executor_actor::error::Error::SequencerStartFailed(_)
             | sequencer_executor_actor::error::Error::StoreAndChannelDivergence(_)

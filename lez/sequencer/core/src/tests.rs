@@ -52,12 +52,18 @@ use sequencer_bedrock_actor::{
     mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
     protocol::{ChannelUpdate, L1Order, LiveChannelConfig, PublishOutcome, ViewChange},
 };
+use sequencer_bridge::deposit_minted;
+use sequencer_bridge_actor::{
+    BridgeActor,
+    protocol::{FinalDeposits, Pins},
+    storage::PendingDepositEventRecord,
+};
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_slasher_actor::SlasherActor;
 use sequencer_storage_actor::{
     Schema, StorageActor, Writes,
     encoding::{BigEndian, BorshArc},
-    protocol::{Get, GetFirst, GetLast, Store, WriteBatch},
+    protocol::{Get, GetFirst, GetLast, GetRange, Store, WriteBatch},
 };
 use sharding_pool_actor::{RestartConfig, ShardingPoolActor};
 use tempfile::tempdir;
@@ -65,15 +71,12 @@ use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_us
 use tokio::sync::Mutex;
 
 use crate::{
-    SequencerCore, TransactionOrigin, build_bridge_deposit_tx_from_event,
-    build_finalize_unstake_tx, build_finalize_unstake_txs,
+    SequencerCore, TransactionOrigin, build_finalize_unstake_tx, build_finalize_unstake_txs,
     config::{self, BedrockConfig, SequencerConfig},
-    config_target, deposit_already_minted, extract_bridge_deposit_recipient,
-    is_restricted_recipient, is_sequencer_only_program, resubmittable_txs,
+    config_target, is_restricted_recipient, is_sequencer_only_program, resubmittable_txs,
     storage::{
         self, ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord,
         blocks::{BlockEventsRecord, BlockRecord},
-        bridge::{PendingDepositEventRecord, pending_deposits},
     },
 };
 
@@ -85,8 +88,12 @@ const TEST_CHANNEL_ID: [u8; 32] = [0xC1; 32];
 const TEST_STAKE_SALT: [u8; 32] = [0; 32];
 /// The tips the fee distribution tests pay out.
 const TIPS: u128 = 7;
-/// What a test sequencer and its slasher store.
-const SCHEMA: Schema = Schema::merge(&[storage::SCHEMA, sequencer_slasher_actor::storage::SCHEMA]);
+/// What a test sequencer, its slasher and its bridge store.
+const SCHEMA: Schema = Schema::merge(&[
+    storage::SCHEMA,
+    sequencer_slasher_actor::storage::SCHEMA,
+    sequencer_bridge_actor::storage::SCHEMA,
+]);
 
 /// The bootstrap sequencer's key for `config`: read from `config.home`'s key
 /// file if present, else generated and persisted there. Callers building
@@ -94,6 +101,14 @@ const SCHEMA: Schema = Schema::merge(&[storage::SCHEMA, sequencer_slasher_actor:
 /// always matches what's actually on disk.
 /// A final L1 position before any entry a test finalizes.
 const EARLY: L1Order = L1Order { slot: 0, index: 0 };
+
+/// The sequencer every test runs.
+type TestCore = SequencerCore<
+    StorageActor,
+    MockBedrockActor,
+    SlasherActor<StorageActor>,
+    BridgeActor<StorageActor, MockBedrockActor>,
+>;
 
 /// The genesis block a test store is seeded with, with its events and state.
 #[derive(Writes)]
@@ -129,10 +144,7 @@ fn test_sequencer_key(seed: u8) -> sequencer_stake_core::SequencerKey {
 
 async fn start_sequencer(
     config: SequencerConfig,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> (TestCore, MemPoolHandle<(TransactionOrigin, LeeTransaction)>) {
     start_sequencer_on(config, CannedChannel::empty().share()).await
 }
 
@@ -141,10 +153,7 @@ async fn start_sequencer(
 async fn start_sequencer_on(
     config: SequencerConfig,
     channel: SharedChannel,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> (TestCore, MemPoolHandle<(TransactionOrigin, LeeTransaction)>) {
     let (mut sequencer, mempool_handle) = start_sequencer_bare_on(config, channel).await;
     if sequencer.chain().lock().await.head_tip().is_none() {
         let genesis = block_at(&sequencer, GENESIS_BLOCK_ID)
@@ -174,10 +183,7 @@ async fn start_sequencer_on(
 /// A sequencer whose channel reports nothing.
 async fn start_sequencer_bare(
     config: SequencerConfig,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> (TestCore, MemPoolHandle<(TransactionOrigin, LeeTransaction)>) {
     start_sequencer_bare_on(config, CannedChannel::empty().share()).await
 }
 
@@ -188,10 +194,7 @@ async fn start_sequencer_bare(
 async fn start_sequencer_bare_on(
     config: SequencerConfig,
     channel: SharedChannel,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> (TestCore, MemPoolHandle<(TransactionOrigin, LeeTransaction)>) {
     let storage =
         StorageActor::new(&config.db_path(), SCHEMA, &[]).expect("Failed to open database");
     let storage_ref = StorageActor::spawn(storage);
@@ -273,8 +276,25 @@ async fn start_sequencer_bare_on(
     let channel_signer = ChannelSigningActor::spawn(ChannelSigningActor::new(
         channel_signing_key.clone(),
         config.bedrock_config.channel_id,
-        crate::inscribed_block_deposits,
+        sequencer_bridge::inscribed_block_deposits,
     ));
+    let bridge_ref = BridgeActor::spawn(
+        BridgeActor::new(
+            config.bedrock_config.channel_id,
+            storage_ref.clone(),
+            bedrock_pool_ref.clone(),
+            channel_signer.clone(),
+        )
+        .await
+        .expect("Failed to load the bridge"),
+    );
+    let final_deposits = bridge_ref
+        .ask(FinalDeposits {
+            final_state: chain.final_state().clone(),
+        })
+        .await
+        .expect("Failed to read the final deposits");
+    chain.merge_deposits(final_deposits);
 
     let sequencer = SequencerCore::new(
         config,
@@ -286,6 +306,7 @@ async fn start_sequencer_bare_on(
         bedrock_pool_ref,
         PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
         slasher_ref,
+        bridge_ref,
         channel_signer,
     )
     .await
@@ -294,10 +315,7 @@ async fn start_sequencer_bare_on(
 }
 
 /// The stored block at `block_id`.
-async fn block_at(
-    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    block_id: u64,
-) -> Option<Block> {
+async fn block_at(sequencer: &TestCore, block_id: u64) -> Option<Block> {
     sequencer
         .storage_ref
         .ask(Get::<BlockRecord>::new(BigEndian::new(&block_id)))
@@ -468,7 +486,7 @@ fn only_the_fee_and_system_upgrader_are_sequencer_only() {
 
 #[test]
 fn a_config_is_given_up_on_only_once_the_channel_has_moved_past_it() {
-    type Core = SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>;
+    type Core = TestCore;
     let deadline = Core::CONFIG_LANDING_DEADLINE;
     let submitted_at = Slot::new(100);
 
@@ -549,26 +567,18 @@ fn create_signing_key_for_account2() -> TestSigner {
 }
 
 /// The zone of `sequencer`'s head state, which its transactions must be signed for.
-async fn head_zone(
-    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-) -> [u8; 32] {
+async fn head_zone(sequencer: &TestCore) -> [u8; 32] {
     sequencer.with_state(lee::V03State::zone, None).await
 }
 
-async fn common_setup() -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+async fn common_setup() -> (TestCore, MemPoolHandle<(TransactionOrigin, LeeTransaction)>) {
     let config = setup_sequencer_config();
     common_setup_with_config(config).await
 }
 
 async fn common_setup_with_config(
     config: SequencerConfig,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> (TestCore, MemPoolHandle<(TransactionOrigin, LeeTransaction)>) {
     let (mut sequencer, mempool_handle) = start_sequencer(config).await;
 
     let tx = common::test_utils::produce_dummy_empty_transaction();
@@ -686,7 +696,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     )
     .expect("a charged deposit debiting the bridge settles as a paid revert");
     assert!(!receipt.success);
-    assert!(!deposit_already_minted(&state, HashType(op_id)));
+    assert!(!deposit_minted(&state, op_id));
 
     mempool_handle
         .push((TransactionOrigin::User, forged))
@@ -712,7 +722,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     );
     assert!(
         !sequencer
-            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
+            .with_state(|state| deposit_minted(state, op_id), None)
             .await,
         "a dropped deposit must not mint the receipt PDA",
     );
@@ -750,7 +760,10 @@ async fn a_reverted_withdraw_releases_nothing_on_l1() {
         .await
         .unwrap();
 
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
 
     // Withdrawing more than the payer holds reverts.
     assert_block_tail(&built.block, std::slice::from_ref(&withdraw));
@@ -771,12 +784,14 @@ async fn an_exempt_public_bridge_deposit_is_dropped_by_the_builder_bridge_guard(
 
     let recipient = DepositRecipient::Identified(create_signing_key_for_account2().evidence());
     let op_id = [0x7c_u8; 32];
-    let forged = build_bridge_deposit_tx_from_event(&PendingDepositEventRecord {
-        deposit_op_id: HashType(op_id),
+    let forged = PendingDepositEventRecord {
+        deposit_op_id: op_id,
         source_tx_hash: HashType([1_u8; 32]),
         amount: 1,
         metadata: borsh::to_vec(&DepositMetadata { recipient }).unwrap(),
-    })
+        at: EARLY,
+    }
+    .mint()
     .expect("bridge deposit tx builds");
 
     mempool_handle
@@ -803,7 +818,7 @@ async fn an_exempt_public_bridge_deposit_is_dropped_by_the_builder_bridge_guard(
     );
     assert!(
         !sequencer
-            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
+            .with_state(|state| deposit_minted(state, op_id), None)
             .await,
         "a dropped deposit must not mint the receipt PDA",
     );
@@ -1204,7 +1219,7 @@ async fn build_block_from_mempool() {
         .await
         .unwrap();
 
-    let result = sequencer.build_block_from_mempool().await;
+    let result = sequencer.build_block_from_mempool(Pins::Allowed).await;
     assert!(result.is_ok());
     // Building itself does not advance the head; only apply-after-publish does.
     assert_eq!(sequencer.chain_height().await.unwrap_or(0), genesis_height);
@@ -2013,15 +2028,17 @@ fn cooldown_rejects_before_the_cooldown_elapses() {
 #[test]
 fn resubmittable_txs_drops_clock_and_bridge_deposits() {
     let user_tx = common::test_utils::produce_dummy_empty_transaction();
-    let deposit_tx = build_bridge_deposit_tx_from_event(&PendingDepositEventRecord {
-        deposit_op_id: HashType([13; 32]),
+    let deposit_tx = PendingDepositEventRecord {
+        deposit_op_id: [13; 32],
         source_tx_hash: HashType([7; 32]),
         amount: 1,
         metadata: borsh::to_vec(&DepositMetadata {
             recipient: DepositRecipient::Identified(create_signing_key_for_account1().evidence()),
         })
         .unwrap(),
-    })
+        at: EARLY,
+    }
+    .mint()
     .unwrap();
     let withdraw_tx = {
         let bridge = Actor::new(
@@ -2389,9 +2406,9 @@ async fn follow_update_records_deposits_for_the_production_drain() {
         })
         .await;
 
-    let pending = pending_deposits(&sequencer.storage_ref).await.unwrap();
+    let pending = stored_deposit_records(&sequencer).await;
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].deposit_op_id, HashType([21; 32]));
+    assert_eq!(pending[0].deposit_op_id, [21; 32]);
 }
 
 /// A deposit of `amount` to the first test account, its value re-created as
@@ -2427,6 +2444,40 @@ fn deposit_info_to(
     }
 }
 
+/// Hands `sequencer` the `deposits` seen on L1 before finality.
+async fn observe(sequencer: &mut TestCore, deposits: &[DepositInfo]) {
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            pending_deposits: deposits.to_vec(),
+            ..empty_channel_update()
+        })
+        .await;
+}
+
+/// The deposit records the bridge of `sequencer` stores.
+async fn stored_deposit_records(sequencer: &TestCore) -> Vec<PendingDepositEventRecord> {
+    sequencer
+        .storage_ref
+        .ask(GetRange::<PendingDepositEventRecord>::new(None, None, 64))
+        .await
+        .expect("Failed to read the deposit records")
+        .into_iter()
+        .map(|(_op_id, record)| record)
+        .collect()
+}
+
+/// How many times the next block `sequencer` produces mints `op_id`'s deposit of `amount`.
+async fn next_block_mints(sequencer: &mut TestCore, op_id: [u8; 32], amount: u64) -> usize {
+    let block_id = sequencer
+        .run_production_turn()
+        .await
+        .expect("the turn produces a block");
+    let block = block_at(sequencer, block_id)
+        .await
+        .expect("produced block is stored");
+    mint_count(&block, op_id, amount)
+}
+
 /// A distinct channel note id per `seed`.
 fn channel_note(seed: u8) -> NoteId {
     Utxo::new(
@@ -2459,9 +2510,7 @@ async fn an_observed_deposit_mints_in_a_block_pinned_on_its_notes() {
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x5d; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
     let block_id = sequencer.run_production_turn().await.unwrap();
 
     let block = block_at(&sequencer, block_id)
@@ -2482,7 +2531,7 @@ async fn an_observed_deposit_mints_in_a_block_pinned_on_its_notes() {
 /// A node that observed a deposit and minted it in the block it produced, with
 /// that deposit and block.
 async fn sequencer_minting_an_observed_deposit() -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    TestCore,
     MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
     DepositInfo,
     Block,
@@ -2495,9 +2544,7 @@ async fn sequencer_minting_an_observed_deposit() -> (
     let (mut sequencer, mempool_handle) =
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     let deposit = deposit_info([0x5d; 32], 5, &[note]);
-    sequencer
-        .on_observed_deposits(std::slice::from_ref(&deposit))
-        .await;
+    observe(&mut sequencer, std::slice::from_ref(&deposit)).await;
     let block_id = sequencer.run_production_turn().await.unwrap();
     let block = block_at(&sequencer, block_id)
         .await
@@ -2507,11 +2554,7 @@ async fn sequencer_minting_an_observed_deposit() -> (
 }
 
 /// Whether this node signs a peer's pin of `block` on `deposit`'s notes.
-async fn signs_peer_pin(
-    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    block: &Block,
-    deposit: &DepositInfo,
-) -> bool {
+async fn signs_peer_pin(sequencer: &TestCore, block: &Block, deposit: &DepositInfo) -> bool {
     let peer = Ed25519Key::from_bytes(&[8; 32]);
     let signer = &sequencer.channel_signer;
     signer
@@ -2666,7 +2709,7 @@ async fn final_tip_after(deposit_first: bool, delivery: Delivery) -> Option<u64>
 /// The head tip after the view is re-read as genesis and then `block`, which mints `deposit`,
 /// pinned on its notes or not.
 async fn head_tip_with_peer_mint(
-    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    sequencer: &mut TestCore,
     deposit: &DepositInfo,
     block: &Block,
     pinned: bool,
@@ -2808,9 +2851,7 @@ async fn a_pin_short_of_signatures_leaves_its_deposit_to_finality() {
 
     let op_id = [0x6a; 32];
     let deposit = deposit_info(op_id, 5, &[note]);
-    sequencer
-        .on_observed_deposits(std::slice::from_ref(&deposit))
-        .await;
+    observe(&mut sequencer, std::slice::from_ref(&deposit)).await;
     let block_id = sequencer.run_production_turn().await.unwrap();
 
     let block = block_at(&sequencer, block_id)
@@ -2826,8 +2867,9 @@ async fn a_pin_short_of_signatures_leaves_its_deposit_to_finality() {
         "the rest of the block still goes out"
     );
     assert_eq!(pins.lock().unwrap().last(), Some(&Vec::new()));
-    assert!(
-        sequencer.observed_deposits.is_empty(),
+    assert_eq!(
+        next_block_mints(&mut sequencer, op_id, 5).await,
+        0,
         "a deposit whose pin went unsigned is not pinned again"
     );
 
@@ -2861,12 +2903,14 @@ async fn deposits_past_the_pin_input_limit_mint_in_the_next_block() {
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let (first, second) = ([0x6b; 32], [0x6c; 32]);
-    sequencer
-        .on_observed_deposits(&[
+    observe(
+        &mut sequencer,
+        &[
             deposit_info(first, 5, first_notes),
             deposit_info(second, 5, second_notes),
-        ])
-        .await;
+        ],
+    )
+    .await;
     let block_id = sequencer.run_production_turn().await.unwrap();
 
     let block = block_at(&sequencer, block_id)
@@ -2901,9 +2945,7 @@ async fn assert_failed_pin_leaves_its_deposit_to_finality(channel: CannedChannel
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x6d; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
     let block_id = sequencer
         .run_production_turn()
         .await
@@ -2914,8 +2956,9 @@ async fn assert_failed_pin_leaves_its_deposit_to_finality(channel: CannedChannel
         .expect("produced block is stored");
     assert_eq!(mint_count(&block, op_id, 5), 0);
     assert_eq!(pins.lock().unwrap().last(), Some(&Vec::new()));
-    assert!(
-        sequencer.observed_deposits.is_empty(),
+    assert_eq!(
+        next_block_mints(&mut sequencer, op_id, 5).await,
+        0,
         "a deposit whose pin failed is not pinned again"
     );
 }
@@ -2946,9 +2989,11 @@ async fn an_observed_deposit_off_the_branch_is_not_minted() {
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x5e; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[channel_note(1)])])
-        .await;
+    observe(
+        &mut sequencer,
+        &[deposit_info(op_id, 5, &[channel_note(1)])],
+    )
+    .await;
     let block_id = sequencer.run_production_turn().await.unwrap();
 
     let block = block_at(&sequencer, block_id)
@@ -2975,9 +3020,7 @@ async fn a_pinned_deposit_is_not_minted_again_once_final() {
 
     let op_id = [0x5f; 32];
     let deposit = deposit_info(op_id, 5, &[note]);
-    sequencer
-        .on_observed_deposits(std::slice::from_ref(&deposit))
-        .await;
+    observe(&mut sequencer, std::slice::from_ref(&deposit)).await;
     let pinned_block_id = sequencer.run_production_turn().await.unwrap();
     let pinned_block = block_at(&sequencer, pinned_block_id)
         .await
@@ -3002,11 +3045,9 @@ async fn a_pinned_deposit_is_not_minted_again_once_final() {
         "the head already holds the mint, so the final record is skipped"
     );
     assert_eq!(pins.lock().unwrap().last(), Some(&Vec::new()));
-    let records = pending_deposits(&sequencer.storage_ref).await.unwrap();
+    let records = stored_deposit_records(&sequencer).await;
     assert!(
-        records
-            .iter()
-            .any(|record| record.deposit_op_id == HashType(op_id)),
+        records.iter().any(|record| record.deposit_op_id == op_id),
         "the record stays until the mint is final"
     );
 }
@@ -3017,10 +3058,7 @@ fn deposit_recipient() -> AccountId {
 }
 
 /// The native balance `account_id` holds in head state.
-async fn native_balance(
-    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    account_id: AccountId,
-) -> u128 {
+async fn native_balance(sequencer: &TestCore, account_id: AccountId) -> u128 {
     sequencer
         .with_state(
             |state| {
@@ -3038,7 +3076,7 @@ async fn native_balance(
 /// Reorgs the channel back to genesis: the view keeps only genesis, and
 /// `shared` serves `channel` with its tip there.
 async fn reorg_to_genesis(
-    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    sequencer: &mut TestCore,
     shared: &SharedChannel,
     channel: CannedChannel,
 ) {
@@ -3070,10 +3108,13 @@ fn a_deposit_mint_names_its_recipient_and_fee_accounts_are_restricted() {
     let mint =
         LeeTransaction::Public(sequencer_bridge::deposit_mint([0x65; 32], 5, &metadata).unwrap());
 
-    assert_eq!(
-        extract_bridge_deposit_recipient(&mint),
-        Some(system_accounts::fee_inbox_account_id())
-    );
+    let (_, message) = mint.public_call().expect("a mint is a public call");
+    let bridge_core::Message::Deposit { recipient_id, .. } =
+        borsh::from_slice(message).expect("a mint carries a bridge message")
+    else {
+        panic!("a mint is a bridge Deposit");
+    };
+    assert_eq!(recipient_id, system_accounts::fee_inbox_account_id());
     for account_id in system_accounts::fee_account_ids()
         .into_iter()
         .chain([system_accounts::clock_account_id()])
@@ -3131,7 +3172,7 @@ async fn a_final_deposit_mints_in_the_next_block_and_not_again() {
     let first = sequencer.run_production_turn().await.unwrap();
     assert!(
         sequencer
-            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
+            .with_state(|state| deposit_minted(state, op_id), None)
             .await,
         "the receipt marks the deposit minted in head state"
     );
@@ -3163,9 +3204,7 @@ async fn an_observed_deposit_is_not_minted_again_next_turn() {
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x62; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
     let first = sequencer.run_production_turn().await.unwrap();
     let second = sequencer.run_production_turn().await.unwrap();
 
@@ -3196,9 +3235,11 @@ async fn an_observed_deposit_with_a_note_off_the_branch_is_not_minted() {
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
 
     let op_id = [0x66; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[on_branch, channel_note(2)])])
-        .await;
+    observe(
+        &mut sequencer,
+        &[deposit_info(op_id, 5, &[on_branch, channel_note(2)])],
+    )
+    .await;
     let block_id = sequencer.run_production_turn().await.unwrap();
 
     let block = block_at(&sequencer, block_id)
@@ -3211,8 +3252,8 @@ async fn an_observed_deposit_with_a_note_off_the_branch_is_not_minted() {
     );
     assert_eq!(pins.lock().unwrap().last(), Some(&Vec::new()));
     assert!(
-        sequencer.observed_deposits.is_empty(),
-        "a deposit with a note off the branch is forgotten"
+        !sequencer.chain().lock().await.has_mintable_deposit(&op_id),
+        "a deposit with a note off the branch is no longer mintable"
     );
 }
 
@@ -3225,9 +3266,7 @@ async fn an_observed_deposit_without_notes_is_minted_only_once_final() {
 
     let op_id = [0x67; 32];
     let deposit = deposit_info(op_id, 5, &[]);
-    sequencer
-        .on_observed_deposits(std::slice::from_ref(&deposit))
-        .await;
+    observe(&mut sequencer, std::slice::from_ref(&deposit)).await;
     let observed = sequencer.run_production_turn().await.unwrap();
     sequencer
         .on_channel_update(&ChannelUpdate {
@@ -3272,7 +3311,7 @@ async fn an_orphaned_final_deposit_mint_is_minted_again_once() {
     assert_eq!(sequencer.chain_height().await.unwrap_or(0), 1);
     assert!(
         !sequencer
-            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
+            .with_state(|state| deposit_minted(state, op_id), None)
             .await,
         "the receipt reverts with the orphaned block"
     );
@@ -3303,16 +3342,14 @@ async fn an_orphaned_pinned_deposit_is_minted_again_pinned_on_its_notes() {
     let balance_before = native_balance(&sequencer, deposit_recipient()).await;
 
     let op_id = [0x64; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
     sequencer.run_production_turn().await.unwrap();
 
     // The deposit survived the reorg, so its note is still a channel note.
     reorg_to_genesis(&mut sequencer, &shared, channel).await;
     assert!(
         !sequencer
-            .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
+            .with_state(|state| deposit_minted(state, op_id), None)
             .await,
         "the receipt reverts with the orphaned block"
     );
@@ -3344,9 +3381,7 @@ async fn an_orphaned_pinned_deposit_whose_notes_left_the_branch_is_not_minted_ag
     let balance_before = native_balance(&sequencer, deposit_recipient()).await;
 
     let op_id = [0x65; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
     sequencer.run_production_turn().await.unwrap();
 
     // The reorg that orphaned the block took the deposit with it.
@@ -3372,27 +3407,30 @@ async fn an_orphaned_pinned_deposit_whose_notes_left_the_branch_is_not_minted_ag
         "a deposit no longer on L1 is not credited"
     );
     assert!(
-        sequencer.observed_deposits.is_empty(),
-        "a deposit no longer on L1 is forgotten"
+        !sequencer.chain().lock().await.has_mintable_deposit(&op_id),
+        "a deposit no longer on L1 is no longer mintable"
     );
 }
 
 #[tokio::test]
-async fn a_node_that_does_not_produce_forgets_a_deposit_a_reorg_dropped() {
+async fn a_node_that_does_not_produce_removes_a_deposit_a_reorg_dropped() {
     let note = channel_note(1);
+    let channel = CannedChannel {
+        channel_notes: HashSet::from([note]),
+        ..CannedChannel::empty()
+    }
+    .share();
     let (mut sequencer, _mempool_handle) =
-        start_sequencer_on(setup_sequencer_config(), CannedChannel::empty().share()).await;
+        start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
     let op_id = [0x6f; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
-    assert!(sequencer.chain().lock().await.knows_l1_deposit(&op_id));
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
+    assert!(sequencer.chain().lock().await.has_mintable_deposit(&op_id));
 
-    // Its note is not on the channel's L1 branch: the deposit was dropped.
+    // Its note left the channel's L1 branch: the deposit was dropped.
+    channel.serve(CannedChannel::empty());
     sequencer.on_channel_update(&empty_channel_update()).await;
 
-    assert!(sequencer.observed_deposits.is_empty());
-    assert!(!sequencer.chain().lock().await.knows_l1_deposit(&op_id));
+    assert!(!sequencer.chain().lock().await.has_mintable_deposit(&op_id));
 }
 
 #[tokio::test]
@@ -3405,14 +3443,12 @@ async fn a_deposit_still_on_l1_survives_the_prune_of_each_update() {
     let (mut sequencer, _mempool_handle) =
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     let op_id = [0x70; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
 
     sequencer.on_channel_update(&empty_channel_update()).await;
 
-    assert_eq!(sequencer.observed_deposits.len(), 1);
-    assert!(sequencer.chain().lock().await.knows_l1_deposit(&op_id));
+    assert!(sequencer.chain().lock().await.has_mintable_deposit(&op_id));
+    assert_eq!(next_block_mints(&mut sequencer, op_id, 5).await, 1);
 }
 
 #[tokio::test]
@@ -3428,9 +3464,7 @@ async fn a_minted_deposit_whose_notes_its_pin_spent_stays_observed() {
         start_sequencer_on(setup_sequencer_config(), shared.clone()).await;
 
     let op_id = [0x6e; 32];
-    sequencer
-        .on_observed_deposits(&[deposit_info(op_id, 5, &[note])])
-        .await;
+    observe(&mut sequencer, &[deposit_info(op_id, 5, &[note])]).await;
     sequencer.run_production_turn().await.unwrap();
 
     // The pin spent the deposit's note.
@@ -3438,10 +3472,9 @@ async fn a_minted_deposit_whose_notes_its_pin_spent_stays_observed() {
         pins: Arc::clone(&pins),
         ..CannedChannel::empty()
     });
-    sequencer.run_production_turn().await.unwrap();
-    assert_eq!(
-        sequencer.observed_deposits.len(),
-        1,
+    sequencer.on_channel_update(&empty_channel_update()).await;
+    assert!(
+        sequencer.chain().lock().await.has_mintable_deposit(&op_id),
         "a deposit minted on the head is kept"
     );
 
@@ -4132,19 +4165,14 @@ async fn a_foreign_block_below_the_final_tip_settles_no_deposit_record() {
             ..empty_channel_update()
         })
         .await;
-    let record = pending_deposits(&sequencer.storage_ref)
+    let record = stored_deposit_records(&sequencer)
         .await
-        .unwrap()
         .into_iter()
         .next()
         .expect("the deposit is recorded");
 
     // A crafted block 1 carrying the deposit's mint, as the next entry.
-    let forged = common::test_utils::produce_dummy_block(
-        1,
-        None,
-        vec![build_bridge_deposit_tx_from_event(&record).unwrap()],
-    );
+    let forged = common::test_utils::produce_dummy_block(1, None, vec![record.mint().unwrap()]);
     let pin = sequencer.chain().lock().await.pin();
     sequencer
         .on_channel_update(&ChannelUpdate {
@@ -4154,9 +4182,8 @@ async fn a_foreign_block_below_the_final_tip_settles_no_deposit_record() {
         .await;
 
     assert!(
-        pending_deposits(&sequencer.storage_ref)
+        stored_deposit_records(&sequencer)
             .await
-            .unwrap()
             .iter()
             .any(|event| event.deposit_op_id == record.deposit_op_id),
         "a block the final tier cannot vouch for must not settle the deposit"
@@ -6114,7 +6141,11 @@ async fn a_slash_lands_over_a_pending_partial_unstake() {
         .await
         .unwrap();
 
-    let block = sequencer.build_block_from_mempool().await.unwrap().block;
+    let block = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap()
+        .block;
     let stake_program_id = programs::sequencer_stake_account_id();
     let stake_instruction = |tx: &LeeTransaction| {
         let LeeTransaction::Public(tx) = tx else {
@@ -6145,10 +6176,7 @@ async fn a_slash_lands_over_a_pending_partial_unstake() {
 async fn sequencer_with_a_full_exit(
     channel: CannedChannel,
     seed: u8,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
+) -> (TestCore, MemPoolHandle<(TransactionOrigin, LeeTransaction)>) {
     let (sequencer, mempool_handle) =
         start_sequencer_on(setup_sequencer_config(), channel.share()).await;
     set_up_a_full_exit(&sequencer, seed).await;
@@ -6156,10 +6184,7 @@ async fn sequencer_with_a_full_exit(
 }
 
 /// Gives the head `seed`'s key with its whole stake pending release.
-async fn set_up_a_full_exit(
-    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    seed: u8,
-) {
+async fn set_up_a_full_exit(sequencer: &TestCore, seed: u8) {
     let amount = system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
     let (ownership_id, ownership_key) = committee_ownership(seed);
     let funding_key = TestSigner::new(41);
@@ -6200,7 +6225,10 @@ async fn a_full_exit_is_left_out_until_its_removal_is_final() {
     };
     let (mut sequencer, _mempool_handle) = sequencer_with_a_full_exit(channel, 0x46).await;
 
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
 
     assert!(
         !chain_state::full_stake_releases::finalize_unstake_keys(&built.block)
@@ -6255,7 +6283,10 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
         .unwrap();
     sequencer.record_pending(&early);
 
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
 
     assert!(!built.block.body.transactions.contains(&early));
     let retry = common::test_utils::create_transaction_native_token_transfer_in(
@@ -6275,8 +6306,6 @@ async fn a_left_out_stake_release_frees_its_signers_pending_slots() {
 
 #[tokio::test]
 async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
-    type Core = SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>;
-
     let (sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
     let amount = system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
     let funded = amount + u128::from(u64::MAX);
@@ -6302,7 +6331,7 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
 
     let opening = chain_state::apply::opening_fee_state(&state);
     let mut apply = |tx: PublicTransaction| {
-        Core::apply_mempool_transaction(
+        TestCore::apply_mempool_transaction(
             &mut state,
             TransactionOrigin::User,
             &LeeTransaction::Public(tx),
@@ -6331,8 +6360,6 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
 
 #[tokio::test]
 async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
-    type Core = SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>;
-
     let (sequencer, _mempool_handle) =
         sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
     let state = sequencer.chain().lock().await.head_state().clone();
@@ -6342,7 +6369,7 @@ async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
             .unwrap();
     let opening = chain_state::apply::opening_fee_state(&state);
     let apply = |origin| {
-        Core::apply_mempool_transaction(
+        TestCore::apply_mempool_transaction(
             &mut state.clone(),
             origin,
             &release,
@@ -6365,7 +6392,10 @@ async fn a_full_exit_lands_once_its_removal_is_final() {
     let (mut sequencer, _mempool_handle) =
         sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
 
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
 
     let leaving = test_sequencer_key(0x46);
     assert!(
@@ -6377,7 +6407,10 @@ async fn a_full_exit_lands_once_its_removal_is_final() {
 async fn a_block_releasing_a_stake_before_its_removal_is_final_is_invalid() {
     let (mut sequencer, _mempool_handle) =
         sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
     let mut state = sequencer.chain().lock().await.head_state().clone();
 
     let err = chain_state::apply_judged_block_to_state(
@@ -6522,7 +6555,11 @@ async fn a_slash_of_a_fully_pending_stake_is_not_a_release() {
         .await
         .unwrap();
 
-    let block = sequencer.build_block_from_mempool().await.unwrap().block;
+    let block = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap()
+        .block;
     let slashed = block.body.transactions.iter().any(|tx| {
         let Some((to, message)) = tx.public_call() else {
             return false;
@@ -6798,9 +6835,7 @@ fn a_slash_without_enough_approvals_is_rejected() {
 }
 
 /// Whether the slasher has recorded any offence.
-async fn slash_recorded(
-    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-) -> bool {
+async fn slash_recorded(sequencer: &TestCore) -> bool {
     sequencer
         .storage_ref
         .ask(sequencer_storage_actor::protocol::Get::<
@@ -6812,10 +6847,7 @@ async fn slash_recorded(
 }
 
 /// Finalizes `entry`, signed by a key this node does not hold.
-async fn finalize_signed(
-    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    entry: ChannelEntry,
-) {
+async fn finalize_signed(sequencer: &mut TestCore, entry: ChannelEntry) {
     let signer = Ed25519Key::from_bytes(&[5; 32]).public_key();
     sequencer
         .on_channel_update(&ChannelUpdate {
@@ -6827,9 +6859,7 @@ async fn finalize_signed(
 }
 
 /// Finalizes the stored genesis, so later entries are judged against it.
-async fn finalize_genesis(
-    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-) -> (Block, ChannelEntry) {
+async fn finalize_genesis(sequencer: &mut TestCore) -> (Block, ChannelEntry) {
     let genesis = block_at(sequencer, GENESIS_BLOCK_ID).await.unwrap();
     let entry = finalized_as_held(&sequencer.chain(), &genesis).await;
     finalize_signed(sequencer, entry.clone()).await;
@@ -6885,10 +6915,7 @@ async fn a_finalized_block_off_the_lineage_is_not_reported() {
 }
 
 /// Adopts `entry`, as the sdk reports it entering the view.
-async fn adopt(
-    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    entry: ChannelEntry,
-) {
+async fn adopt(sequencer: &mut TestCore, entry: ChannelEntry) {
     sequencer
         .on_channel_update(&ChannelUpdate {
             view: ViewChange::Extension(vec![entry]),
@@ -6978,18 +7005,18 @@ fn a_bridge_deposit_carries_its_receipts_and_its_recipients_evidence() {
             seed: lee_core::program::PdaSeed::new([6; 32]),
         }),
     ] {
-        let LeeTransaction::Public(event) =
-            build_bridge_deposit_tx_from_event(&PendingDepositEventRecord {
-                deposit_op_id: HashType(op_id),
-                source_tx_hash: HashType([1; 32]),
-                amount: 1,
-                metadata: borsh::to_vec(&DepositMetadata {
-                    recipient: recipient.clone(),
-                })
-                .unwrap(),
+        let LeeTransaction::Public(event) = PendingDepositEventRecord {
+            deposit_op_id: op_id,
+            source_tx_hash: HashType([1; 32]),
+            amount: 1,
+            metadata: borsh::to_vec(&DepositMetadata {
+                recipient: recipient.clone(),
             })
-            .expect("bridge deposit tx builds")
-        else {
+            .unwrap(),
+            at: EARLY,
+        }
+        .mint()
+        .expect("bridge deposit tx builds") else {
             panic!("a bridge deposit is a public transaction");
         };
         let genesis = sequencer_bridge::deposit_tx(op_id, recipient.evidence(), 1).unwrap();
@@ -7024,15 +7051,15 @@ fn a_bridge_deposit_credits_a_recipient_absent_from_public_state() {
     assert!(state.get_account_by_id_ref(recipient_id).is_none());
 
     let op_id = [0x7e; 32];
-    let LeeTransaction::Public(deposit) =
-        build_bridge_deposit_tx_from_event(&PendingDepositEventRecord {
-            deposit_op_id: HashType(op_id),
-            source_tx_hash: HashType([1; 32]),
-            amount: 9,
-            metadata: borsh::to_vec(&DepositMetadata { recipient }).unwrap(),
-        })
-        .expect("bridge deposit tx builds")
-    else {
+    let LeeTransaction::Public(deposit) = PendingDepositEventRecord {
+        deposit_op_id: op_id,
+        source_tx_hash: HashType([1; 32]),
+        amount: 9,
+        metadata: borsh::to_vec(&DepositMetadata { recipient }).unwrap(),
+        at: EARLY,
+    }
+    .mint()
+    .expect("bridge deposit tx builds") else {
         panic!("a bridge deposit is a public transaction");
     };
     assert!(deposit.witness_set.entries().is_empty());
@@ -7057,7 +7084,7 @@ fn a_bridge_deposit_credits_a_recipient_absent_from_public_state() {
             .unwrap(),
         9
     );
-    assert!(deposit_already_minted(&state, HashType(op_id)));
+    assert!(deposit_minted(&state, op_id));
 }
 
 #[test]
@@ -7487,7 +7514,10 @@ async fn a_transaction_dropped_at_build_time_frees_its_nonce() {
         ))
     ));
 
-    sequencer.build_block_from_mempool().await.unwrap();
+    sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
     assert_eq!(
         sequencer.admit(&transfer_at(1, 2)).await.unwrap(),
         crate::pending::Admission::New
@@ -7623,7 +7653,12 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
     sequencer.record_pending(&tx);
 
     sequencer.fail_build = true;
-    assert!(sequencer.build_block_from_mempool().await.is_err());
+    assert!(
+        sequencer
+            .build_block_from_mempool(Pins::Allowed)
+            .await
+            .is_err()
+    );
     sequencer.fail_build = false;
 
     // Still pending, and still in the mempool for the next block.
@@ -7631,7 +7666,10 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
         sequencer.admit(&tx).await.unwrap(),
         crate::pending::Admission::Duplicate
     );
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
     assert!(
         built
             .mempool_transactions
@@ -7661,11 +7699,17 @@ async fn the_build_loop_takes_no_candidate_past_its_deadline() {
         .await
         .unwrap();
 
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
     assert!(built.mempool_transactions.is_empty());
 
     sequencer.sequencer_config.block_create_timeout = Duration::from_secs(1);
-    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let built = sequencer
+        .build_block_from_mempool(Pins::Allowed)
+        .await
+        .unwrap();
     assert!(
         built
             .mempool_transactions

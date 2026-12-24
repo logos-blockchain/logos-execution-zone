@@ -29,6 +29,7 @@ use sequencer_bedrock_actor::{
         PublishOutcome, Slot, ViewChange,
     },
 };
+use sequencer_bridge_actor::{BridgeActor, BridgeActorTrait, storage::BridgeStorage};
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_core::{
     MsgId,
@@ -52,12 +53,16 @@ use crate::{
 };
 
 mod account_transactions;
+mod bridge;
 mod reconstruction;
 mod startup;
 pub(super) mod stored_chain;
 
-type MockExecutor =
-    ExecutorActor<MockStorageActor, MockBedrockActor, SlasherActor<MockStorageActor>>;
+/// An executor over `S`, against a mocked Bedrock.
+type TestExecutor<S> =
+    ExecutorActor<S, MockBedrockActor, SlasherActor<S>, BridgeActor<S, MockBedrockActor>>;
+
+type MockExecutor = TestExecutor<MockStorageActor>;
 
 /// Restarts the executor it supervises, as the service does.
 #[derive(kameo::Actor)]
@@ -371,19 +376,49 @@ pub(super) fn spawn_bedrock_pool(
     ))
 }
 
+/// The channel signing key of the node `config` sets up, created on first use.
+fn channel_signing_key(config: &SequencerConfig) -> sequencer_bedrock_actor::protocol::Ed25519Key {
+    sequencer_core::load_or_create_signing_key(
+        &config.home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE),
+    )
+    .expect("Failed to load or create channel signing key")
+}
+
 /// What an executor over `storage_ref` starts from, against `bedrock_pool_ref`.
-pub(super) async fn executor_args<S: CoreStorage + SlasherStorage>(
+pub(super) async fn executor_args<S: CoreStorage + SlasherStorage + BridgeStorage>(
     config: SequencerConfig,
     storage_ref: ActorRef<S>,
     bedrock_pool_ref: ActorRef<ShardingPoolActor<MockBedrockActor, ChannelId>>,
-) -> Args<S, MockBedrockActor, SlasherActor<S>> {
-    let channel_signing_key = sequencer_core::load_or_create_signing_key(
-        &config.home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE),
+) -> Args<S, MockBedrockActor, SlasherActor<S>, BridgeActor<S, MockBedrockActor>> {
+    let channel_signer_ref = spawn_channel_signer(&config, &channel_signing_key(&config));
+    let bridge_ref = spawn_bridge(
+        &config,
+        &storage_ref,
+        &bedrock_pool_ref,
+        &channel_signer_ref,
     )
-    .expect("Failed to load or create channel signing key");
+    .await;
+    executor_args_with(
+        config,
+        storage_ref,
+        bedrock_pool_ref,
+        channel_signer_ref,
+        bridge_ref,
+    )
+    .await
+}
 
+/// What an executor over `storage_ref` starts from, against `bedrock_pool_ref`, with the given
+/// channel signer and bridge.
+pub(super) async fn executor_args_with<S: CoreStorage + SlasherStorage, Br: BridgeActorTrait>(
+    config: SequencerConfig,
+    storage_ref: ActorRef<S>,
+    bedrock_pool_ref: ActorRef<ShardingPoolActor<MockBedrockActor, ChannelId>>,
+    channel_signer_ref: ActorRef<ChannelSigningActor>,
+    bridge_ref: ActorRef<Br>,
+) -> Args<S, MockBedrockActor, SlasherActor<S>, Br> {
+    let channel_signing_key = channel_signing_key(&config);
     let slasher_ref = spawn_slasher(&config, &storage_ref, &channel_signing_key).await;
-    let channel_signer_ref = spawn_channel_signer(&config, &channel_signing_key);
 
     Args {
         config,
@@ -392,16 +427,17 @@ pub(super) async fn executor_args<S: CoreStorage + SlasherStorage>(
         bedrock_pool_ref,
         stake_config_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
         slasher_ref,
+        bridge_ref,
         channel_signer_ref,
     }
 }
 
 /// Spawns an executor over `storage_ref` and waits until it has started.
-pub(super) async fn spawn_executor<S: CoreStorage + SlasherStorage>(
+pub(super) async fn spawn_executor<S: CoreStorage + SlasherStorage + BridgeStorage>(
     config: SequencerConfig,
     storage_ref: ActorRef<S>,
     bedrock_pool_ref: ActorRef<ShardingPoolActor<MockBedrockActor, ChannelId>>,
-) -> Result<ActorRef<ExecutorActor<S, MockBedrockActor, SlasherActor<S>>>> {
+) -> Result<ActorRef<TestExecutor<S>>> {
     let executor =
         ExecutorActor::spawn(Box::pin(executor_args(config, storage_ref, bedrock_pool_ref)).await);
     executor
@@ -428,6 +464,25 @@ async fn spawn_slasher<S: CoreStorage + SlasherStorage>(
     )
 }
 
+/// A bridge over `storage_ref`, against `bedrock_pool_ref`.
+async fn spawn_bridge<S: BridgeStorage>(
+    config: &SequencerConfig,
+    storage_ref: &ActorRef<S>,
+    bedrock_pool_ref: &ActorRef<ShardingPoolActor<MockBedrockActor, ChannelId>>,
+    channel_signer_ref: &ActorRef<ChannelSigningActor>,
+) -> ActorRef<BridgeActor<S, MockBedrockActor>> {
+    BridgeActor::spawn(
+        BridgeActor::new(
+            config.bedrock_config.channel_id,
+            storage_ref.clone(),
+            bedrock_pool_ref.clone(),
+            channel_signer_ref.clone(),
+        )
+        .await
+        .expect("Failed to load the bridge"),
+    )
+}
+
 /// A channel-signing actor signing with `channel_signing_key`.
 fn spawn_channel_signer(
     config: &SequencerConfig,
@@ -436,7 +491,7 @@ fn spawn_channel_signer(
     ChannelSigningActor::spawn(ChannelSigningActor::new(
         channel_signing_key.clone(),
         config.bedrock_config.channel_id,
-        sequencer_core::inscribed_block_deposits,
+        sequencer_bridge::inscribed_block_deposits,
     ))
 }
 
@@ -445,7 +500,14 @@ pub(super) async fn initialize_state(
     config: SequencerConfig,
     store: &SharedStore,
     channel: &SharedChannel,
-) -> crate::Result<State<MockStorageActor, MockBedrockActor, SlasherActor<MockStorageActor>>> {
+) -> crate::Result<
+    State<
+        MockStorageActor,
+        MockBedrockActor,
+        SlasherActor<MockStorageActor>,
+        BridgeActor<MockStorageActor, MockBedrockActor>,
+    >,
+> {
     let channel_signing_key = sequencer_core::load_or_create_signing_key(
         &config.home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE),
     )
@@ -454,6 +516,17 @@ pub(super) async fn initialize_state(
     let storage_ref = MockStorageActor::spawn(store.mock());
     let slasher_ref = spawn_slasher(&config, &storage_ref, &channel_signing_key).await;
     let channel_signer_ref = spawn_channel_signer(&config, &channel_signing_key);
+    let bedrock_pool_ref = spawn_bedrock_pool({
+        let channel = channel.clone();
+        move |_channel_id| channel.mock()
+    });
+    let bridge_ref = spawn_bridge(
+        &config,
+        &storage_ref,
+        &bedrock_pool_ref,
+        &channel_signer_ref,
+    )
+    .await;
 
     let follow_start = {
         let channel = channel.lock();
@@ -467,9 +540,10 @@ pub(super) async fn initialize_state(
             config,
             channel_signing_key,
             storage_ref,
-            bedrock_pool_ref: spawn_bedrock_pool(move |_channel_id| channel.mock()),
+            bedrock_pool_ref,
             stake_config_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
             slasher_ref,
+            bridge_ref,
             channel_signer_ref,
         },
         follow_start,
@@ -484,9 +558,7 @@ async fn spawn_on_genesis(
     config: SequencerConfig,
     storage_ref: ActorRef<MockStorageActor>,
     bedrock_pool_ref: ActorRef<ShardingPoolActor<MockBedrockActor, ChannelId>>,
-) -> Result<
-    ActorRef<ExecutorActor<MockStorageActor, MockBedrockActor, SlasherActor<MockStorageActor>>>,
-> {
+) -> Result<ActorRef<MockExecutor>> {
     Box::pin(spawn_executor(config, storage_ref, bedrock_pool_ref)).await
 }
 
@@ -583,8 +655,8 @@ pub(super) fn finalized_updates(
 }
 
 /// Asks `executor` to handle every event of `events`, in order.
-pub(super) async fn feed<S: CoreStorage + SlasherStorage>(
-    executor: &ActorRef<ExecutorActor<S, MockBedrockActor, SlasherActor<S>>>,
+pub(super) async fn feed<S: CoreStorage + SlasherStorage + BridgeStorage>(
+    executor: &ActorRef<TestExecutor<S>>,
     events: impl IntoIterator<Item = ChannelEvent>,
 ) -> Result<()> {
     for event in events {
