@@ -187,7 +187,7 @@ fn mempool_dropped_transactions_total_counter(reason: DropReason) -> Counter {
         description: "Number of pending transactions the mempool dropped before any block took them",
         unit: Unit::Count,
         names::MEMPOOL_DROPPED_TRANSACTIONS_TOTAL,
-        "reason" => <&'static str>::from(reason),
+        names::DROP_REASON_LABEL => <&'static str>::from(reason),
     )
 }
 

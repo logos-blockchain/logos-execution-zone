@@ -369,6 +369,34 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Pending transactions dropped before any block took them: evicted, expired, replaced or stale.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10 },
+          "unit": "short",
+          "min": 0.0
+        },
+        "overrides": [ ]
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 38 },
+      "id": 12,
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": [ "last", "max" ] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (reason) (rate(mempool_dropped_transactions_total{sequencer=\"$sequencer\"}[$__rate_interval])) * 60",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Mempool drops by reason (per minute)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "description": "Gossiped transactions awaiting this node's verdict, as a share of the limit; no data with gossip off.",
       "fieldConfig": {
         "defaults": {
@@ -387,8 +415,8 @@
         },
         "overrides": [ ]
       },
-      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 38 },
-      "id": 12,
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 46 },
+      "id": 13,
       "options": {
         "reduceOptions": { "calcs": [ "lastNotNull" ], "fields": "", "values": false },
         "showThresholdLabels": false,
@@ -427,8 +455,8 @@
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 9, "x": 6, "y": 38 },
-      "id": 13,
+      "gridPos": { "h": 8, "w": 9, "x": 6, "y": 46 },
+      "id": 14,
       "options": {
         "legend": { "displayMode": "table", "placement": "bottom", "calcs": [ "last", "max" ] },
         "tooltip": { "mode": "multi", "sort": "desc" }
@@ -466,8 +494,8 @@
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 9, "x": 15, "y": 38 },
-      "id": 14,
+      "gridPos": { "h": 8, "w": 9, "x": 15, "y": 46 },
+      "id": 15,
       "options": {
         "legend": { "displayMode": "list", "placement": "bottom", "calcs": [ "last", "max" ] },
         "tooltip": { "mode": "single" }
@@ -502,8 +530,8 @@
         },
         "overrides": [ ]
       },
-      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 46 },
-      "id": 15,
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 54 },
+      "id": 16,
       "options": {
         "reduceOptions": { "calcs": [ "lastNotNull" ], "fields": "", "values": false },
         "showThresholdLabels": false,
@@ -543,8 +571,8 @@
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 46 },
-      "id": 16,
+      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 54 },
+      "id": 17,
       "options": {
         "legend": { "displayMode": "table", "placement": "bottom", "calcs": [ "last", "max" ] },
         "tooltip": { "mode": "multi", "sort": "desc" }
@@ -573,37 +601,10 @@
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": {
-        "defaults": {
-          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 35, "gradientMode": "opacity" },
-          "unit": "short",
-          "min": 0.0
-        },
-        "overrides": [ ]
-      },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 54 },
-      "id": 18,
-      "options": {
-        "legend": { "displayMode": "table", "placement": "bottom", "calcs": [ "last", "max" ] },
-        "tooltip": { "mode": "multi", "sort": "desc" }
-      },
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "prometheus" },
-          "expr": "sum by (reason) (rate(mempool_dropped_transactions_total{sequencer=\"$sequencer\"}[$__rate_interval])) * 60",
-          "legendFormat": "{{reason}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Mempool drops by reason (per minute)",
-      "type": "timeseries"
-    },
-    {
       "datasource": { "type": "loki", "uid": "loki" },
       "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [ ] },
       "gridPos": { "h": 12, "w": 24, "x": 0, "y": 62 },
-      "id": 17,
+      "id": 18,
       "links": [
         {
           "targetBlank": false,
