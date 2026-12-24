@@ -973,6 +973,7 @@ pub fn spawn_standalone_bedrock_actor(
             channel_id,
             storage_ref,
             backfill_batch_slots: sequencer_core::config::default_backfill_batch_slots(),
+            past_eras: sequencer_bedrock_actor::PastEras::default(),
         },
     ))
 }

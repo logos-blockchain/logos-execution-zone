@@ -5,6 +5,7 @@ use common::{
     block::{Block, HashableBlockData},
 };
 use era_core::{CURRENT_ERA, EraId};
+use era_host::{PastEras, test_utils::current_era_as_past};
 use kameo::{
     Actor,
     actor::{ActorRef, Spawn as _},
@@ -47,14 +48,15 @@ use super::{
     channel::{
         self, channel_entries, genesis_config_op, genesis_config_proof, pin_entry, pinned_notes,
     },
+    delivery::Deliveries,
     keep_newest_block_summaries,
 };
 use crate::{
     Result,
     error::Error,
     protocol::{
-        ChannelEvent, ChannelEventFailed, ChannelEventKind, ChannelParams, ChannelUpdate,
-        FollowChannel, PublishBlock, PublishOutcome, ViewChange,
+        ChannelEvent, ChannelEventFailed, ChannelEventHandled, ChannelEventKind, ChannelParams,
+        ChannelUpdate, FollowChannel, PublishBlock, PublishOutcome, ViewChange,
     },
 };
 
@@ -89,27 +91,23 @@ impl Message<QueueUpdate> for TestBedrockActor {
     type Reply = ();
 
     async fn handle(&mut self, _msg: QueueUpdate, _ctx: &mut Context<Self, Self::Reply>) {
-        let update = ChannelUpdate {
-            lib_slot: Slot::from(0),
-            finalized_config: MsgId::root(),
-            view: ViewChange::Extension(Vec::new()),
-            finalized: Vec::new(),
-            deposits: Vec::new(),
-            pending_deposits: Vec::new(),
-            withdrawals: Vec::new(),
-            undecodable: Vec::new(),
-            finalized_signers: Vec::new(),
-        };
-        let checkpoint = SequencerCheckpoint {
-            last_msg_id: MsgId::root(),
-            pending_txs: Vec::new(),
-            lib: HeaderId::from([0; 32]),
-            lib_slot: Slot::from(0),
-            channel_notes: Vec::new(),
-            finalized_config: MsgId::root(),
-            funding: Vec::new(),
-        };
-        self.deliveries.push_update(update, checkpoint);
+        push_empty_update(&mut self.deliveries);
+    }
+}
+
+/// A follower that replies the same to every event.
+#[derive(Actor)]
+struct ReplyingFollower(ChannelEventHandled);
+
+impl Message<ChannelEvent> for ReplyingFollower {
+    type Reply = std::result::Result<ChannelEventHandled, ChannelEventFailed>;
+
+    async fn handle(
+        &mut self,
+        _msg: ChannelEvent,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.0)
     }
 }
 
@@ -123,7 +121,7 @@ struct PublishingFollower {
 }
 
 impl Message<ChannelEvent> for PublishingFollower {
-    type Reply = std::result::Result<(), ChannelEventFailed>;
+    type Reply = std::result::Result<ChannelEventHandled, ChannelEventFailed>;
 
     async fn handle(
         &mut self,
@@ -131,7 +129,7 @@ impl Message<ChannelEvent> for PublishingFollower {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         if !matches!(msg.event, ChannelEventKind::Update(_)) {
-            return Ok(());
+            return Ok(ChannelEventHandled::Stored);
         }
         let publish = self
             .bedrock
@@ -145,8 +143,33 @@ impl Message<ChannelEvent> for PublishingFollower {
             .await
             .expect("the Bedrock actor is running");
         self.publishes.send(publish).expect("the test is listening");
-        Ok(())
+        Ok(ChannelEventHandled::Stored)
     }
+}
+
+/// Queues an update carrying nothing, with a checkpoint.
+fn push_empty_update(deliveries: &mut Deliveries) {
+    let update = ChannelUpdate {
+        lib_slot: Slot::from(0),
+        finalized_config: MsgId::root(),
+        view: ViewChange::Extension(Vec::new()),
+        finalized: Vec::new(),
+        deposits: Vec::new(),
+        pending_deposits: Vec::new(),
+        withdrawals: Vec::new(),
+        undecodable: Vec::new(),
+        finalized_signers: Vec::new(),
+    };
+    let checkpoint = SequencerCheckpoint {
+        last_msg_id: MsgId::root(),
+        pending_txs: Vec::new(),
+        lib: HeaderId::from([0; 32]),
+        lib_slot: Slot::from(0),
+        channel_notes: Vec::new(),
+        finalized_config: MsgId::root(),
+        funding: Vec::new(),
+    };
+    deliveries.push_update(update, checkpoint);
 }
 
 /// A tx wrapping `block` in one inscribe op on `channel`.
@@ -190,7 +213,7 @@ fn a_custom_tx_yields_its_block() {
     .into_pending_block();
 
     let custom = ChannelUpdateTx::Custom(inscribing_tx(channel, &block));
-    let entries = channel_entries(&custom, channel);
+    let entries = channel_entries(&custom, channel, &PastEras::default());
 
     assert_eq!(entries.len(), 1, "the Custom tx carries one entry");
     let carried = entries[0]
@@ -215,10 +238,60 @@ fn a_newer_era_inscription_carries_no_block() {
     let payload = encoded_as_era(&block, EraId(CURRENT_ERA.0 + 1));
 
     let custom = ChannelUpdateTx::Custom(inscribing_payload_tx(channel, payload));
-    let entries = channel_entries(&custom, channel);
+    let entries = channel_entries(&custom, channel, &PastEras::default());
 
     assert_eq!(entries.len(), 1);
     assert!(entries[0].block.is_none());
+}
+
+#[test]
+fn a_past_era_inscription_carries_the_block_its_library_reads() {
+    let channel = ChannelId::from([1; 32]);
+    let block = common::test_utils::produce_dummy_block(7, None, vec![]);
+
+    let custom = ChannelUpdateTx::Custom(inscribing_tx(channel, &block));
+    let entries = channel_entries(&custom, channel, current_era_as_past());
+
+    assert_eq!(entries.len(), 1);
+    let carried = entries[0].block.as_ref().expect("the block is read");
+    assert!(carried.as_current().is_none(), "the block is of a past era");
+    assert_eq!(carried.block_id(), 7);
+    assert_eq!(carried.hash(), block.header.hash);
+}
+
+#[test]
+fn junk_named_after_a_past_era_carries_no_block() {
+    let channel = ChannelId::from([1; 32]);
+    let mut payload = CURRENT_ERA.to_le_bytes().to_vec();
+    payload.extend(b"not a block");
+
+    let custom = ChannelUpdateTx::Custom(inscribing_payload_tx(channel, payload));
+    let entries = channel_entries(&custom, channel, current_era_as_past());
+
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].block.is_none());
+}
+
+/// A restart from the checkpoint of an update the follower did not store would skip that update.
+#[tokio::test]
+async fn an_update_the_follower_did_not_store_leaves_no_checkpoint() {
+    let channel_id = ChannelId::from([1; 32]);
+    for (handled, is_checkpoint_stored) in [
+        (ChannelEventHandled::NotStored, false),
+        (ChannelEventHandled::Stored, true),
+    ] {
+        let follower = ReplyingFollower::spawn(ReplyingFollower(handled));
+        let mut deliveries = Deliveries::new(channel_id, Some(follower.reply_recipient()));
+        push_empty_update(&mut deliveries);
+        assert!(deliveries.start_next());
+
+        let checkpoint = deliveries.delivered().await.expect("the follower replies");
+
+        assert_eq!(checkpoint.is_some(), is_checkpoint_stored, "{handled:?}");
+        deliveries
+            .check_not_moved()
+            .expect("the follower applied the update either way");
+    }
 }
 
 /// A distinct channel note id per `seed`.
@@ -310,7 +383,7 @@ fn a_pin_bundle_entry_carries_the_notes_it_spends() {
     let consumed = logos_blockchain_zone_sdk::core::mantle::ledger::Inputs::try_new(notes.to_vec())
         .expect("notes fit");
 
-    let entry = pin_entry(&inscription, &consumed);
+    let entry = pin_entry(&inscription, &consumed, &PastEras::default());
 
     assert_eq!(
         entry.pinned_notes,
@@ -337,7 +410,7 @@ fn only_a_pin_bundle_entry_carries_pinned_notes() {
 
     for tx in [custom, inscription] {
         assert!(
-            channel_entries(&tx, channel)
+            channel_entries(&tx, channel, &PastEras::default())
                 .iter()
                 .all(|entry| entry.pinned_notes.is_empty())
         );
@@ -420,7 +493,7 @@ fn a_config_tx_yields_nothing() {
     let config = ChannelUpdateTx::Config(
         SignedOps::from_parts(raw, OpProofs::empty()).expect("no ops, no proofs"),
     );
-    assert!(channel_entries(&config, channel).is_empty());
+    assert!(channel_entries(&config, channel, &PastEras::default()).is_empty());
 }
 
 /// Bedrock verifies a channel-creating config op against a threshold of zero,
@@ -505,6 +578,7 @@ async fn a_publish_sent_after_applying_an_update_is_not_refused_for_it() {
         basic_auth: None,
         channel_id,
         backfill_batch_slots: NonZero::new(100).expect("not zero"),
+        past_eras: PastEras::default(),
         storage_ref: MockStorageActor::spawn(MockStorageActor::new()),
     });
     let (publishes_tx, mut publishes) = mpsc::unbounded_channel();

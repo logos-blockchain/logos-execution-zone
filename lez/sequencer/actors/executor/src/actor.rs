@@ -1,5 +1,6 @@
 use std::ops::ControlFlow;
 
+use chain_state::Eras;
 use common::{
     PageLimit,
     block::{Block, TransactionReceipt},
@@ -21,7 +22,9 @@ use lee_core::{
 use sequencer_actors_common::{Reply, SendErrorExt};
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
-    protocol::{ChannelEvent, ChannelEventKind, Ed25519Key},
+    protocol::{
+        ChannelEvent, ChannelEventFailed, ChannelEventHandled, ChannelEventKind, Ed25519Key,
+    },
 };
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{
@@ -69,6 +72,8 @@ const MAX_PUBLICATIONS_PER_REQUEST: PageLimit = 256;
 /// What [`ExecutorActor`] starts from, on every start.
 pub struct Args<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
     pub config: SequencerConfig,
+    /// The eras the channel's history runs through.
+    pub eras: Eras,
     pub channel_signing_key: Ed25519Key,
     pub storage_ref: ActorRef<S>,
     pub bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
@@ -81,6 +86,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Clone for Args
     fn clone(&self) -> Self {
         Self {
             config: self.config.clone(),
+            eras: self.eras.clone(),
             channel_signing_key: self.channel_signing_key.clone(),
             storage_ref: self.storage_ref.clone(),
             bedrock_pool_ref: self.bedrock_pool_ref.clone(),
@@ -926,7 +932,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
     for ExecutorActor<S, B, Sl>
 {
     /// An `Err` stops the Bedrock actor, and so this one, as they are linked.
-    type Reply = std::result::Result<(), sequencer_bedrock_actor::protocol::ChannelEventFailed>;
+    type Reply = std::result::Result<ChannelEventHandled, ChannelEventFailed>;
 
     async fn handle(
         &mut self,
@@ -935,7 +941,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
     ) -> Self::Reply {
         if !self.channel_events_resumed {
             debug!("Dropping a channel event of the Bedrock actor of an earlier start");
-            return Ok(());
+            return Ok(ChannelEventHandled::NotStored);
         }
 
         if msg.channel_id != self.channel_id {
@@ -984,7 +990,11 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
             },
         }
 
-        Ok(())
+        Ok(if self.state.is_stored() {
+            ChannelEventHandled::Stored
+        } else {
+            ChannelEventHandled::NotStored
+        })
     }
 }
 

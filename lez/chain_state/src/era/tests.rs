@@ -1,11 +1,9 @@
 //! Chains that start in a past era: the current one, replayed through its library built from the
 //! working tree. Expected states come from the same blocks applied as current ones.
 
-use std::sync::LazyLock;
-
 use borsh::BorshDeserialize as _;
 use common::test_utils::producer_account_for_testing;
-use era_host::test_utils::{CURRENT_ERA_AS_PAST, install_current_era_library};
+use era_host::test_utils::{current_era_as_past, read_as_past};
 use lee::{
     PublicAccountEvidence,
     signature::{PublicAccountSecret, initial_key},
@@ -22,28 +20,17 @@ use crate::{
 
 const CHANNEL_ID: [u8; 32] = [5; 32];
 
-static PAST_ERAS: LazyLock<PastEras> = LazyLock::new(|| {
-    let dir = tempfile::tempdir().unwrap();
-    install_current_era_library(dir.path());
-    PastEras::load(dir.path(), &[CURRENT_ERA_AS_PAST]).unwrap()
-});
-
 /// A chain at its start in the past era, whose states become this era's unchanged.
 fn chain_in_past() -> ChainState {
-    let library = PAST_ERAS.get(CURRENT_ERA_AS_PAST.id).unwrap();
-    ChainState::new(library.open_pre_genesis(&CHANNEL_ID).unwrap())
-        .with_eras(Eras::with_migration(PAST_ERAS.clone(), |exported| {
-            V03State::try_from_slice(exported).map_err(|_err| MigrationError::NoPreviousEra)
-        }))
+    let library = current_era_as_past().get(CURRENT_ERA).unwrap();
+    ChainState::new(library.open_pre_genesis(&CHANNEL_ID).unwrap()).with_eras(Eras::with_migration(
+        current_era_as_past().clone(),
+        |exported| V03State::try_from_slice(exported).map_err(|_err| MigrationError::NoPreviousEra),
+    ))
 }
 
 fn past(block: &Block) -> EraBlock {
-    PAST_ERAS
-        .get(CURRENT_ERA_AS_PAST.id)
-        .unwrap()
-        .read_block(borsh::to_vec(block).unwrap())
-        .unwrap()
-        .into()
+    read_as_past(borsh::to_vec(block).unwrap()).into()
 }
 
 /// Genesis and the state it leaves, with the test accounts and the test producer funded.
@@ -234,7 +221,7 @@ fn a_state_that_does_not_migrate_parks_the_first_block_of_this_era() {
     let blocks = chain_of(2);
     let entries = entries_for(&blocks, 1);
     // The first era's own migration, which has no era to migrate from.
-    let mut chain = chain_in_past().with_eras(Eras::new(PAST_ERAS.clone()));
+    let mut chain = chain_in_past().with_eras(Eras::new(current_era_as_past().clone()));
 
     finalize(&mut chain, &entries[0]);
     let err = parked(finalize(&mut chain, &entries[1]));

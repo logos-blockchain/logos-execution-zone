@@ -1,6 +1,6 @@
 use std::{collections::HashSet, fmt::Display, future::Future, time::Duration};
 
-use chain_state::{Anchor, AnchorConsistencyCheck, ChainConsistency, ChainState, Tip};
+use chain_state::{Anchor, AnchorConsistencyCheck, ChainConsistency, ChainState, Eras, Tip};
 use common::{
     HashType,
     block::{BedrockStatus, Block},
@@ -57,6 +57,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
     pub async fn initialize(
         Args {
             mut config,
+            eras,
             channel_signing_key,
             storage_ref,
             bedrock_pool_ref,
@@ -75,7 +76,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             check_startup_channel_params(&genesis.channel_params, &config)?;
         }
 
-        let chain = Self::restore_chain_state(&storage_ref, *channel_id.as_ref()).await?;
+        let chain = Self::restore_chain_state(&storage_ref, eras, *channel_id.as_ref()).await?;
         let get_channel_tip_slot = || async {
             bedrock_pool_ref
                 .ask(sequencer_bedrock_actor::protocol::GetChannelTipSlot { channel_id })
@@ -177,6 +178,16 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
         }
     }
 
+    /// Whether the store keeps the chain across a restart: not while its final state is in a past
+    /// era.
+    pub const fn is_stored(&self) -> bool {
+        match self {
+            Self::Error(_) => false,
+            Self::Bootstrapping(bootstrapping) => bootstrapping.chain().final_state().is_some(),
+            Self::Online(_) => true,
+        }
+    }
+
     pub const fn online(&self) -> Result<&online::OnlineState<S, B, Sl>> {
         if let Self::Online(online) = self {
             Ok(online)
@@ -227,6 +238,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
     /// persisted channel view over it.
     async fn restore_chain_state(
         storage_ref: &ActorRef<S>,
+        eras: Eras,
         channel_id: [u8; 32],
     ) -> Result<ChainState> {
         let final_snapshot = storage_ref
@@ -239,7 +251,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             None => (sequencer_genesis::build_initial_state(channel_id), None),
         };
 
-        let mut chain = ChainState::from_final(final_state, final_tip);
+        let mut chain = ChainState::from_final(final_state, final_tip).with_eras(eras);
         let restored = match storage_ref.ask(Get::<ChannelViewRecord>::default()).await? {
             // Nothing the channel reported yet: the view fills from the
             // channel, or from our bootstrap publishes.

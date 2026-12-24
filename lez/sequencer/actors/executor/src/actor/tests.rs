@@ -4,6 +4,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use chain_state::{EraBlock, Eras};
 use common::{
     HashType,
     block::{BedrockStatus, Block, BlockBody, BlockHeader, BlockMeta},
@@ -52,6 +53,7 @@ use crate::{
 };
 
 mod account_transactions;
+mod past_eras;
 mod reconstruction;
 mod startup;
 pub(super) mod stored_chain;
@@ -67,7 +69,7 @@ struct Supervisor;
 #[derive(Clone)]
 pub(super) struct Finalized {
     pub msg: MsgId,
-    pub block: Option<Block>,
+    pub block: Option<EraBlock>,
     pub slot: u64,
     /// The key that signed the inscription.
     pub signer: Option<Ed25519PublicKey>,
@@ -387,6 +389,7 @@ pub(super) async fn executor_args<S: CoreStorage + SlasherStorage>(
 
     Args {
         config,
+        eras: Eras::default(),
         channel_signing_key,
         storage_ref,
         bedrock_pool_ref,
@@ -465,6 +468,7 @@ pub(super) async fn initialize_state(
     Box::pin(State::initialize(
         Args {
             config,
+            eras: Eras::default(),
             channel_signing_key,
             storage_ref,
             bedrock_pool_ref: spawn_bedrock_pool(move |_channel_id| channel.mock()),
@@ -512,7 +516,7 @@ pub(super) fn ready(channel_id: ChannelId) -> ChannelEvent {
 pub(super) fn finalized_at(block: &Block, slot: u64) -> Finalized {
     Finalized {
         msg: mock_msg_of(block),
-        block: Some(block.clone()),
+        block: Some(block.clone().into()),
         slot,
         signer: None,
         junk: false,
@@ -542,7 +546,10 @@ pub(super) fn finalized_updates(
         .map(|finalized| {
             let entry_parent = parent.unwrap_or_else(|| {
                 finalized.block.as_ref().map_or_else(MsgId::root, |block| {
-                    MsgId::from(block.header.prev_block_hash.0)
+                    MsgId::from(match block {
+                        EraBlock::Current(block) => block.header.prev_block_hash.0,
+                        EraBlock::Past(block) => block.summary().prev_block_hash,
+                    })
                 })
             });
             parent = Some(finalized.msg);
@@ -565,7 +572,7 @@ pub(super) fn finalized_updates(
                     finalized: vec![ChannelEntry {
                         msg: finalized.msg,
                         parent: entry_parent,
-                        block: finalized.block.map(Into::into),
+                        block: finalized.block,
                         finally_absent_keys: BTreeSet::new(),
                         final_slot: Some(finalized.slot),
                         final_index: Some(0),

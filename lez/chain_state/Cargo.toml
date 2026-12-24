@@ -41,5 +41,3 @@ lee = { workspace = true, features = ["test-utils"] }
 sequencer_genesis = { workspace = true, features = ["test-utils"] }
 system_accounts.workspace = true
 testnet_initial_state.workspace = true
-
-tempfile.workspace = true

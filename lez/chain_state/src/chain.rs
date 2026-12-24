@@ -195,6 +195,30 @@ impl ChainState {
         Self { eras, ..self }
     }
 
+    #[must_use]
+    pub const fn eras(&self) -> &Eras {
+        &self.eras
+    }
+
+    /// Whether `block` applies to the final state without a migration.
+    #[must_use]
+    pub fn final_state_is_in_era_of(&self, block: &EraBlock) -> bool {
+        self.final_state.is_in_era_of(block)
+    }
+
+    /// Replaces the state genesis applies to, refolding the view on it.
+    ///
+    /// # Panics
+    /// If the final tier holds a block already.
+    pub fn set_pre_genesis_state(&mut self, state: impl Into<EraState>) {
+        assert!(
+            self.final_tip.is_none(),
+            "The final state is past genesis already"
+        );
+        self.final_state = state.into();
+        self.fold_from(0);
+    }
+
     /// State the sequencer builds its next block on, `None` while the head is in a past era.
     #[must_use]
     pub fn head_state(&self) -> Option<&V03State> {

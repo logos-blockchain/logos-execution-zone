@@ -3,6 +3,8 @@
 #[cfg(feature = "actor")]
 pub use actor::BedrockActor;
 #[cfg(feature = "actor")]
+pub use era_host::PastEras;
+#[cfg(feature = "actor")]
 pub use logos_blockchain_zone_sdk::common_http_client::BasicAuthCredentials;
 pub use r#trait::BedrockActorTrait;
 #[cfg(feature = "actor")]

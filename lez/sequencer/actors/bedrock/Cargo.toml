@@ -12,6 +12,7 @@ workspace = true
 actor = [
   "dep:tokio",
   "dep:borsh",
+  "dep:era_host",
   "dep:url",
   "dep:tracing",
   "dep:rand",
@@ -26,6 +27,7 @@ test-utils = []
 chain_state.workspace = true
 common.workspace = true
 era_core.workspace = true
+era_host = { workspace = true, optional = true }
 sequencer_stake_core.workspace = true
 sequencer_actors_common.workspace = true
 sequencer_storage_actor.workspace = true
@@ -50,6 +52,7 @@ async-trait = { workspace = true, optional = true }
 logos-blockchain-zone-sdk-module-backend.workspace = true
 
 [dev-dependencies]
+era_host = { workspace = true, features = ["test-utils"] }
 sequencer_storage_actor = { workspace = true, features = [
   "mock",
   "test-utils",

@@ -1,6 +1,9 @@
 use std::collections::{BTreeSet, HashSet};
 
-use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState, EraBlock};
+use anyhow::anyhow;
+use chain_state::{
+    AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState, EraBlock, EraState,
+};
 use common::{HashType, block::Block, transaction::TxEvents};
 use lee_core::BlockId;
 use sequencer_bedrock_actor::{
@@ -107,7 +110,11 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
     }
 
     /// Goes online once the finalized history is read up to the node's LIB and the chain holds a
-    /// block, finalized or not.
+    /// block, finalized or not. The final state must be in this node's era, as nothing is stored
+    /// before that.
+    ///
+    /// TODO: once era switches are scheduled, go online before the era's first block is final: a
+    /// node must write that block, and the others must not wait for its finality.
     async fn go_online_if_caught_up(self) -> Result<State<S, B, Sl>> {
         if !self.ready {
             return Ok(State::Bootstrapping(self));
@@ -115,6 +122,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         let Some(head_tip) = self.chain.head_tip() else {
             return Ok(State::Bootstrapping(self));
         };
+        if self.chain.final_state().is_none() {
+            info!(
+                head_tip = head_tip.block_id,
+                final_tip = self.chain.final_tip().map(|tip| tip.block_id),
+                "Past eras are replayed, going online once a block of this era is final"
+            );
+            return Ok(State::Bootstrapping(self));
+        }
         info!(
             head_tip = head_tip.block_id,
             final_tip = self.chain.final_tip().map(|tip| tip.block_id),
@@ -139,6 +154,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             finalized_signers,
         } = update;
 
+        self.start_in_first_era(finalized, view)?;
         let stored = StoredChain::of(&self.chain);
 
         sequencer_core::record_l1_deposits(&mut self.chain, deposits, pending_deposits);
@@ -231,6 +247,51 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         Ok(())
     }
 
+    /// Puts a chain that holds no final block in the era of the channel's first one, which is among
+    /// `finalized`, the held view or `view`.
+    fn start_in_first_era(&mut self, finalized: &[ChannelEntry], view: &ViewChange) -> Result<()> {
+        if self.chain.final_tip().is_some() {
+            return Ok(());
+        }
+        let (held, reported) = match view {
+            ViewChange::Extension(adopted) => (self.chain.view(), adopted),
+            ViewChange::Conflict { canonical, .. } => (&[][..], canonical),
+        };
+        let Some(first) = finalized
+            .iter()
+            .chain(held)
+            .chain(reported)
+            .find_map(|entry| entry.block.as_ref())
+        else {
+            return Ok(());
+        };
+        if self.chain.final_state_is_in_era_of(first) {
+            return Ok(());
+        }
+
+        let channel_id = *self.config.bedrock_config.channel_id.as_ref();
+        let state = match first {
+            EraBlock::Current(_) => {
+                EraState::from(sequencer_genesis::build_initial_state(channel_id))
+            }
+            EraBlock::Past(block) => {
+                let era = block.era();
+                let failed = |source| Error::PastEraUnavailable { era: era.0, source };
+                self.chain
+                    .eras()
+                    .past()
+                    .get(era)
+                    .ok_or_else(|| failed(anyhow!("it is not loaded")))?
+                    .open_pre_genesis(&channel_id)
+                    .map_err(|err| failed(err.into()))?
+                    .into()
+            }
+        };
+        info!(era = %first.era(), "Replaying the channel from the era of its first block");
+        self.chain.set_pre_genesis_state(state);
+        Ok(())
+    }
+
     /// Hands the slasher an offence the replay proves.
     async fn report_offence(&self, offence: ReportedOffence) -> Result<()> {
         self.actors
@@ -245,7 +306,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
     /// Applies one finalized channel entry, signed as `signed` says, adding what it changes to
     /// `replayed`. A block the store already holds only settles its deposits, a block that
     /// does not apply is skipped, like the online state does. Advances the persisted anchor to a
-    /// block the store holds after this, and reports the offence the entry proves before that.
+    /// block the store holds after this, and reports the offence the entry proves before that,
+    /// unless it was committed in a past era.
     async fn apply_finalized_entry(
         &mut self,
         entry: &ChannelEntry,
@@ -289,6 +351,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             None => BTreeSet::new(),
         };
         let storage_ref = &self.actors.storage_ref;
+        let was_in_past_era = self.chain.final_state().is_none();
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
         let judgeable = !was_empty && self.chain.final_msg() != MsgId::root();
@@ -321,7 +384,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             }
             (Some(Signed::Block(_)) | None, _) => None,
         };
-        if let Some(offence) = offence {
+        if let Some(offence) = offence
+            && !was_in_past_era
+        {
             self.report_offence(offence).await?;
         }
 

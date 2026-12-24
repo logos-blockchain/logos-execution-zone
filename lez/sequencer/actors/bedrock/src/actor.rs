@@ -5,8 +5,10 @@ use std::{
 };
 
 use anyhow::anyhow;
-use chain_state::timeout_node::TimeoutNode;
+use chain_state::{EraBlock, timeout_node::TimeoutNode};
 use common::block::Block;
+use era_core::EraId;
+use era_host::PastEras;
 use kameo::{
     Actor,
     actor::{ActorRef, WeakActorRef},
@@ -59,6 +61,8 @@ pub struct Args<S: BedrockStorage> {
     pub channel_id: ChannelId,
     /// Slots of finalized history each read covers.
     pub backfill_batch_slots: NonZero<u64>,
+    /// What blocks of past eras are read with.
+    pub past_eras: PastEras,
     pub storage_ref: ActorRef<S>,
 }
 
@@ -78,6 +82,7 @@ pub struct Args<S: BedrockStorage> {
 pub struct BedrockActor<S: BedrockStorage> {
     channel_id: ChannelId,
     backfill_batch_slots: NonZero<u64>,
+    past_eras: PastEras,
     node: TimeoutNode<NodeBackend>,
     /// [`Some`] after [`FollowChannel`] or [`InitializeChannelPublisher`] has been handled.
     channel: Option<channel::Channel>,
@@ -116,6 +121,7 @@ impl<S: BedrockStorage> BedrockActor<S> {
             self.channel_id,
             self.node.clone(),
             self.backfill_batch_slots,
+            self.past_eras.clone(),
             checkpoint,
         )
         .await?;
@@ -192,6 +198,7 @@ impl<S: BedrockStorage> Actor for BedrockActor<S> {
             channel_id,
             storage_ref,
             backfill_batch_slots,
+            past_eras,
         } = args;
 
         let node = TimeoutNode::new(NodeBackend::new(node_url, basic_auth)?);
@@ -216,6 +223,7 @@ impl<S: BedrockStorage> Actor for BedrockActor<S> {
             deliveries: delivery::Deliveries::new(channel_id, None),
             storage_ref,
             backfill_batch_slots,
+            past_eras,
             block_summary_cache: HashMap::new(),
             config_index,
         })
@@ -762,6 +770,30 @@ fn keep_newest_block_summaries(cache: &mut HashMap<HeaderId, BlockSummary>) {
     };
     let (_, &mut cutoff, _) = slots.select_nth_unstable(oldest_kept);
     cache.retain(|_, block_summary| block_summary.slot >= cutoff);
+}
+
+/// The block an inscription payload carries, read by the library of its era when that is in
+/// `past_eras`. Payloads that are not a block are logged and skipped.
+fn era_block_from_inscription(
+    inscription: &InscriptionInfo,
+    past_eras: &PastEras,
+) -> Option<EraBlock> {
+    let library = EraId::of_encoded_block(&inscription.payload).and_then(|era| past_eras.get(era));
+    let Some(library) = library else {
+        return block_from_inscription(inscription).map(EraBlock::Current);
+    };
+    library
+        .read_block(inscription.payload.to_vec())
+        .inspect_err(|err| {
+            warn!(
+                msg_id = %inscription.this_msg,
+                era = %library.era(),
+                error = %err,
+                "Inscription carries no block of the past era it names"
+            );
+        })
+        .map(EraBlock::Past)
+        .ok()
 }
 
 /// The block an inscription payload carries. Payloads that are not a block of this node's era are

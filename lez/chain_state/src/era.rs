@@ -170,6 +170,16 @@ impl EraState {
         }
     }
 
+    /// Whether `block` applies to the state without a migration.
+    #[must_use]
+    pub fn is_in_era_of(&self, block: &EraBlock) -> bool {
+        match (self, block) {
+            (Self::Current(_), EraBlock::Current(_)) => true,
+            (Self::Past(state), EraBlock::Past(block)) => state.era() == block.era(),
+            (Self::Current(_), EraBlock::Past(_)) | (Self::Past(_), EraBlock::Current(_)) => false,
+        }
+    }
+
     /// The removal finality depth genesis set, `None` before genesis.
     ///
     /// # Panics
@@ -291,13 +301,11 @@ impl Eras {
     /// TODO: check the switch's height once switches are scheduled. Until then the first block of
     /// the next era ends this one, whoever writes it and whenever.
     fn enter(&self, state: &EraState, block: &EraBlock) -> Result<EraState, BlockIngestError> {
-        let from = match (state, block) {
-            (EraState::Current(_), EraBlock::Current(_)) => return Ok(state.clone()),
-            (EraState::Past(past), EraBlock::Past(block)) if past.era() == block.era() => {
-                return Ok(state.clone());
-            }
-            (EraState::Past(past), _) => past,
-            (EraState::Current(_), EraBlock::Past(_)) => return Err(out_of_order(state, block)),
+        if state.is_in_era_of(block) {
+            return Ok(state.clone());
+        }
+        let EraState::Past(from) = state else {
+            return Err(out_of_order(state, block));
         };
         let failed = |reason: String| BlockIngestError::EraMigration {
             from_era: from.era().0,

@@ -12,12 +12,13 @@ era_core.workspace = true
 
 borsh.workspace = true
 libloading.workspace = true
+tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [features]
 default = []
 # A library of the current era, for tests to replay as a past one.
-test-utils = []
+test-utils = ["dep:tempfile"]
 
 [build-dependencies]
 era_builder.workspace = true

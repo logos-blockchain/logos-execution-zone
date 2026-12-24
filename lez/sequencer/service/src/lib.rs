@@ -1,6 +1,8 @@
 use std::{future::Future, net::SocketAddr, num::NonZero, path::Path, time::Duration};
 
 use anyhow::{Context as _, Result, anyhow};
+use chain_state::Eras;
+use era_host::PastEras;
 use futures::never::Never;
 use kameo::{
     actor::{ActorRef, PreparedActor, Recipient, Spawn as _},
@@ -276,6 +278,9 @@ pub fn run(
     Box::pin(async move {
         let block_timeout = config.block_create_timeout;
 
+        let past_eras = PastEras::load(Path::new(era_host::BUILT_ERAS_DIR), era_core::PAST_ERAS)
+            .context("Failed to load the libraries of past eras")?;
+
         let gossip_config = config.gossip.clone();
         let bedrock_config = config.bedrock_config.clone();
         let channel_signing_key_path = config.channel_signing_key_path();
@@ -287,6 +292,7 @@ pub fn run(
 
         let config_clone = config.clone();
         let storage_ref_clone = storage_ref.clone();
+        let past_eras_clone = past_eras.clone();
         let bedrock_instances =
             sequencer_service_metrics::instances::expect(<BedrockActor as kameo::Actor>::name());
         let bedrock_pool = ShardingPoolActor::<BedrockActor, ChannelId>::new(
@@ -306,6 +312,7 @@ pub fn run(
                     channel_id,
                     storage_ref_clone.clone(),
                     config_clone.bedrock_config.backfill_batch_slots,
+                    past_eras_clone.clone(),
                 )
             },
         )
@@ -378,6 +385,7 @@ pub fn run(
             supervisor.actor_ref(),
             sequencer_executor_actor::actor::Args {
                 config,
+                eras: Eras::new(past_eras),
                 channel_signing_key: channel_signing_key.clone(),
                 storage_ref: storage_ref.clone(),
                 bedrock_pool_ref: bedrock_pool_ref.clone(),
@@ -682,6 +690,7 @@ const fn bedrock_actor_args(
     channel_id: ChannelId,
     storage_ref: ActorRef<StorageActor>,
     backfill_batch_slots: NonZero<u64>,
+    past_eras: PastEras,
 ) -> sequencer_bedrock_actor::actor::Args<StorageActor> {
     sequencer_bedrock_actor::actor::Args {
         node_url,
@@ -689,6 +698,7 @@ const fn bedrock_actor_args(
         channel_id,
         storage_ref,
         backfill_batch_slots,
+        past_eras,
     }
 }
 
@@ -699,6 +709,7 @@ fn bedrock_actor_args(
     _channel_id: ChannelId,
     storage_ref: ActorRef<StorageActor>,
     _backfill_batch_slots: NonZero<u64>,
+    _past_eras: PastEras,
 ) -> BedrockActor {
     use std::sync::{Arc, Mutex};
 
