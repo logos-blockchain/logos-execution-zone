@@ -64,8 +64,6 @@ impl<E: ExecutorActorTrait> Service<E> {
         Self::wait_executor_online(&executor_ref, poll_interval).await;
 
         let block_stream = Self::produce_block_id_stream(executor_ref.clone(), poll_interval)
-            .await
-            .unwrap()
             .map(StreamingFinalizedBlockIdResponse::from)
             .boxed();
         let block_streamer =
@@ -73,14 +71,14 @@ impl<E: ExecutorActorTrait> Service<E> {
 
         let tx_stream = Self::produce_tx_stream(executor_ref.clone(), poll_interval)
             .await
-            .unwrap()
+            .expect("Startup guaranteed after executor going online")
             .map(StreamingTransactionResponse::from)
             .boxed();
         let tx_streamer = StreamerActor::spawn(StreamerActor::new(tx_sink.clone(), tx_stream));
 
         let event_stream = Self::produce_event_stream(executor_ref.clone(), poll_interval)
             .await
-            .unwrap()
+            .expect("Startup guaranteed after executor going online")
             .map(StreamingEventsResponse::from)
             .boxed();
         let event_streamer =
@@ -118,25 +116,28 @@ impl<E: ExecutorActorTrait> Service<E> {
         }
     }
 
-    async fn produce_block_id_stream(
+    fn produce_block_id_stream(
         executor_ref: ActorRef<E>,
         poll_interval: std::time::Duration,
-    ) -> Result<impl futures::Stream<Item = Result<u64, ErrorObjectOwned>>, ErrorObjectOwned> {
-        let mut tip = executor_ref
-            .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
-            .await
-            .map_err(map_executor_error)?
-            .ok_or_else(|| {
-                ErrorObjectOwned::owned(
-                    ErrorCode::InternalError.code(),
-                    "Sequencer is not ready for streaming yet".to_owned(),
-                    None::<()>,
-                )
-            })?;
-
+    ) -> impl futures::Stream<Item = Result<u64, ErrorObjectOwned>> {
         let stream_ref = executor_ref.clone();
 
-        Ok(async_stream::try_stream! {
+        async_stream::try_stream! {
+            // Need to fait for first finalization, not guaranteed to be `Some`
+            // at executor `Online`.
+            let mut tip = loop {
+                let tip_opt = executor_ref
+                    .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
+                    .await
+                    .map_err(map_executor_error)?;
+
+                if let Some(tip) = tip_opt {
+                    break tip;
+                }
+
+                tokio::time::sleep(poll_interval).await;
+            };
+
             loop {
                 let tip_next_opt = stream_ref
                             .ask(sequencer_executor_actor::protocol::GetLastFinalizedBlockId)
@@ -153,7 +154,7 @@ impl<E: ExecutorActorTrait> Service<E> {
 
                 tokio::time::sleep(poll_interval).await;
             }
-        })
+        }
     }
 
     async fn produce_tx_stream(
