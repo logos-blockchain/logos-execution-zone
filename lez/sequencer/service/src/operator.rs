@@ -1,4 +1,5 @@
-//! The `setup`, `stake`, `unstake`, `vote-params` and `withdraw-params-vote` commands.
+//! The `setup`, `stake`, `approve-admission`, `unstake`, `vote-params` and
+//! `withdraw-params-vote` commands.
 #![expect(
     clippy::print_stdout,
     reason = "these commands report to the operator on stdout"
@@ -8,15 +9,22 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use lee::{AccountId, Actor, Balance};
+use lee_core::BlockId;
 use sequencer_service::SetupArgs;
 use sequencer_service_rpc::SequencerClient;
 use sequencer_stake_core::{
-    ChannelParams, SequencerKey, SequencerStakeConfig, params_vote_threshold,
+    ADMISSION_DOMAIN, Admission, ChannelParams, CommitteeApproval, MAX_ENTRIES, SequencerKey,
+    SequencerStakeConfig, admission_payload, committee_approval_message,
+    ed25519_dalek::{Signature, VerifyingKey},
+    params_vote_threshold, possession_message, slash_approval_threshold,
 };
 use wallet::{
     AccountIdentity, WalletCore, account::AccountIdWithPrivacy, cli::CliAccountMention,
     program_facades::sequencer_stake::SequencerStake,
 };
+
+/// Blocks an admission approval stays usable by default.
+const DEFAULT_ADMISSION_WINDOW: BlockId = 1_000;
 
 /// Channel params to vote for; each one left out keeps the value in force.
 #[derive(Debug, clap::Args)]
@@ -32,6 +40,16 @@ pub struct ParamsArgs {
     /// In bytes.
     #[clap(long)]
     max_block_size: Option<u64>,
+}
+
+/// The `stake` command's arguments, as `main` parses them.
+pub struct StakeRequest {
+    pub home: PathBuf,
+    pub channel_signing_key_file: Option<PathBuf>,
+    pub from: CliAccountMention,
+    pub amount: Option<Balance>,
+    pub ownership: Option<CliAccountMention>,
+    pub approvals: Vec<String>,
 }
 
 impl ParamsArgs {
@@ -64,7 +82,7 @@ pub fn setup(home: &Path, args: &SetupArgs) -> Result<()> {
     if set_up.staked_at_genesis {
         println!("Creating the channel stakes that key at genesis.");
     } else {
-        println!("Pass that key to `stake --sequencer-key`.");
+        println!("Pass this home to `stake --home`.");
     }
     Ok(())
 }
@@ -78,13 +96,31 @@ pub fn parse_sequencer_key(hex_key: &str) -> Result<SequencerKey> {
     SequencerKey::new(bytes).context("not a valid ed25519 public key")
 }
 
-/// Stakes `key` from `from`, by default the minimum.
-pub async fn stake(
-    wallet_home: Option<PathBuf>,
-    key: SequencerKey,
-    from: CliAccountMention,
-    amount: Option<Balance>,
-) -> Result<()> {
+fn channel_key(
+    home: &Path,
+    file: Option<&Path>,
+) -> Result<(sequencer_bedrock_actor::protocol::Ed25519Key, SequencerKey)> {
+    let path = file.map_or_else(
+        || home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE),
+        Path::to_path_buf,
+    );
+    let key = sequencer_core::load_signing_key(&path)?;
+    let sequencer_key = SequencerKey::new(key.public_key().to_bytes())
+        .context("The channel signing key is not a valid sequencer key")?;
+    Ok((key, sequencer_key))
+}
+
+/// Stakes the key in `home`; without approvals it only prepares the ownership account.
+pub async fn stake(wallet_home: Option<PathBuf>, request: StakeRequest) -> Result<()> {
+    let StakeRequest {
+        home,
+        channel_signing_key_file,
+        from,
+        amount,
+        ownership,
+        approvals,
+    } = request;
+    let (channel_key, key) = channel_key(&home, channel_signing_key_file.as_deref())?;
     let mut wallet = open_wallet(wallet_home)?;
     let funding = public_account(&wallet, &from)?;
     let config = stake_config(&wallet).await?;
@@ -96,6 +132,14 @@ pub async fn stake(
             entry.net_stake()
         );
     }
+    ensure!(
+        !config.slashed.contains(&key),
+        "This channel signing key was slashed and cannot stake again"
+    );
+    ensure!(
+        config.entries.len() < MAX_ENTRIES,
+        "The committee holds the most entries it may"
+    );
     let amount = amount.unwrap_or(minimum);
     ensure!(
         amount >= minimum,
@@ -106,8 +150,89 @@ pub async fn stake(
         balance > amount,
         "{funding} holds {balance}, short of the {amount} to stake and its fee"
     );
-    let (ownership, _) = wallet.create_new_account_public(None);
-    wallet.store_persistent_data()?;
+    let committee = config.accredited_committee_members_count();
+    let threshold = slash_approval_threshold(committee);
+    ensure!(
+        threshold <= committee,
+        "A committee of {committee} keys cannot admit one; it takes {threshold} approvals"
+    );
+    ensure!(
+        approvals.is_empty() || ownership.is_some(),
+        "Approvals name an ownership account; pass it with `--ownership`"
+    );
+    let ownership = if let Some(mention) = &ownership {
+        public_account(&wallet, mention)?
+    } else {
+        let (created, _) = wallet.create_new_account_public(None);
+        wallet.store_persistent_data()?;
+        created
+    };
+    if approvals.is_empty() {
+        println!(
+            "A new key needs the committee's admission. Ask {threshold} of its {committee} \
+             members to run `approve-admission --sequencer-key {} --ownership {ownership}`, then \
+             run `stake` again with `--ownership Public/{ownership}` and each `--approval`.",
+            hex::encode(key.to_bytes()),
+        );
+        return Ok(());
+    }
+    let approvals = approvals
+        .iter()
+        .map(|approval| {
+            let bytes = hex::decode(approval).context("not hex")?;
+            borsh::from_slice(&bytes).context("not an approval")
+        })
+        .collect::<Result<Vec<CommitteeApproval>>>()
+        .context("Failed to read an --approval")?;
+    let channel_id = config
+        .channel_id
+        .context("The stake config has no channel id")?;
+    // Checked here, so a bad approval does not cost a fee.
+    let tip = wallet
+        .get_last_block_id()
+        .await
+        .context("Failed to read the chain's tip")?;
+    let payload = admission_payload(key, ownership);
+    let mut signers = std::collections::BTreeSet::new();
+    for approval in &approvals {
+        ensure!(
+            approval.valid_until > tip,
+            "An approval expired at block {}",
+            approval.valid_until
+        );
+        ensure!(
+            config.is_accredited_committee_member(&approval.signer),
+            "An approval is from a key the committee does not accredit"
+        );
+        let message = committee_approval_message(
+            ADMISSION_DOMAIN,
+            channel_id,
+            config.salt,
+            &payload,
+            approval.valid_until,
+        );
+        VerifyingKey::from_bytes(&approval.signer.to_bytes())
+            .ok()
+            .zip(Signature::from_slice(&approval.signature).ok())
+            .filter(|(signer, signature)| signer.verify_strict(&message, signature).is_ok())
+            .context("An approval is not for this key and ownership account")?;
+        ensure!(
+            signers.insert(approval.signer),
+            "Two approvals are from the same key"
+        );
+    }
+    ensure!(
+        signers.len() >= threshold,
+        "{} distinct approvals, short of the {threshold} the committee needs",
+        signers.len()
+    );
+    let admission = Admission {
+        possession: channel_key
+            .sign_payload(&possession_message(channel_id, ownership))
+            .to_bytes()
+            .to_vec(),
+        approvals: threshold_approvals(approvals, threshold),
+    };
 
     let (tx_hash, _) = SequencerStake(&wallet)
         .send_stake(
@@ -115,11 +240,84 @@ pub async fn stake(
             from.into_public_identity(funding, true),
             key,
             amount,
+            Some(admission),
         )
         .await
         .map_err(|err| anyhow!("Failed to submit the Stake transaction: {err:?}"))?;
     println!("Staking {amount} from {funding} into {ownership}: {tx_hash}");
     confirm(&wallet, tx_hash).await
+}
+
+/// The `threshold` approvals expiring last: each extra costs a signature check in the guest and
+/// can run the stake out of gas, and the admission lasts until the earliest expiry sent.
+fn threshold_approvals(
+    mut approvals: Vec<CommitteeApproval>,
+    threshold: usize,
+) -> Vec<CommitteeApproval> {
+    approvals.sort_by_key(|approval| std::cmp::Reverse(approval.valid_until));
+    approvals.truncate(threshold);
+    approvals
+}
+
+/// Signs and prints the committee's approval of `sequencer_key` joining from `ownership`.
+pub async fn approve_admission(
+    wallet_home: Option<PathBuf>,
+    home: &Path,
+    channel_signing_key_file: Option<&Path>,
+    sequencer_key: SequencerKey,
+    ownership: AccountId,
+    valid_until: Option<BlockId>,
+) -> Result<()> {
+    let (channel_key, signer) = channel_key(home, channel_signing_key_file)?;
+    let wallet = open_wallet(wallet_home)?;
+    let tip = wallet
+        .get_last_block_id()
+        .await
+        .context("Failed to read the chain's tip")?;
+    let valid_until = valid_until.unwrap_or_else(|| tip.saturating_add(DEFAULT_ADMISSION_WINDOW));
+    ensure!(
+        valid_until > tip,
+        "valid_until {valid_until} has passed at the tip {tip}"
+    );
+    let config = stake_config(&wallet).await?;
+    ensure!(
+        config.is_accredited_committee_member(&signer),
+        "This home's channel signing key is not an accredited committee member"
+    );
+    let committee = config.accredited_committee_members_count();
+    ensure!(
+        slash_approval_threshold(committee) <= committee,
+        "A committee of {committee} keys cannot admit one"
+    );
+    ensure!(
+        !config.entries.contains_key(&sequencer_key),
+        "That key is already staked"
+    );
+    ensure!(
+        !config.slashed.contains(&sequencer_key),
+        "That key was slashed and cannot stake again"
+    );
+    ensure!(
+        config.entries.len() < MAX_ENTRIES,
+        "The committee holds the most entries it may"
+    );
+    let channel_id = config
+        .channel_id
+        .context("The stake config has no channel id")?;
+    let message = committee_approval_message(
+        ADMISSION_DOMAIN,
+        channel_id,
+        config.salt,
+        &admission_payload(sequencer_key, ownership),
+        valid_until,
+    );
+    let approval = CommitteeApproval {
+        signer,
+        valid_until,
+        signature: channel_key.sign_payload(&message).to_bytes().to_vec(),
+    };
+    println!("{}", hex::encode(borsh::to_vec(&approval)?));
+    Ok(())
 }
 
 /// Requests the release of `key`'s stake to `destination`, by default all of it.
@@ -348,4 +546,42 @@ async fn confirm(wallet: &WalletCore<SequencerClient>, tx_hash: common::HashType
         .context("The transaction did not show up in a block")?;
     println!("Included in block {block_id}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use sequencer_stake_core::ed25519_dalek::SigningKey;
+
+    use super::*;
+
+    fn approval(seed: u8, valid_until: BlockId) -> CommitteeApproval {
+        CommitteeApproval {
+            signer: SequencerKey::new(
+                SigningKey::from_bytes(&[seed; 32])
+                    .verifying_key()
+                    .to_bytes(),
+            )
+            .unwrap(),
+            valid_until,
+            signature: vec![0; 64],
+        }
+    }
+
+    #[test]
+    fn a_stake_sends_only_the_threshold_of_approvals_expiring_last() {
+        let approvals: Vec<_> = (1..=9_u8)
+            .map(|seed| approval(seed, BlockId::from(seed).saturating_mul(10)))
+            .collect();
+        let threshold = slash_approval_threshold(approvals.len());
+
+        let sent = threshold_approvals(approvals, threshold);
+
+        assert_eq!(sent.len(), 6);
+        assert_eq!(
+            sent.iter()
+                .map(|approval| approval.valid_until)
+                .collect::<Vec<_>>(),
+            vec![90, 80, 70, 60, 50, 40]
+        );
+    }
 }

@@ -15,8 +15,7 @@ use sequencer_core::config::{
     BedrockConfig, ChannelParams, DepositRecipient, GenesisAction, GenesisConfig, GossipConfig,
     SequencerConfig,
 };
-use sequencer_genesis::sign_genesis_stake;
-use sequencer_stake_core::SequencerKey;
+use sequencer_genesis::founding_stake;
 use url::Url;
 use wallet::config::{SequencerConnectionData, WalletConfig};
 
@@ -408,21 +407,14 @@ pub fn genesis_sequencer_stakes(
         .iter()
         .enumerate()
         .map(|(index, signing_key)| {
-            let public_key = signing_key.public_key();
-            let sequencer_key = SequencerKey::new(public_key.to_bytes())
-                .context("Sequencer signing key is not a valid Ed25519 point")?;
             let owner = founding_stake_owner_secret(index);
-            Ok(GenesisAction::StakeSequencer {
-                sequencer_key,
-                ownership_id: public_account_id(&owner),
-                stake_entry: sign_genesis_stake(
-                    index,
-                    sequencer_key,
-                    channel_id.as_ref(),
-                    &owner,
-                    minimum_stake,
-                ),
-            })
+            Ok(founding_stake(
+                index,
+                signing_key.as_bytes(),
+                channel_id.as_ref(),
+                &owner,
+                minimum_stake,
+            ))
         })
         .collect()
 }

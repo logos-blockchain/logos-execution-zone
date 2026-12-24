@@ -315,6 +315,7 @@ mod tests {
                 amount: 1,
                 has_record: false,
                 funding: account,
+                admission: None,
             },
             Stake::UnstakeRequest {
                 sequencer_key,

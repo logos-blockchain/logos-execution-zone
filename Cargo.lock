@@ -2570,10 +2570,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "lee",
- "logos-blockchain-zone-sdk",
  "sequencer_core",
  "sequencer_genesis",
- "sequencer_stake_core",
  "serde_json",
 ]
 

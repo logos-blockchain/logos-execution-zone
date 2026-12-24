@@ -4,7 +4,8 @@
     reason = "We don't care about these in tests"
 )]
 
-//! B unstakes in full, leaves the committee, gets its stake back, then rejoins.
+//! B unstakes in full, leaves the committee, gets its stake back, then rejoins, approved by the
+//! two that stayed.
 
 use std::time::Duration;
 
@@ -41,7 +42,7 @@ async fn a_sequencer_leaves_the_committee_and_rejoins() -> Result<()> {
     let mut ctx = MultiZoneTestContextBuilder::default()
         .with_zone(
             ZoneTestContextBuilder::new(MultiNodeTestContextConfig {
-                num_nodes: 2,
+                num_nodes: 3,
                 bedrock_channel: channel,
             })
             .with_sequencer_partial_config(partial)
@@ -49,7 +50,7 @@ async fn a_sequencer_leaves_the_committee_and_rejoins() -> Result<()> {
         )
         .build()
         .await
-        .context("Failed to build the two-sequencer test context")?;
+        .context("Failed to build the three-sequencer test context")?;
 
     let key_b = config::sequencer_signing_key_from_seed(1).public_key();
     let stake_key_b = sequencer_stake_core::SequencerKey::new(key_b.to_bytes())
@@ -72,14 +73,14 @@ async fn a_sequencer_leaves_the_committee_and_rejoins() -> Result<()> {
     let settlement =
         TestSigner::from(&config::default_public_accounts_for_wallet()[0].0).account_id();
 
-    wait_until("both staked keys to be accredited", || async {
+    wait_until("B to be accredited", || async {
         Ok(committee(&observer, channel)
             .await?
             .0
             .contains(&key_b.to_bytes()))
     })
     .await?;
-    info!("Both sequencers accredited from channel creation");
+    info!("B accredited from channel creation");
 
     // B leaves. Its fee is paid by another account, so the settlement account moves by the
     // released stake alone.
@@ -129,12 +130,20 @@ async fn a_sequencer_leaves_the_committee_and_rejoins() -> Result<()> {
     info!("B's stake released in full");
 
     // B rejoins on the same ownership account, which stays claimed after an exit.
+    let admission = integration_tests::admission(
+        ctx.sequencer_client(),
+        config::sequencer_signing_key_from_seed(1).as_bytes(),
+        ownership_b,
+        &[0, 2],
+    )
+    .await?;
     SequencerStake(ctx.wallet())
         .send_stake(
             AccountIdentity::Public(ownership_b),
             AccountIdentity::Public(settlement),
             stake_key_b,
             STAKE,
+            Some(admission),
         )
         .await
         .map_err(|err| anyhow::anyhow!("Failed to submit B's re-stake: {err:?}"))?;

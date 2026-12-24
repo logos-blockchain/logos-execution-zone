@@ -4,7 +4,8 @@ use wallet::{AccountIdentity, AccountMention};
 use super::{
     super::log_step,
     helpers::{
-        first_configured_public_account, has_stake_record, stake_accounts, submit_and_record,
+        admission_for, first_configured_public_account, has_stake_record, stake_accounts,
+        submit_and_record,
     },
 };
 use crate::cucumber::{
@@ -23,11 +24,18 @@ async fn submit_stake_with_accounts(
     let scenario = world.stake()?;
     let amount = scenario.amount(expression)?;
     let has_record = has_stake_record(world.lez()?, scenario.ownership_id()?).await?;
+    let admission = admission_for(
+        world.lez()?,
+        scenario.sequencer_key(),
+        scenario.ownership_id()?,
+    )
+    .await?;
     let message = stake_message(
         scenario.sequencer_key(),
         amount,
         has_record,
         scenario.funding_id()?,
+        admission,
     )?;
     submit_and_record(world, accounts, message, amount).await
 }

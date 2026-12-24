@@ -318,3 +318,72 @@ pub fn assert_public_account_restored(ctx: &TestContext, account_id: AccountId, 
         .pub_account_initial_key(account_id)
         .unwrap_or_else(|| panic!("{label} should be restored"));
 }
+
+/// Node `node`'s channel signing secret: the leader's fixed key, else its seed's.
+#[must_use]
+pub fn founding_signing_key(node: u32) -> [u8; 32] {
+    if node == 0 {
+        test_fixtures::config::CHANNEL_SIGNING_KEY
+    } else {
+        *test_fixtures::config::sequencer_signing_key_from_seed(node).as_bytes()
+    }
+}
+
+/// The admission of `sequencer_secret`'s key for `ownership`, approved by the founders `approvers`.
+pub async fn admission(
+    sequencer: &SequencerClient,
+    sequencer_secret: &[u8; 32],
+    ownership: AccountId,
+    approvers: &[u32],
+) -> Result<sequencer_stake_core::Admission> {
+    use sequencer_stake_core::{
+        ADMISSION_DOMAIN, CommitteeApproval, SequencerKey, SequencerStakeConfig, admission_payload,
+        committee_approval_message,
+        ed25519_dalek::{Signer as _, SigningKey},
+        possession_message,
+    };
+
+    let program = programs::sequencer_stake_account_id();
+    let account = sequencer
+        .get_account(system_accounts::sequencer_stake_config_account_id(), None)
+        .await?
+        .unwrap_or_default();
+    let config = SequencerStakeConfig::from_bytes(account.data.actor_state(program).as_ref())
+        .context("The stake config does not decode")?;
+    let channel_id = config
+        .channel_id
+        .context("The stake config has no channel id")?;
+    let new_key = SigningKey::from_bytes(sequencer_secret);
+    let sequencer_key = SequencerKey::new(new_key.verifying_key().to_bytes())
+        .context("The new key is not a valid sequencer key")?;
+    let payload = admission_payload(sequencer_key, ownership);
+    let valid_until = lee_core::BlockId::MAX - 1;
+    let approvals = approvers
+        .iter()
+        .map(|node| {
+            let approver = SigningKey::from_bytes(&founding_signing_key(*node));
+            CommitteeApproval {
+                signer: SequencerKey::new(approver.verifying_key().to_bytes())
+                    .expect("a founding key is a valid sequencer key"),
+                valid_until,
+                signature: approver
+                    .sign(&committee_approval_message(
+                        ADMISSION_DOMAIN,
+                        channel_id,
+                        config.salt,
+                        &payload,
+                        valid_until,
+                    ))
+                    .to_bytes()
+                    .to_vec(),
+            }
+        })
+        .collect();
+    Ok(sequencer_stake_core::Admission {
+        possession: new_key
+            .sign(&possession_message(channel_id, ownership))
+            .to_bytes()
+            .to_vec(),
+        approvals,
+    })
+}

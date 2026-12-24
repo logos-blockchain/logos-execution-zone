@@ -135,7 +135,13 @@ mod inner {
             }
 
             fn committee_config() -> (AccountId, Account) {
-                let entries = (1..=3)
+                committee_config_of(1..=3)
+            }
+
+            /// A config accrediting the committee keys `seeds`.
+            fn committee_config_of(seeds: impl IntoIterator<Item = u8>) -> (AccountId, Account) {
+                let entries = seeds
+                    .into_iter()
                     .map(|seed| {
                         (
                             sequencer_stake_core::SequencerKey::new(
@@ -501,6 +507,37 @@ mod inner {
                     immutable: false,
                     activation_height: ACTIVATION_HEIGHT,
                 })
+            }
+
+            /// An approved `Schedule` is fee exempt and runs on the default budget, so this bound
+            /// is conservative.
+            #[test]
+            fn a_schedule_approved_by_the_largest_committee_fits_the_gas_cap() {
+                let (state, ids) = staged();
+                let seeds: Vec<u8> = (1..).take(sequencer_stake_core::MAX_ENTRIES).collect();
+                let mut state = state.with_public_accounts([committee_config_of(seeds.clone())]);
+                let approvers =
+                    &seeds[..sequencer_stake_core::slash_approval_threshold(seeds.len())];
+                let tx = schedule_tx_with(
+                    CLOCK_NAME,
+                    ids[0],
+                    approvals_for(
+                        &schedule_proposal(CLOCK_NAME, ids[0]),
+                        approvers,
+                        VALID_UNTIL,
+                    ),
+                );
+
+                let (charge, diff) = lee::ValidatedStateDiff::from_public_transaction_metered(
+                    &tx,
+                    &state,
+                    1,
+                    0,
+                    fee_core::market::MAX_GAS_EXEC,
+                );
+                assert_eq!(charge.revert, None, "used {} cycles", charge.cycles);
+                state.apply_state_diff(diff.unwrap()).unwrap();
+                assert_eq!(schedule(&state), scheduled_at(&ids));
             }
 
             #[test]

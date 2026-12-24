@@ -296,6 +296,7 @@ enum RawStakeMessage {
         amount: u128,
         has_record: bool,
         funding: AccountId,
+        admission: Option<sequencer_stake_core::Admission>,
     },
 }
 
@@ -317,6 +318,15 @@ pub fn transfer_message(to: AccountId, amount: u128) -> Result<MessageData, Step
     })
 }
 
+/// The channel signing secret behind one of the scenario's sequencer keys.
+#[must_use]
+pub fn sequencer_secret(sequencer_key: SequencerKey) -> Option<[u8; 32]> {
+    [SEQUENCER_KEY_SEED, SECOND_SEQUENCER_KEY_SEED]
+        .into_iter()
+        .find(|seed| sequencer_key_from_seed(*seed) == sequencer_key)
+        .map(|seed| *crate::config::sequencer_signing_key_from_seed(seed).as_bytes())
+}
+
 /// Serialized `sequencer_stake::Stake` for `sequencer_key`, paid from `funding`;
 /// `has_record` says whether the ownership account already holds a stake record.
 pub fn stake_message(
@@ -324,12 +334,14 @@ pub fn stake_message(
     amount: u128,
     has_record: bool,
     funding: AccountId,
+    admission: Option<sequencer_stake_core::Admission>,
 ) -> Result<MessageData, StepError> {
     Program::serialize_message(sequencer_stake_core::Message::Stake {
         sequencer_key,
         amount,
         has_record,
         funding,
+        admission,
     })
     .map_err(|error| StepError::LogicalError {
         message: format!("failed to serialize the Stake message: {error}"),
@@ -348,6 +360,7 @@ pub fn raw_stake_message(
         amount,
         has_record: false,
         funding,
+        admission: None,
     })
     .map_err(|error| StepError::LogicalError {
         message: format!("failed to serialize the raw Stake message: {error}"),
@@ -374,6 +387,7 @@ fn assert_raw_stake_layout_matches(amount: u128, funding: AccountId) -> Result<(
         amount,
         has_record: false,
         funding,
+        admission: None,
     };
     if decoded != expected {
         return Err(StepError::LogicalError {

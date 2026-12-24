@@ -15,7 +15,7 @@ use super::super::wait_until;
 use crate::cucumber::{
     context::LezScenarioContext,
     error::{StepError, StepResult},
-    stake_scenario::{AccountsSnapshot, SubmissionRecord, stake_message},
+    stake_scenario::{AccountsSnapshot, SubmissionRecord, sequencer_secret, stake_message},
     world::CucumberWorld,
 };
 
@@ -80,6 +80,28 @@ pub(super) fn stake_accounts(
         AccountIdentity::PublicNoSign(system_accounts::sequencer_stake_config_account_id())
             .select_program_actor_state(stake_id),
     ]
+}
+
+/// The admission a `Stake` of a key with no entry carries, approved by two founders.
+pub(super) async fn admission_for(
+    context: &LezScenarioContext,
+    sequencer_key: SequencerKey,
+    ownership_id: AccountId,
+) -> Result<Option<sequencer_stake_core::Admission>, StepError> {
+    if stake_config(context)
+        .await?
+        .entries
+        .contains_key(&sequencer_key)
+    {
+        return Ok(None);
+    }
+    let secret = sequencer_secret(sequencer_key).ok_or_else(|| StepError::LogicalError {
+        message: "the scenario holds no secret for this sequencer key".to_owned(),
+    })?;
+    crate::admission(context.sequencer_client(), &secret, ownership_id, &[0, 1])
+        .await
+        .map(Some)
+        .map_err(|source| StepError::QueryFailedSource { source })
 }
 
 /// Reads and decodes the `sequencer_stake` config account.
@@ -216,12 +238,13 @@ pub(super) async fn submit_accepted_stake(
     timeout: Duration,
 ) -> StepResult {
     let has_record = has_stake_record(context, ownership_id).await?;
+    let admission = admission_for(context, sequencer_key, ownership_id).await?;
     let payer = first_configured_public_account(context).await?;
     let hash = context
         .send_program_transaction(
             stake_accounts(funding_id, ownership_id),
             0,
-            stake_message(sequencer_key, amount, has_record, funding_id)?,
+            stake_message(sequencer_key, amount, has_record, funding_id, admission)?,
             Some(payer),
         )
         .await?;

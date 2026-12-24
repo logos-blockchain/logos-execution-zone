@@ -40,17 +40,48 @@ enum Command {
     },
     /// Runs the sequencer out of a home, following the channel.
     Start(StartArgs),
-    /// Stakes a channel signing key, through the wallet's sequencer.
+    /// Stakes a home's channel signing key, through the wallet's sequencer. Without `--approval`
+    /// it only prepares the ownership account and names what the committee must approve.
     Stake {
-        /// Channel signing public key to stake, in hex; `setup` prints it.
-        #[clap(long, value_parser = operator::parse_sequencer_key)]
-        sequencer_key: SequencerKey,
+        /// Sequencer home whose channel signing key is staked.
+        #[clap(long)]
+        home: PathBuf,
+        /// The channel signing key, when it is not in the home.
+        #[clap(long, env = "SEQUENCER_CHANNEL_SIGNING_KEY_FILE")]
+        channel_signing_key_file: Option<PathBuf>,
         /// Wallet account paying the stake, as `Public/<id>` or a label.
         #[clap(long)]
         from: CliAccountMention,
         /// Defaults to the minimum stake.
         #[clap(long)]
         amount: Option<Balance>,
+        /// The ownership account the approvals name, as `Public/<id>` or a label.
+        #[clap(long)]
+        ownership: Option<CliAccountMention>,
+        /// A committee member's approval, from `approve-admission`; repeat for each.
+        #[clap(long = "approval")]
+        approvals: Vec<String>,
+        /// Defaults to `$LEE_WALLET_HOME_DIR`, else `~/.lee/wallet`.
+        #[clap(long)]
+        wallet_home: Option<PathBuf>,
+    },
+    /// Signs, as a committee member, the admission of a new key staked from an ownership account.
+    ApproveAdmission {
+        /// This member's sequencer home, whose channel signing key signs.
+        #[clap(long)]
+        home: PathBuf,
+        /// The channel signing key, when it is not in the home.
+        #[clap(long, env = "SEQUENCER_CHANNEL_SIGNING_KEY_FILE")]
+        channel_signing_key_file: Option<PathBuf>,
+        /// The new channel signing public key, in hex.
+        #[clap(long, value_parser = operator::parse_sequencer_key)]
+        sequencer_key: SequencerKey,
+        /// The ownership account the new key stakes from.
+        #[clap(long)]
+        ownership: lee::AccountId,
+        /// The last block the approval may be used in. Defaults to 1000 blocks past the tip.
+        #[clap(long)]
+        valid_until: Option<lee_core::BlockId>,
         /// Defaults to `$LEE_WALLET_HOME_DIR`, else `~/.lee/wallet`.
         #[clap(long)]
         wallet_home: Option<PathBuf>,
@@ -127,11 +158,45 @@ async fn main() -> Result<()> {
         Command::Setup { home, args } => operator::setup(&home, &args),
         Command::Start(args) => start(args, traces.as_ref()).await,
         Command::Stake {
-            sequencer_key,
+            home,
+            channel_signing_key_file,
             from,
             amount,
+            ownership,
+            approvals,
             wallet_home,
-        } => operator::stake(wallet_home, sequencer_key, from, amount).await,
+        } => {
+            operator::stake(
+                wallet_home,
+                operator::StakeRequest {
+                    home,
+                    channel_signing_key_file,
+                    from,
+                    amount,
+                    ownership,
+                    approvals,
+                },
+            )
+            .await
+        }
+        Command::ApproveAdmission {
+            home,
+            channel_signing_key_file,
+            sequencer_key,
+            ownership,
+            valid_until,
+            wallet_home,
+        } => {
+            operator::approve_admission(
+                wallet_home,
+                &home,
+                channel_signing_key_file.as_deref(),
+                sequencer_key,
+                ownership,
+                valid_until,
+            )
+            .await
+        }
         Command::Unstake {
             sequencer_key,
             destination,

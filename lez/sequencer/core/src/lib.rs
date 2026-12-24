@@ -2662,16 +2662,20 @@ pub fn load_funding_public_key(home: &Path) -> Result<ZkPublicKey> {
     parse_funding_public_key(&hex_key).with_context(|| format!("Invalid key in {}", path.display()))
 }
 
+/// Load existing key bytes; fails rather than creating them.
+fn load_key_bytes(path: &Path) -> Result<[u8; ED25519_SECRET_KEY_SIZE]> {
+    std::fs::read(path)
+        .with_context(|| format!("Failed to read the key at {}", path.display()))?
+        .try_into()
+        .map_err(|_bytes| anyhow!("Found key with incorrect length"))
+}
+
 /// Load key bytes from file or generate a new set if it doesn't exist.
 fn load_or_create_key_bytes(path: &Path) -> Result<[u8; ED25519_SECRET_KEY_SIZE]> {
     use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
 
     if path.exists() {
-        let key_bytes = std::fs::read(path)?;
-
-        key_bytes
-            .try_into()
-            .map_err(|_bytes| anyhow!("Found key with incorrect length"))
+        load_key_bytes(path)
     } else {
         let mut key_bytes = [0_u8; ED25519_SECRET_KEY_SIZE];
         rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut key_bytes);
@@ -2692,11 +2696,7 @@ fn load_or_create_key_bytes(path: &Path) -> Result<[u8; ED25519_SECRET_KEY_SIZE]
 
 /// Load an existing signing key; fails rather than creating one.
 pub fn load_signing_key(path: &Path) -> Result<Ed25519Key> {
-    let bytes: [u8; ED25519_SECRET_KEY_SIZE] = std::fs::read(path)
-        .with_context(|| format!("Failed to read the signing key at {}", path.display()))?
-        .try_into()
-        .map_err(|_bytes| anyhow!("Found key with incorrect length"))?;
-    Ok(Ed25519Key::from_bytes(&bytes))
+    Ok(Ed25519Key::from_bytes(&load_key_bytes(path)?))
 }
 
 /// Load signing key from file or generate a new one if it doesn't exist.

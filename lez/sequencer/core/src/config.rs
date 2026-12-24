@@ -196,15 +196,27 @@ impl SequencerConfig {
         if let Some(sequencer_key) = bootstrap_sequencer_key
             && !sequencer_genesis::stakes_any_sequencer(&spec.actions)
         {
+            let channel_secret = crate::load_key_bytes(&self.channel_signing_key_path())
+                .context("Failed to load the channel signing key")?;
             let secret =
                 crate::load_or_create_stake_secret(&self.home.join("sequencer_stake_signing_key"))
                     .context("Failed to load or create the stake secret")?;
-            spec.actions.push(sequencer_genesis::self_stake(
-                sequencer_key,
+            let stake = sequencer_genesis::founding_stake(
+                0,
+                &channel_secret,
                 &spec.channel_id,
                 &secret,
                 genesis.channel_params.minimum_sequencer_stake,
-            ));
+            );
+            ensure!(
+                matches!(stake, GenesisAction::StakeSequencer { sequencer_key: staked, .. } if staked == sequencer_key),
+                "The channel signing key does not hold the bootstrap sequencer key"
+            );
+            spec.actions.push(stake);
+            tracing::warn!(
+                "This genesis stakes only this node's key, so no other key can ever join: \
+                 admission takes at least two approvals. Stake the founders in the config instead."
+            );
         }
 
         Ok(spec)

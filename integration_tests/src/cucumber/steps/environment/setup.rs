@@ -24,12 +24,13 @@ async fn deploy_lez_public_stack(world: &mut CucumberWorld, step: &Step) -> Step
         BedrockApp::nodes_with_blend_core_nodes(1, 0, world.test_context()),
         false,
         None,
+        1,
         step,
     )
     .await
 }
 
-#[given("a LEZ stack with fast blocks and configured public accounts")]
+#[given("a LEZ stack with fast blocks, configured public accounts and three founding sequencers")]
 async fn deploy_lez_public_stack_with_fast_blocks(
     world: &mut CucumberWorld,
     step: &Step,
@@ -46,6 +47,7 @@ async fn deploy_lez_public_stack_with_fast_blocks(
         BedrockApp::nodes_with_blend_core_nodes(1, 0, world.test_context()),
         false,
         Some(sequencer_config),
+        3,
         step,
     )
     .await
@@ -80,6 +82,7 @@ async fn deploy_lez_private_stack(world: &mut CucumberWorld, step: &Step) -> Ste
         BedrockApp::nodes_with_blend_core_nodes(1, 0, world.test_context()),
         true,
         None,
+        1,
         step,
     )
     .await
@@ -93,6 +96,7 @@ async fn deploy_lez_multi_node_stack(world: &mut CucumberWorld, step: &Step) -> 
         BedrockApp::nodes_with_blend_core_nodes(5, 2, world.test_context()),
         false,
         None,
+        1,
         step,
     )
     .await

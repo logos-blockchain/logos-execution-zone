@@ -17,7 +17,11 @@ use lee::{
     },
 };
 use lee_core::{account::Nonce, signing_key::SigningKeyState};
-use sequencer_stake_core::{ChannelParams, SequencerKey};
+use sequencer_stake_core::{
+    Admission, ChannelParams, MAX_ENTRIES, SequencerKey,
+    ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey},
+    possession_message,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -57,6 +61,18 @@ mod hex_witness_entry {
     }
 }
 
+mod hex_bytes {
+    use serde::{Deserialize as _, Deserializer, Serializer, de::Error as _};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex::encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        hex::decode(String::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
 /// Fixed, public secret behind a genesis-only funding account, the id of its nonce-0 key.
 ///
 /// The bridge can only be called top-level, not from `Stake`, so this
@@ -90,6 +106,9 @@ pub enum GenesisAction {
         /// the account's initial key.
         #[serde(with = "hex_witness_entry")]
         stake_entry: WitnessEntry,
+        /// The sequencer key's signature over its possession message, from `sign_possession`.
+        #[serde(with = "hex_bytes")]
+        possession: Vec<u8>,
     },
 }
 
@@ -112,6 +131,7 @@ struct FoundingStake {
     key: SequencerKey,
     owner: AccountId,
     entry: WitnessEntry,
+    possession: Vec<u8>,
 }
 
 /// The pre-genesis state on channel `channel_id`; its zone is the channel id until genesis applies.
@@ -242,21 +262,67 @@ pub fn stakes_any_sequencer(actions: &[GenesisAction]) -> bool {
         .any(|action| matches!(action, GenesisAction::StakeSequencer { .. }))
 }
 
-/// A solo channel creator's own genesis stake, owned by `ownership_secret`.
-///
-/// It is the only stake, so it is the first to sign with the funding key.
+/// The founding stake at genesis position `index` of `sequencer_secret`'s key, owned by
+/// `ownership_secret`; a solo creator's is position 0.
 #[must_use]
-pub fn self_stake(
-    sequencer_key: SequencerKey,
-    zone: &[u8; 32],
+pub fn founding_stake(
+    index: usize,
+    sequencer_secret: &[u8; 32],
+    channel_id: &[u8; 32],
     ownership_secret: &PublicAccountSecret,
     minimum_stake: u128,
 ) -> GenesisAction {
+    let sequencer_key = SequencerKey::new(
+        SigningKey::from_bytes(sequencer_secret)
+            .verifying_key()
+            .to_bytes(),
+    )
+    .expect("an Ed25519 secret derives a valid public key");
+    let ownership_id = public_account_id(ownership_secret);
+    let possession = sign_possession(sequencer_secret, channel_id, ownership_id);
     GenesisAction::StakeSequencer {
         sequencer_key,
-        ownership_id: public_account_id(ownership_secret),
-        stake_entry: sign_genesis_stake(0, sequencer_key, zone, ownership_secret, minimum_stake),
+        ownership_id,
+        stake_entry: sign_genesis_stake(
+            index,
+            sequencer_key,
+            channel_id,
+            ownership_secret,
+            minimum_stake,
+            possession.clone(),
+        ),
+        possession,
     }
+}
+
+/// Whether `possession` is `sequencer_key`'s proof that it backs the stake of `ownership_id`.
+#[must_use]
+pub fn possession_matches(
+    sequencer_key: SequencerKey,
+    channel_id: &[u8; 32],
+    ownership_id: AccountId,
+    possession: &[u8],
+) -> bool {
+    VerifyingKey::from_bytes(&sequencer_key.to_bytes())
+        .ok()
+        .zip(Signature::from_slice(possession).ok())
+        .is_some_and(|(key, signature)| {
+            key.verify_strict(&possession_message(*channel_id, ownership_id), &signature)
+                .is_ok()
+        })
+}
+
+/// The sequencer key's proof that it backs the stake of `ownership_id`.
+#[must_use]
+pub fn sign_possession(
+    sequencer_secret: &[u8; 32],
+    channel_id: &[u8; 32],
+    ownership_id: AccountId,
+) -> Vec<u8> {
+    SigningKey::from_bytes(sequencer_secret)
+        .sign(&possession_message(*channel_id, ownership_id))
+        .to_bytes()
+        .to_vec()
 }
 
 /// The keys of the sequencers `actions` stake, `own_key` first because channel
@@ -326,6 +392,7 @@ pub fn genesis_stake_message(
     sequencer_key: SequencerKey,
     ownership_id: AccountId,
     minimum_stake: u128,
+    possession: Vec<u8>,
 ) -> Message {
     let amount = minimum_stake;
     // A nonce counts how many times an account has signed. The deposit that
@@ -368,6 +435,10 @@ pub fn genesis_stake_message(
                 amount,
                 has_record: false,
                 funding: genesis_stake_funding_account(),
+                admission: Some(Admission {
+                    possession,
+                    approvals: Vec::new(),
+                }),
             },
         )
         .expect("Failed to build genesis Stake message")
@@ -385,6 +456,7 @@ pub fn sign_genesis_stake(
     zone: &[u8; 32],
     ownership_secret: &PublicAccountSecret,
     minimum_stake: u128,
+    possession: Vec<u8>,
 ) -> WitnessEntry {
     let owner = Signer::new(
         ownership_secret,
@@ -393,7 +465,13 @@ pub fn sign_genesis_stake(
         INITIAL_KEY_TYPE,
     );
     let ownership_id = owner.account_id();
-    let message = genesis_stake_message(index, sequencer_key, ownership_id, minimum_stake);
+    let message = genesis_stake_message(
+        index,
+        sequencer_key,
+        ownership_id,
+        minimum_stake,
+        possession,
+    );
     let message_with_keys =
         genesis_stake_message_with_keys(&message, zone, ownership_id, owner.next());
     WitnessEntry {
@@ -413,6 +491,11 @@ fn build_stake_genesis_transactions(
     if staked.is_empty() {
         return Vec::new();
     }
+    assert!(
+        staked.len() <= MAX_ENTRIES,
+        "genesis stakes {} founders, above the config's limit of {MAX_ENTRIES}",
+        staked.len()
+    );
 
     let funding = DepositRecipient::Identified(PublicAccountEvidence::Key(initial_key(
         &GENESIS_STAKE_FUNDING_KEY,
@@ -435,7 +518,13 @@ fn build_stake_genesis_transactions(
 
     for (index, stake) in staked.iter().enumerate() {
         let ownership_id = stake.owner;
-        let stake_message = genesis_stake_message(index, stake.key, ownership_id, minimum_stake);
+        let stake_message = genesis_stake_message(
+            index,
+            stake.key,
+            ownership_id,
+            minimum_stake,
+            stake.possession.clone(),
+        );
         let message_with_keys =
             genesis_stake_message_with_keys(&stake_message, zone, ownership_id, stake.entry.next);
 
@@ -450,6 +539,11 @@ fn build_stake_genesis_transactions(
                 ))
                 .is_ok(),
             "genesis stake signature does not match founding sequencer {index} ({})",
+            hex::encode(stake.key)
+        );
+        assert!(
+            possession_matches(stake.key, zone, ownership_id, &stake.possession),
+            "genesis stake possession does not match founding sequencer {index} ({})",
             hex::encode(stake.key)
         );
 
@@ -532,6 +626,7 @@ fn founding_stakes(genesis: &[GenesisAction]) -> Vec<FoundingStake> {
                 sequencer_key,
                 ownership_id,
                 stake_entry,
+                possession,
             } => {
                 let index = u64::try_from(index).expect("genesis action count fits in u64");
                 Some(FoundingStake {
@@ -539,6 +634,7 @@ fn founding_stakes(genesis: &[GenesisAction]) -> Vec<FoundingStake> {
                     key: *sequencer_key,
                     owner: *ownership_id,
                     entry: stake_entry.clone(),
+                    possession: possession.clone(),
                 })
             }
             GenesisAction::SupplyAccount { .. } => None,
@@ -643,6 +739,24 @@ mod tests {
             (config.channel_id, config.salt),
             (Some(CHANNEL_ID), [7; 32])
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "genesis stakes 11 founders, above the config's limit of 10")]
+    fn genesis_refuses_more_founders_than_the_config_holds() {
+        let mut spec = spec([1; 32]);
+        let minimum_stake = spec.channel_params.minimum_sequencer_stake;
+        spec.actions.extend((0..=MAX_ENTRIES).map(|index| {
+            let seed = u8::try_from(index).unwrap().wrapping_add(0x20);
+            founding_stake(
+                index,
+                &[seed; 32],
+                &CHANNEL_ID,
+                &PublicAccountSecret::new([seed; 32]),
+                minimum_stake,
+            )
+        }));
+        let _genesis = genesis_block_and_state(&spec);
     }
 
     #[test]
