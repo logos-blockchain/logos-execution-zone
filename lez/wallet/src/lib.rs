@@ -1269,6 +1269,13 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         }
     }
 
+    /// The zone [`Self::zone`] has resolved, if it has: read only, so asking never queries the
+    /// sequencer and never fixes the zone.
+    #[must_use]
+    pub fn resolved_zone(&self) -> Option<[u8; 32]> {
+        self.zone.get().copied()
+    }
+
     /// The zone this wallet signs for: the configured one, else its sequencer's.
     pub async fn zone(&self) -> Result<[u8; 32], ExecutionFailureKind> {
         self.zone
