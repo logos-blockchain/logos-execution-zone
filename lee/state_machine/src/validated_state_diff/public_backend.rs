@@ -1,4 +1,7 @@
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    sync::Arc,
+};
 
 use lee_core::{
     Commitment,
@@ -8,13 +11,14 @@ use lee_core::{
     program::{MessageBody, PROGRAM_LOADER_ACCOUNT_ID, ReceiveInput, Transition},
     signing_key::signature_program_id,
 };
+use risc0_binfmt::MemoryImage;
 use tracing::debug;
 
 use super::{loader_actor_state, run_program_loader};
 use crate::{
     V03State,
     error::{InvalidProgramBehaviorError, LeeError},
-    program::load_program,
+    program::{Program, charge, load_program},
 };
 
 pub(super) struct PublicBackend<'state> {
@@ -24,6 +28,8 @@ pub(super) struct PublicBackend<'state> {
     program_commitments: Vec<Commitment>,
     promotions: BTreeSet<u64>,
     evidence: BTreeSet<AccountId>,
+    /// Each address pays its resolution and cache lookup once per transaction.
+    resolved: BTreeMap<AccountId, (Program, Option<Arc<MemoryImage>>)>,
 }
 
 impl<'state> PublicBackend<'state> {
@@ -41,6 +47,7 @@ impl<'state> PublicBackend<'state> {
             program_commitments: Vec::new(),
             promotions,
             evidence,
+            resolved: BTreeMap::new(),
         }
     }
 
@@ -74,6 +81,8 @@ impl ExecutionEnvironment for PublicBackend<'_> {
         }
         let transition = if program_account_id == PROGRAM_LOADER_ACCOUNT_ID {
             const ABSENT: &ActorState = &ActorState::empty();
+            // Any loader message may change what this address resolves to.
+            self.resolved.remove(&input.receiver.account_id);
             let (transition, new_commitment) = run_program_loader(
                 input,
                 |account_id| loader_actor_state(view, state, account_id).unwrap_or(ABSENT),
@@ -86,13 +95,24 @@ impl ExecutionEnvironment for PublicBackend<'_> {
             native_token::handle_message(input)
                 .map_err(InvalidProgramBehaviorError::NativeTransferFailed)?
         } else {
-            let program = load_program(program_account_id, |account_id| {
-                loader_actor_state(view, state, account_id)
-            })
-            .ok_or(LeeError::UnknownProgram {
-                at_root: view.at_root(),
-            })?;
-            program.handle_message_metered(input, self.cycle_budget, self.cycles_used)?
+            let (program, image) = match self.resolved.entry(program_account_id) {
+                Entry::Occupied(resolved) => resolved.into_mut(),
+                Entry::Vacant(slot) => {
+                    let program = load_program(program_account_id, |account_id| {
+                        loader_actor_state(view, state, account_id)
+                    })
+                    .ok_or(LeeError::UnknownProgram {
+                        at_root: view.at_root(),
+                    })?;
+                    charge(
+                        program.resolution_cycles(),
+                        self.cycle_budget,
+                        self.cycles_used,
+                    )?;
+                    slot.insert((program, None))
+                }
+            };
+            program.handle_message_metered(input, self.cycle_budget, self.cycles_used, image)?
         };
         debug!(program = ?program_account_id, ?transition, "Program transition");
         Ok(transition)

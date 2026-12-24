@@ -32,6 +32,12 @@ mod public_backend;
 /// below measured cost, kept so the default wallet gas limit covers any legal chain.
 pub const LOADER_CYCLES_PER_BYTE: Cycles = 1;
 
+/// The measured cold build rate; header writes pay it in full as deploys are rare.
+pub const DEPLOY_CYCLES_PER_LOADABLE_BYTE: Cycles = 6;
+
+/// An image build's fixed cost (kernel, image and id work), whatever the user ELF size.
+pub const HEADER_BUILD_BASE: Cycles = 150_000;
+
 /// A signer and its next key.
 type Signer = (AccountId, SigningKeyState);
 
@@ -620,7 +626,7 @@ pub const fn charged_cycles<T>(
 }
 
 /// Runs a loader message as Rust, charging [`LOADER_CYCLES_PER_BYTE`] for its pre-state and
-/// every actor state it reads.
+/// every actor state it reads, and [`header_build_cycles`] for a header write's image build.
 pub fn run_program_loader<'state>(
     input: &ReceiveInput,
     actor_state: impl Fn(AccountId) -> &'state ActorState,
@@ -629,19 +635,28 @@ pub fn run_program_loader<'state>(
 ) -> Result<(Transition, Option<Commitment>), LeeError> {
     let bytes_read = Cell::new(byte_len(&input.pre_state));
     let output = catch_program_loader_panic(|| {
-        program_loader_core::handle_message(input, |account_id| {
-            let read = actor_state(account_id);
-            bytes_read.set(bytes_read.get().saturating_add(byte_len(read)));
-            read
-        })
-    })?;
-    let call_cycles = bytes_read.get().saturating_mul(LOADER_CYCLES_PER_BYTE);
-    let budget = cycle_budget.saturating_sub(*cycles_used);
-    ensure!(call_cycles <= budget, LeeError::OutOfGas { budget });
-    *cycles_used = cycles_used
-        .checked_add(call_cycles)
-        .expect("cycle sums fit u64: the charge is within the budget");
+        program_loader_core::handle_message_with(
+            input,
+            |account_id| {
+                let read = actor_state(account_id);
+                bytes_read.set(bytes_read.get().saturating_add(byte_len(read)));
+                read
+            },
+            |memory| crate::program::charge(header_build_cycles(memory), cycle_budget, cycles_used),
+        )
+    })??;
+    crate::program::charge(
+        bytes_read.get().saturating_mul(LOADER_CYCLES_PER_BYTE),
+        cycle_budget,
+        cycles_used,
+    )?;
     Ok(output)
+}
+
+#[must_use]
+pub const fn header_build_cycles(loadable_memory: u64) -> Cycles {
+    HEADER_BUILD_BASE
+        .saturating_add(loadable_memory.saturating_mul(DEPLOY_CYCLES_PER_LOADABLE_BYTE))
 }
 
 fn byte_len(actor_state: &ActorState) -> u64 {

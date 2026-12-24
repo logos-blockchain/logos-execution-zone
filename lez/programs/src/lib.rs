@@ -1367,5 +1367,28 @@ mod inner {
                 ]
             );
         }
+
+        #[test]
+        fn every_builtin_reads_its_image_id_from_its_header_as_its_chain_computes_it() {
+            let state = V03State::new().with_programs_at(
+                builtin_programs().map(|(account_id, program)| (account_id, program, true)),
+            );
+            for (account_id, program) in builtin_programs() {
+                let (_, elf) = state
+                    .get_builtin_program(account_id)
+                    .expect("a builtin resolves from its chain");
+                let computed = Program::new(elf.into())
+                    .expect("a builtin's chain is a valid binary")
+                    .id();
+                assert_eq!(computed, program.id());
+                assert_eq!(state.get_program_image_id(account_id), Some(computed));
+
+                let user_elf = risc0_binfmt::ProgramBinary::decode(program.elf())
+                    .unwrap()
+                    .user_elf;
+                let (_, memory) = program_loader_core::loadable_memory(user_elf).unwrap();
+                assert!(memory <= program_loader_core::MAX_LOADABLE_MEMORY);
+            }
+        }
     }
 }

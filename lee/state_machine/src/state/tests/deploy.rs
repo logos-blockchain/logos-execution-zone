@@ -613,3 +613,182 @@ fn a_program_deployed_earlier_in_the_transaction_is_dispatchable_by_a_later_call
         [7; 4]
     );
 }
+
+fn deploy_then_call(callee_program: impl FnOnce(AccountId) -> AccountId) -> (u64, Option<String>) {
+    let program = crate::test_methods::scripted();
+    let mut state = V03State::new().with_programs([program.clone()]);
+    let segment_ids = force_insert_segment_chain(&mut state, program.elf(), 0x07);
+    let header_key = TestSigner::new(30);
+    let header_account_id = header_key.account_id();
+    let deployer = Actor::new(header_account_id, scripted_id());
+    let header = Actor::new(header_account_id, PROGRAM_LOADER_ACCOUNT_ID);
+    let callee = Actor::new(AccountId::new([9; 32]), callee_program(header_account_id));
+    state.force_insert_account(callee.account_id, Account::default());
+    let tx = public_tx(
+        deployer,
+        vec![deployer, header, callee],
+        vec![Nonce(0)],
+        Script::default()
+            .send(
+                SyncMessage::new(
+                    header,
+                    &LoaderMessage::CreateHeader {
+                        first_segment: segment_ids[0],
+                        immutable: true,
+                    },
+                )
+                .with_grants([header]),
+            )
+            .send_sync(callee, &Script::default()),
+        &[&header_key],
+    );
+    let (charge, result) = crate::ValidatedStateDiff::from_public_transaction_metered(
+        &tx,
+        &state,
+        2,
+        0,
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+    );
+    result.expect("the call settles");
+    (charge.cycles, charge.revert)
+}
+
+#[test]
+fn a_program_deployed_in_the_transaction_pays_its_resolution_when_called() {
+    // The same bytecode at its builtin address is resolved already for the root.
+    let (resolved, no_revert) = deploy_then_call(|_| scripted_id());
+    let (deployed, also_no_revert) = deploy_then_call(|header| header);
+    assert_eq!((no_revert, also_no_revert), (None, None));
+    assert_eq!(
+        deployed - resolved,
+        crate::test_methods::scripted().resolution_cycles()
+    );
+}
+
+#[test]
+fn a_header_updated_mid_transaction_runs_the_new_code() {
+    let old_code = crate::test_methods::scripted();
+    let new_code = crate::test_methods::exits_nonzero();
+    let mut state = V03State::new().with_programs([old_code.clone()]);
+    let old_segments = force_insert_segment_chain(&mut state, old_code.elf(), 0x07);
+    let new_segments = force_insert_segment_chain(&mut state, new_code.elf(), 0x08);
+    let header_key = TestSigner::new(30);
+    let header_account_id = header_key.account_id();
+    state
+        .transition_from_public_transaction(
+            &loader_tx(
+                header_account_id,
+                vec![Nonce(0)],
+                &LoaderMessage::CreateHeader {
+                    first_segment: old_segments[0],
+                    immutable: false,
+                },
+                &[&header_key],
+            ),
+            1,
+            0,
+        )
+        .expect("a mutable header deploys");
+
+    let deployer = Actor::new(header_account_id, scripted_id());
+    let header = Actor::new(header_account_id, PROGRAM_LOADER_ACCOUNT_ID);
+    let callee = Actor::new(AccountId::new([9; 32]), header_account_id);
+    state.force_insert_account(callee.account_id, Account::default());
+    let tx = public_tx(
+        deployer,
+        vec![deployer, header, callee],
+        vec![state.get_account_by_id(header_account_id).nonce],
+        Script::default()
+            .send_sync(callee, &Script::default())
+            .send(
+                SyncMessage::new(
+                    header,
+                    &LoaderMessage::UpdateHeader {
+                        first_segment: new_segments[0],
+                        immutable: false,
+                    },
+                )
+                .with_grants([header]),
+            )
+            .send(SyncMessage::new(callee, &())),
+        &[&header_key],
+    );
+
+    let result = crate::ValidatedStateDiff::from_public_transaction_with_cycle_budget(
+        &tx,
+        &state,
+        2,
+        0,
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+    );
+    assert!(
+        matches!(result, Err(LeeError::ProgramExitedWithCode { code: 3, .. })),
+        "the second call must run the updated code: {:?}",
+        result.err()
+    );
+}
+
+#[test]
+fn a_header_updated_mid_transaction_is_resolved_and_charged_again() {
+    let program = crate::test_methods::scripted();
+    let mut state = V03State::new().with_programs([program.clone()]);
+    let segments = force_insert_segment_chain(&mut state, program.elf(), 0x07);
+    let header_key = TestSigner::new(30);
+    let header_account_id = header_key.account_id();
+    state
+        .transition_from_public_transaction(
+            &loader_tx(
+                header_account_id,
+                vec![Nonce(0)],
+                &LoaderMessage::CreateHeader {
+                    first_segment: segments[0],
+                    immutable: false,
+                },
+                &[&header_key],
+            ),
+            1,
+            0,
+        )
+        .expect("a mutable header deploys");
+    let deployer = Actor::new(header_account_id, scripted_id());
+    let header = Actor::new(header_account_id, PROGRAM_LOADER_ACCOUNT_ID);
+    let deployed = Actor::new(AccountId::new([9; 32]), header_account_id);
+    state.force_insert_account(deployed.account_id, Account::default());
+    let nonce = state.get_account_by_id(header_account_id).nonce;
+    // The last call goes to the updated header, or to the same code already resolved for the root.
+    let charge = |last: Actor| {
+        let tx = public_tx(
+            deployer,
+            vec![deployer, header, deployed, last],
+            vec![nonce],
+            Script::default()
+                .send_sync(deployed, &Script::default())
+                .send(
+                    SyncMessage::new(
+                        header,
+                        &LoaderMessage::UpdateHeader {
+                            first_segment: segments[0],
+                            immutable: false,
+                        },
+                    )
+                    .with_grants([header]),
+                )
+                .send_sync(last, &Script::default()),
+            &[&header_key],
+        );
+        let (charge, result) = crate::ValidatedStateDiff::from_public_transaction_metered(
+            &tx,
+            &state,
+            2,
+            0,
+            crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        );
+        result.expect("the calls settle");
+        assert_eq!(charge.revert, None);
+        charge.cycles
+    };
+    assert_eq!(
+        charge(deployed) - charge(Actor::new(deployed.account_id, scripted_id())),
+        program.resolution_cycles()
+    );
+}
