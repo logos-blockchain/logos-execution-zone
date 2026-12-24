@@ -1,8 +1,9 @@
 use std::{
     collections::{HashMap, HashSet},
     convert::Infallible,
+    net::IpAddr,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, anyhow};
@@ -22,7 +23,7 @@ use libp2p::{
     identity::Keypair,
     kad,
     multiaddr::Protocol,
-    swarm::{NetworkBehaviour, Swarm, SwarmEvent},
+    swarm::{ConnectionId, DialError, NetworkBehaviour, Swarm, SwarmEvent},
 };
 use logos_blockchain_zone_sdk::key_management_system_service::keys::{
     Ed25519Key, Ed25519PublicKey,
@@ -36,9 +37,17 @@ use sequencer_slasher_actor::protocol::Approval;
 use system_upgrader_core::SignedApproval;
 use tokio::select;
 
-use self::seen_cache::SeenCache;
+use self::{
+    addresses::{LocalScopes, check_external_addr, ip_of, is_reachable, scoped_transport},
+    bootstrap::{BootstrapPeers, embedded_peer_id},
+    listener::Listener,
+    seen_cache::SeenCache,
+};
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig, RetryBootstrap};
 
+mod addresses;
+mod bootstrap;
+mod listener;
 mod seen_cache;
 #[cfg(test)]
 mod tests;
@@ -46,7 +55,7 @@ mod validation;
 
 /// How long to wait for the first listen address before failing startup.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(5);
-/// How often the watchdog warns that gossip is down and the node is L1-only.
+/// How often a node without gossip warns that it is L1-only.
 const OUTAGE_WARN_INTERVAL: Duration = Duration::from_secs(300);
 /// Recently-seen gossiped transaction hashes kept for dedup.
 const SEEN_CACHE_CAPACITY: usize = 4096;
@@ -57,8 +66,6 @@ pub const MAILBOX_CAPACITY: usize = 1024;
 /// source, seqno, topic) so a maximum-size one still fits the transmit limit
 /// instead of being dropped at the transport before validation.
 const GOSSIP_FRAME_MARGIN: u64 = 4096;
-/// How often to send [`RetryBootstrap`], so a node that starts before its
-/// bootstrap peer still joins once that peer is up.
 pub const BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_secs(30);
 /// Local transactions whose publish failed (e.g. `InsufficientPeers` while
 /// the mesh is still forming), kept for republish once a peer subscribes.
@@ -82,6 +89,9 @@ pub struct GossipActor {
     /// freed as soon as the actor is stopped, not when it is dropped.
     swarm: Option<Swarm<GossipBehaviour>>,
     connected: HashSet<PeerId>,
+    first_connections: HashMap<PeerId, ConnectionId>,
+    isolation_warned_at: Option<Instant>,
+    had_channel_peer: bool,
     /// This node's channel, which an inbound approval must be signed over.
     channel_id: [u8; 32],
     /// Ed25519 public keys of peers seen via Identify, keyed by `PeerId`.
@@ -114,8 +124,10 @@ pub struct GossipActor {
     /// The chain's `max_block_size` the follow path last read.
     max_block_size: u64,
     submit: IngestSubmit,
-    /// Configured bootstrap peers, re-dialed while the node is isolated.
-    bootstrap: Vec<Multiaddr>,
+    bootstrap: BootstrapPeers,
+    listener: Listener,
+    local_scopes: LocalScopes,
+    remote_ips: HashMap<ConnectionId, IpAddr>,
     /// Local transactions whose publish failed, retried when a peer
     /// subscribes to the topic; the oldest is dropped on overflow.
     pending_publish: BoundedVecDeque<LeeTransaction>,
@@ -203,6 +215,10 @@ impl GossipActor {
 
         let listen_addr = config.listen_addr;
         let bootstrap = config.bootstrap_peers;
+        let external_addr = config
+            .external_addr
+            .map(|addr| check_external_addr(addr, local_peer_id))
+            .transpose()?;
 
         // An approval and a channel-config message are both re-announced
         // verbatim, so a content digest would make every re-announcement a
@@ -253,11 +269,12 @@ impl GossipActor {
         let mdns_behaviour = mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id)
             .map_err(|err| anyhow!("Failed to build mdns behaviour: {err}"))?;
 
+        let local_scopes = LocalScopes::default();
+        let transport = scoped_transport(&keypair, &bootstrap, &local_scopes)?;
         let mut swarm = SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
-            .with_quic()
-            .with_dns()
-            .context("Failed to set up DNS resolution for gossip")?
+            .with_other_transport(|_key| transport)
+            .expect("transport constructor is infallible")
             .with_behaviour(|_key| GossipBehaviour {
                 gossipsub: gossipsub_behaviour,
                 identify: identify_behaviour,
@@ -298,33 +315,37 @@ impl GossipActor {
             .subscribe(&config_topic)
             .context("Failed to subscribe to gossip channel-config topic")?;
 
-        swarm
-            .listen_on(listen_addr)
+        let listener_id = swarm
+            .listen_on(listen_addr.clone())
             .context("Failed to listen on gossip address")?;
 
         // Fail fast on bind errors: wait for the first listen address.
-        let listen_addrs = wait_for_listen_addr(&mut swarm).await?;
+        let bound_addr = wait_for_listen_addr(&mut swarm).await?;
+        let listener = Listener::new(&listen_addr, &bound_addr, listener_id);
+        let listen_addrs = vec![bound_addr];
         tracing::info!(?listen_addrs, peer_id = %local_peer_id, "Gossip listening");
 
-        // Seed Kademlia with bootstrap peers that carry an embedded peer id;
-        // dial the rest directly, since Kademlia can't route to an address
-        // without a known peer id.
+        // Before any dial, since a peer is told only once it connects.
+        if let Some(addr) = external_addr {
+            if is_reachable(&addr, None) {
+                tracing::info!(%addr, "Advertising the configured gossip address");
+            } else {
+                tracing::warn!(%addr, "The configured gossip address is not public, most peers will ignore it");
+            }
+            swarm.add_external_address(addr);
+        }
+
+        // Kademlia can't route to an address without a known peer id.
         for addr in &bootstrap {
-            let embedded_peer_id = match addr.iter().last() {
-                Some(Protocol::P2p(peer_id)) => Some(peer_id),
-                _ => None,
-            };
-            if let Some(peer_id) = embedded_peer_id {
+            if let Some(peer_id) = embedded_peer_id(addr) {
                 swarm
                     .behaviour_mut()
                     .kademlia
                     .add_address(&peer_id, addr.clone());
-                continue;
-            }
-            if let Err(err) = swarm.dial(addr.clone()) {
-                tracing::warn!(%addr, error = %err, "Failed to dial gossip bootstrap peer");
             }
         }
+        let mut bootstrap = BootstrapPeers::new(bootstrap, Instant::now());
+        dial_due_bootstrap_peers(&mut bootstrap, &mut swarm);
         if let Err(err) = swarm.behaviour_mut().kademlia.bootstrap() {
             tracing::debug!(error = %err, "Kademlia bootstrap skipped: no known peers yet");
         }
@@ -332,6 +353,9 @@ impl GossipActor {
         Ok(Self {
             swarm: Some(swarm),
             connected: HashSet::new(),
+            first_connections: HashMap::new(),
+            isolation_warned_at: None,
+            had_channel_peer: false,
             channel_id,
             pubkeys: HashMap::new(),
             topic,
@@ -349,6 +373,9 @@ impl GossipActor {
             max_block_size: MAX_PUBLISHABLE_BLOCK_SIZE,
             submit,
             bootstrap,
+            listener,
+            local_scopes,
+            remote_ips: HashMap::new(),
             pending_publish: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
             pending_approvals: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
             pending_system_approvals: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
@@ -413,6 +440,54 @@ impl GossipActor {
             .expect("swarm is present until the actor stops")
     }
 
+    fn record_peer_counts(&self) {
+        let mesh_peers = self.swarm.as_ref().map_or(0, |swarm| {
+            swarm
+                .behaviour()
+                .gossipsub
+                .mesh_peers(&self.topic.hash())
+                .count()
+        });
+        sequencer_gossip_actor_metrics::record_connected_peers(self.connected.len());
+        sequencer_gossip_actor_metrics::record_mesh_peers(mesh_peers);
+    }
+
+    /// Asks for a subscriber, not a mesh peer, since a full mesh may leave us out.
+    fn has_channel_peer(&self) -> bool {
+        let topic = self.topic.hash();
+        self.swarm.as_ref().is_some_and(|swarm| {
+            swarm
+                .behaviour()
+                .gossipsub
+                .all_peers()
+                .any(|(_, topics)| topics.contains(&&topic))
+        })
+    }
+
+    fn warn_if_isolated(&mut self, now: Instant) {
+        if self.has_channel_peer() {
+            self.isolation_warned_at = None;
+            self.had_channel_peer = true;
+            return;
+        }
+        // Such a node may be alone on purpose.
+        if self.bootstrap.is_empty() && !self.had_channel_peer {
+            return;
+        }
+        if self
+            .isolation_warned_at
+            .is_some_and(|at| now.saturating_duration_since(at) < OUTAGE_WARN_INTERVAL)
+        {
+            return;
+        }
+        self.isolation_warned_at = Some(now);
+        tracing::warn!(
+            connected_peers = self.connected.len(),
+            bootstrap_peers = self.bootstrap.len(),
+            "No gossip peer on this channel; continuing L1-only until one connects"
+        );
+    }
+
     /// Sorted Ed25519 public keys of currently connected, identified peers.
     fn connected_pubkeys(&self) -> Vec<Ed25519PublicKey> {
         let mut peers: Vec<Ed25519PublicKey> = self
@@ -426,7 +501,8 @@ impl GossipActor {
 
     #[expect(
         clippy::wildcard_enum_match_arm,
-        reason = "SwarmEvent is non_exhaustive; only connection and behaviour events are handled"
+        reason = "SwarmEvent is non_exhaustive; only connection, listener and behaviour events are \
+                  handled"
     )]
     fn on_swarm_event(
         &mut self,
@@ -434,16 +510,92 @@ impl GossipActor {
         gossip: &WeakActorRef<Self>,
     ) {
         match event {
-            SwarmEvent::ConnectionEstablished { peer_id, .. } => {
-                self.connected.insert(peer_id);
+            SwarmEvent::ConnectionEstablished {
+                peer_id,
+                connection_id,
+                endpoint,
+                num_established,
+                ..
+            } => {
+                tracing::debug!(%peer_id, %connection_id, ?endpoint, %num_established, "Gossip connection opened");
+                self.listener.on_connected();
+                let remote_addr = endpoint.get_remote_address();
+                if let Some(ip) = ip_of(remote_addr) {
+                    self.local_scopes.allow_ip(ip);
+                    self.remote_ips.insert(connection_id, ip);
+                }
+                self.bootstrap
+                    .on_connected(connection_id, peer_id, Instant::now());
+                if self.connected.insert(peer_id) {
+                    self.first_connections.insert(peer_id, connection_id);
+                    tracing::info!(
+                        %peer_id,
+                        address = %endpoint.get_remote_address(),
+                        connected_peers = self.connected.len(),
+                        "Gossip peer connected"
+                    );
+                }
+                self.record_peer_counts();
             }
             SwarmEvent::ConnectionClosed {
                 peer_id,
-                num_established: 0,
-                ..
+                connection_id,
+                endpoint,
+                num_established,
+                cause,
             } => {
-                self.connected.remove(&peer_id);
-                self.pubkeys.remove(&peer_id);
+                tracing::debug!(%peer_id, %connection_id, ?endpoint, %num_established, ?cause, "Gossip connection closed");
+                if let Some(ip) = self.remote_ips.remove(&connection_id)
+                    && !self.remote_ips.values().any(|other| *other == ip)
+                {
+                    self.local_scopes.forget_ip(ip);
+                }
+                if num_established > 0 {
+                    self.on_connection_lost(peer_id, connection_id);
+                } else {
+                    self.first_connections.remove(&peer_id);
+                    self.connected.remove(&peer_id);
+                    self.pubkeys.remove(&peer_id);
+                    self.bootstrap.on_disconnected(peer_id, Instant::now());
+                    tracing::info!(
+                        %peer_id,
+                        address = %endpoint.get_remote_address(),
+                        ?cause,
+                        connected_peers = self.connected.len(),
+                        "Gossip peer disconnected"
+                    );
+                }
+                self.record_peer_counts();
+            }
+            SwarmEvent::OutgoingConnectionError {
+                peer_id,
+                connection_id,
+                error,
+            } => {
+                tracing::debug!(?peer_id, %connection_id, %error, "Failed to connect to gossip peer");
+                on_bootstrap_dial_failed(&mut self.bootstrap, connection_id, &error);
+                self.replace_silent_listener();
+            }
+            SwarmEvent::NewListenAddr { address, .. } => {
+                tracing::info!(%address, "Gossip listening on a new address");
+            }
+            SwarmEvent::ExpiredListenAddr { address, .. } => {
+                tracing::info!(%address, "Gossip no longer listening on an address");
+            }
+            SwarmEvent::ListenerError { error, .. } => {
+                tracing::warn!(%error, "Gossip listener error");
+            }
+            SwarmEvent::ListenerClosed {
+                listener_id,
+                addresses,
+                reason,
+            } => {
+                tracing::warn!(
+                    ?addresses,
+                    ?reason,
+                    "Gossip listener closed, binding it again"
+                );
+                self.listener.on_closed(listener_id, Instant::now());
             }
             SwarmEvent::Behaviour(behaviour_event) => {
                 self.on_behaviour_event(behaviour_event, gossip);
@@ -522,16 +674,21 @@ impl GossipActor {
             {
                 self.flush_pending_configs();
             }
-            GossipBehaviourEvent::Identify(identify::Event::Received { peer_id, info, .. }) => {
+            GossipBehaviourEvent::Identify(identify::Event::Received {
+                connection_id,
+                peer_id,
+                info,
+            }) => {
                 if let Ok(pubkey) = info.public_key.try_into_ed25519()
                     && let Ok(pubkey) = Ed25519PublicKey::from_bytes(&pubkey.to_bytes())
                 {
                     self.pubkeys.insert(peer_id, pubkey);
                 }
+                let connected_from = self.remote_ips.get(&connection_id).copied();
                 for addr in info
                     .listen_addrs
                     .into_iter()
-                    .filter(|addr| !is_unspecified(addr))
+                    .filter(|addr| is_reachable(addr, connected_from))
                 {
                     self.swarm_mut()
                         .behaviour_mut()
@@ -542,6 +699,7 @@ impl GossipActor {
             #[cfg(feature = "mdns")]
             GossipBehaviourEvent::Mdns(mdns::Event::Discovered(peers)) => {
                 for (peer_id, addr) in peers {
+                    self.local_scopes.allow_scope_of(&addr);
                     if let Err(err) = self.swarm_mut().dial(addr) {
                         tracing::debug!(%peer_id, error = %err, "Failed to dial mdns-discovered peer");
                     }
@@ -887,23 +1045,64 @@ impl GossipActor {
         }
     }
 
-    /// Re-dials bootstrap peers while the node is isolated. The startup
-    /// attempt runs once, so a node that starts before its bootstrap peer
-    /// would otherwise never join the mesh.
-    fn retry_bootstrap(&mut self) {
-        if !self.connected.is_empty() || self.bootstrap.is_empty() {
+    /// Gossipsub sends its topics only on a peer's first connection.
+    fn on_connection_lost(&mut self, peer_id: PeerId, connection_id: ConnectionId) {
+        let is_first = self
+            .first_connections
+            .get(&peer_id)
+            .is_none_or(|first| *first == connection_id);
+        if is_first {
+            self.first_connections.remove(&peer_id);
+            _ = self.swarm_mut().disconnect_peer_id(peer_id);
+        }
+    }
+
+    /// `ListenerClosed` binds it again.
+    fn replace_silent_listener(&mut self) {
+        if !self.connected.is_empty() || !self.bootstrap.is_unanswered() {
             return;
         }
-        tracing::debug!(
-            bootstrap_peers = self.bootstrap.len(),
-            "No connected gossip peers, retrying bootstrap peers"
-        );
-        for addr in self.bootstrap.clone() {
-            if let Err(err) = self.swarm_mut().dial(addr.clone()) {
-                tracing::debug!(%addr, error = %err, "Failed to dial gossip bootstrap peer");
+        if let Some(id) = self.listener.take_due(Instant::now()) {
+            tracing::warn!(
+                address = %self.listener.addr(),
+                "No gossip peer answers, replacing the socket in case it is dead"
+            );
+            self.swarm_mut().remove_listener(id);
+        }
+    }
+
+    fn rebind_listener(&mut self) {
+        let addr = self.listener.addr().clone();
+        match self.swarm_mut().listen_on(addr.clone()) {
+            Ok(id) => self.listener.on_bound(id),
+            Err(error) => {
+                if self.listener.on_bind_failed(Instant::now()) {
+                    tracing::warn!(%addr, %error, "Still cannot bind the gossip listener again");
+                }
             }
         }
-        _ = self.swarm_mut().behaviour_mut().kademlia.bootstrap();
+    }
+
+    fn next_bootstrap_dial(&self) -> Option<Instant> {
+        let swarm = self.swarm.as_ref()?;
+        self.bootstrap.next_due(|peer| swarm.is_connected(peer))
+    }
+
+    fn dial_bootstrap_peers(&mut self) {
+        let swarm = self
+            .swarm
+            .as_mut()
+            .expect("swarm is present until the actor stops");
+        dial_due_bootstrap_peers(&mut self.bootstrap, swarm);
+    }
+
+    fn rediscover_peers(&mut self) {
+        if self.has_channel_peer() {
+            return;
+        }
+        if let Err(err) = self.swarm_mut().behaviour_mut().kademlia.bootstrap() {
+            tracing::debug!(error = %err, "Kademlia bootstrap skipped: no known peers");
+        }
     }
 }
 
@@ -916,8 +1115,8 @@ impl Actor for GossipActor {
         Ok(args)
     }
 
-    /// The swarm drive loop: swarm events are handled inline; a mailbox
-    /// signal (message or stop) is handed back to kameo.
+    /// The swarm drive loop: swarm events, bootstrap redials and rebinds are handled inline; a
+    /// mailbox signal (message or stop) is handed back to kameo.
     #[expect(
         clippy::integer_division_remainder_used,
         reason = "Generated by select! macro, can't be easily rewritten to avoid this lint"
@@ -928,8 +1127,12 @@ impl Actor for GossipActor {
         mailbox_rx: &mut MailboxReceiver<Self>,
     ) -> Result<Option<Signal<Self>>, Infallible> {
         loop {
+            let next_bootstrap_dial = self.next_bootstrap_dial();
+            let rebind_at = self.listener.bind_at();
             select! {
                 signal = mailbox_rx.recv() => return Ok(signal),
+                () = sleep_until(next_bootstrap_dial) => self.dial_bootstrap_peers(),
+                () = sleep_until(rebind_at) => self.rebind_listener(),
                 event = self.swarm_mut().select_next_some() => self.on_swarm_event(event, &actor_ref),
             }
         }
@@ -944,6 +1147,8 @@ impl Actor for GossipActor {
         // the struct itself is dropped, and an observer of that shutdown must
         // be able to e.g. rebind the listen address immediately.
         drop(self.swarm.take());
+        self.connected.clear();
+        self.record_peer_counts();
         Ok(())
     }
 }
@@ -1017,7 +1222,9 @@ impl Message<RetryBootstrap> for GossipActor {
         RetryBootstrap: RetryBootstrap,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.retry_bootstrap();
+        self.warn_if_isolated(Instant::now());
+        self.record_peer_counts();
+        self.rediscover_peers();
     }
 }
 
@@ -1047,19 +1254,32 @@ impl Drop for WatchdogGuard {
     }
 }
 
-/// True if `addr` carries an unspecified (`0.0.0.0` / `::`) IP component.
-/// Peers behind a default `0.0.0.0` listen address advertise these; feeding
-/// them to Kademlia would pollute the routing table with unroutable entries.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "Protocol is non_exhaustive; only the IP variants matter here"
-)]
-fn is_unspecified(addr: &Multiaddr) -> bool {
-    addr.iter().any(|proto| match proto {
-        Protocol::Ip4(ip) => ip.is_unspecified(),
-        Protocol::Ip6(ip) => ip.is_unspecified(),
-        _ => false,
-    })
+fn dial_due_bootstrap_peers(bootstrap: &mut BootstrapPeers, swarm: &mut Swarm<GossipBehaviour>) {
+    let now = Instant::now();
+    while let Some(opts) = bootstrap.start_due_dial(now, |peer| swarm.is_connected(peer)) {
+        let connection_id = opts.connection_id();
+        if let Err(error) = swarm.dial(opts) {
+            tracing::debug!(%connection_id, %error, "Failed to dial gossip bootstrap peer");
+            on_bootstrap_dial_failed(bootstrap, connection_id, &error);
+        }
+    }
+}
+
+fn on_bootstrap_dial_failed(
+    bootstrap: &mut BootstrapPeers,
+    connection_id: ConnectionId,
+    error: &DialError,
+) {
+    if let Some(addr) = bootstrap.on_dial_failed(connection_id, error, Instant::now()) {
+        tracing::warn!(%addr, %error, "Gossip bootstrap peer still missing, redialing it");
+    }
+}
+
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// A digest of the whole payload, so no other payload, decodable or not, can take a transaction's
@@ -1146,13 +1366,13 @@ pub fn spawn_gossip_outage_watchdog(actor_ref: ActorRef<GossipActor>) -> Watchdo
     clippy::wildcard_enum_match_arm,
     reason = "SwarmEvent is non_exhaustive; only startup listener events are handled here"
 )]
-async fn wait_for_listen_addr(swarm: &mut Swarm<GossipBehaviour>) -> Result<Vec<Multiaddr>> {
+async fn wait_for_listen_addr(swarm: &mut Swarm<GossipBehaviour>) -> Result<Multiaddr> {
     let deadline = tokio::time::sleep(LISTEN_TIMEOUT);
     tokio::pin!(deadline);
     loop {
         tokio::select! {
             event = swarm.select_next_some() => match event {
-                SwarmEvent::NewListenAddr { address, .. } => return Ok(vec![address]),
+                SwarmEvent::NewListenAddr { address, .. } => return Ok(address),
                 SwarmEvent::ListenerError { error, .. } => {
                     anyhow::bail!("Gossip listener error during startup: {error}");
                 }

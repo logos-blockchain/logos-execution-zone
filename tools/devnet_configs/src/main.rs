@@ -69,6 +69,7 @@ fn main() -> Result<()> {
             .parse()
             .expect("hardcoded gossip listen multiaddr is valid"),
         bootstrap_peers: vec![],
+        external_addr: None,
     });
     // A node keeps its key, so a regeneration forced by a stake layout change moves only the
     // stakes; delete a key file to roll it.

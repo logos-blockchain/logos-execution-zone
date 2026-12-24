@@ -243,6 +243,22 @@ pub fn dashboard() -> Dashboard {
         )
         .row(
             8,
+            [Panel::timeseries("Gossip peers")
+                .description("Without a connected peer the node is L1-only: its transactions reach no other sequencer.")
+                .width(24)
+                .unit(Unit::Short)
+                .min(0.0)
+                .target(
+                    Target::new(seq(sequencer_gossip_actor_metrics::names::GOSSIP_CONNECTED_PEERS).to_string())
+                        .legend("connected"),
+                )
+                .target(
+                    Target::new(seq(sequencer_gossip_actor_metrics::names::GOSSIP_MESH_PEERS).to_string())
+                        .legend("in mesh"),
+                )],
+        )
+        .row(
+            8,
             [
                 Panel::gauge("Failed transactions share")
                     .width(6)
