@@ -28,6 +28,7 @@ async fn private_transaction_pads_notes_to_max() -> Result<()> {
         to_vpk: None,
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
 

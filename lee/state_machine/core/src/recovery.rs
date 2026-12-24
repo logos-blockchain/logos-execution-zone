@@ -133,13 +133,14 @@ mod tests {
         }
     }
 
-    fn kinds() -> [PrivateAccountKind; 2] {
+    fn kinds() -> [PrivateAccountKind; 3] {
         [
             PrivateAccountKind::Regular,
             PrivateAccountKind::Pda {
                 account_id: AccountId::new([5; 32]),
                 seed: PdaSeed::new([6; 32]),
             },
+            PrivateAccountKind::Shared,
         ]
     }
 

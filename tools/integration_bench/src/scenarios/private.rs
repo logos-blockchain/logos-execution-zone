@@ -34,6 +34,7 @@ pub async fn run(ctx: &mut TestContext) -> Result<ScenarioOutput> {
                     to_vpk: None,
                     to_keys: None,
                     to_initial_key: None,
+                    to_shared: false,
                     amount: 1_000,
                 }),
             )
@@ -53,6 +54,7 @@ pub async fn run(ctx: &mut TestContext) -> Result<ScenarioOutput> {
                     to_vpk: None,
                     to_keys: None,
                     to_initial_key: None,
+                    to_shared: false,
                     amount: 100,
                 }),
             )
@@ -72,6 +74,7 @@ pub async fn run(ctx: &mut TestContext) -> Result<ScenarioOutput> {
                     to_vpk: None,
                     to_keys: None,
                     to_initial_key: None,
+                    to_shared: false,
                     amount: 200,
                 }),
             )

@@ -214,6 +214,7 @@ impl WalletActor {
                                         to_vpk: None,
                                         to_keys: None,
                                         to_initial_key: None,
+                                        to_shared: false,
                                         amount,
                                     }),
                                 )
@@ -273,6 +274,7 @@ impl WalletActor {
                                         to_vpk: None,
                                         to_keys: None,
                                         to_initial_key: None,
+                                        to_shared: false,
                                         amount,
                                     }),
                                 )
@@ -380,6 +382,7 @@ impl WalletActor {
                                         to_vpk: None,
                                         to_keys: None,
                                         to_initial_key: None,
+                                        to_shared: false,
                                         amount,
                                     }),
                                 )

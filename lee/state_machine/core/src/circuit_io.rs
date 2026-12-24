@@ -340,9 +340,13 @@ pub enum WitnessKind {
         nsk: NullifierSecretKey,
         binding: (AccountId, PdaSeed),
     },
+    /// A regular private account shared by a group. The `account_id` is derived as
+    /// `AccountId::for_shared_private_account(&npk, vpk)` and matched against the addressed
+    /// actor's `account_id`.
+    Shared(RegularKey),
 }
 
-/// The key a regular private account's witness holds.
+/// The key a regular or shared private account's witness holds.
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
 pub enum RegularKey {
     Authorized(AuthorizationSecretKey),
@@ -418,7 +422,7 @@ impl PrivateWitness {
     pub const fn pda_binding(&self) -> Option<(AccountId, PdaSeed)> {
         match self.kind {
             WitnessKind::Pda { binding, .. } => Some(binding),
-            WitnessKind::Regular(_) => None,
+            WitnessKind::Regular(_) | WitnessKind::Shared(_) => None,
         }
     }
 
@@ -468,7 +472,7 @@ impl WitnessKind {
     #[must_use]
     pub fn nsk(&self) -> NullifierSecretKey {
         match self {
-            Self::Regular(key) => key.nsk(),
+            Self::Regular(key) | Self::Shared(key) => key.nsk(),
             Self::Pda { nsk, .. } => *nsk,
         }
     }
@@ -476,7 +480,10 @@ impl WitnessKind {
     /// Whether the witness authorizes its account's spending.
     #[must_use]
     pub const fn is_authorized(&self) -> bool {
-        matches!(self, Self::Regular(RegularKey::Authorized(_)))
+        matches!(
+            self,
+            Self::Regular(RegularKey::Authorized(_)) | Self::Shared(RegularKey::Authorized(_))
+        )
     }
 
     /// Whether the witness holds its account's authorization key, as a fee payer must.
@@ -485,7 +492,20 @@ impl WitnessKind {
         matches!(
             self,
             Self::Regular(RegularKey::Authorized(_) | RegularKey::FeeOnly(_))
+                | Self::Shared(RegularKey::Authorized(_) | RegularKey::FeeOnly(_))
         )
+    }
+
+    /// The same witness authorizing only the transaction's fee entry, if it authorizes.
+    #[must_use]
+    pub const fn fee_only(self) -> Self {
+        match self {
+            Self::Regular(RegularKey::Authorized(ask)) => Self::Regular(RegularKey::FeeOnly(ask)),
+            Self::Shared(RegularKey::Authorized(ask)) => Self::Shared(RegularKey::FeeOnly(ask)),
+            other @ (Self::Regular(RegularKey::FeeOnly(_) | RegularKey::Nullifying(_))
+            | Self::Shared(RegularKey::FeeOnly(_) | RegularKey::Nullifying(_))
+            | Self::Pda { .. }) => other,
+        }
     }
 
     #[must_use]
@@ -496,6 +516,7 @@ impl WitnessKind {
                 binding: (account_id, seed),
                 ..
             } => PrivateAccountKind::Pda { account_id, seed },
+            Self::Shared(_) => PrivateAccountKind::Shared,
         }
     }
 }
@@ -880,6 +901,57 @@ mod tests {
             pda.account_id(),
             AccountId::for_private_pda(&program, &seed, &npk, &vpk)
         );
+
+        let shared = witness(WitnessKind::Shared(RegularKey::Nullifying(nsk)));
+        assert!(!shared.is_pda());
+        assert_eq!(shared.pda_binding(), None);
+        assert_eq!(
+            shared.account_id(),
+            AccountId::for_shared_private_account(&npk, &vpk)
+        );
+    }
+
+    #[test]
+    fn a_shared_witness_authorizes_as_a_regular_one_with_the_same_key() {
+        let ask = AuthorizationSecretKey([2; 32]);
+        let nsk = NullifierSecretKey::from(&ask);
+        for key in [
+            RegularKey::Authorized(ask),
+            RegularKey::FeeOnly(ask),
+            RegularKey::Nullifying(nsk),
+        ] {
+            let regular = WitnessKind::Regular(key.clone());
+            let shared = WitnessKind::Shared(key);
+            assert_eq!(shared.is_authorized(), regular.is_authorized());
+            assert_eq!(
+                shared.holds_authorization_key(),
+                regular.holds_authorization_key()
+            );
+            assert_eq!(shared.nsk(), regular.nsk());
+            assert_eq!(shared.account_kind(), PrivateAccountKind::Shared);
+        }
+        assert!(WitnessKind::Shared(RegularKey::Authorized(ask)).is_authorized());
+        assert!(WitnessKind::Shared(RegularKey::FeeOnly(ask)).holds_authorization_key());
+    }
+
+    #[test]
+    fn fee_only_keeps_the_kind_and_drops_only_authorization() {
+        let ask = AuthorizationSecretKey([2; 32]);
+        let shared = WitnessKind::Shared(RegularKey::Authorized(ask)).fee_only();
+        assert!(matches!(shared, WitnessKind::Shared(RegularKey::FeeOnly(k)) if k == ask));
+        let regular = WitnessKind::Regular(RegularKey::Authorized(ask)).fee_only();
+        assert!(matches!(regular, WitnessKind::Regular(RegularKey::FeeOnly(k)) if k == ask));
+        let nullifying = WitnessKind::Shared(RegularKey::Nullifying([3; 32])).fee_only();
+        assert!(matches!(
+            nullifying,
+            WitnessKind::Shared(RegularKey::Nullifying(_))
+        ));
+        let pda = WitnessKind::Pda {
+            nsk: [3; 32],
+            binding: (AccountId::new([6; 32]), PdaSeed::new([7; 32])),
+        }
+        .fee_only();
+        assert!(matches!(pda, WitnessKind::Pda { .. }));
     }
 
     #[test]
@@ -899,6 +971,11 @@ mod tests {
                 nsk: NSK,
                 binding: (AccountId::new([7; 32]), PdaSeed::new([8; 32])),
             },
+            address_openings: BTreeSet::new(),
+            ..receiver()
+        };
+        let shared = PrivateWitness {
+            kind: WitnessKind::Shared(RegularKey::FeeOnly(AuthorizationSecretKey([2; 32]))),
             address_openings: BTreeSet::new(),
             ..receiver()
         };
@@ -934,8 +1011,21 @@ mod tests {
         ]
         .concat();
 
+        let expected_shared: Vec<u8> = [
+            vpk.to_bytes().as_slice(), // vpk: 1184 bytes
+            &[3; 32],                  // random_seed
+            &[2, 2],                   // kind: Shared(FeeOnly)
+            &[2; 32],
+            &[0], // nullifier: Init
+            &[5; 32],
+            &[0, 0, 0, 0], // address_openings: none
+            &[0, 0, 0, 0], // signer_programs: none
+        ]
+        .concat();
+
         assert_eq!(borsh::to_vec(&authorized).unwrap(), expected_authorized);
         assert_eq!(borsh::to_vec(&pda).unwrap(), expected_pda);
+        assert_eq!(borsh::to_vec(&shared).unwrap(), expected_shared);
     }
 
     #[test]

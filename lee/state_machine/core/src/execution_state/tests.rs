@@ -227,8 +227,8 @@ fn actor(account: u8, program: u8) -> Actor {
     Actor::new(id(account), id(program))
 }
 
-/// A regular witness as these tests start from: at commitment root `[8; 32]`, granting `id(8)` and
-/// the native token when authorized.
+/// A regular or shared witness as these tests start from: at commitment root `[8; 32]`, granting
+/// `id(8)` and the native token when authorized.
 fn regular(keys: &TestPrivateAccount, ask: bool) -> PrivateWitness {
     let witness = if ask {
         keys.init_witness()
@@ -811,6 +811,45 @@ fn a_private_root_grants_only_the_actors_its_witness_marks() {
     )
     .unwrap();
     assert_eq!(authorized(&root_script), vec![(unmarked, false)]);
+}
+
+#[test]
+fn a_shared_root_grants_the_actors_its_witness_marks_when_authorized() {
+    let keys = TestPrivateAccount::new(1).shared();
+    let marked = Actor::new(keys.account_id(), id(8));
+    for (ask, expected) in [(true, true), (false, false)] {
+        let mut script = Script::default().on(marked, sending(Vec::new()));
+        private_part(
+            PublicExecutionContext::default(),
+            &[regular(&keys, ask)],
+            root(marked),
+            Vec::new(),
+            &mut script,
+        )
+        .unwrap();
+        assert_eq!(authorized(&script), vec![(marked, expected)]);
+    }
+}
+
+#[test]
+fn a_regular_witness_under_shared_keys_does_not_open_the_shared_account() {
+    let keys = TestPrivateAccount::new(1);
+    let shared = Actor::new(keys.clone().shared().account_id(), id(8));
+    let mut script = Script::default().on(shared, sending(Vec::new()));
+
+    let result = private_part(
+        PublicExecutionContext::default(),
+        &[regular(&keys, true)],
+        root(shared),
+        Vec::new(),
+        &mut script,
+    );
+
+    assert!(matches!(
+        result,
+        Err(ExecutionError::UndeclaredActor { actor }) if actor == shared
+    ));
+    assert!(script.log.is_empty());
 }
 
 fn blinded(actor: Actor) -> Actor {
@@ -2473,6 +2512,50 @@ fn a_fee_only_payer_authorizes_the_fee_entry_alone() {
     };
 
     // The root reaches the payer unauthorized; only the fee entry is authorized over it.
+    assert_eq!(
+        run(RegularKey::FeeOnly(keys.ask())).unwrap(),
+        vec![(payer, false), (payer, true)]
+    );
+    assert_eq!(
+        run(RegularKey::Authorized(keys.ask())).unwrap(),
+        vec![(payer, true), (payer, true)]
+    );
+    assert!(matches!(
+        run(RegularKey::Nullifying(keys.nsk())),
+        Err(ExecutionError::FeePayerWithoutAuthorization { account_id })
+            if account_id == keys.account_id()
+    ));
+}
+
+#[test]
+fn a_shared_fee_only_payer_authorizes_the_fee_entry_alone() {
+    let keys = TestPrivateAccount::new(1).shared();
+    let payer = Actor::native_balance(keys.account_id());
+    let inbox = Actor::native_balance(id(5));
+    let fee = FeeTransfer {
+        payer: keys.account_id(),
+        recipient: inbox.account_id,
+        amount: 0,
+        refund_to: None,
+        tip: 0,
+    };
+    let run = |kind: RegularKey| {
+        let mut script = Script::default().on(payer, |input| echo(input, Response::keep_state()));
+        WholeExecution::new(
+            public_context(vec![inbox]),
+            root(payer),
+            Vec::new(),
+            Some(fee),
+            &[PrivateWitness {
+                signer_programs: BTreeSet::from([native_token::NATIVE_TOKEN_PROGRAM_ID]),
+                kind: WitnessKind::Shared(kind),
+                ..regular(&keys, true)
+            }],
+        )?
+        .execute(&mut script)?;
+        Ok::<_, ExecutionError>(authorized(&script))
+    };
+
     assert_eq!(
         run(RegularKey::FeeOnly(keys.ask())).unwrap(),
         vec![(payer, false), (payer, true)]

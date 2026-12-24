@@ -22,6 +22,103 @@ fn authorized() -> Script {
     Script::default().authorized()
 }
 
+// Proves `script` as the root call of the `scripted` actor of `account_id`.
+fn prove_root_of(
+    account_id: AccountId,
+    witness: PrivateWitness,
+    script: &Script,
+) -> Result<lee_core::PrivacyPreservingCircuitOutput, LeeError> {
+    execute_and_prove(
+        ProvingInput {
+            private_witnesses: vec![witness],
+            ..proving_input(root(Actor::new(account_id, scripted_id()), script))
+        },
+        &Simulation::default(),
+        &synthetic_program(crate::test_methods::scripted()),
+        |_| SenderPresentation::Canonical,
+        |_, _| false,
+        no_seal,
+    )
+    .map(|(output, _proof)| output)
+}
+
+// A seeded account of the shared `keys`, and a membership proof for its commitment.
+fn seeded_shared_account(keys: &TestPrivateAccount) -> (Account, lee_core::MembershipProof) {
+    let account = Account {
+        nonce: Nonce(9),
+        ..Account::funded(42)
+    };
+    let state = V03State::new().with_private_account(keys, &account);
+    let proof = state
+        .get_proof_for_commitment(&Commitment::new(&keys.account_id(), &account))
+        .expect("the shared account's commitment must be in state");
+    (account, proof)
+}
+
+#[test]
+fn a_shared_account_initializes_with_a_note_of_shared_kind_under_the_shared_id() {
+    let keys = test_private_account_keys_1().shared();
+    let account_id = keys.account_id();
+
+    let output = prove_root_of(account_id, keys.init_witness(), &Script::default()).unwrap();
+
+    let [action] = <[_; 1]>::try_from(output.execution.private_actions).unwrap();
+    let expected = Account {
+        nonce: Nonce::default().private_account_nonce_increment(&keys.nsk()),
+        ..Account::default()
+    };
+    let shared_secret = keys
+        .decapsulate(&action.encrypted_post_state.epk)
+        .expect("the emitted epk is a well-formed ML-KEM ciphertext");
+    assert_eq!(
+        EncryptionScheme::decrypt(
+            &action.encrypted_post_state.ciphertext,
+            &shared_secret,
+            &action.commitment,
+        )
+        .unwrap(),
+        (PrivateAccountKind::Shared, expected.clone())
+    );
+    assert_eq!(action.commitment, Commitment::new(&account_id, &expected));
+}
+
+#[test]
+fn a_shared_witness_authorizes_the_actors_it_marks() {
+    let keys = test_private_account_keys_1().shared();
+    let (account, membership_proof) = seeded_shared_account(&keys);
+    let witness = PrivateWitness {
+        signer_programs: BTreeSet::from([scripted_id()]),
+        ..keys.update_witness(account.clone(), membership_proof.clone())
+    };
+
+    prove_root_of(keys.account_id(), witness, &authorized()).unwrap();
+
+    let nullifying = keys.nullifying_update_witness(account, membership_proof);
+    assert!(matches!(
+        prove_root_of(keys.account_id(), nullifying, &authorized()),
+        Err(LeeError::ProgramExecutionFailed(_))
+    ));
+}
+
+#[test]
+fn a_regular_witness_cannot_act_for_a_shared_account() {
+    let keys = test_private_account_keys_1();
+    let shared_keys = keys.clone().shared();
+    let (account, membership_proof) = seeded_shared_account(&shared_keys);
+    let shared = Actor::new(shared_keys.account_id(), scripted_id());
+
+    let result = prove_root_of(
+        shared_keys.account_id(),
+        keys.update_witness(account, membership_proof),
+        &Script::default(),
+    );
+
+    assert!(matches!(
+        execution_error(result),
+        ExecutionError::UndeclaredActor { actor } if actor == shared
+    ));
+}
+
 #[test]
 fn a_private_account_keeps_a_stranger_actor_state_through_an_own_actor_state_write() {
     let program_id = scripted_id();

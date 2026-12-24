@@ -291,6 +291,9 @@ impl NewSubcommand {
         println!("AccountId: Private/{}", info.account_id);
         println!("NPK: {}", hex::encode(info.npk.0));
         println!("VPK: {}", hex::encode(info.vpk.to_bytes()));
+        if !pda {
+            println!("Kind: shared (senders pass --to-shared with these keys)");
+        }
 
         wallet_core.store_persistent_data()?;
         Ok(SubcommandReturnValue::RegisterAccount {

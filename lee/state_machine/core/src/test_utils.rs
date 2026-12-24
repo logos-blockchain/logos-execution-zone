@@ -50,6 +50,15 @@ impl TestPrivateAccount {
         }
     }
 
+    /// The shared account held by these keys.
+    #[must_use]
+    pub const fn shared(self) -> Self {
+        Self {
+            kind: PrivateAccountKind::Shared,
+            ..self
+        }
+    }
+
     #[must_use]
     pub const fn ask(&self) -> AuthorizationSecretKey {
         self.ask
@@ -101,7 +110,8 @@ impl TestPrivateAccount {
         AccountId::for_private_account(&self.npk(), &self.vpk(), &self.kind)
     }
 
-    /// Initializes the account: `Regular(Authorized(ask))`, or `Pda { nsk, binding }`.
+    /// Initializes the account: `Regular(Authorized(ask))`, `Shared(Authorized(ask))`, or
+    /// `Pda { nsk, binding }`.
     #[must_use]
     pub fn init_witness(&self) -> PrivateWitness {
         self.witness(self.authorized_kind(), Self::init())
@@ -122,7 +132,7 @@ impl TestPrivateAccount {
         )
     }
 
-    /// Initializes the account with `Regular(Nullifying(nsk))`.
+    /// Initializes the account with `Regular(Nullifying(nsk))`, or `Shared(Nullifying(nsk))`.
     #[must_use]
     pub fn nullifying_init_witness(&self) -> PrivateWitness {
         self.witness(self.nullifying_kind(), Self::init())
@@ -169,6 +179,7 @@ impl TestPrivateAccount {
     fn authorized_kind(&self) -> WitnessKind {
         match &self.kind {
             PrivateAccountKind::Regular => WitnessKind::Regular(RegularKey::Authorized(self.ask)),
+            PrivateAccountKind::Shared => WitnessKind::Shared(RegularKey::Authorized(self.ask)),
             PrivateAccountKind::Pda { account_id, seed } => WitnessKind::Pda {
                 nsk: self.nsk(),
                 binding: (*account_id, *seed),
@@ -177,11 +188,14 @@ impl TestPrivateAccount {
     }
 
     fn nullifying_kind(&self) -> WitnessKind {
-        assert!(
-            self.kind == PrivateAccountKind::Regular,
-            "a nullifying witness is for a regular account"
-        );
-        WitnessKind::Regular(RegularKey::Nullifying(self.nsk()))
+        let key = RegularKey::Nullifying(self.nsk());
+        match self.kind {
+            PrivateAccountKind::Regular => WitnessKind::Regular(key),
+            PrivateAccountKind::Shared => WitnessKind::Shared(key),
+            PrivateAccountKind::Pda { .. } => {
+                panic!("a nullifying witness is for a regular or shared account")
+            }
+        }
     }
 
     /// Authorized witnesses grant the native token program at the root; others grant nothing.

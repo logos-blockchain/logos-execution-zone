@@ -240,13 +240,14 @@ pub enum FfiAccountIdentityKind {
     PrivatePdaShared = 8,
     PublicPda = 9,
     PublicForeign = 10,
+    PrivateSharedForeign = 11,
 }
 
 /// An account identity used by `AccountManager`.
 ///
 /// Public PDAs and foreign and shared private PDAs require `authority` and `seed`, and
-/// `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs are checked
-/// on import and derived on export.
+/// `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs, and those of
+/// `PrivateSharedForeign`, are checked on import and derived on export.
 ///
 /// `PrivateOwned` and `PrivatePdaOwned` use the wallet's stored account data.
 /// Both are imported and exported as `PrivateOwned`.
@@ -463,6 +464,11 @@ impl From<AccountIdentity> for FfiAccountIdentity {
                         kind: FfiAccountIdentityKind::PrivateForeign,
                         ..identity
                     },
+                    PrivateAccountKind::Shared => Self {
+                        kind: FfiAccountIdentityKind::PrivateSharedForeign,
+                        account_id: AccountId::for_private_account(&npk, &vpk, &kind).into(),
+                        ..identity
+                    },
                     PrivateAccountKind::Pda {
                         account_id: authority,
                         seed,
@@ -490,6 +496,11 @@ impl From<AccountIdentity> for FfiAccountIdentity {
 
                 Self {
                     kind: FfiAccountIdentityKind::PrivateShared,
+                    account_id: AccountId::for_shared_private_account(
+                        &NullifierPublicKey::from(&nsk),
+                        &vpk,
+                    )
+                    .into(),
                     authorization_secret_key: ask.0.into(),
                     nullifier_secret_key: nsk.into(),
                     nullifier_public_key: NullifierPublicKey::from(&nsk).0.into(),
@@ -570,7 +581,9 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
             FfiAccountIdentityKind::PrivateOwned | FfiAccountIdentityKind::PrivatePdaOwned => {
                 Ok(Self::PrivateOwned(value.account_id.into()))
             }
-            FfiAccountIdentityKind::PrivateForeign | FfiAccountIdentityKind::PrivatePdaForeign => {
+            FfiAccountIdentityKind::PrivateForeign
+            | FfiAccountIdentityKind::PrivatePdaForeign
+            | FfiAccountIdentityKind::PrivateSharedForeign => {
                 let vpk = if value.viewing_public_key_len == 1184 {
                     let slice = unsafe {
                         slice::from_raw_parts(
@@ -590,11 +603,13 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                         account_id: value.authority.into(),
                         seed: value.seed.into(),
                     }
+                } else if matches!(value.kind, FfiAccountIdentityKind::PrivateSharedForeign) {
+                    PrivateAccountKind::Shared
                 } else {
                     PrivateAccountKind::Regular
                 };
 
-                if matches!(kind, PrivateAccountKind::Pda { .. })
+                if !matches!(kind, PrivateAccountKind::Regular)
                     && AccountId::from(value.account_id)
                         != AccountId::for_private_account(&npk, &vpk, &kind)
                 {
@@ -859,6 +874,29 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_shared_address_is_filled_on_export_and_checked_on_import() {
+        let keys = keys().shared();
+        let identity = AccountIdentity::PrivateForeign {
+            npk: keys.npk(),
+            vpk: keys.vpk(),
+            kind: keys.kind().clone(),
+        };
+
+        let exported: FfiAccountIdentity = identity.clone().into();
+
+        assert_eq!(exported.kind, FfiAccountIdentityKind::PrivateSharedForeign);
+        assert_eq!(AccountId::from(exported.account_id), keys.account_id());
+        assert_eq!(AccountIdentity::try_from(&exported).unwrap(), identity);
+
+        let mut contradictory: FfiAccountIdentity = identity.into();
+        contradictory.account_id.data[0] ^= 1;
+        assert_eq!(
+            AccountIdentity::try_from(&contradictory).unwrap_err(),
+            FfiOperationError::InvalidAccountId
+        );
+    }
+
+    #[test]
     fn a_public_pda_address_is_filled_on_export_and_checked_on_import() {
         let program = AccountId::new([46; 32]);
         let seed = PdaSeed::new([47; 32]);
@@ -900,6 +938,19 @@ mod tests {
             AccountIdentity::try_from(&contradictory).unwrap_err(),
             FfiOperationError::InvalidAccountId
         );
+    }
+
+    #[test]
+    fn a_shared_identity_exports_the_shared_address() {
+        let keys = keys().shared();
+
+        let exported: FfiAccountIdentity = AccountIdentity::PrivateShared {
+            ask: keys.ask(),
+            vpk: keys.vpk(),
+        }
+        .into();
+
+        assert_eq!(AccountId::from(exported.account_id), keys.account_id());
     }
 
     #[test]

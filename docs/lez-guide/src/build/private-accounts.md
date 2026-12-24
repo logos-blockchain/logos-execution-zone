@@ -20,7 +20,7 @@ An update spends the old version (publishing its nullifier) and creates a new on
 
 The commands that make these: `wallet account new private` for a regular one, `wallet account new private-accounts-key` to print an npk and vpk pair for a sender who will address you by keys rather than by id, and `wallet account new private-gms` for a shared one ([Shared private accounts](#shared-private-accounts)).
 
-The witness a user supplies for a regular private account comes in three strengths (`lee/state_machine/core/src/circuit_io.rs`):
+The witness a user supplies for a regular or shared private account comes in three strengths (`lee/state_machine/core/src/circuit_io.rs`):
 
 ```rust
 pub enum RegularKey {
@@ -35,6 +35,7 @@ Only `Authorized` lets the witness mark actors, which then hold grants at the sy
 ## Kinds of private account
 
 - Regular. Id derived from the public keys. Authorized by `ask`.
+- Shared. A regular account held by a [group](#shared-private-accounts). Id derived from the public keys under its own prefix, so it differs from the regular account under the same keys. Authorized by `ask`.
 - Private PDA. Id derived from a program, a seed and the holder's public keys. It has no `ask`: only a seed grant from the program authorizes it. The holder can [operate](actors.md#account-ids) it but cannot spend from it alone.
 
 ## Addresses and pseudonyms
@@ -123,6 +124,8 @@ A group can own private accounts together (`lee/key_protocol/src/key_management/
 The secret is passed to a new member sealed to their sealing key, a separate key pair of the viewing key's kind that `wallet group new-sealing-key` makes once per wallet. The member shares its public half, the inviter runs `wallet group invite --key`, and the member runs `wallet group join --sealed` (`SealingSecretKey`, `group_key_holder.rs`).
 
 `wallet account new private-gms` makes either form: a shared regular account with `--derivation-id` (a value every co-owner must supply to derive the same account; random if omitted), or a group PDA with `--pda --seed --actor`. A group PDA's keys come from the actor's account id and the seed, and its account id from the actor's account id, the seed and those keys. The second form is the basis of hidden shared vaults: see [Multisig](../catalog/multisig.md).
+
+A shared regular account is its own kind, `PrivateAccountKind::Shared`, with its own account id (`/LEE/v0.3/AccountId/Shared/`, [Derivations](../reference/derivations.md)). `wallet account new private-gms` reports its kind. A sender outside the group pays it by its keys with `--to-shared` ([Accounts and transfers](../use/accounts-and-transfers.md)); the keys alone name the regular account under the same keys, which is a different account.
 
 Two limits: every member sees everything in a shared account, and a member cannot be removed without moving to a new group secret.
 

@@ -68,7 +68,7 @@ pub enum AccountIdentity {
     },
     /// A shared regular private account with externally-provided keys (e.g. from GMS).
     /// Carries the authorization secret key: the `nsk` and `npk` behind
-    /// `AccountId = from((&npk, &vpk))` are derived from it.
+    /// `AccountId::for_shared_private_account(&npk, &vpk)` are derived from it.
     /// Works with all existing programs out of the box.
     PrivateShared {
         ask: AuthorizationSecretKey,
@@ -219,7 +219,7 @@ impl AccountIdentity {
             }
             Self::PrivateShared { ask, vpk } => {
                 let npk = NullifierPublicKey::from(&NullifierSecretKey::from(ask));
-                AccountId::from((&npk, vpk))
+                AccountId::for_shared_private_account(&npk, vpk)
             }
             Self::PrivatePdaShared {
                 authority,
@@ -559,9 +559,8 @@ impl AccountManager {
         if let Some(payer) = fee_payer.filter(|_| !payer_authorized)
             && let Some(State::Private(pre)) =
                 states.iter_mut().find(|state| state.account_id() == payer)
-            && let WitnessKind::Regular(RegularKey::Authorized(ask)) = pre.kind
         {
-            pre.kind = WitnessKind::Regular(RegularKey::FeeOnly(ask));
+            pre.kind = pre.kind.clone().fee_only();
         }
 
         for claim in claims {
@@ -887,25 +886,8 @@ impl AccountManager {
             .private_states()
             .find(|pre| pre.pre_state.account_id == payer)
             .ok_or(ExecutionFailureKind::KeyNotFoundError)?;
-        let (npk, kind) = match &pre.kind {
-            WitnessKind::Regular(RegularKey::Authorized(ask) | RegularKey::FeeOnly(ask)) => (
-                NullifierPublicKey::from(&NullifierSecretKey::from(ask)),
-                PrivateAccountKind::Regular,
-            ),
-            WitnessKind::Regular(RegularKey::Nullifying(nsk)) => {
-                (NullifierPublicKey::from(nsk), PrivateAccountKind::Regular)
-            }
-            WitnessKind::Pda {
-                nsk,
-                binding: (account_id, seed),
-            } => (
-                NullifierPublicKey::from(nsk),
-                PrivateAccountKind::Pda {
-                    account_id: *account_id,
-                    seed: *seed,
-                },
-            ),
-        };
+        let npk = NullifierPublicKey::from(&pre.kind.nsk());
+        let kind = pre.kind.account_kind();
         Ok(RecipientEncryption {
             recipient: Recipient {
                 npk,
@@ -1034,6 +1016,7 @@ fn note_esk(pre: &AccountPreparedData) -> EphemeralSecretKey {
 fn witness_kind(kind: &PrivateAccountKind, key: RegularKey) -> WitnessKind {
     match kind {
         PrivateAccountKind::Regular => WitnessKind::Regular(key),
+        PrivateAccountKind::Shared => WitnessKind::Shared(key),
         PrivateAccountKind::Pda {
             account_id, seed, ..
         } => WitnessKind::Pda {
@@ -1140,7 +1123,7 @@ async fn prepare_account<C: WalletSequencerClient>(
                 wallet,
                 account_id,
                 vpk,
-                WitnessKind::Regular(regular_key(ask, authorizes)),
+                WitnessKind::Shared(regular_key(ask, authorizes)),
             ))));
         }
         AccountIdentity::PrivatePdaShared {
@@ -1352,7 +1335,7 @@ pub fn recipient<C: WalletSequencerClient>(
         AccountIdentity::PrivateShared { ask, vpk } => (
             NullifierPublicKey::from(&NullifierSecretKey::from(ask)),
             vpk.clone(),
-            PrivateAccountKind::Regular,
+            PrivateAccountKind::Shared,
         ),
         AccountIdentity::PrivatePdaShared {
             authority,
@@ -1659,6 +1642,41 @@ mod tests {
     }
 
     #[test]
+    fn the_fee_recovery_of_a_shared_payer_names_the_shared_account() {
+        let State::Private(mut payer) = private_signing_state(3, 1) else {
+            unreachable!("a signing state is private");
+        };
+        let ask = AuthorizationSecretKey([3; 32]);
+        let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
+        let payer_id = AccountId::for_shared_private_account(&npk, &payer.vpk);
+        payer.kind = WitnessKind::Shared(RegularKey::Authorized(ask));
+        payer.pre_state.account_id = payer_id;
+
+        let recovery = manager(vec![State::Private(payer)])
+            .fee_recovery(payer_id, [7; 32])
+            .unwrap();
+
+        assert_eq!(recovery.recipient.kind, PrivateAccountKind::Shared);
+        assert_eq!(recovery.recipient.account_id(), payer_id);
+    }
+
+    #[test]
+    fn a_private_shared_identity_names_the_shared_account() {
+        let ask = AuthorizationSecretKey([3; 32]);
+        let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
+        let vpk = ViewingPublicKey::from_seed(&[4; 32], &[5; 32]);
+        let identity = AccountIdentity::PrivateShared {
+            ask,
+            vpk: vpk.clone(),
+        };
+
+        assert_eq!(
+            identity.account_id(),
+            AccountId::for_shared_private_account(&npk, &vpk)
+        );
+    }
+
+    #[test]
     fn fee_payer_is_the_first_of_equally_funded_public_signing_accounts() {
         let first_signing = public_signing_state(1, 1_000);
         let expected = first_signing.account().account_id;
@@ -1802,7 +1820,12 @@ mod tests {
             RegularKey::Authorized(ask),
         );
         let regular = witness_kind(&PrivateAccountKind::Regular, RegularKey::Authorized(ask));
+        let shared = witness_kind(&PrivateAccountKind::Shared, RegularKey::Authorized(ask));
 
+        assert!(matches!(
+            shared,
+            WitnessKind::Shared(RegularKey::Authorized(held)) if held == ask
+        ));
         assert!(matches!(
             pda,
             WitnessKind::Pda { nsk, binding }

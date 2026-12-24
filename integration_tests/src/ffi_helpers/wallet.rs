@@ -154,6 +154,24 @@ unsafe extern "C" {
         out_result: *mut FfiTransferResult,
     ) -> error::FfiOperationError;
 
+    pub fn wallet_ffi_transfer_shielded_owned(
+        handle: *mut WalletHandle,
+        from: *const FfiBytes32,
+        to: *const FfiBytes32,
+        amount: *const [u8; 16],
+        key_path: *const c_char,
+        out_result: *mut FfiTransferResult,
+    ) -> error::FfiOperationError;
+
+    pub fn wallet_ffi_transfer_shielded_to(
+        handle: *mut WalletHandle,
+        from: *const FfiBytes32,
+        to: *const FfiAccountIdentity,
+        amount: *const [u8; 16],
+        key_path: *const c_char,
+        out_result: *mut FfiTransferResult,
+    ) -> error::FfiOperationError;
+
     pub fn wallet_ffi_transfer_deshielded(
         handle: *mut WalletHandle,
         from: *const FfiBytes32,
@@ -166,6 +184,14 @@ unsafe extern "C" {
         handle: *mut WalletHandle,
         from: *const FfiBytes32,
         to_keys: *const FfiPrivateAccountKeys,
+        amount: *const [u8; 16],
+        out_result: *mut FfiTransferResult,
+    ) -> error::FfiOperationError;
+
+    pub fn wallet_ffi_transfer_private_to(
+        handle: *mut WalletHandle,
+        from: *const FfiBytes32,
+        to: *const FfiAccountIdentity,
         amount: *const [u8; 16],
         out_result: *mut FfiTransferResult,
     ) -> error::FfiOperationError;

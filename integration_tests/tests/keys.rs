@@ -56,6 +56,7 @@ async fn sync_private_account_with_non_zero_chain_index() -> Result<()> {
         )),
         to_keys: None,
         to_initial_key: None,
+        to_shared: false,
         amount: 100,
     });
 

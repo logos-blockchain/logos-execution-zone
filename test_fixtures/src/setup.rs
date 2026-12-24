@@ -601,6 +601,7 @@ pub async fn fund_private_accounts(
                 to_vpk: None,
                 to_keys: None,
                 to_initial_key: None,
+                to_shared: false,
                 amount: private_account.balance,
             }),
         )

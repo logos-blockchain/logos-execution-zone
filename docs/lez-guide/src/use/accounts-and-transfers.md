@@ -46,9 +46,10 @@ wallet auth-transfer send --from <account> --amount <n> <recipient flags>
 | Any public account, or a private one this wallet owns | `--to` | a base58 account id with its `Public/` or `Private/` prefix, or a label. A `Public/` id needs no ownership; a `Private/` one does, because the wallet has to prove the account's current state, which only its keys open |
 | Someone else's private account | `--to-npk` and `--to-vpk` | the nullifier public key as 32-byte hex, and the ML-KEM-768 viewing key as hex, 1184 bytes |
 | Someone else's private account, from a file | `--to-keys` | a path to a keys file holding npk and vpk on separate lines. Replaces the two flags above |
+| A group's shared account | `--to-shared` with the keys | no value. The keys name the group's [shared account](../build/private-accounts.md#shared-private-accounts) rather than the regular account under the same keys |
 | A public account that has never been used | `--to-initial-key` | the recipient's initial key |
 
-`--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-initial-key` conflicts with all the others, both enforced by the argument parser. `--to` together with `--to-keys`, or with both `--to-npk` and `--to-vpk`, fails later, when the recipient is resolved: `Provide only one variant: either account account_id of receiver or their public keys`. Use `--to` for an account this wallet owns, and the keys for anyone else's.
+`--from` and `--amount` are always required. `--to-keys` conflicts with `--to-npk` and `--to-vpk`, and `--to-initial-key` conflicts with all the others, both enforced by the argument parser. `--to-shared` conflicts with `--to` and `--to-initial-key`. `--to` together with `--to-keys`, or with both `--to-npk` and `--to-vpk`, fails later, when the recipient is resolved: `Provide only one variant: either account account_id of receiver or their public keys`. Use `--to` for an account this wallet owns, and the keys for anyone else's.
 
 `--to` takes a value starting `m/` as a Keycard key path, which this version refuses, and anything that is not a prefixed id as a label, so a `/0` copied out of `account list` fails with `` No account found for label `/0` ``.
 
@@ -151,7 +152,7 @@ f0107e0a183184fac624394d3bf826c0b70e9ce23e84410244079e27778bcb48…
 
 Two lines, npk then vpk, 64 and 2368 hex characters. Redirect it to a file and send that file to whoever is paying you; it is what `--to-keys` takes. `show-keys` works only for private accounts.
 
-A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one [regular](../build/private-accounts.md#kinds-of-private-account) private account, with no identifier to choose.
+A private account id is `SHA256(prefix ‖ npk ‖ vpk)`, so one key pair is exactly one [regular](../build/private-accounts.md#kinds-of-private-account) private account, with no identifier to choose. Under the shared prefix the same pair names a group's shared account, which `--to-shared` selects.
 
 The sender pays as before, with the public signer covering the fee:
 
