@@ -338,3 +338,28 @@ fn run_ours(
     let (image, _) = super::image_cache::image(elf)?;
     super::public_executor::execute((*image).clone(), &[], budget, 4096, 4096)
 }
+
+fn commit_journal(len: u64) -> anyhow::Result<super::public_executor::PublicRun> {
+    let (image, _) = super::image_cache::image(test_methods::WRITES_LARGE_ELF)?;
+    let words = risc0_zkvm::serde::to_vec(&(3_u32, u32::try_from(len)?, 1_u32))?;
+    super::public_executor::execute(
+        (*image).clone(),
+        bytemuck::cast_slice(&words),
+        DEFAULT_PUBLIC_CYCLE_BUDGET,
+        GUEST_OUTPUT_CAP,
+        super::journal_cap(),
+    )
+}
+
+#[test]
+fn a_journal_holds_up_to_its_cap() {
+    let run = commit_journal(super::MAX_JOURNAL).unwrap();
+    assert_eq!(run.journal.len(), super::journal_cap());
+    let err = commit_journal(super::MAX_JOURNAL + 1).unwrap_err();
+    let LeeError::ProgramExecutionFailed(message) =
+        super::execution_error(&err, DEFAULT_PUBLIC_CYCLE_BUDGET, false)
+    else {
+        panic!("a write past the journal cap is the guest's: {err:#}");
+    };
+    assert!(message.contains("past its cap"), "{message}");
+}

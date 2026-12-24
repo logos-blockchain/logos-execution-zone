@@ -32,6 +32,7 @@ pub use privacy_preserving_transaction::{
         simulate_public_transaction,
     },
 };
+pub use program::MAX_JOURNAL;
 pub use public_transaction::PublicTransaction;
 pub use signature::{PrivateKey, PublicKey, Signature};
 pub use state::{GenesisBuilder, PublicationsPage, V03State};
@@ -108,6 +109,14 @@ mod test_methods {
         Program::new_unchecked(
             test_methods::EXITS_NONZERO_ID,
             Cow::Borrowed(test_methods::EXITS_NONZERO_ELF),
+        )
+    }
+
+    #[must_use]
+    pub const fn writes_large() -> Program {
+        Program::new_unchecked(
+            test_methods::WRITES_LARGE_ID,
+            Cow::Borrowed(test_methods::WRITES_LARGE_ELF),
         )
     }
 

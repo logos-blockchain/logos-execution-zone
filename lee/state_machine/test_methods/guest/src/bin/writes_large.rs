@@ -1,7 +1,7 @@
 use risc0_zkvm::guest::env;
 
-// Writes `len` guest bytes `repeat` times to stdout (mode 1) or a new pipe (mode 2), so the host
-// must cap what a guest makes it read.
+// Writes `len` guest bytes `repeat` times to stdout (mode 1), a new pipe (mode 2) or the journal
+// (mode 3), so the host must cap what a guest makes it read.
 
 // 0x10000 is guest stack memory, read by the host and never dereferenced here.
 unsafe extern "C" {
@@ -20,6 +20,13 @@ fn main() {
                 sys_pipe(fds.as_mut_ptr());
             }
             fds[1]
+        }
+        3 => {
+            let bytes = vec![0_u8; usize::try_from(len).expect("u32 fits in usize")];
+            for _ in 0..repeat {
+                env::commit_slice(&bytes);
+            }
+            return;
         }
         _ => {
             env::commit_slice(b"none");

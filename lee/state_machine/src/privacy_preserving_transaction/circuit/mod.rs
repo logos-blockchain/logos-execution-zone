@@ -25,7 +25,9 @@ use risc0_zkvm::{
 use crate::{
     PRIVACY_PRESERVING_CIRCUIT_ELF, PRIVACY_PRESERVING_CIRCUIT_ID, PublicTransaction,
     error::{InvalidProgramBehaviorError, LeeError},
-    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program, check_exit_code, transition_journal},
+    program::{
+        DEFAULT_PUBLIC_CYCLE_BUDGET, Program, check_exit_code, journal_cap, transition_journal,
+    },
     validated_state_diff::{charged_cycles, run_program_loader},
 };
 
@@ -891,25 +893,34 @@ fn run_session(
     program: &Program,
     write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
 ) -> Result<(Vec<u8>, AssumptionReceipt), LeeError> {
-    if proving {
+    let (journal, assumption) = if proving {
         let receipt = prove_session(program, write)?;
-        return Ok((receipt.journal.bytes.clone(), receipt.into()));
+        (receipt.journal.bytes.clone(), receipt.into())
+    } else {
+        let mut env_builder = ExecutorEnv::builder();
+        write(&mut env_builder)?;
+        let env = env_builder.build().unwrap();
+        let session = default_executor()
+            .execute(env, program.elf())
+            .map_err(|e| LeeError::ProgramProveFailed(e.to_string()))?;
+        check_exit_code(
+            session.exit_code,
+            session.cycles(),
+            LeeError::ProgramProveFailed,
+        )?;
+        let claim = session.receipt_claim.ok_or_else(|| {
+            LeeError::ProgramProveFailed("the executor returned no receipt claim".to_owned())
+        })?;
+        (session.journal.bytes, claim.into())
+    };
+    // A backstop to the simulation, whose executor already refuses a longer journal.
+    if journal.len() > journal_cap() {
+        return Err(LeeError::ProgramProveFailed(format!(
+            "program journal of {} bytes past its cap",
+            journal.len()
+        )));
     }
-    let mut env_builder = ExecutorEnv::builder();
-    write(&mut env_builder)?;
-    let env = env_builder.build().unwrap();
-    let session = default_executor()
-        .execute(env, program.elf())
-        .map_err(|e| LeeError::ProgramProveFailed(e.to_string()))?;
-    check_exit_code(
-        session.exit_code,
-        session.cycles(),
-        LeeError::ProgramProveFailed,
-    )?;
-    let claim = session.receipt_claim.ok_or_else(|| {
-        LeeError::ProgramProveFailed("the executor returned no receipt claim".to_owned())
-    })?;
-    Ok((session.journal.bytes, claim.into()))
+    Ok((journal, assumption))
 }
 
 fn prove_session(

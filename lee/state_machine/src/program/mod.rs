@@ -32,8 +32,9 @@ const GUEST_OUTPUT_CAP: usize = 4096;
 /// One past the highest output descriptor, as risc0's `MAX_FD`.
 const GUEST_FDS: u32 = 1000;
 
-/// risc0's own journal cap.
-const MAX_JOURNAL: usize = 100 << 20;
+/// The most bytes a program's journal holds; it carries the actor's state twice, so a state over
+/// about 2 MiB cannot be updated.
+pub const MAX_JOURNAL: u64 = 4 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Program {
@@ -111,7 +112,7 @@ impl Program {
                 &stdin,
                 cycle_budget,
                 GUEST_OUTPUT_CAP,
-                MAX_JOURNAL,
+                journal_cap(),
             )
         })
         .map_err(executor_panic)?
@@ -147,6 +148,10 @@ impl Program {
         env_builder.write_slice(&to_frame(&payload));
         Ok(())
     }
+}
+
+pub(crate) fn journal_cap() -> usize {
+    usize::try_from(MAX_JOURNAL).expect("MAX_JOURNAL fits usize")
 }
 
 /// A panic in the executor as lee's error. A guest can panic the executor, which is its own
