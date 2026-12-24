@@ -44,12 +44,12 @@ wallet account import public --secret 10a26a9aec7d34b82364eeae45c5294dbb0a764b00
 
 Output:
 ```
-Imported public account Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
+Imported public account Public/Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w
 ```
 
 Every runner takes this account as its fee payer. For convenience, export it:
 ```bash
-export PAYER=4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
+export PAYER=Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w
 ```
 
 # 2. Compile the example programs

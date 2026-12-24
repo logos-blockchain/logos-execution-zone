@@ -1,6 +1,6 @@
 # Keys, nonces and rotation
 
-The wallet does not keep one key for a public account: every transaction it signs names a fresh key for the account's next nonce, and the chain tracks only the current one. Per-nonce rotation came with [bunker mode](https://github.com/logos-blockchain/logos-execution-zone/pull/1135): the chain stores only a hash of the current public key, and the key itself appears only beside a signature (`lee/signature_schemes/src/schnorr.rs`). Since the wallet never signs twice with one key, a public key it has revealed on chain is already retired and no longer controls the account.
+The wallet does not keep one key for a public account: every transaction it signs names a fresh key for the account's next nonce, and the chain tracks only the current one. Per-nonce rotation came with [bunker mode](https://github.com/logos-blockchain/logos-execution-zone/pull/1135). Since the wallet never signs twice with one key, a public key it has revealed on chain is already retired and no longer controls the account.
 
 ## What a public account is
 
@@ -12,7 +12,26 @@ The account id is fixed for life, derived from the nonce-0 key alone:
 id = SHA256(prefix ‖ key type ‖ commitment of the nonce-0 key)
 ```
 
-That is `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Every stored key names its scheme by a type byte, which the id hashes without interpreting. The byte's values are a `KeyType` (`lee/signature_schemes/src/lib.rs`): the list is append-only and holds only `Schnorr` today, so more schemes can be added later.
+That is `AccountId::for_initial_key` (`lee/state_machine/core/src/account.rs`). Every stored key names its scheme by a type byte, which the id hashes without interpreting. The byte's values are a `KeyType` (`lee/signature_schemes/src/lib.rs`): the list is append-only and holds `Schnorr` and `Wots`, so more schemes can be added later.
+
+## Key types
+
+A new account's initial key, public or private, is a WOTS+ key (`lee/signature_schemes/src/wots.rs`): a hash-based one-time signature, from FIPS 205 at the parameters of SLH-DSA-SHA2-128f, at the leaves of a Merkle tree of height 2. Each rotation count's key is one such tree, so it holds 4 one-time keys. The account stores the tree's 32-byte public key as is, and a signature is 609 bytes: the leaf index, a randomizer, the one-time signature and the 2-node path to the root (`lee/signature_schemes/src/wots/SPEC.md`).
+
+A `Schnorr` (BIP-340) key is stored as a hash of its public key, which appears only beside a signature (`lee/signature_schemes/src/schnorr.rs`). Its signature is 96 bytes with the public key, so a WOTS+ signer adds 513 bytes to a public transaction and to its storage fee.
+
+An account keeps its key type from one rotation to the next unless a transaction changes it: `--next-key-type wots` or `--next-key-type schnorr` sets the type every signer of a command rotates to, including the accounts a manual rotation names.
+
+### One-time keys
+
+A WOTS+ leaf must never sign two different messages. Signing is deterministic, so re-sending the same signed transaction is always safe; signing different content at the same rotation count takes the tree's next leaf. The wallet records, per account and rotation count, how many leaves it has used, in `storage.leaves` beside its storage, and saves the record before a transaction leaves the wallet:
+
+- a dry run, or a transaction built only to measure its size, uses no leaf
+- signing again at a rotation count a transaction was already sent at asks for confirmation first
+- once a count's 4 leaves are used, the wallet refuses to sign at it until a transaction is included and the count advances, or until a [manual rotation](#rotating-a-key-manually) replaces the key
+- an imported or restored account takes leaves from the last one down at its current count, since another wallet may have used the first ones
+
+Two wallets signing for one account at the same count can still pick the same leaf; use one wallet per account.
 
 Because the id commits to the first key and nothing else, rotation changes what signs without changing where you are.
 
@@ -27,7 +46,7 @@ So "what key does this account use now" is a state read, not something you can c
 `--scope all` prints the signature program's record alongside the balance, captured on a local devnet:
 
 ```
-$ wallet account get --scope all --account-id Public/4qnUmQnD...
+$ wallet account get --scope all --account-id Public/Ba2756x4...
 Balance 9999944009032, nonce 9
 Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 00e927d53f9453e95c048342959d29e116b739e9d263f686a9aecbb9f3bfe00d5d09000000000000000000000000000000
@@ -36,7 +55,7 @@ Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 Send one transaction from it:
 
 ```
-$ wallet auth-transfer send --from Public/4qnUmQnD... --to alice --amount 1
+$ wallet auth-transfer send --from Public/Ba2756x4... --to alice --amount 1
 Transaction hash is 34bbded2aa32730d4f8b9f84a383c52b5537c5529829f1da1893f3dbb96eb8fd
 Transaction is included in block 590
 ```
@@ -44,7 +63,7 @@ Transaction is included in block 590
 Then read it again:
 
 ```
-$ wallet account get --scope all --account-id Public/4qnUmQnD...
+$ wallet account get --scope all --account-id Public/Ba2756x4...
 Balance 9999944004599, nonce 10
 Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
 005cf79f6021860f8401a84798f0398260c28b4e71647b3dd38a64a24727427a0d0a000000000000000000000000000000
@@ -66,7 +85,7 @@ A group's shared account is a regular account whose members derive one `ask`, so
 
 ## Rotating a key manually
 
-`wallet account rotate-key` replaces keys without a spend, for a key that is exhausted or unsafe. The root call is a message to the signature program, whose guest runs in the proof. From each account's secret, a public account's key secret or a private account's `ask`, it rebuilds the account id, refuses a secret that does not own it, and sends the account's signature actor `SetKey { rotation_count, next }` (`ManualRotation`, `PrivateManualRotation`, `lez/programs/signature/core/src/lib.rs`). The prover therefore sees the secret; the reference wallet proves on the owner's machine. `SetKey` applies only at one past the stored rotation count, so it cannot be replayed (`SignatureState::after_set_key`, `lee/state_machine/core/src/signing_key.rs`). A public account's nonce does not change.
+`wallet account rotate-key` replaces keys without a spend, for a key that is exhausted or unsafe, such as a WOTS+ key whose 4 leaves were all used by transactions that were never included. The root call is a message to the signature program, whose guest runs in the proof. From each account's secret, a public account's key secret or a private account's `ask`, it rebuilds the account id, refuses a secret that does not own it, and sends the account's signature actor `SetKey { rotation_count, next }` (`ManualRotation`, `PrivateManualRotation`, `lez/programs/signature/core/src/lib.rs`). The prover therefore sees the secret; the reference wallet proves on the owner's machine. `SetKey` applies only at one past the stored rotation count, so it cannot be replayed (`SignatureState::after_set_key`, `lee/state_machine/core/src/signing_key.rs`). A public account's nonce does not change.
 
 Another private account pays the fee, because paying signs with the payer's current key, the one a rotation retires. The wallet refuses a payer among the rotated accounts. The protocol accepts one: the root call's `SetKey` runs before the payer's `Authorize`, so the payer signs with the key it rotates to. Public and private accounts rotate in separate transactions, and public accounts rotated together are linked to each other on chain.
 

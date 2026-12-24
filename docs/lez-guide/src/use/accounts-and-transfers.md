@@ -1,6 +1,6 @@
 # Accounts and transfers
 
-The transcripts below were captured on a local devnet ([Before you start](wallet-setup.md#before-you-start)) at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and heights will differ, and the heights here jump where the session paused. Three things are shortened: the `Transaction data is …` line every send prints (tens of thousands of characters; `SUPPRESS_VERBOSE_PRINTS` turns it off), viewing keys (1184 bytes) and private accounts' initial keys, cut with `…`, and repeated account ids in commands (`4qnUmQnD...`). The first-run password prompts and recovery phrase are left out.
+The transcripts below were captured on a local devnet ([Before you start](wallet-setup.md#before-you-start)) at `d81e637aa`, except the public dry run, captured on a standalone sequencer. Your ids and heights will differ, and the heights here jump where the session paused. Three things are shortened: the `Transaction data is …` line every send prints (tens of thousands of characters; `SUPPRESS_VERBOSE_PRINTS` turns it off), viewing keys (1184 bytes) and private accounts' initial keys, cut with `…`, and repeated account ids in commands (`Ba2756x4...`). The first-run password prompts and recovery phrase are left out.
 
 ## Making accounts
 
@@ -10,7 +10,7 @@ A wallet with no store sets one up on the first command, and starts synced at th
 $ wallet account import public --secret 10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d
 Persistent storage not found, need to execute setup
 New wallet starts synced at block 22
-Imported public account Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
+Imported public account Public/Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w
 ```
 
 That secret is one of the two the `wallet-import-test-accounts` recipe in the `Justfile` imports. It changes with the devnet's genesis, so take it from the recipe. On a local devnet it is where your first tokens come from. Nothing before block 22 is scanned; [Reading the chain](reading-the-chain.md#scanning-from-genesis) covers the ways back.
@@ -27,7 +27,7 @@ With vpk 9cf468cf5c4cd2014226e804179…
 With initial key 00…
 
 $ wallet account list
-Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
+Public/Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w
 /0 Public/2wVCroZMktk9AiXnoum4zhZABxrGrFNfH2sMbQPigMUK [alice]
 / Public/CQTkqXve5aZDXdS3SaLJeYXTWCvbtFTNmYw7Ube4eDjA
 / Private/93tFbzLqybuNUAsEE9TajiZ9F2pjnPVdizmiuWziyDCK
@@ -58,16 +58,16 @@ wallet auth-transfer send --from <account> --amount <n> <recipient flags>
 Any command takes `--dry-run`, which simulates and reports instead of sending. For a public transaction:
 
 ```
-$ wallet --dry-run auth-transfer send --from Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX --to alice --amount 500000
+$ wallet --dry-run auth-transfer send --from Public/Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w --to alice --amount 500000
 Dry run: nothing sent
-  fee payer:        4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
+  fee payer:        Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w
   declared gas:     0
   metered cycles:   0
   wire bytes:       621
   base fees:        exec 8 / stor 8 (height 3)
   fee at head:      4968 (tip 0)
   reserve at head:  4968 (max fee 8073)
-  signer authority: 4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX under 11111111111111111111111111111111
+  signer authority: Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w under 11111111111111111111111111111111
   action:           applies
 ```
 
@@ -78,7 +78,7 @@ Dry run: nothing sent
 One transaction, no proof:
 
 ```
-$ wallet auth-transfer send --from Public/4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX --to alice --amount 500000
+$ wallet auth-transfer send --from Public/Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w --to alice --amount 500000
 Transaction hash is f08765ec784e5ef6ff0794bdec54c7ba2d384c5e163e8be4fdb6e3a43852e62a
 Transaction is included in block 23
 
@@ -89,21 +89,23 @@ Balance 500000, nonce 0
 
 Alice's nonce stays 0 because only the accounts that signed advance it, and she only received.
 
+Each signer rotates to a fresh key of its current type, WOTS+ for a new account. `--next-key-type schnorr` or `--next-key-type wots` rotates every signer of the command to that type instead ([Key types](../build/keys-and-rotation.md#key-types)).
+
 ## Shielding into a private account you own
 
 A shield moves tokens from a public account into a private one; a deshield moves them out of a private account into a public one. Both are privacy-preserving transactions, which take longer and cost more. Price it first, and name who pays:
 
 ```
-$ wallet --dry-run auth-transfer send --from Public/4qnUmQnD... --to bob-private --amount 20000000 --fee-payer Public/4qnUmQnD...
+$ wallet --dry-run auth-transfer send --from Public/Ba2756x4... --to bob-private --amount 20000000 --fee-payer Public/Ba2756x4...
 Dry run: nothing sent
-  fee payer:        4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX
+  fee payer:        Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w
   declared gas:     409764
   metered cycles:   0
   wire bytes:       235661
   base fees:        exec 8 / stor 8 (height 25)
   fee at head:      5163400 (tip 0)
   reserve at head:  5163400 (max fee 8390525)
-  signer authority: 4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX under 11111111111111111111111111111111
+  signer authority: Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w under 11111111111111111111111111111111
   action:           applies
 ```
 
@@ -122,7 +124,7 @@ This shield would get the public signer anyway (`bob-private` is still empty); t
 `fee at head` is the fee at the current base fees, `reserve at head` is the amount held, and `max fee` is the cap after headroom ([How fees are priced](../build/transactions.md#how-fees-are-priced)). `--fee-headroom` moves the cap, `--max-fee` sets it, and `--tip` adds to the fee.
 
 ```
-$ wallet auth-transfer send --from Public/4qnUmQnD... --to bob-private --amount 20000000 --fee-payer Public/4qnUmQnD...
+$ wallet auth-transfer send --from Public/Ba2756x4... --to bob-private --amount 20000000 --fee-payer Public/Ba2756x4...
 Transaction hash is e0e69ea0e1dfe01ad2bcba1b587b73783fc93592d69c1e91cc149ef9d7bea79a
 Transaction is included in block 28
 
@@ -158,7 +160,7 @@ A private account id is `SHA256(prefix ‖ npk ‖ vpk ‖ initial key)`, so one
 The sender pays as before, with the public signer covering the fee:
 
 ```
-$ wallet auth-transfer send --from Public/4qnUmQnD... --to-keys dave.keys --amount 20000000 --fee-payer Public/4qnUmQnD...
+$ wallet auth-transfer send --from Public/Ba2756x4... --to-keys dave.keys --amount 20000000 --fee-payer Public/Ba2756x4...
 Transaction hash is 52cad0d899c6df1dd4ebad96312dc3f48f318072427158f26b74dba28122f65d
 Transaction is included in block 36
 ```
@@ -170,7 +172,7 @@ $ wallet pending list
 Latest block is 37
 Syncing to block 37. Blocks to sync: 2
 Synced to block 37 in 22.572667ms
-Message 19: to 265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W at program 11111111111111111111111111111111, from 4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX at program 11111111111111111111111111111111, 17 bytes
+Message 19: to 265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W at program 11111111111111111111111111111111, from Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w at program 11111111111111111111111111111111, 17 bytes
 
 $ wallet pending receive --position 19 --fee-payer Private/265rYQM792Z5G2Fzf7jRTgmCZTnT2CzCA5a3stjBRY1W
 Latest block is 37
