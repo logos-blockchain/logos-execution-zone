@@ -351,6 +351,14 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
             }
         }
 
+        // drop stale entries once they outnumber live items, so `ready` stays bounded without pops;
+        // `queued` keeps at most one entry per item
+        if self.ready.len() > self.items.len().saturating_mul(2) {
+            let items = &self.items;
+            self.ready
+                .retain(|(_, _, Reverse(queued))| items.contains_key(queued));
+        }
+
         Some(entry.item)
     }
 
@@ -631,6 +639,18 @@ mod tests {
         );
 
         assert_eq!(drain(&mut pool), vec!["c", "a0", "a1"]);
+    }
+
+    #[test]
+    fn removing_without_popping_keeps_the_ready_heap_bounded() {
+        let mut pool = laned_pool(10);
+
+        for nonce in 0..1_000 {
+            pool.insert((1, vec![('A', nonce)], "a")).unwrap();
+            assert_eq!(pool.prune(|_| nonce + 1).len(), 1);
+        }
+        assert!(pool.is_empty());
+        assert!(pool.ready.len() <= 1, "{} stale entries", pool.ready.len());
     }
 
     #[test]
