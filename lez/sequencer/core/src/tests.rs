@@ -3679,6 +3679,53 @@ async fn a_peer_block_prunes_the_pending_transactions_it_used_the_nonces_of() {
 }
 
 #[tokio::test]
+async fn a_pending_private_transaction_is_pruned_once_the_head_spends_its_nullifier() {
+    let mut sequencer = common_setup().await;
+    let spent = lee_core::Nullifier::for_dummy(&[1; 32]);
+    let message = lee::privacy_preserving_transaction::Message {
+        execution: lee_core::ProvenExecution {
+            private_actions: vec![lee_core::PrivateAction {
+                nullifier: spent,
+                ..lee_core::PrivateAction::default()
+            }],
+            ..lee_core::ProvenExecution::default()
+        },
+        ..lee::privacy_preserving_transaction::Message::default()
+    };
+    let tx = LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+        message,
+        lee::privacy_preserving_transaction::WitnessSet::from_raw_parts(
+            vec![],
+            lee::privacy_preserving_transaction::circuit::Proof::from_inner(vec![]),
+        ),
+    ));
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::Gossip, tx.clone()))
+        .unwrap();
+    assert_eq!(
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::Gossip, tx))
+            .err(),
+        Some(mempool::Rejected::Occupied),
+        "a copy takes no second place"
+    );
+
+    sequencer.prune_mempool().await;
+    assert_eq!(sequencer.mempool.len(), 1, "an unspent nullifier stays");
+
+    {
+        let mut chain = sequencer.chain.lock().await;
+        let head = chain.head_state_mut();
+        *head =
+            std::mem::take(head).with_private_accounts([(lee_core::Commitment::default(), spent)]);
+    }
+    sequencer.prune_mempool().await;
+    assert!(sequencer.mempool.is_empty());
+}
+
+#[tokio::test]
 async fn an_extension_repeating_our_own_entry_is_deduped() {
     let config = setup_sequencer_config();
     let mut sequencer = start_sequencer(config).await;

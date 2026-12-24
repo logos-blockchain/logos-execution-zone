@@ -546,14 +546,17 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     async fn prune_mempool(&mut self) {
         let chain = self.chain.lock().await;
         let state = chain.head_state();
-        let stale = self.mempool.prune(|&account_id| {
-            state
-                .get_account_by_id_ref(account_id)
-                .map_or(0, |account| account.nonce.0)
+        let stale = self.mempool.prune(|lane| match lane {
+            Lane::Account(account_id) => state
+                .get_account_by_id_ref(*account_id)
+                .map_or(0, |account| account.nonce.0),
+            Lane::Nullifier(nullifier) => u128::from(state.is_spent(nullifier)),
         });
+        self.mempool
+            .recheck_waiting(|(_, tx)| awaits_nonces(state, tx));
         drop(chain);
         for (_, tx) in stale {
-            debug!(tx_hash = %tx.hash(), "Dropping a pending transaction the head already used a nonce of");
+            debug!(tx_hash = %tx.hash(), "Dropping a pending transaction the head already used a nonce or nullifier of");
             sequencer_core_metrics::increment_mempool_dropped_transactions_total(
                 sequencer_core_metrics::DropReason::Stale,
             );
@@ -2109,7 +2112,15 @@ type PublishError = kameo::error::SendError<(), sequencer_bedrock_actor::error::
 
 /// The sequencer's mempool: ordered by tip per declared gas, one lane per
 /// signer, slotted by nonce.
-pub type SequencerMemPool = MemPool<(TransactionOrigin, LeeTransaction), u128, AccountId, u128>;
+pub type SequencerMemPool = MemPool<(TransactionOrigin, LeeTransaction), u128, Lane, u128>;
+
+/// A mempool lane: an account's nonce sequence, or a nullifier, which a single slot lets only one
+/// pending transaction spend.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Lane {
+    Account(AccountId),
+    Nullifier(lee_core::Nullifier),
+}
 
 /// A turn given up because the channel moved under the block while it was
 /// being built.
@@ -2137,7 +2148,7 @@ pub fn new_mempool(max_size: usize, eviction_bump_percent: u64) -> SequencerMemP
     MemPool::new(
         max_size,
         |(_, tx)| priority(tx),
-        |(_, tx)| nonce_slots(tx),
+        |(_, tx)| lane_slots(tx),
         |new, old, bump_percent| outbids(*new, *old, bump_percent),
         eviction_bump_percent,
     )
@@ -2182,6 +2193,23 @@ fn nonce_slots(tx: &LeeTransaction) -> Vec<(AccountId, u128)> {
         LeeTransaction::PrivacyPreserving(tx) => &tx.message().nonces,
     };
     nonces.iter().map(|(id, nonce)| (*id, nonce.0)).collect()
+}
+
+/// The lane slots of a transaction: each signer's at its nonce, and each nullifier it spends at 0.
+pub(crate) fn lane_slots(tx: &LeeTransaction) -> Vec<(Lane, u128)> {
+    let mut slots: Vec<(Lane, u128)> = nonce_slots(tx)
+        .into_iter()
+        .map(|(account, nonce)| (Lane::Account(account), nonce))
+        .collect();
+    if let LeeTransaction::PrivacyPreserving(tx) = tx {
+        for (nullifier, _) in tx.message().execution.nullifiers() {
+            let slot = (Lane::Nullifier(nullifier), 0);
+            if !slots.contains(&slot) {
+                slots.push(slot);
+            }
+        }
+    }
+    slots
 }
 
 /// Whether a transaction signs at a nonce one of its accounts has not reached yet, and at none

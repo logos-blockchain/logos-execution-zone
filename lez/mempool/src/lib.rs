@@ -213,6 +213,26 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         }
     }
 
+    /// Lets every item held back at pop that no longer `wait`s pop again, e.g. once a block fills
+    /// its nonce gap, so its lanes stop counting as stuck. Other parked items stay parked.
+    pub fn recheck_waiting(&mut self, mut wait: impl FnMut(&T) -> bool) {
+        let mut released = Vec::new();
+        self.parked.retain(|arrival| {
+            let Some(entry) = self.items.get_mut(arrival) else {
+                return false;
+            };
+            if entry.parked != Some(Parked::Waiting) || wait(&entry.item) {
+                return true;
+            }
+            entry.parked = None;
+            released.push(*arrival);
+            false
+        });
+        for arrival in released {
+            self.enqueue_if_ready(arrival);
+        }
+    }
+
     /// Drops and returns every item held for `ttl` or longer, given back ones counting from when
     /// they were given back. O(n) per call.
     pub fn expire(&mut self, ttl: Duration) -> Vec<T> {
@@ -700,6 +720,31 @@ mod tests {
         assert_eq!(pool.get(&'A', &1), None, "the stuck tail goes first");
         pool.unpark();
         assert_eq!(drain(&mut pool), vec!["c", "a0", "b1"]);
+    }
+
+    #[test]
+    fn a_filled_gap_stops_its_lane_counting_as_stuck() {
+        let mut pool = laned_pool(3);
+
+        // `a1` waits on a gap while `b0` pops
+        pool.insert((9, vec![('A', 1)], "a1")).unwrap();
+        pool.insert((5, vec![('B', 0)], "b0")).unwrap();
+        pool.insert((5, vec![('C', 0)], "c0")).unwrap();
+        assert_eq!(
+            pool.pop_unless(|&(_, _, tag)| tag == "a1")
+                .map(|((_, _, tag), _)| tag),
+            Some("b0")
+        );
+        pool.insert((5, vec![('B', 1)], "b1")).unwrap();
+
+        // a still-open gap keeps it stuck, a filled one releases it to be outbid like any other
+        pool.recheck_waiting(|_| true);
+        pool.recheck_waiting(|&(_, _, tag)| tag != "a1");
+        assert_eq!(
+            pool.insert((0, vec![('D', 0)], "d")).err(),
+            Some(Rejected::Underpriced)
+        );
+        assert_eq!(drain(&mut pool), vec!["a1", "c0", "b1"]);
     }
 
     #[test]
