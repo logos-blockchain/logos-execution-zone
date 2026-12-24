@@ -117,6 +117,18 @@ A deshielding transfer from one private account, which also pays the fee inside 
 
 One ML-KEM encapsulation costs about 260k user cycles (case 1 against case 2), and a private payer's fee needs none beyond its note's: the fee fallback shares the note's encapsulation, and so does the refund's recovery binding when it is bound under the note's ephemeral key, as the wallet does (case 2). A binding under a key of its own pays for a second encapsulation (case 1). A refund to a public target needs no binding (case 3). Case 2 still costs about 206k user cycles more than case 3, enough for a second segment; most of that is likely the recovery's viewing key, which the circuit parses and validates on input even when the encapsulation is shared.
 
+### Host-encapsulated notes
+
+The same cases with the private account's note encapsulated by the wallet, which a witness holding a regular account's authorization key may do; the guest then derives the ephemeral key and encrypts, but runs no ML-KEM. Measured under `RISC0_DEV_MODE=1`, so there are no proving times; the in-guest rows are re-measured on the same commit.
+
+| Case | in guest: user_cycles | total_cycles | segments | host-encapsulated: user_cycles | total_cycles | segments |
+|---|---:|---:|---:|---:|---:|---:|
+| native Transfer in PPE, 0 dummy inputs | 545,782 | 1,048,576 | 1 | 109,790 | 262,144 | 1 |
+| deshield, no fee | 558,668 | 1,048,576 | 1 | 126,360 | 262,144 | 1 |
+| deshield, fee, recovery under the note key | 845,501 | 1,081,344 | 2 | 415,059 | 1,048,576 | 1 |
+
+Bringing the encapsulation saves about 432k user cycles per witness: the encapsulation itself and the parse of the viewing key, which the guest otherwise decodes from the witness. A one-account transaction drops from a 2^20-cycle segment to 2^18. The fee case still parses the recovery's viewing key, which keeps it near 2^20.
+
 ## Verifier (criterion bench)
 
 One PPE receipt generated once (native Transfer in PPE), then `Receipt::verify(PRIVACY_PRESERVING_CIRCUIT_ID)` measured under criterion's statistical sampler. Bench file: `tools/cycle_bench/benches/verify.rs`. Setup (one full PPE prove) is outside the timed `iter` loop.

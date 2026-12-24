@@ -79,7 +79,27 @@ fn timed(
 // A private account keyed off `tag`, as `(its id, a witness for it)`. With `account`, the witness
 // spends that pre-state under the account's credential; the membership proof is a placeholder,
 // which proving never checks against a commitment tree.
-fn private_account(tag: u8, account: Option<Account>) -> (AccountId, PrivateWitness) {
+/// Where a private account's note is encapsulated.
+#[derive(Clone, Copy)]
+pub enum Encapsulation {
+    Guest,
+    Host,
+}
+
+impl Encapsulation {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Guest => "",
+            Self::Host => ", host-encapsulated",
+        }
+    }
+}
+
+fn private_account(
+    tag: u8,
+    account: Option<Account>,
+    encapsulation: Encapsulation,
+) -> (AccountId, PrivateWitness) {
     let ask = AuthorizationSecretKey([tag; 32]);
     let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
     let vpk = ViewingPublicKey::from_seed(&[tag; 32], &[tag.wrapping_add(1); 32]);
@@ -101,6 +121,10 @@ fn private_account(tag: u8, account: Option<Account>) -> (AccountId, PrivateWitn
         address_openings: BTreeSet::new(),
         signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
         encapsulation: NoteEncapsulation::Guest,
+    };
+    let witness = match encapsulation {
+        Encapsulation::Guest => witness,
+        Encapsulation::Host => witness.with_host_encapsulation(),
     };
     (account_id, witness)
 }
@@ -137,7 +161,8 @@ fn no_seal(bodies: &[MessageBody]) -> Result<Vec<PublicationMode>, LeeError> {
 }
 
 pub fn prove_native_transfer_in_ppe() -> anyhow::Result<(PrivacyPreservingCircuitOutput, Proof)> {
-    prove_native_transfer_with_dummies(0).map(|(output, proof, _)| (output, proof))
+    prove_native_transfer_with_dummies(0, Encapsulation::Guest)
+        .map(|(output, proof, _)| (output, proof))
 }
 
 fn random_bytes() -> [u8; 32] {
@@ -171,18 +196,27 @@ fn dummy_inputs(count: usize) -> Vec<DummyInput> {
     .collect()
 }
 
-pub fn run_native_transfer_with_dummies(count: usize) -> PpeBenchResult {
+pub fn run_native_transfer_with_dummies(
+    count: usize,
+    encapsulation: Encapsulation,
+) -> PpeBenchResult {
     timed(
-        format!("native Transfer in PPE, {count} dummy inputs"),
+        format!(
+            "native Transfer in PPE, {count} dummy inputs{}",
+            encapsulation.label()
+        ),
         0,
-        || prove_native_transfer_with_dummies(count),
+        || prove_native_transfer_with_dummies(count, encapsulation),
     )
 }
 
 // From the sender's public native actor into a private recipient, so the circuit runs the credit.
-fn prove_native_transfer_with_dummies(count: usize) -> anyhow::Result<Proven> {
+fn prove_native_transfer_with_dummies(
+    count: usize,
+    encapsulation: Encapsulation,
+) -> anyhow::Result<Proven> {
     let sender = Actor::native_balance(AccountId::new([1; 32]));
-    let (recipient_id, recipient_witness) = private_account(2, None);
+    let (recipient_id, recipient_witness) = private_account(2, None, encapsulation);
 
     Ok(execute_and_prove_with_stats(
         ProvingInput {
@@ -244,16 +278,20 @@ impl FeeCase {
     }
 }
 
-pub fn run_fee_transfer(case: FeeCase) -> PpeBenchResult {
-    timed(case.label().to_owned(), 0, || prove_fee_transfer(case))
+pub fn run_fee_transfer(case: FeeCase, encapsulation: Encapsulation) -> PpeBenchResult {
+    timed(
+        format!("{}{}", case.label(), encapsulation.label()),
+        0,
+        || prove_fee_transfer(case, encapsulation),
+    )
 }
 
 // From a private sender to a public recipient, the sender paying the fee inside the proof: the
 // only private account is the payer, so every encapsulation is its note's or the fee's.
-fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
+fn prove_fee_transfer(case: FeeCase, encapsulation: Encapsulation) -> anyhow::Result<Proven> {
     const TAG: u8 = 3;
     let funded = Account::funded(SENDER_BALANCE);
-    let (sender_id, sender_witness) = private_account(TAG, Some(funded.clone()));
+    let (sender_id, sender_witness) = private_account(TAG, Some(funded.clone()), encapsulation);
     let nsk = NullifierSecretKey::from(&AuthorizationSecretKey([TAG; 32]));
     let note_esk = EphemeralSecretKey::new(
         &sender_id,
@@ -334,6 +372,7 @@ fn prove_scripted_transfers(num_transfers: u32) -> anyhow::Result<Proven> {
             NATIVE_TOKEN_PROGRAM_ID,
             native_token::encode_balance(SENDER_BALANCE),
         )),
+        Encapsulation::Guest,
     );
 
     // The sender's scripted actor sends every transfer to the sender's own native balance.
