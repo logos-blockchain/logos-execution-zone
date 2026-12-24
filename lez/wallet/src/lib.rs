@@ -2466,7 +2466,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
     /// before its root, the message at `root` if it receives one: those reaching its authorized
     /// private accounts this wallet manages, largest first, up to `limit`. The blocks past the
     /// sync cursor are scanned for receipts spent since; none is claimed when they exceed
-    /// [`MAX_SWEEP_SCAN_BLOCKS`].
+    /// [`MAX_SWEEP_SCAN_BLOCKS`], or when the sequencer serves them incomplete or out of
+    /// sequence.
     async fn sweepable(
         &self,
         mentions: &[AccountMention],
@@ -2496,6 +2497,14 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .await
             .map_err(ExecutionFailureKind::SequencerError)?;
         let synced = self.storage.last_synced_block();
+        if head < synced {
+            tracing::info!(
+                synced,
+                head,
+                "Pending credits are not claimed: the sequencer head is behind the sync cursor"
+            );
+            return Ok(Vec::new());
+        }
         if head.saturating_sub(synced) > MAX_SWEEP_SCAN_BLOCKS {
             tracing::info!(
                 synced,
@@ -2509,12 +2518,35 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             let poller = self.poller();
             let mut blocks =
                 std::pin::pin!(poller.poll_block_range(synced.saturating_add(1)..=head));
+            // A receipt spent in a block the scan missed would be offered again, so a range that
+            // comes back short or out of sequence claims nothing rather than a stale credit.
+            let mut expected = synced.saturating_add(1)..=head;
             while let Some(block) = blocks
                 .try_next()
                 .await
                 .map_err(ExecutionFailureKind::SequencerError)?
             {
+                if expected.next() != Some(block.header.block_id) {
+                    tracing::info!(
+                        synced,
+                        head,
+                        got = block.header.block_id,
+                        "Pending credits are not claimed: the blocks since the sync cursor arrived \
+                         out of sequence"
+                    );
+                    return Ok(Vec::new());
+                }
                 spent_since.extend(spent_in(&block));
+            }
+            if let Some(missing) = expected.next() {
+                tracing::info!(
+                    synced,
+                    head,
+                    missing,
+                    "Pending credits are not claimed: the blocks since the sync cursor arrived \
+                     incomplete"
+                );
+                return Ok(Vec::new());
             }
         }
         let mut credits: Vec<PendingMessage> = self
@@ -4872,6 +4904,105 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    // T32-U3.1: the positions `sweepable` offers the fixture's private account, which received
+    // two pending credits; the block 2 the fixture serves spends the receipt of the first.
+    async fn swept_positions(wallet: &WalletCore<SequencerClient>) -> Vec<CommitmentPosition> {
+        let payer = wallet.pending_messages().await.unwrap()[0]
+            .recipient
+            .account_id();
+        assert!(
+            wallet
+                .storage
+                .key_chain()
+                .managed_private_account(payer)
+                .is_some()
+        );
+        let mut positions: Vec<_> = wallet
+            .sweepable(&[], Some(payer), None, usize::MAX)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|pending| pending.position)
+            .collect();
+        positions.sort_unstable();
+        positions
+    }
+
+    #[tokio::test]
+    async fn a_complete_scan_offers_only_the_credits_not_spent_since_the_cursor() {
+        let (wallet, _home, _sequencer, _served) = wallet_with_a_received_message().await;
+        assert_eq!(wallet.storage.last_synced_block(), 0);
+
+        assert_eq!(swept_positions(&wallet).await, [1]);
+    }
+
+    #[tokio::test]
+    async fn a_scan_missing_the_spending_block_claims_nothing() {
+        let (wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
+        served
+            .lock()
+            .unwrap()
+            .blocks
+            .retain(|block| block.header.block_id != 2);
+
+        assert!(swept_positions(&wallet).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_scan_ending_short_of_the_head_claims_nothing() {
+        let (wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
+        served
+            .lock()
+            .unwrap()
+            .blocks
+            .retain(|block| block.header.block_id != 3);
+
+        assert!(swept_positions(&wallet).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_head_behind_the_sync_cursor_claims_nothing() {
+        let (mut wallet, _home, _sequencer, _served) = wallet_with_a_received_message().await;
+        wallet.storage.set_last_synced_block(4);
+
+        assert!(swept_positions(&wallet).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_gap_between_chunks_claims_nothing() {
+        let (mut wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
+        wallet.config.seq_block_poll_max_amount = 1;
+        assert_eq!(
+            swept_positions(&wallet).await,
+            [1],
+            "one-block chunks scan the same"
+        );
+
+        served
+            .lock()
+            .unwrap()
+            .blocks
+            .retain(|block| block.header.block_id != 2);
+
+        assert!(swept_positions(&wallet).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn blocks_out_of_sequence_claim_nothing() {
+        let (wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
+        served.lock().unwrap().blocks.swap(1, 2);
+        assert!(swept_positions(&wallet).await.is_empty());
+
+        let (repeated, _repeated_home, _repeated_sequencer, repeated_served) =
+            wallet_with_a_received_message().await;
+        {
+            let mut guard = repeated_served.lock().unwrap();
+            let again = guard.blocks[0].clone();
+            guard.blocks.insert(1, again);
+        }
+        assert!(swept_positions(&repeated).await.is_empty());
     }
 
     #[tokio::test]
