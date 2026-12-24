@@ -20,8 +20,7 @@ use lee::{
     Account, AccountId, Actor, PublicTransaction, RootCall, TransactionEntry, V03State,
     program::Program,
     test_utils::{
-        TestPrivateKeys, TestSigner, init_witness, no_seal, signer_nonces, witness_for,
-        witness_for_zone,
+        TestPrivateAccount, TestSigner, no_seal, signer_nonces, witness_for, witness_for_zone,
     },
 };
 use lee_core::{GENESIS_BLOCK_ID, account::Nonce};
@@ -5628,23 +5627,25 @@ fn a_released_unstake_request_never_releases_a_restake() {
     assert_eq!(balance_of(&state, destination), amount);
 }
 
-fn private_keys(seed: u8) -> TestPrivateKeys {
-    TestPrivateKeys {
-        ask: lee_core::AuthorizationSecretKey([seed; 32]),
-        d: [seed.wrapping_add(1); 32],
-        z: [seed.wrapping_add(2); 32],
-    }
+fn private_keys(seed: u8) -> TestPrivateAccount {
+    TestPrivateAccount::from_parts(
+        [seed; 32],
+        [[seed.wrapping_add(1); 32], [seed.wrapping_add(2); 32]]
+            .concat()
+            .try_into()
+            .unwrap(),
+    )
 }
 
 fn update_witness(
     state: &V03State,
-    keys: &TestPrivateKeys,
+    keys: &TestPrivateAccount,
     account: Account,
 ) -> lee_core::PrivateWitness {
     let membership_proof = state
         .get_proof_for_commitment(&lee_core::Commitment::new(&keys.account_id(), &account))
         .expect("the account's commitment should be in state");
-    lee::test_utils::update_witness(keys, account, membership_proof)
+    keys.update_witness(account, membership_proof)
 }
 
 fn prove_and_settle(
@@ -5715,7 +5716,7 @@ fn prove_and_settle(
 
 fn receive_privately(
     state: &mut V03State,
-    keys: &TestPrivateKeys,
+    keys: &TestPrivateAccount,
     position: u64,
     body: lee_core::program::MessageBody,
     block_id: u64,
@@ -5734,7 +5735,7 @@ fn receive_privately(
         Vec::new(),
         vec![lee_core::PrivateWitness {
             kind: lee_core::WitnessKind::Regular(lee_core::RegularKey::Nullifying(keys.nsk())),
-            ..init_witness(keys)
+            ..keys.init_witness()
         }],
         Vec::new(),
         Vec::new(),
@@ -5748,7 +5749,7 @@ fn privately_staked_state(
     amount: u128,
     sequencer_key: sequencer_stake_core::SequencerKey,
     bound: bool,
-) -> (V03State, TestPrivateKeys) {
+) -> (V03State, TestPrivateAccount) {
     let program_id = programs::sequencer_stake_account_id();
     let ownership = private_keys(0x61);
     let funding = private_keys(0x64);
@@ -5758,7 +5759,7 @@ fn privately_staked_state(
         lee_core::Nullifier::for_account_initialization(&funding.account_id(), &funding.nsk()),
     )]);
     let private_witnesses = vec![
-        init_witness(&ownership).with_signer_programs([program_id]),
+        ownership.init_witness().with_signer_programs([program_id]),
         update_witness(&state, &funding, funding_account),
     ];
     prove_and_settle(
@@ -5794,14 +5795,9 @@ fn privately_staked_state(
     (state, ownership)
 }
 
-fn recovery(keys: &TestPrivateKeys) -> lee::RecipientEncryption {
+fn recovery(keys: &TestPrivateAccount) -> lee::RecipientEncryption {
     lee::RecipientEncryption {
-        recipient: lee::Recipient {
-            npk: keys.npk(),
-            vpk: keys.vpk(),
-            kind: lee_core::PrivateAccountKind::Regular,
-            opening: None,
-        },
+        recipient: keys.recipient(None),
         esk: lee_core::EphemeralSecretKey([9; 32]),
     }
 }

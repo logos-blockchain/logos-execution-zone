@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 
 use lee_core::{
     Commitment, DUMMY_COMMITMENT_HASH, EncryptionScheme, EphemeralSecretKey, Nullifier,
-    NullifierWitness, PrivacyPreservingCircuitOutput, PrivateWitness, ProgramImageClaim,
-    RegularKey, RootCall, SharedSecretKey, WitnessKind,
+    PrivacyPreservingCircuitOutput, PrivateWitness, ProgramImageClaim, RootCall, SharedSecretKey,
     account::{Account, AccountId, ActorState, Nonce},
     execution_state::{
         Boundary, BoundaryStep, ExecutionError, PublicExecutionContext, TransactionEntry,
@@ -25,10 +24,9 @@ use crate::{
     state::{
         CommitmentSet,
         tests::{
-            TWIN, TestPrivateKeys, credit, execution_error, init_pda_witness, init_witness,
-            no_seal, proving_input, public_tx, root, scripted_id, scripted_programs, self_sends,
+            TWIN, TestPrivateAccount, credit, execution_error, init_pda_witness, no_seal,
+            proving_input, public_tx, root, scripted_id, scripted_programs, self_sends,
             synthetic_program, test_private_account_keys_1, test_private_account_keys_2, transfer,
-            update_witness,
         },
     },
     test_utils::signed_by,
@@ -134,8 +132,7 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
     let recipient_keys = test_private_account_keys_1();
     let sender_id = AccountId::new([0; 32]);
 
-    let recipient_account_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_account_id = recipient_keys.account_id();
 
     let balance_to_move: u128 = 37;
 
@@ -156,7 +153,7 @@ fn prove_privacy_preserving_execution_circuit_public_and_private_accounts() {
                 signed_by(vec![sender], [sender_id]),
                 [sender_id],
             ),
-            private_witnesses: vec![init_witness(&recipient_keys)],
+            private_witnesses: vec![recipient_keys.init_witness()],
             ..proving_input(root(sender, &root_transfer))
         },
         &Simulation {
@@ -238,16 +235,14 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
     let recipient_keys = test_private_account_keys_2();
 
     let sender_nonce = Nonce(0xdead_beef);
-    let sender_account_id =
-        AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_account_id = sender_keys.account_id();
     let sender_pre_account = Account {
         nonce: sender_nonce,
         ..Account::funded(100)
     };
     let commitment_sender = Commitment::new(&sender_account_id, &sender_pre_account);
 
-    let recipient_account_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_account_id = recipient_keys.account_id();
     let balance_to_move: u128 = 37;
 
     let mut commitment_set = CommitmentSet::with_capacity(2);
@@ -291,14 +286,13 @@ fn prove_privacy_preserving_execution_circuit_fully_private() {
     let (output, proof) = execute_and_prove(
         ProvingInput {
             private_witnesses: vec![
-                update_witness(
-                    &sender_keys,
+                sender_keys.update_witness(
                     sender_pre_account,
                     commitment_set
                         .get_proof_for(&commitment_sender)
                         .expect("sender's commitment must be in the set"),
                 ),
-                init_witness(&recipient_keys),
+                recipient_keys.init_witness(),
             ],
             ..proving_input(root(
                 Actor::native_balance(sender_account_id),
@@ -361,17 +355,7 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
     commitment_set.extend(std::slice::from_ref(&commitment));
 
     let (padded, proof) = prove_scripted(
-        PrivateWitness {
-            vpk: keys.vpk(),
-            random_seed: [0; 32],
-            kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
-            nullifier: NullifierWitness::Update {
-                account,
-                membership_proof: commitment_set.get_proof_for(&commitment).unwrap(),
-            },
-            address_openings: BTreeSet::new(),
-            signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
-        },
+        keys.update_witness(account, commitment_set.get_proof_for(&commitment).unwrap()),
         &Script::default(),
         Some(PAD),
     )
@@ -387,12 +371,9 @@ fn note_ciphertext_is_padded_to_the_requested_length() {
         usize::try_from(PAD).expect("pad fits in usize")
     );
 
-    let shared_secret = SharedSecretKey::decapsulate(
-        &padded.execution.private_actions[0].encrypted_post_state.epk,
-        &keys.d,
-        &keys.z,
-    )
-    .unwrap();
+    let shared_secret = keys
+        .decapsulate(&padded.execution.private_actions[0].encrypted_post_state.epk)
+        .unwrap();
     let (kind, post) = EncryptionScheme::decrypt(
         ciphertext,
         &shared_secret,
@@ -416,7 +397,7 @@ fn circuit_fails_when_transition_validity_windows_have_empty_intersection() {
     }
     .send_sync(Actor::new(account_keys.account_id(), scripted_id()), &later);
 
-    let result = prove_scripted(init_witness(&account_keys), &earlier, None);
+    let result = prove_scripted(account_keys.init_witness(), &earlier, None);
 
     assert!(matches!(result, Err(LeeError::OutOfValidityWindow)));
 }
@@ -426,9 +407,8 @@ fn circuit_fails_when_transition_validity_windows_have_empty_intersection() {
 #[test]
 fn private_pda_init_encrypts_its_pda_kind() {
     let keys = test_private_account_keys_1();
-    let npk = keys.npk();
     let seed = PdaSeed::new([42; 32]);
-    let account_id = AccountId::for_private_pda(&scripted_id(), &seed, &npk, &keys.vpk());
+    let account_id = keys.clone().pda(scripted_id(), seed).account_id();
     let init_nonce = Nonce::default().private_account_nonce_increment(&keys.nsk());
     let esk = EphemeralSecretKey::new(&account_id, &[0; 32], &init_nonce);
     let shared_secret = SharedSecretKey::encapsulate_deterministic(&keys.vpk(), &esk).0;
@@ -492,7 +472,7 @@ fn prove_pda_spend(
 fn private_pda_withdraw() {
     let keys = test_private_account_keys_1();
     let seed = PdaSeed::new([42; 32]);
-    let pda_id = AccountId::for_private_pda(&scripted_id(), &seed, &keys.npk(), &keys.vpk());
+    let pda_id = keys.clone().pda(scripted_id(), seed).account_id();
 
     // amount=0: the PDA has no balance yet
     let output = prove_pda_spend(
@@ -509,7 +489,7 @@ fn private_pda_withdraw() {
 /// Builds a regular private account, returning its id, pre-state and a membership proof for its
 /// commitment.
 fn seeded_regular_account(
-    keys: &TestPrivateKeys,
+    keys: &TestPrivateAccount,
 ) -> (AccountId, Account, lee_core::MembershipProof) {
     let account_id = keys.account_id();
     let account = Account::funded(1);
@@ -536,21 +516,11 @@ fn private_regular_update_without_ask_is_spendable() {
 }
 
 fn unauthorized_update(
-    keys: &TestPrivateKeys,
+    keys: &TestPrivateAccount,
     account: Account,
     membership_proof: lee_core::MembershipProof,
 ) -> PrivateWitness {
-    PrivateWitness {
-        vpk: keys.vpk(),
-        random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Nullifying(keys.nsk())),
-        nullifier: NullifierWitness::Update {
-            account,
-            membership_proof,
-        },
-        address_openings: BTreeSet::new(),
-        signer_programs: BTreeSet::new(),
-    }
+    keys.nullifying_update_witness(account, membership_proof)
 }
 
 #[test]
@@ -596,9 +566,8 @@ fn auth_asserting_program_rejects_unauthorized_regular_private_account() {
 #[test]
 fn a_signer_entry_does_not_authorize_a_private_pda() {
     let keys = test_private_account_keys_1();
-    let npk = keys.npk();
     let seed = PdaSeed::new([42; 32]);
-    let account_id = AccountId::for_private_pda(&scripted_id(), &seed, &npk, &keys.vpk());
+    let account_id = keys.clone().pda(scripted_id(), seed).account_id();
 
     let result = execute_and_prove(
         ProvingInput {
@@ -661,7 +630,7 @@ fn a_send_to_an_actor_the_transaction_never_declared_is_rejected() {
     let undeclared = Actor::native_balance(AccountId::new([8; 32]));
 
     let result = prove_scripted(
-        init_witness(&keys),
+        keys.init_witness(),
         &Script::default().send_sync(undeclared, &Script::default()),
         None,
     );
@@ -721,7 +690,10 @@ fn direct_input(
             claims: Vec::new(),
             root: root(Actor::new(keys.account_id(), program_account_id), script),
             public_context: PublicExecutionContext::default(),
-            private_witnesses: vec![init_witness(&keys).with_signer_programs([program_account_id])],
+            private_witnesses: vec![
+                keys.init_witness()
+                    .with_signer_programs([program_account_id]),
+            ],
             dummy_inputs: Vec::new(),
             ciphertext_padding: None,
             recoveries: Vec::new(),
@@ -945,7 +917,7 @@ fn only_the_programs_the_private_part_runs_are_claimed() {
 
     let (output, _) = execute_and_prove(
         ProvingInput {
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(root(root_actor, &Script::default()))
         },
         &Simulation::default(),

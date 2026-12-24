@@ -1,5 +1,5 @@
 use lee_core::{
-    EncryptionScheme, ProgramImageClaim, SharedSecretKey,
+    EncryptionScheme, ProgramImageClaim,
     execution_state::{Authority, BoundaryStep, Delivery},
     program::{PrivateAccountKind, ProgramHeader, immutable_mirror_commitment},
 };
@@ -44,7 +44,7 @@ fn a_private_account_keeps_a_stranger_actor_state_through_an_own_actor_state_wri
 
     let (output, _proof) = execute_and_prove(
         ProvingInput {
-            private_witnesses: vec![update_witness(&keys, pre_account.clone(), membership_proof)],
+            private_witnesses: vec![keys.update_witness(pre_account.clone(), membership_proof)],
             ..proving_input(root(
                 Actor::new(account_id, program_id),
                 &Script::write(written.clone()),
@@ -67,9 +67,9 @@ fn a_private_account_keeps_a_stranger_actor_state_through_an_own_actor_state_wri
             .with_actor_state(stranger, stranger_data)
             .with_actor_state(program_id, written.into())
     };
-    let shared_secret =
-        SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &keys.d, &keys.z)
-            .expect("the emitted epk is a well-formed ML-KEM ciphertext");
+    let shared_secret = keys
+        .decapsulate(&action.encrypted_post_state.epk)
+        .expect("the emitted epk is a well-formed ML-KEM ciphertext");
 
     assert_eq!(
         EncryptionScheme::decrypt(
@@ -106,7 +106,7 @@ fn a_private_account_may_act_under_two_actor_states_in_one_transaction() {
     let (output, _proof) = execute_and_prove(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(vec![recipient], []), []),
-            private_witnesses: vec![update_witness(&keys, pre_account.clone(), membership_proof)],
+            private_witnesses: vec![keys.update_witness(pre_account.clone(), membership_proof)],
             ..proving_input(root(
                 Actor::new(sender_id, program_id),
                 &Script::write(written.clone()).send(
@@ -135,9 +135,9 @@ fn a_private_account_may_act_under_two_actor_states_in_one_transaction() {
             .with_actor_state(stranger, stranger_data)
             .with_actor_state(program_id, written.into())
     };
-    let shared_secret =
-        SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &keys.d, &keys.z)
-            .expect("the emitted epk is a well-formed ML-KEM ciphertext");
+    let shared_secret = keys
+        .decapsulate(&action.encrypted_post_state.epk)
+        .expect("the emitted epk is a well-formed ML-KEM ciphertext");
 
     assert_eq!(
         EncryptionScheme::decrypt(
@@ -175,7 +175,7 @@ fn private_pda_witness_binding_succeeds() {
     let keys = test_private_account_keys_1();
     let seed = PdaSeed::new([42; 32]);
 
-    let account_id = AccountId::for_private_pda(&scripted_id(), &seed, &keys.npk(), &keys.vpk());
+    let account_id = keys.clone().pda(scripted_id(), seed).account_id();
 
     let (output, _proof) = execute_and_prove(
         ProvingInput {
@@ -203,8 +203,7 @@ fn private_pda_npk_mismatch_fails() {
     let keys_b = test_private_account_keys_2();
     let seed = PdaSeed::new([42; 32]);
 
-    let account_id =
-        AccountId::for_private_pda(&scripted_id(), &seed, &keys_a.npk(), &keys_a.vpk());
+    let account_id = keys_a.pda(scripted_id(), seed).account_id();
 
     let result = execute_and_prove(
         ProvingInput {
@@ -231,7 +230,7 @@ fn private_pda_npk_mismatch_fails() {
 fn delegated_pda(program: AccountId) -> Actor {
     let keys = test_private_account_keys_1();
     Actor::new(
-        AccountId::for_private_pda(&scripted_id(), &DELEGATED_SEED, &keys.npk(), &keys.vpk()),
+        keys.pda(scripted_id(), DELEGATED_SEED).account_id(),
         program,
     )
 }
@@ -298,7 +297,7 @@ fn prove_public_outputs(
                 signed_by(public_actors, signers.clone()),
                 signers,
             ),
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(root(Actor::new(keys.account_id(), scripted_id()), script))
         },
         vec![Vec::new(); script.response.sync_messages.len()],
@@ -410,8 +409,8 @@ fn two_private_pdas_bound_under_same_seed_are_rejected() {
     let keys_b = test_private_account_keys_2();
     let seed = PdaSeed::new([55; 32]);
 
-    let account_a = AccountId::for_private_pda(&program_id, &seed, &keys_a.npk(), &keys_a.vpk());
-    let account_b = AccountId::for_private_pda(&program_id, &seed, &keys_b.npk(), &keys_b.vpk());
+    let account_a = keys_a.clone().pda(program_id, seed).account_id();
+    let account_b = keys_b.clone().pda(program_id, seed).account_id();
 
     let result = execute_and_prove(
         ProvingInput {
@@ -490,7 +489,7 @@ fn private_accounts_can_only_be_initialized_once() {
 fn circuit_should_fail_if_there_are_repeated_ids() {
     let sender_keys = test_private_account_keys_1();
     let sender_id = sender_keys.account_id();
-    let witness = update_witness(&sender_keys, Account::funded(100), (1, vec![]));
+    let witness = sender_keys.update_witness(Account::funded(100), (1, vec![]));
 
     let result = execute_and_prove(
         ProvingInput {
@@ -510,8 +509,8 @@ fn circuit_should_fail_if_there_are_repeated_ids() {
     ));
 }
 
-fn prove_scripted_init(keys: &TestPrivateKeys, script: &Script) -> PrivacyPreservingTransaction {
-    prove_scripted_at(keys.account_id(), init_witness(keys), script)
+fn prove_scripted_init(keys: &TestPrivateAccount, script: &Script) -> PrivacyPreservingTransaction {
+    prove_scripted_at(keys.account_id(), keys.init_witness(), script)
 }
 
 // Proves `script` run by the scripted program at `to`, an address of `witness`'s account.
@@ -559,7 +558,7 @@ fn an_account_initializes_once_even_emptied_and_addressed_through_an_alias() {
         .transition_from_privacy_preserving_transaction(
             &prove_scripted_at(
                 account_id,
-                update_witness(&keys, written, membership_proof),
+                keys.update_witness(written, membership_proof),
                 &Script::write(Vec::new()),
             ),
             2,
@@ -575,7 +574,7 @@ fn an_account_initializes_once_even_emptied_and_addressed_through_an_alias() {
                 account_id.blinded(&[6; 32]),
                 PrivateWitness {
                     address_openings: BTreeSet::from([[6; 32]]),
-                    ..init_witness(&keys)
+                    ..keys.init_witness()
                 },
                 &Script::default(),
             ),
@@ -593,7 +592,7 @@ fn a_witness_under_another_key_never_reaches_the_account() {
     let account_id = keys.account_id();
     let under_another_key = PrivateWitness {
         vpk: keys.vpk(),
-        ..init_witness(&test_private_account_keys_2())
+        ..test_private_account_keys_2().init_witness()
     };
     assert_ne!(under_another_key.account_id(), account_id);
 
@@ -643,7 +642,7 @@ fn an_update_from_a_predecessor_never_committed_is_refused() {
     let result = state.transition_from_privacy_preserving_transaction(
         &prove_scripted_at(
             account_id,
-            update_witness(&keys, fabricated, membership_proof),
+            keys.update_witness(fabricated, membership_proof),
             &Script::default(),
         ),
         2,
@@ -669,9 +668,8 @@ fn two_private_pda_family_members_receive_and_spend() {
 
     let funder_id = funder_keys.account_id();
     let funder = Actor::native_balance(funder_id);
-    let alice_pda_id =
-        AccountId::for_private_pda(&proxy_id, &seed, &alice_keys.npk(), &alice_keys.vpk());
-    let bob_pda_id = AccountId::for_private_pda(&proxy_id, &seed, &bob_keys.npk(), &bob_keys.vpk());
+    let alice_pda_id = alice_keys.clone().pda(proxy_id, seed).account_id();
+    let bob_pda_id = bob_keys.clone().pda(proxy_id, seed).account_id();
     let recipient_id = test_public_account_keys_2().account_id();
     let recipient = Actor::native_balance(recipient_id);
     let recipient_signing_key = test_public_account_keys_2();
@@ -870,27 +868,8 @@ fn a_private_balance_decrease_without_the_credential_is_refused_when_proving() {
     let result = execute_and_prove(
         ProvingInput {
             private_witnesses: vec![
-                PrivateWitness {
-                    vpk: sender_keys.vpk(),
-                    random_seed: [0; 32],
-                    kind: WitnessKind::Regular(RegularKey::Nullifying(sender_keys.nsk())),
-                    nullifier: NullifierWitness::Update {
-                        account: sender_account,
-                        membership_proof,
-                    },
-                    address_openings: BTreeSet::new(),
-                    signer_programs: BTreeSet::new(),
-                },
-                PrivateWitness {
-                    vpk: recipient_keys.vpk(),
-                    random_seed: [0; 32],
-                    kind: WitnessKind::Regular(RegularKey::Nullifying(recipient_keys.nsk())),
-                    nullifier: NullifierWitness::Init {
-                        commitment_root: DUMMY_COMMITMENT_HASH,
-                    },
-                    address_openings: BTreeSet::new(),
-                    signer_programs: BTreeSet::new(),
-                },
+                sender_keys.nullifying_update_witness(sender_account, membership_proof),
+                recipient_keys.nullifying_init_witness(),
             ],
             ..proving_input(root(
                 Actor::native_balance(sender_id),
@@ -928,7 +907,7 @@ fn a_forged_echo_is_caught_before_proving() {
     ] {
         let result = execute_and_prove(
             ProvingInput {
-                private_witnesses: vec![init_witness(&keys)],
+                private_witnesses: vec![keys.init_witness()],
                 ..proving_input(root(Actor::new(keys.account_id(), program_id), &field))
             },
             &Simulation::default(),
@@ -959,7 +938,7 @@ fn shadow_program_claims_a_private_pda_it_legitimately_owns() {
 
     let (shadow_id, programs) = shadow_scripted();
 
-    let account_id = AccountId::for_private_pda(&shadow_id, &seed, &keys.npk(), &keys.vpk());
+    let account_id = keys.clone().pda(shadow_id, seed).account_id();
 
     let result = execute_and_prove(
         ProvingInput {
@@ -995,7 +974,7 @@ fn shadow_program_claims_a_regular_private_account_it_legitimately_owns() {
 
     let result = execute_and_prove(
         ProvingInput {
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(root(Actor::new(account_id, shadow_id), &Script::default()))
         },
         &Simulation::default(),
@@ -1026,7 +1005,7 @@ fn a_shadow_programs_public_effect_is_refused_at_settlement() {
     let (output, proof) = execute_and_prove(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(vec![public], []), []),
-            private_witnesses: vec![init_witness(&keys)],
+            private_witnesses: vec![keys.init_witness()],
             ..proving_input(root(public, &Script::write(vec![7; 4])))
         },
         &Simulation::default(),
@@ -1090,8 +1069,7 @@ fn prove_undisclosed(
 ) -> PrivacyPreservingTransaction {
     let keys = test_private_account_keys_1();
     let seed = PdaSeed::new([42; 32]);
-    let account_id =
-        AccountId::for_private_pda(&header_account_id, &seed, &keys.npk(), &keys.vpk());
+    let account_id = keys.clone().pda(header_account_id, seed).account_id();
     let programs = ProgramCatalog::from([(header_account_id, crate::test_methods::scripted())])
         .with_undisclosed(header_account_id, program_header, membership_proof);
 

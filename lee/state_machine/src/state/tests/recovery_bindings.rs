@@ -1,16 +1,11 @@
-use lee_core::{EphemeralSecretKey, PrivateAccountKind, Recipient, RecipientEncryption};
+use lee_core::{EphemeralSecretKey, Recipient, RecipientEncryption};
 
 use super::*;
 use crate::ValidatedStateDiff;
 
 fn recipient(opening: [u8; 32]) -> Recipient {
     let keys = test_private_account_keys_1();
-    Recipient {
-        npk: keys.npk(),
-        vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
-        opening: Some(opening),
-    }
+    keys.recipient(Some(opening))
 }
 
 fn recovery(opening: [u8; 32], esk: u8) -> RecipientEncryption {
@@ -39,7 +34,7 @@ fn a_binding_proved_without_any_private_account_is_kept_for_its_recipient() {
     assert_eq!(bound, &input.bind_recovery());
     assert_eq!(bound.address, recipient([7; 32]).address());
     assert_eq!(
-        Recipient::recover(bound.address, &bound.note, &keys.d, &keys.z),
+        keys.recover(bound.address, &bound.note),
         Some(recipient([7; 32]))
     );
     assert_eq!(state.recovery_binding(bound.address), Some(&bound.note));

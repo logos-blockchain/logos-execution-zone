@@ -9,20 +9,12 @@ use crate::ValidatedStateDiff;
 
 fn sender() -> Actor {
     let keys = test_private_account_keys_1();
-    Actor::new(
-        AccountId::for_regular_private_account(&keys.npk(), &keys.vpk()),
-        scripted_id(),
-    )
+    Actor::new(keys.account_id(), scripted_id())
 }
 
 fn recipient() -> Recipient {
     let keys = test_private_account_keys_2();
-    Recipient {
-        npk: keys.npk(),
-        vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
-        opening: None,
-    }
+    keys.recipient(None)
 }
 
 fn destination() -> Actor {
@@ -52,7 +44,7 @@ fn proven_async_message(
 ) -> Result<(PrivacyPreservingCircuitOutput, Proof), LeeError> {
     execute_and_prove(
         ProvingInput {
-            private_witnesses: vec![init_witness(&test_private_account_keys_1())],
+            private_witnesses: vec![test_private_account_keys_1().init_witness()],
             ..proving_input(root(
                 sender(),
                 &Script::default().send_async(destination(), &Script::write(b"received".to_vec())),
@@ -74,7 +66,7 @@ fn proven_script(
     choose_publications: impl FnMut(&[MessageBody]) -> Result<Vec<PublicationMode>, LeeError>,
 ) -> Result<(PrivacyPreservingCircuitOutput, Proof), LeeError> {
     let input = ProvingInput {
-        private_witnesses: vec![init_witness(&test_private_account_keys_1())],
+        private_witnesses: vec![test_private_account_keys_1().init_witness()],
         ..proving_input(root(sender(), script))
     };
     if given_cross_messages {
@@ -123,19 +115,15 @@ fn a_private_async_message_to_a_private_account_is_sealed_and_received_by_its_re
         panic!("the async message to a private account is sealed");
     };
     let sender_keys = test_private_account_keys_1();
-    assert!(
-        sealed
-            .open(sender_keys.npk(), &sender_keys.d, &sender_keys.z)
-            .is_none()
-    );
-    let (body, opened, rho) = sealed.open(keys.npk(), &keys.d, &keys.z).unwrap();
+    assert!(sender_keys.open(&sealed).is_none());
+    let (body, opened, rho) = keys.open(&sealed).unwrap();
     assert_eq!((body.to, opened), (destination(), recipient()));
 
     let membership_proof = state.get_proof_for_position(position).unwrap();
     let receive = |rho| {
         let proven = execute_and_prove(
             ProvingInput {
-                private_witnesses: vec![init_witness(&keys)],
+                private_witnesses: vec![keys.init_witness()],
                 ..proving_input(TransactionEntry::Async(MessageWitness {
                     body: body.clone(),
                     rho,

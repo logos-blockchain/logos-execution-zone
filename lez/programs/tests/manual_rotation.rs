@@ -15,10 +15,10 @@ use lee::{
     },
     public_transaction,
     signature::{PublicAccountSecret, Signer, initial_key, key_state, program::SetKeyError},
-    test_utils::{TestPrivateKeys, TestSigner, init_witness, no_seal, update_witness},
+    test_utils::{TestPrivateAccount, TestSigner, no_seal},
 };
 use lee_core::{
-    AuthorizationSecretKey, Commitment, Nullifier, ProvingInput, RootCall, SenderPresentation,
+    Commitment, Nullifier, ProvingInput, RootCall, SenderPresentation,
     account::{Actor, ActorState, Nonce},
     execution_state::{Authority, BoundaryStep, PublicExecutionContext, TransactionEntry},
     signing_key::{KeyType, RotationCount, SignatureState, signature_program_id},
@@ -35,12 +35,10 @@ enum Root {
     Fresh,
 }
 
-fn private_keys(seed: u8) -> TestPrivateKeys {
-    TestPrivateKeys {
-        ask: AuthorizationSecretKey([seed; 32]),
-        d: [seed.wrapping_add(1); 32],
-        z: [seed.wrapping_add(2); 32],
-    }
+fn private_keys(seed: u8) -> TestPrivateAccount {
+    let mut viewing_seed = [seed.wrapping_add(1); 64];
+    viewing_seed[32..].fill(seed.wrapping_add(2));
+    TestPrivateAccount::from_parts([seed; 32], viewing_seed)
 }
 
 fn scripted_id() -> AccountId {
@@ -49,7 +47,7 @@ fn scripted_id() -> AccountId {
 
 /// The signature guest deployed at its address, a scripted program for ordinary transactions,
 /// and the root's private account if it exists.
-fn state(keys: &TestPrivateKeys, root: &Root) -> V03State {
+fn state(keys: &TestPrivateAccount, root: &Root) -> V03State {
     let state = V03State::new()
         .with_programs([test_programs::scripted()])
         .with_programs_at([(signature_program_id(), signature_program(), false)]);
@@ -93,7 +91,7 @@ struct Proven {
 /// admitting accounts not yet in state.
 fn prove(
     state: &V03State,
-    keys: &TestPrivateKeys,
+    keys: &TestPrivateAccount,
     root: &Root,
     rotations: &[(&PublicAccountSecret, RotationCount)],
     signers: &[(&TestSigner, Nonce)],
@@ -128,12 +126,12 @@ fn prove(
                 .get_proof_for_commitment(&commitment)
                 .expect("the root's commitment is in state");
             (
-                update_witness(keys, account.clone(), proof),
+                keys.update_witness(account.clone(), proof),
                 Nullifier::for_account_update(&commitment, &keys.nsk()),
             )
         }
         Root::Fresh => (
-            init_witness(keys),
+            keys.init_witness(),
             Nullifier::for_account_initialization(&payer, &keys.nsk()),
         ),
     };
@@ -222,7 +220,7 @@ fn stored_key(state: &V03State, account: AccountId) -> &ActorState {
         .actor_state(signature_program_id())
 }
 
-fn existing_root() -> (TestPrivateKeys, Root) {
+fn existing_root() -> (TestPrivateAccount, Root) {
     (private_keys(13), Root::Existing(Account::funded(100)))
 }
 

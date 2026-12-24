@@ -593,6 +593,8 @@ mod tests {
     /// Full lifecycle: create group, distribute GMS via seal/unseal, verify key agreement.
     #[test]
     fn group_pda_lifecycle() {
+        use lee_core::PrivateAccountKind;
+
         let alice_holder = GroupKeyHolder::new();
         let pda_seed = PdaSeed::new([42_u8; 32]);
 
@@ -614,13 +616,14 @@ mod tests {
         let bob_npk = bob_group_keys.nullifier_public_key;
         assert_eq!(alice_npk, bob_npk);
 
-        let alice_vpk = alice_keys.viewing.public_key;
-        let bob_group_vpk = bob_group_keys.viewing.public_key;
-        let alice_account_id =
-            AccountId::for_private_pda(&TEST_ACTOR, &pda_seed, &alice_npk, &alice_vpk);
-        let bob_account_id =
-            AccountId::for_private_pda(&TEST_ACTOR, &pda_seed, &bob_npk, &bob_group_vpk);
-        assert_eq!(alice_account_id, bob_account_id);
+        let kind = PrivateAccountKind::Pda {
+            account_id: TEST_ACTOR,
+            seed: pda_seed,
+        };
+        assert_eq!(
+            alice_keys.account_id(&kind),
+            bob_group_keys.account_id(&kind)
+        );
     }
 
     /// Same GMS + same derivation seed produces same keys for shared accounts.

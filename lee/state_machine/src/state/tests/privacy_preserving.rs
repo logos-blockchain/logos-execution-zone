@@ -13,7 +13,7 @@ use crate::signature::program::SetKeyError;
 // address.
 struct PrivateRoot {
     state: V03State,
-    keys: TestPrivateKeys,
+    keys: TestPrivateAccount,
     account_id: AccountId,
     pre_account: Account,
 }
@@ -21,7 +21,7 @@ struct PrivateRoot {
 impl PrivateRoot {
     fn new() -> Self {
         let keys = test_private_account_keys_1();
-        let account_id = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+        let account_id = keys.account_id();
         let pre_account = Account::funded(100);
         let state = V03State::new()
             .with_test_programs()
@@ -41,11 +41,10 @@ impl PrivateRoot {
             .expect("the account's commitment must be in state");
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(public_actors, []), []),
-            private_witnesses: vec![update_witness(
-                &self.keys,
-                self.pre_account.clone(),
-                membership_proof,
-            )],
+            private_witnesses: vec![
+                self.keys
+                    .update_witness(self.pre_account.clone(), membership_proof),
+            ],
             ..proving_input(root(Actor::new(self.account_id, scripted_id()), script))
         }
     }
@@ -81,7 +80,7 @@ impl NestedBoundary {
         let proven = execute_and_prove_with_cross_messages(
             ProvingInput {
                 public_context: PublicExecutionContext::new(signed_by(vec![outer, inner], []), []),
-                private_witnesses: vec![init_witness(&keys)],
+                private_witnesses: vec![keys.init_witness()],
                 ..proving_input(root(outer, outer_script))
             },
             vec![
@@ -205,10 +204,8 @@ fn transition_from_privacy_preserving_transaction_private() {
         &state,
     );
 
-    let sender_account_id =
-        AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
-    let recipient_account_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let sender_account_id = sender_keys.account_id();
+    let recipient_account_id = recipient_keys.account_id();
     let expected_new_commitment_1 = Commitment::new(
         &sender_account_id,
         &Account {
@@ -366,8 +363,7 @@ fn a_failing_public_transition_leaves_the_state_untouched() {
     let sender = Actor::native_balance(sender_id);
     let own = Actor::new(AccountId::new([7; 32]), program_id);
     let recipient_keys = test_private_account_keys_1();
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
     let mut state = V03State::new()
         .with_programs([crate::test_methods::scripted()])
         .with_public_account_balances([(sender_id, 10)])
@@ -383,7 +379,7 @@ fn a_failing_public_transition_leaves_the_state_untouched() {
                 signed_by(vec![own, sender], [sender_id]),
                 [sender_id],
             ),
-            private_witnesses: vec![init_witness(&recipient_keys)],
+            private_witnesses: vec![recipient_keys.init_witness()],
             ..proving_input(root(own, &script))
         },
         &Simulation {
@@ -461,8 +457,7 @@ fn transition_from_privacy_preserving_transaction_deshielded() {
         &state,
     );
 
-    let sender_account_id =
-        AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_account_id = sender_keys.account_id();
     let expected_new_commitment = Commitment::new(
         &sender_account_id,
         &Account {
@@ -504,15 +499,14 @@ fn an_unauthorized_public_debit_proves_but_is_refused_at_settlement() {
     let sender_id = test_public_account_keys_1().account_id();
     let sender = Actor::native_balance(sender_id);
     let recipient_keys = test_private_account_keys_1();
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
     let mut state = V03State::new().with_public_account_balances([(sender_id, 100)]);
 
     // An honest prover would refuse the debit; this one assumes its credit without running it.
     let proven = execute_and_prove_with_cross_messages(
         ProvingInput {
             public_context: PublicExecutionContext::new(signed_by(vec![sender], []), []),
-            private_witnesses: vec![init_witness(&recipient_keys)],
+            private_witnesses: vec![recipient_keys.init_witness()],
             ..proving_input(root(sender, &transfer(recipient_id, 10)))
         },
         vec![vec![credit(
@@ -703,10 +697,7 @@ fn inner_transition() -> Script {
 
 fn nested_private() -> Actor {
     let keys = test_private_account_keys_1();
-    Actor::new(
-        AccountId::for_regular_private_account(&keys.npk(), &keys.vpk()),
-        scripted_id(),
-    )
+    Actor::new(keys.account_id(), scripted_id())
 }
 
 fn outer_transition(delivered: &Script) -> Script {
@@ -811,7 +802,7 @@ fn a_public_transition_departing_from_its_predicted_cross_message_is_rejected_an
 
 /// A state holding `victim` at nonce and rotation count 3, and a private payer that can run a
 /// planted guest at the signature address.
-fn set_key_setup(victim: &TestSigner) -> (V03State, TestPrivateKeys, Account) {
+fn set_key_setup(victim: &TestSigner) -> (V03State, TestPrivateAccount, Account) {
     let keys = test_private_account_keys_1();
     let pre_account = Account::funded(100);
     let mut state = V03State::new()
@@ -837,13 +828,13 @@ fn set_key_setup(victim: &TestSigner) -> (V03State, TestPrivateKeys, Account) {
 /// victim's signature actor, proven against `state`, with `signers` as its public signers.
 fn private_set_key(
     state: &V03State,
-    keys: &TestPrivateKeys,
+    keys: &TestPrivateAccount,
     pre_account: Account,
     victim: &TestSigner,
     (rotation_count, next): (RotationCount, SigningKeyState),
     signers: &[(&TestSigner, Nonce)],
 ) -> PrivacyPreservingTransaction {
-    let payer = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+    let payer = keys.account_id();
     let target = Actor::new(victim.account_id(), signature_program_id());
     let script = Script::default().send_sync(
         target,
@@ -864,7 +855,7 @@ fn private_set_key(
                 ),
                 signers.iter().map(|(signer, _)| signer.account_id()),
             ),
-            private_witnesses: vec![update_witness(keys, pre_account, membership_proof)],
+            private_witnesses: vec![keys.update_witness(pre_account, membership_proof)],
             ..proving_input(root(Actor::new(payer, signature_program_id()), &script))
         },
         &Simulation {
