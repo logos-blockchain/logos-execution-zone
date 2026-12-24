@@ -16,6 +16,7 @@ actor = [
   "dep:tracing",
   "dep:rand",
   "dep:trait-set",
+  "dep:async-trait",
 ]
 # Adds mock actor implementation.
 mock = ["sequencer_actors_common/mock", "dep:mockall"]
@@ -41,6 +42,11 @@ url = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 mockall = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+
+# A cfg, not a feature: it links the host's `lp_*` C ABI, which `--all-features` builds can't.
+[target.'cfg(lez_module_backend)'.dependencies]
+logos-blockchain-zone-sdk-module-backend.workspace = true
 
 [dev-dependencies]
 sequencer_storage_actor = { workspace = true, features = [
