@@ -149,6 +149,7 @@ mod inner {
                             )
                             .unwrap(),
                             sequencer_stake_core::SequencerEntry {
+                                serial: 0,
                                 account_id: AccountId::new([seed; 32]),
                                 total_staked: 10,
                                 pending_unstake: None,
@@ -157,6 +158,7 @@ mod inner {
                     })
                     .collect();
                 let config = sequencer_stake_core::SequencerStakeConfig {
+                    next_serial: 0,
                     channel_params: Some(sequencer_stake_core::ChannelParams {
                         minimum_sequencer_stake: 1,
                         posting_timeframe: 1,

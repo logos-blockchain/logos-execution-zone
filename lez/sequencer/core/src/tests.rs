@@ -5331,16 +5331,25 @@ fn slashable_state(
 
 /// An approval signed by `seed`'s channel signing key.
 fn test_approval(
+    state: &V03State,
     seed: u8,
     sequencer_key: sequencer_stake_core::SequencerKey,
 ) -> sequencer_stake_core::SlashApproval {
-    test_approval_on(TEST_CHANNEL_ID, TEST_STAKE_SALT, seed, sequencer_key)
+    let serial = stake_entry(state, sequencer_key).map_or(0, |entry| entry.serial);
+    test_approval_on(
+        TEST_CHANNEL_ID,
+        TEST_STAKE_SALT,
+        serial,
+        seed,
+        sequencer_key,
+    )
 }
 
 /// The same, over `channel_id` and `salt` instead of the chain's own.
 fn test_approval_on(
     channel_id: [u8; 32],
     salt: [u8; 32],
+    serial: u64,
     seed: u8,
     sequencer_key: sequencer_stake_core::SequencerKey,
 ) -> sequencer_stake_core::SlashApproval {
@@ -5349,6 +5358,7 @@ fn test_approval_on(
         channel_id,
         salt,
         sequencer_key,
+        serial,
         TEST_INSCRIPTION,
     );
     sequencer_stake_core::SlashApproval {
@@ -5386,8 +5396,8 @@ fn a_slash_burns_the_tracked_stake_to_the_sink() {
         ownership_id,
         sequencer_key,
         vec![
-            test_approval(0x45, sequencer_key),
-            test_approval(0x46, sequencer_key),
+            test_approval(&state, 0x45, sequencer_key),
+            test_approval(&state, 0x46, sequencer_key),
         ],
     );
     state
@@ -5443,8 +5453,8 @@ fn a_slash_burns_from_funds_carrying_a_stranger_actor_state() {
         ownership_id,
         sequencer_key,
         vec![
-            test_approval(0x45, sequencer_key),
-            test_approval(0x46, sequencer_key),
+            test_approval(&state, 0x45, sequencer_key),
+            test_approval(&state, 0x46, sequencer_key),
         ],
     );
     state
@@ -5586,8 +5596,8 @@ fn a_slash_claws_back_a_pending_unstake() {
         ownership_id,
         sequencer_key,
         vec![
-            test_approval(0x45, sequencer_key),
-            test_approval(0x46, sequencer_key),
+            test_approval(&state, 0x45, sequencer_key),
+            test_approval(&state, 0x46, sequencer_key),
         ],
     );
     state
@@ -5678,8 +5688,8 @@ fn a_slashed_key_cannot_stake_again_nor_release_an_old_unstake_request() {
         ownership_id,
         sequencer_key,
         vec![
-            test_approval(0x45, sequencer_key),
-            test_approval(0x46, sequencer_key),
+            test_approval(&state, 0x45, sequencer_key),
+            test_approval(&state, 0x46, sequencer_key),
         ],
     );
     state
@@ -5717,6 +5727,9 @@ fn a_slashed_key_cannot_stake_again_nor_release_an_old_unstake_request() {
 fn a_released_unstake_request_never_releases_a_restake() {
     let amount = system_accounts::DEFAULT_MINIMUM_SEQUENCER_STAKE;
     let (mut state, sequencer_key, ownership_id, ownership_key) = slashable_state(amount);
+    let first_serial = stake_entry(&state, sequencer_key)
+        .expect("the key is staked")
+        .serial;
     let destination = signed_destination(&mut state, 80);
     let request = unstake_request_transaction(
         &state,
@@ -5762,9 +5775,15 @@ fn a_released_unstake_request_never_releases_a_restake() {
         ),
         amount
     );
+    let restaked = stake_entry(&state, sequencer_key).expect("the key staked again");
+    assert_ne!(
+        restaked.serial, first_serial,
+        "a new stake takes a new serial"
+    );
     assert_eq!(
-        stake_entry(&state, sequencer_key),
+        Some(restaked),
         Some(sequencer_stake_core::SequencerEntry {
+            serial: restaked.serial,
             account_id: ownership_id,
             total_staked: amount,
             pending_unstake: None,
@@ -5964,6 +5983,7 @@ fn a_privately_owned_and_funded_stake_is_slashed_without_its_owners_witness() {
     assert_eq!(
         stake_entry(&state, offender),
         Some(sequencer_stake_core::SequencerEntry {
+            serial: stake_entry(&state, offender).map_or(0, |entry| entry.serial),
             account_id: ownership_id,
             total_staked: amount,
             pending_unstake: None,
@@ -5975,7 +5995,10 @@ fn a_privately_owned_and_funded_stake_is_slashed_without_its_owners_witness() {
     let slash = slash_transaction(
         ownership_id,
         offender,
-        vec![test_approval(0x45, offender), test_approval(0x46, offender)],
+        vec![
+            test_approval(&state, 0x45, offender),
+            test_approval(&state, 0x46, offender),
+        ],
     );
     // Nothing the owner holds is read or signed.
     assert!(!slash.affected_public_account_ids().contains(&ownership_id));
@@ -6232,7 +6255,8 @@ async fn a_slash_lands_over_a_pending_partial_unstake() {
         crate::committee_discovery::read_config(state).expect("genesis writes the stake config")
     };
     let channel_id = config.channel_id.expect("genesis sets the channel id");
-    let approval = test_approval_on(channel_id, config.salt, 0x45, offender);
+    let serial = config.entries[&offender].serial;
+    let approval = test_approval_on(channel_id, config.salt, serial, 0x45, offender);
 
     let slasher = sequencer.slasher_ref.clone();
     slasher
@@ -6251,6 +6275,7 @@ async fn a_slash_lands_over_a_pending_partial_unstake() {
         .unwrap();
     slasher
         .ask(sequencer_slasher_actor::protocol::Approval {
+            serial,
             offence: sequencer_slasher_actor::protocol::Offence {
                 offender,
                 inscription: TEST_INSCRIPTION,
@@ -6641,7 +6666,8 @@ async fn a_slash_of_a_fully_pending_stake_is_not_a_release() {
         crate::committee_discovery::read_config(state).expect("genesis writes the stake config")
     };
     let channel_id = config.channel_id.expect("genesis sets the channel id");
-    let approval = test_approval_on(channel_id, config.salt, 0x45, offender);
+    let serial = config.entries[&offender].serial;
+    let approval = test_approval_on(channel_id, config.salt, serial, 0x45, offender);
 
     let slasher = sequencer.slasher_ref.clone();
     slasher
@@ -6660,6 +6686,7 @@ async fn a_slash_of_a_fully_pending_stake_is_not_a_release() {
         .unwrap();
     slasher
         .ask(sequencer_slasher_actor::protocol::Approval {
+            serial,
             offence: sequencer_slasher_actor::protocol::Offence {
                 offender,
                 inscription: TEST_INSCRIPTION,
@@ -6729,7 +6756,11 @@ fn a_committee_of_three_takes_two_approvals_to_slash() {
     let ownership_id = committee_ownership(seeds[0]).0;
     let offender = test_sequencer_key(seeds[0]);
 
-    let one = slash_transaction(ownership_id, offender, vec![test_approval(0x45, offender)]);
+    let one = slash_transaction(
+        ownership_id,
+        offender,
+        vec![test_approval(&state, 0x45, offender)],
+    );
     assert!(
         state
             .transition_from_public_transaction(&one, 4, 0)
@@ -6740,7 +6771,10 @@ fn a_committee_of_three_takes_two_approvals_to_slash() {
     let two = slash_transaction(
         ownership_id,
         offender,
-        vec![test_approval(0x45, offender), test_approval(0x46, offender)],
+        vec![
+            test_approval(&state, 0x45, offender),
+            test_approval(&state, 0x46, offender),
+        ],
     );
     state
         .transition_from_public_transaction(&two, 4, 0)
@@ -6819,8 +6853,20 @@ fn an_approval_signed_over_another_channel_does_not_slash() {
             ownership_id,
             offender,
             vec![
-                test_approval_on(channel_id, salt, 0x45, offender),
-                test_approval_on(channel_id, salt, 0x46, offender),
+                test_approval_on(
+                    channel_id,
+                    salt,
+                    stake_entry(&state, offender).map_or(0, |entry| entry.serial),
+                    0x45,
+                    offender,
+                ),
+                test_approval_on(
+                    channel_id,
+                    salt,
+                    stake_entry(&state, offender).map_or(0, |entry| entry.serial),
+                    0x46,
+                    offender,
+                ),
             ],
         );
         assert!(
@@ -6844,7 +6890,10 @@ fn an_approval_signed_over_another_channel_does_not_slash() {
     let here = slash_transaction(
         ownership_id,
         offender,
-        vec![test_approval(0x45, offender), test_approval(0x46, offender)],
+        vec![
+            test_approval(&state, 0x45, offender),
+            test_approval(&state, 0x46, offender),
+        ],
     );
     state
         .transition_from_public_transaction(&here, 4, 0)
@@ -6880,7 +6929,11 @@ fn a_sequencer_on_its_way_out_neither_approves_nor_raises_the_threshold() {
         .transition_from_public_transaction(&exit, 5, 0)
         .expect("UnstakeRequest should succeed");
 
-    let by_leaver = slash_transaction(ownership_id, offender, vec![test_approval(0x47, offender)]);
+    let by_leaver = slash_transaction(
+        ownership_id,
+        offender,
+        vec![test_approval(&state, 0x47, offender)],
+    );
     assert!(
         state
             .transition_from_public_transaction(&by_leaver, 6, 0)
@@ -6888,8 +6941,11 @@ fn a_sequencer_on_its_way_out_neither_approves_nor_raises_the_threshold() {
         "a key with nothing left staked must not approve a burn"
     );
 
-    let by_one_peer =
-        slash_transaction(ownership_id, offender, vec![test_approval(0x45, offender)]);
+    let by_one_peer = slash_transaction(
+        ownership_id,
+        offender,
+        vec![test_approval(&state, 0x45, offender)],
+    );
     assert!(
         state
             .transition_from_public_transaction(&by_one_peer, 6, 0)
@@ -6902,7 +6958,10 @@ fn a_sequencer_on_its_way_out_neither_approves_nor_raises_the_threshold() {
     let by_two_peers = slash_transaction(
         ownership_id,
         offender,
-        vec![test_approval(0x45, offender), test_approval(0x46, offender)],
+        vec![
+            test_approval(&state, 0x45, offender),
+            test_approval(&state, 0x46, offender),
+        ],
     );
     state
         .transition_from_public_transaction(&by_two_peers, 6, 0)
@@ -6935,7 +6994,7 @@ fn a_slash_without_enough_approvals_is_rejected() {
     let outsider = slash_transaction(
         ownership_id,
         sequencer_key,
-        vec![test_approval(0x55, sequencer_key)],
+        vec![test_approval(&state, 0x55, sequencer_key)],
     );
     assert!(
         state
@@ -6944,13 +7003,14 @@ fn a_slash_without_enough_approvals_is_rejected() {
     );
 
     // Nor an accredited signer over a different inscription.
-    let mut wrong_inscription = test_approval(0x44, sequencer_key);
+    let mut wrong_inscription = test_approval(&state, 0x44, sequencer_key);
     wrong_inscription.signature = {
         let key = Ed25519Key::from_bytes(&[0x44; 32]);
         let message = sequencer_stake_core::slash_approval_message(
             TEST_CHANNEL_ID,
             TEST_STAKE_SALT,
             sequencer_key,
+            stake_entry(&state, sequencer_key).map_or(0, |entry| entry.serial),
             [0xFF; 32],
         );
         key.sign_payload(&message).to_bytes().to_vec()
@@ -7516,6 +7576,7 @@ async fn an_approved_change_has_room_in_a_full_block() {
         committee.entries.insert(
             peer_key,
             sequencer_stake_core::SequencerEntry {
+                serial: 0,
                 account_id: AccountId::new([0x52; 32]),
                 total_staked: minimum_stake,
                 pending_unstake: None,

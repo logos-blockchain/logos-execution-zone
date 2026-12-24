@@ -290,9 +290,10 @@ pub struct SequencerStakeConfig {
     pub entries: BTreeMap<SequencerKey, SequencerEntry>,
     /// Each key's standing [`Message::VoteChannelParams`] vote.
     pub params_votes: BTreeMap<SequencerKey, ChannelParams>,
-    /// Keys a [`Message::Slash`] removed. None may stake again, or the approvals that slashed
-    /// it would slash it again.
+    /// Keys a [`Message::Slash`] removed. None may stake again.
     pub slashed: BTreeSet<SequencerKey>,
+    /// The serial the next new entry takes.
+    pub next_serial: u64,
 }
 
 impl SequencerStakeConfig {
@@ -351,6 +352,8 @@ pub struct SequencerEntry {
     pub account_id: AccountId,
     pub total_staked: Balance,
     pub pending_unstake: Option<PendingUnstake>,
+    /// Never reused, so a slash approval binds this stake and not a later one of the same key.
+    pub serial: u64,
 }
 
 impl SequencerEntry {
@@ -415,21 +418,22 @@ const fn two_thirds_rounded_up(n: usize) -> usize {
 
 /// Bytes an approver signs.
 ///
-/// The channel id and the genesis salt keep the approval to one zone and
-/// the inscription names the offence. Nothing here makes it single use: a slashed key never
-/// stakes again, so no second `Slash` finds an entry to burn.
+/// The channel id and the genesis salt keep the approval to one zone, `serial` to the offender's
+/// current stake, and the inscription names the offence.
 #[must_use]
 pub fn slash_approval_message(
     channel_id: [u8; 32],
     salt: [u8; 32],
     sequencer_key: SequencerKey,
+    serial: u64,
     inscription: [u8; 32],
 ) -> Vec<u8> {
-    let mut message = Vec::with_capacity(160);
+    let mut message = Vec::with_capacity(168);
     message.extend_from_slice(&SLASH_APPROVAL_DOMAIN);
     message.extend_from_slice(&channel_id);
     message.extend_from_slice(&salt);
     message.extend_from_slice(&sequencer_key.to_bytes());
+    message.extend_from_slice(&serial.to_le_bytes());
     message.extend_from_slice(&inscription);
     message
 }
@@ -564,12 +568,14 @@ mod tests {
         entries.insert(
             test_key(1),
             SequencerEntry {
+                serial: 0,
                 account_id: test_destination(),
                 total_staked: 1_000_000,
                 pending_unstake: None,
             },
         );
         SequencerStakeConfig {
+            next_serial: 0,
             channel_params: Some(ChannelParams {
                 minimum_sequencer_stake: 1_000_000,
                 posting_timeframe: 300,
@@ -620,6 +626,7 @@ mod tests {
 
     fn entry(total_staked: u128, pending: u128) -> SequencerEntry {
         SequencerEntry {
+            serial: 0,
             account_id: test_destination(),
             total_staked,
             pending_unstake: (pending > 0).then_some(PendingUnstake {
@@ -782,6 +789,7 @@ mod tests {
         )
         .expect("valid key");
         let config = SequencerStakeConfig {
+            next_serial: 0,
             channel_params: Some(ChannelParams {
                 minimum_sequencer_stake: 1_000,
                 posting_timeframe: 300,
