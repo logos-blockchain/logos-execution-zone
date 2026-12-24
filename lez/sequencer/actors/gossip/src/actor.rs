@@ -38,11 +38,13 @@ use tokio::select;
 
 use self::{
     bootstrap::{BootstrapPeers, embedded_peer_id},
+    listener::Listener,
     seen_cache::SeenCache,
 };
 use crate::protocol::{GetConnectedPeers, Publish, PublishConfig, RetryBootstrap};
 
 mod bootstrap;
+mod listener;
 mod seen_cache;
 #[cfg(test)]
 mod tests;
@@ -120,6 +122,7 @@ pub struct GossipActor {
     max_block_size: u64,
     submit: IngestSubmit,
     bootstrap: BootstrapPeers,
+    listener: Listener,
     /// Local transactions whose publish failed, retried when a peer
     /// subscribes to the topic; the oldest is dropped on overflow.
     pending_publish: BoundedVecDeque<LeeTransaction>,
@@ -302,12 +305,14 @@ impl GossipActor {
             .subscribe(&config_topic)
             .context("Failed to subscribe to gossip channel-config topic")?;
 
-        swarm
-            .listen_on(listen_addr)
+        let listener_id = swarm
+            .listen_on(listen_addr.clone())
             .context("Failed to listen on gossip address")?;
 
         // Fail fast on bind errors: wait for the first listen address.
-        let listen_addrs = wait_for_listen_addr(&mut swarm).await?;
+        let bound_addr = wait_for_listen_addr(&mut swarm).await?;
+        let listener = Listener::new(&listen_addr, &bound_addr, listener_id);
+        let listen_addrs = vec![bound_addr];
         tracing::info!(?listen_addrs, peer_id = %local_peer_id, "Gossip listening");
 
         // Kademlia can't route to an address without a known peer id.
@@ -348,6 +353,7 @@ impl GossipActor {
             max_block_size: MAX_PUBLISHABLE_BLOCK_SIZE,
             submit,
             bootstrap,
+            listener,
             pending_publish: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
             pending_approvals: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
             pending_system_approvals: BoundedVecDeque::new(PENDING_PUBLISH_CAPACITY),
@@ -490,6 +496,7 @@ impl GossipActor {
                 ..
             } => {
                 tracing::debug!(%peer_id, %connection_id, ?endpoint, %num_established, "Gossip connection opened");
+                self.listener.on_connected();
                 self.bootstrap
                     .on_connected(connection_id, peer_id, Instant::now());
                 if self.connected.insert(peer_id) {
@@ -535,6 +542,7 @@ impl GossipActor {
             } => {
                 tracing::debug!(?peer_id, %connection_id, %error, "Failed to connect to gossip peer");
                 on_bootstrap_dial_failed(&mut self.bootstrap, connection_id, &error);
+                self.replace_silent_listener();
             }
             SwarmEvent::NewListenAddr { address, .. } => {
                 tracing::info!(%address, "Gossip listening on a new address");
@@ -546,9 +554,16 @@ impl GossipActor {
                 tracing::warn!(%error, "Gossip listener error");
             }
             SwarmEvent::ListenerClosed {
-                addresses, reason, ..
+                listener_id,
+                addresses,
+                reason,
             } => {
-                tracing::error!(?addresses, ?reason, "Gossip listener closed");
+                tracing::warn!(
+                    ?addresses,
+                    ?reason,
+                    "Gossip listener closed, binding it again"
+                );
+                self.listener.on_closed(listener_id, Instant::now());
             }
             SwarmEvent::Behaviour(behaviour_event) => {
                 self.on_behaviour_event(behaviour_event, gossip);
@@ -1004,6 +1019,32 @@ impl GossipActor {
         }
     }
 
+    /// `ListenerClosed` binds it again.
+    fn replace_silent_listener(&mut self) {
+        if !self.connected.is_empty() || !self.bootstrap.is_unanswered() {
+            return;
+        }
+        if let Some(id) = self.listener.take_due(Instant::now()) {
+            tracing::warn!(
+                address = %self.listener.addr(),
+                "No gossip peer answers, replacing the socket in case it is dead"
+            );
+            self.swarm_mut().remove_listener(id);
+        }
+    }
+
+    fn rebind_listener(&mut self) {
+        let addr = self.listener.addr().clone();
+        match self.swarm_mut().listen_on(addr.clone()) {
+            Ok(id) => self.listener.on_bound(id),
+            Err(error) => {
+                if self.listener.on_bind_failed(Instant::now()) {
+                    tracing::warn!(%addr, %error, "Still cannot bind the gossip listener again");
+                }
+            }
+        }
+    }
+
     fn next_bootstrap_dial(&self) -> Option<Instant> {
         let swarm = self.swarm.as_ref()?;
         self.bootstrap.next_due(|peer| swarm.is_connected(peer))
@@ -1036,8 +1077,8 @@ impl Actor for GossipActor {
         Ok(args)
     }
 
-    /// The swarm drive loop: swarm events and bootstrap redials are handled inline; a mailbox
-    /// signal (message or stop) is handed back to kameo.
+    /// The swarm drive loop: swarm events, bootstrap redials and rebinds are handled inline; a
+    /// mailbox signal (message or stop) is handed back to kameo.
     #[expect(
         clippy::integer_division_remainder_used,
         reason = "Generated by select! macro, can't be easily rewritten to avoid this lint"
@@ -1049,9 +1090,11 @@ impl Actor for GossipActor {
     ) -> Result<Option<Signal<Self>>, Infallible> {
         loop {
             let next_bootstrap_dial = self.next_bootstrap_dial();
+            let rebind_at = self.listener.bind_at();
             select! {
                 signal = mailbox_rx.recv() => return Ok(signal),
                 () = sleep_until(next_bootstrap_dial) => self.dial_bootstrap_peers(),
+                () = sleep_until(rebind_at) => self.rebind_listener(),
                 event = self.swarm_mut().select_next_some() => self.on_swarm_event(event, &actor_ref),
             }
         }
@@ -1300,13 +1343,13 @@ pub fn spawn_gossip_outage_watchdog(actor_ref: ActorRef<GossipActor>) -> Watchdo
     clippy::wildcard_enum_match_arm,
     reason = "SwarmEvent is non_exhaustive; only startup listener events are handled here"
 )]
-async fn wait_for_listen_addr(swarm: &mut Swarm<GossipBehaviour>) -> Result<Vec<Multiaddr>> {
+async fn wait_for_listen_addr(swarm: &mut Swarm<GossipBehaviour>) -> Result<Multiaddr> {
     let deadline = tokio::time::sleep(LISTEN_TIMEOUT);
     tokio::pin!(deadline);
     loop {
         tokio::select! {
             event = swarm.select_next_some() => match event {
-                SwarmEvent::NewListenAddr { address, .. } => return Ok(vec![address]),
+                SwarmEvent::NewListenAddr { address, .. } => return Ok(address),
                 SwarmEvent::ListenerError { error, .. } => {
                     anyhow::bail!("Gossip listener error during startup: {error}");
                 }

@@ -1,6 +1,10 @@
 use std::{
+    collections::{HashMap, hash_map::Entry},
     convert::Infallible,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -37,6 +41,7 @@ use crate::protocol::{GetConnectedPeers, Publish, PublishConfig};
 
 const CHANNEL: [u8; 32] = [1; 32];
 const SALT: [u8; 32] = [2; 32];
+const MAX_DATAGRAM: usize = 0x1_0000;
 
 /// A spawned gossip actor plus the identity captured before spawning.
 struct TestNode {
@@ -121,6 +126,34 @@ impl Message<CloseBefore> for GossipActor {
             self.swarm_mut()
                 .close_connection(ConnectionId::new_unchecked(older));
         }
+    }
+}
+
+struct IsUnanswered;
+
+impl Message<IsUnanswered> for GossipActor {
+    type Reply = bool;
+
+    async fn handle(
+        &mut self,
+        IsUnanswered: IsUnanswered,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.bootstrap.is_unanswered()
+    }
+}
+
+struct BoundListener;
+
+impl Message<BoundListener> for GossipActor {
+    type Reply = Option<String>;
+
+    async fn handle(
+        &mut self,
+        BoundListener: BoundListener,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.listener.id().map(|id| id.to_string())
     }
 }
 
@@ -644,6 +677,18 @@ async fn a_bootstrap_peer_restarted_with_a_new_identity_is_redialed() {
     node_returns_to_a_restarted_bootstrap_peer([23; 32]).await;
 }
 
+async fn bound_listener(node: &TestNode) -> Option<String> {
+    node.actor_ref.ask(BoundListener).await.unwrap()
+}
+
+async fn listener_is_replaced(node: &TestNode, old: Option<&String>) -> bool {
+    wait_for(Duration::from_secs(60), async || {
+        let current = bound_listener(node).await;
+        current.is_some() && current.as_ref() != old
+    })
+    .await
+}
+
 async fn is_connected(node: &TestNode, peer: [u8; 32]) -> bool {
     wait_for(Duration::from_secs(60), async || {
         node.connected_peers().await.contains(&pubkey(peer))
@@ -683,6 +728,25 @@ async fn assert_deliver_to_each_other(
 }
 
 #[tokio::test]
+async fn a_node_whose_peers_were_all_down_is_reached_and_reaches_them() {
+    let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let bootstrap_addr: libp2p::Multiaddr = format!("/ip4/127.0.0.1/udp/{port}/quic-v1")
+        .parse()
+        .unwrap();
+    let (node, mut node_sinks) = start_node([34; 32], vec![bootstrap_addr.clone()]).await;
+    let old = bound_listener(&node).await;
+    assert!(listener_is_replaced(&node, old.as_ref()).await);
+
+    drop(silent);
+    let (late, mut late_sinks) = start_node_at(bootstrap_addr, [35; 32]).await;
+    assert!(is_connected(&node, [35; 32]).await);
+    assert_deliver_to_each_other((&node, &mut node_sinks), (&late, &mut late_sinks)).await;
+    let (inbound, _inbound_sinks) = start_node([27; 32], node.listen_addrs.clone()).await;
+    assert!(is_connected(&inbound, [34; 32]).await);
+}
+
+#[tokio::test]
 async fn a_peer_reconnects_when_only_its_second_connection_is_left() {
     let (peer, mut peer_sinks) = start_node([24; 32], vec![]).await;
     let addr = peer.listen_addrs[0].clone();
@@ -701,6 +765,99 @@ async fn a_peer_reconnects_when_only_its_second_connection_is_left() {
     assert!(connects_anew(&node, old.as_ref()).await);
     assert!(is_connected(&node, [24; 32]).await);
     assert_deliver_to_each_other((&node, &mut node_sinks), (&peer, &mut peer_sinks)).await;
+}
+
+#[tokio::test]
+async fn a_peer_back_before_its_old_connection_timed_out_gets_gossip() {
+    let (survivor, mut survivor_sinks) = start_node([42; 32], vec![]).await;
+    let addr = survivor.listen_addrs[0].clone();
+    let is_cut = Arc::new(AtomicBool::new(false));
+    let relay = relay(([127, 0, 0, 1], udp_port(&addr)).into(), {
+        let is_cut = Arc::clone(&is_cut);
+        move |_| is_cut.load(Ordering::Relaxed)
+    })
+    .await;
+    let relay_addr = format!("/ip4/127.0.0.1/udp/{}/quic-v1", relay.port());
+    let (crashed, _crashed_sinks) = start_node([43; 32], vec![relay_addr.parse().unwrap()]).await;
+    assert!(is_connected(&survivor, [43; 32]).await);
+
+    is_cut.store(true, Ordering::Relaxed);
+    crashed.actor_ref.kill();
+    crashed.actor_ref.wait_for_shutdown().await;
+    let (back, mut back_sinks) = start_node([43; 32], vec![addr]).await;
+    assert!(is_connected(&back, [42; 32]).await);
+    let old = first_connection(&back).await;
+    assert!(connects_anew(&back, old.as_ref()).await);
+    assert!(is_connected(&back, [42; 32]).await);
+    assert_deliver_to_each_other((&back, &mut back_sinks), (&survivor, &mut survivor_sinks)).await;
+}
+
+#[tokio::test]
+async fn a_listener_is_kept_while_any_peer_is_connected() {
+    let (bootstrap, _bootstrap_sinks) = start_node([28; 32], vec![]).await;
+    let missing = "/ip4/127.0.0.1/udp/1/quic-v1".parse().unwrap();
+    let (node, _node_sinks) =
+        start_node([29; 32], vec![missing, bootstrap.listen_addrs[0].clone()]).await;
+    let old = bound_listener(&node).await;
+    assert!(is_connected(&node, [28; 32]).await);
+    assert!(
+        wait_for(Duration::from_secs(60), async || {
+            node.actor_ref.ask(IsUnanswered).await.unwrap()
+        })
+        .await
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(bound_listener(&node).await, old);
+}
+
+async fn relay(
+    target: std::net::SocketAddr,
+    mut drops: impl FnMut(std::net::SocketAddr) -> bool + Send + 'static,
+) -> std::net::SocketAddr {
+    let relay = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let relay_addr = relay.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut upstreams = HashMap::<std::net::SocketAddr, Arc<UdpSocket>>::new();
+        let mut packet = vec![0; MAX_DATAGRAM];
+        while let Ok((len, sender)) = relay.recv_from(&mut packet).await {
+            if drops(sender) {
+                continue;
+            }
+            if let Entry::Vacant(entry) = upstreams.entry(sender) {
+                let upstream = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+                upstream.connect(target).await.unwrap();
+                entry.insert(Arc::clone(&upstream));
+                let relay = Arc::clone(&relay);
+                tokio::spawn(async move {
+                    let mut reply = vec![0; MAX_DATAGRAM];
+                    while let Ok(reply_len) = upstream.recv(&mut reply).await {
+                        _ = relay.send_to(&reply[..reply_len], sender).await;
+                    }
+                });
+            }
+            _ = upstreams[&sender].send(&packet[..len]).await;
+        }
+    });
+    relay_addr
+}
+
+#[tokio::test]
+async fn a_node_whose_port_died_reaches_its_peers_from_another() {
+    let (bootstrap, mut bootstrap_sinks) = start_node([30; 32], vec![]).await;
+    let port = udp_port(&bootstrap.listen_addrs[0]);
+    let mut dead = None;
+    let relay = relay(([127, 0, 0, 1], port).into(), move |sender| {
+        *dead.get_or_insert(sender) == sender
+    })
+    .await;
+    let relay_addr = format!("/ip4/127.0.0.1/udp/{}/quic-v1", relay.port());
+    let (node, mut node_sinks) = start_node([31; 32], vec![relay_addr.parse().unwrap()]).await;
+    let old = bound_listener(&node).await;
+
+    assert!(listener_is_replaced(&node, old.as_ref()).await);
+    assert!(is_connected(&node, [30; 32]).await);
+    assert_deliver_to_each_other((&node, &mut node_sinks), (&bootstrap, &mut bootstrap_sinks))
+        .await;
 }
 
 #[tokio::test]

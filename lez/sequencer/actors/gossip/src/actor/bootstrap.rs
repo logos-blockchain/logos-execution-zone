@@ -11,6 +11,8 @@ const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// A connection that ends sooner counts as a failure.
 const STABLE_AFTER: Duration = Duration::from_secs(60);
+/// Dials in a row without an answer after which the listener's socket may be dead.
+const SUSPECT_AFTER: u32 = 3;
 const WARN_AFTER: u32 = 6;
 /// Wait while Kademlia is already dialing the peer.
 const BUSY_DELAY: Duration = Duration::from_secs(5);
@@ -25,6 +27,7 @@ struct BootstrapPeer {
     dialing: Option<ConnectionId>,
     connected_since: Option<Instant>,
     failures: u32,
+    failed_dials: u32,
     is_reported: bool,
     next_attempt: Instant,
 }
@@ -58,6 +61,7 @@ impl BootstrapPeers {
                     dialing: None,
                     connected_since: None,
                     failures: 0,
+                    failed_dials: 0,
                     is_reported: false,
                     next_attempt: now,
                 })
@@ -91,13 +95,22 @@ impl BootstrapPeers {
             .iter()
             .position(|peer| peer.next_attempt <= now && self.is_missing(peer, &is_connected))?;
         let peer = self.0.get_mut(index)?;
-        let opts = match peer.configured_id {
-            Some(id) => DialOpts::peer_id(id)
-                .addresses(vec![peer.addr.clone()])
-                .build(),
-            None => DialOpts::unknown_peer_id()
-                .address(peer.addr.clone())
-                .build(),
+        // Replacing the listener did not help, so its port may be the problem.
+        let from_new_port = peer.failed_dials > SUSPECT_AFTER;
+        let opts = if let Some(id) = peer.configured_id {
+            let opts = DialOpts::peer_id(id).addresses(vec![peer.addr.clone()]);
+            if from_new_port {
+                opts.allocate_new_port().build()
+            } else {
+                opts.build()
+            }
+        } else {
+            let opts = DialOpts::unknown_peer_id().address(peer.addr.clone());
+            if from_new_port {
+                opts.allocate_new_port().build()
+            } else {
+                opts.build()
+            }
         };
         peer.dialing = Some(opts.connection_id());
         Some(opts)
@@ -110,9 +123,14 @@ impl BootstrapPeers {
                 peer.learned_id = Some(peer_id);
             }
             if peer.id() == Some(peer_id) {
+                peer.failed_dials = 0;
                 peer.connected_since.get_or_insert(now);
             }
         }
+    }
+
+    pub fn is_unanswered(&self) -> bool {
+        self.0.iter().any(|peer| peer.failed_dials >= SUSPECT_AFTER)
     }
 
     pub fn on_disconnected(&mut self, peer_id: PeerId, now: Instant) {
@@ -157,6 +175,10 @@ impl BootstrapPeers {
             peer.wait(now, BUSY_DELAY);
             None
         } else {
+            // A peer with another id still answered.
+            if !matches!(error, DialError::WrongPeerId { .. }) {
+                peer.failed_dials = peer.failed_dials.saturating_add(1);
+            }
             peer.fail(now);
             let is_due = peer.failures >= WARN_AFTER && !peer.is_reported;
             peer.is_reported |= is_due;
@@ -308,6 +330,32 @@ mod tests {
     }
 
     #[test]
+    fn only_dials_without_an_answer_put_the_socket_in_doubt() {
+        let mut now = Instant::now();
+        let mut peers = peers(&[HOST], now);
+        let wrong_id = DialError::WrongPeerId {
+            obtained: PeerId::random(),
+            address: HOST.parse().unwrap(),
+        };
+        for _ in 0..5 {
+            let connection = dial(&mut peers, now).unwrap();
+            peers.on_dial_failed(connection, &wrong_id, now);
+            now = after(now, MAX_BACKOFF);
+        }
+        assert!(!peers.is_unanswered());
+        for _ in 0..SUSPECT_AFTER {
+            assert!(!peers.is_unanswered());
+            let connection = dial(&mut peers, now).unwrap();
+            peers.on_dial_failed(connection, &DialError::Aborted, now);
+            now = after(now, MAX_BACKOFF);
+        }
+        assert!(peers.is_unanswered());
+        let connection = dial(&mut peers, now).unwrap();
+        peers.on_connected(connection, PeerId::random(), now);
+        assert!(!peers.is_unanswered());
+    }
+
+    #[test]
     fn a_peer_missing_for_long_is_reported_once() {
         let mut now = Instant::now();
         let mut peers = peers(&[HOST], now);
@@ -339,6 +387,6 @@ mod tests {
         let redial = dial(&mut peers, later).unwrap();
         peers.on_dial_failed(redial, &DialError::NoAddresses, later);
         assert_eq!(peers.next_due(|_| false), Some(after(later, SELF_DELAY)));
-        assert!(!peers.0[0].is_reported);
+        assert!(!peers.0[0].is_reported && peers.0[0].failed_dials == 0);
     }
 }
