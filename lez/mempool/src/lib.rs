@@ -22,6 +22,24 @@ pub enum Rejected {
 /// Whether a bid may evict another from a full pool.
 type Outbids<K> = Box<dyn Fn(&K, &K) -> bool + Send + Sync>;
 
+/// Where a popped item stood, to [`MemPool::defer`] it back there.
+#[derive(Debug, Clone, Copy)]
+pub struct Ticket {
+    arrival: i64,
+    born: Instant,
+}
+
+/// Why a held item does not pop until [`MemPool::unpark`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Parked {
+    /// Given back from a block.
+    GivenBack,
+    /// Held back at pop, e.g. ahead of its nonce: its lanes are stuck behind it.
+    Waiting,
+    /// Popped and put back, e.g. as it did not fit a block.
+    Deferred,
+}
+
 /// A held item and the lane slots it takes.
 struct Entry<T, K, G, N> {
     item: T,
@@ -29,8 +47,8 @@ struct Entry<T, K, G, N> {
     slots: Vec<(G, N)>,
     /// Whether `ready` currently holds it, so it is never enqueued twice.
     queued: bool,
-    /// Given back and not yet unparked: it holds its slots but does not pop.
-    parked: bool,
+    /// Not yet unparked: it holds its slots but does not pop.
+    parked: Option<Parked>,
     born: Instant,
 }
 
@@ -152,7 +170,7 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         let evicted = evicted.and_then(|victim| self.remove(victim));
         let arrival = self.next_arrival;
         self.next_arrival = arrival.saturating_add(1);
-        self.add(arrival, item, slots, false);
+        self.add(arrival, item, slots, None, Instant::now());
         Ok(evicted)
     }
 
@@ -174,7 +192,13 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
             .collect();
         let arrival = self.next_given_back;
         self.next_given_back = arrival.saturating_sub(1);
-        self.add(arrival, item, slots, true);
+        self.add(
+            arrival,
+            item,
+            slots,
+            Some(Parked::GivenBack),
+            Instant::now(),
+        );
         self.parked.push(arrival);
         Ok(replaced)
     }
@@ -183,7 +207,7 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
     pub fn unpark(&mut self) {
         for arrival in std::mem::take(&mut self.parked) {
             if let Some(entry) = self.items.get_mut(&arrival) {
-                entry.parked = false;
+                entry.parked = None;
             }
             self.enqueue_if_ready(arrival);
         }
@@ -222,12 +246,12 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
 
     /// Pops the ready item that goes first.
     pub fn pop(&mut self) -> Option<T> {
-        self.pop_unless(|_| false)
+        self.pop_unless(|_| false).map(|(item, _)| item)
     }
 
-    /// Pops the ready item that goes first, parking in place, as if given back, those `wait`
-    /// holds back. Unlike a pop and a give back, a parked item keeps its age.
-    pub fn pop_unless(&mut self, mut wait: impl FnMut(&T) -> bool) -> Option<T> {
+    /// Pops the ready item that goes first, with the ticket to [`Self::defer`] it by, parking in
+    /// place those `wait` holds back. Unlike a pop and a give back, a parked item keeps its age.
+    pub fn pop_unless(&mut self, mut wait: impl FnMut(&T) -> bool) -> Option<(T, Ticket)> {
         loop {
             let (_, _, Reverse(arrival)) = self.ready.pop()?;
             let ready = self.is_ready(arrival);
@@ -239,15 +263,38 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
                 continue;
             }
             if wait(&entry.item) {
-                entry.parked = true;
+                entry.parked = Some(Parked::Waiting);
                 self.parked.push(arrival);
                 continue;
             }
-            return self.remove(arrival);
+            let born = entry.born;
+            return self
+                .remove(arrival)
+                .map(|item| (item, Ticket { arrival, born }));
         }
     }
 
-    fn add(&mut self, arrival: i64, item: T, slots: Vec<(G, N)>, parked: bool) {
+    /// Puts a popped item back where it stood, keeping its arrival and age, so it still pops by
+    /// its bid, can be evicted and expires. It does not pop until [`Self::unpark`]. Returns it if
+    /// its slots were taken since.
+    pub fn defer(&mut self, item: T, Ticket { arrival, born }: Ticket) -> Result<(), T> {
+        let slots = (self.slots_of)(&item);
+        if self.items.contains_key(&arrival) || !self.holders(&slots).is_empty() {
+            return Err(item);
+        }
+        self.add(arrival, item, slots, Some(Parked::Deferred), born);
+        self.parked.push(arrival);
+        Ok(())
+    }
+
+    fn add(
+        &mut self,
+        arrival: i64,
+        item: T,
+        slots: Vec<(G, N)>,
+        parked: Option<Parked>,
+        born: Instant,
+    ) {
         for (lane, at) in &slots {
             self.lanes
                 .entry(lane.clone())
@@ -260,7 +307,7 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
             slots,
             queued: false,
             parked,
-            born: Instant::now(),
+            born,
         };
         self.items.insert(arrival, entry);
         self.enqueue_if_ready(arrival);
@@ -306,7 +353,7 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
     }
 
     /// The inserted lane tail to evict, and whether it is stuck: removing it strands nothing.
-    /// Stuck ones go first, those in a lane headed by an item parked in place (one that cannot pop
+    /// Stuck ones go first, those in a lane headed by an item held back at pop (one that cannot pop
     /// yet), so their bid is moot; then the lowest bid, latest arrival on ties. Given back items
     /// are spared, as is one ahead of `slots` in a lane they share, since evicting it would
     /// only leave a gap before them. O(n) per call.
@@ -314,7 +361,9 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         let stuck = |entry: &Entry<T, K, G, N>| {
             entry.slots.iter().any(|(lane, _)| {
                 self.head(lane).is_some_and(|head| {
-                    head >= 0 && self.items.get(&head).is_some_and(|held| held.parked)
+                    self.items
+                        .get(&head)
+                        .is_some_and(|held| held.parked == Some(Parked::Waiting))
                 })
             })
         };
@@ -374,7 +423,7 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
     /// Whether the item is not parked and heads every lane it is in.
     fn is_ready(&self, arrival: i64) -> bool {
         self.items.get(&arrival).is_some_and(|entry| {
-            !entry.parked
+            entry.parked.is_none()
                 && entry
                     .slots
                     .iter()
@@ -620,7 +669,7 @@ mod tests {
 
         assert_eq!(
             pool.pop_unless(|&(_, _, tag)| tag == "wait")
-                .map(|(_, _, tag)| tag),
+                .map(|((_, _, tag), _)| tag),
             Some("go")
         );
         assert_eq!(pool.pop(), None);
@@ -639,7 +688,8 @@ mod tests {
         pool.insert((9, vec![('A', 1)], "a1")).unwrap();
         pool.insert((1, vec![('B', 0)], "b0")).unwrap();
         assert_eq!(
-            pool.pop_unless(|&(_, _, tag)| tag == "a0").map(|i| i.2),
+            pool.pop_unless(|&(_, _, tag)| tag == "a0")
+                .map(|((_, _, tag), _)| tag),
             Some("b0")
         );
         pool.insert((1, vec![('B', 1)], "b1")).unwrap();
@@ -649,6 +699,51 @@ mod tests {
         assert_eq!(pool.get(&'A', &1), None, "the stuck tail goes first");
         pool.unpark();
         assert_eq!(drain(&mut pool), vec!["c", "a0", "b1"]);
+    }
+
+    #[test]
+    fn a_deferred_item_keeps_its_place_and_age() {
+        let mut pool = laned_pool(3);
+
+        pool.insert((1, vec![('A', 0)], "a0")).unwrap();
+        pool.insert((9, vec![('A', 1)], "a1")).unwrap();
+        pool.insert((5, vec![('B', 0)], "b0")).unwrap();
+        let (b0, ticket) = pool.pop_unless(|_| false).unwrap();
+        assert_eq!(b0.2, "b0");
+        pool.defer(b0, ticket).unwrap();
+        assert_eq!(
+            pool.pop(),
+            Some((1, vec![('A', 0)], "a0")),
+            "deferred items do not pop"
+        );
+        pool.insert((0, vec![('A', 0)], "a0")).unwrap();
+
+        // it does not strand `a1`, so `a1` is no stuck tail; and it is evicted like any other
+        assert_eq!(
+            pool.insert((2, vec![('C', 0)], "c")),
+            Err(Rejected::Underpriced)
+        );
+        assert_eq!(
+            pool.insert((6, vec![('C', 0)], "c")),
+            Ok(Some((5, vec![('B', 0)], "b0")))
+        );
+
+        // and once unparked it pops by its bid, not ahead of everything
+        let (c, c_ticket) = pool.pop_unless(|_| false).unwrap();
+        pool.defer(c, c_ticket).unwrap();
+        pool.unpark();
+        assert_eq!(drain(&mut pool), vec!["c", "a0", "a1"]);
+    }
+
+    #[test]
+    fn a_deferred_item_expires_by_its_first_arrival() {
+        let mut pool = laned_pool(10);
+
+        pool.insert((1, vec![('A', 0)], "a0")).unwrap();
+        let (item, ticket) = pool.pop_unless(|_| false).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        pool.defer(item, ticket).unwrap();
+        assert_eq!(pool.expire(Duration::from_millis(10)).len(), 1);
     }
 
     #[test]

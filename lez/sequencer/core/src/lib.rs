@@ -1408,10 +1408,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .collect();
 
         sequencer_core_metrics::record_mempool_size(self.mempool.len());
-        // Everything drained from the store first, then user work. `from_store`
-        // is not the same as a `Sequencer` origin: it says the transaction has a
-        // record behind it and so needs no requeue, where the origin only says
-        // it was not submitted by a user.
+        // Everything drained from the store first, then user work. Only a mempool
+        // transaction has a `ticket`: one drained from the store has a record behind
+        // it and so needs no requeue, whatever its origin.
         // `system_upgrader` changes in the mempool, returned by a reorg, wait for the one slot
         // before the fee.
         let mut upgrade_candidates = Vec::new();
@@ -1425,9 +1424,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .checked_div(2)
             .expect("the divisor is not zero");
         let loop_start = Instant::now();
-        while let Some((origin, tx, from_store)) = pending_from_store
+        while let Some((origin, tx, ticket)) = pending_from_store
             .pop_front()
-            .map(|tx| (TransactionOrigin::Sequencer, tx, true))
+            .map(|tx| (TransactionOrigin::Sequencer, tx, None))
             .or_else(|| {
                 // One ahead of its signers' nonces waits, holding its lanes, for the gap to fill.
                 (loop_start.elapsed() < budget)
@@ -1436,7 +1435,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                             .pop_unless(|(_, tx)| awaits_nonces(&working_state, tx))
                     })
                     .flatten()
-                    .map(|(origin, tx)| (origin, tx, false))
+                    .map(|((origin, tx), ticket)| (origin, tx, Some(ticket)))
             })
         {
             let tx_hash = tx.hash();
@@ -1458,7 +1457,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             // A block pinning deposits publishes on an explicit parent, which
             // cannot carry withdrawals.
             if !pinned_deposit_notes.is_empty() && extract_bridge_withdraw_data(&tx).is_some() {
-                self.give_back(origin, tx);
+                if let Some(ticket) = ticket {
+                    self.defer(origin, tx, ticket);
+                }
                 continue;
             }
 
@@ -1513,8 +1514,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 // Anything drained from the store needs no requeue: its record
                 // stays there and is drained again on the next turn. Smaller ones
                 // behind it may still fit, so the block keeps filling.
-                if !from_store {
-                    self.give_back(origin, tx);
+                if let Some(ticket) = ticket {
+                    self.defer(origin, tx, ticket);
                 }
                 continue;
             }
@@ -1577,8 +1578,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 // Anything drained from the store needs no requeue: its record
                 // stays there and is drained again on the next turn. Smaller ones
                 // behind it may still fit, so the block keeps filling.
-                if !from_store {
-                    self.give_back(origin, tx);
+                if let Some(ticket) = ticket {
+                    self.defer(origin, tx, ticket);
                 }
                 continue;
             }
@@ -1638,7 +1639,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     sequencer_core_metrics::ApplyStatus::Applied,
                     before_tx_apply.elapsed(),
                 );
-                if !from_store {
+                if ticket.is_some() {
                     taken.push((origin, tx.clone()));
                 }
                 if let Some(notes) = pins.remove(&tx_hash) {
@@ -1850,6 +1851,17 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             return Err(AdmissionError::InvalidProof);
         }
         Ok(admission)
+    }
+
+    /// Puts a mempool transaction this block leaves for a later one back where it stood, keeping
+    /// its place in the tip order and its age.
+    fn defer(&mut self, origin: TransactionOrigin, tx: LeeTransaction, ticket: mempool::Ticket) {
+        if let Err((_, tx)) = self.mempool.defer((origin, tx), ticket) {
+            warn!(
+                tx_hash = %tx.hash(),
+                "Dropping a deferred transaction another took the nonces of"
+            );
+        }
     }
 
     /// Gives a transaction back to the mempool, logging what that drops.
