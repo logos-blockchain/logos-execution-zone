@@ -64,8 +64,8 @@ mockall::mock! {
         pub fn handle_get_account_transactions(
             &mut self,
             msg: GetAccountTransactions,
-            ctx: &mut Context<Self, Result<Option<AccountTransactionsPage>>>
-        ) -> Result<Option<AccountTransactionsPage>>;
+            ctx: &mut Context<Self, DelegatedReply<Result<Option<AccountTransactionsPage>>>>
+        ) -> DelegatedReply<Result<Option<AccountTransactionsPage>>>;
 
         pub fn handle_get_block_range(
             &mut self,
@@ -270,7 +270,7 @@ impl Message<GetBlockByHash> for MockExecutorActor {
 }
 
 impl Message<GetAccountTransactions> for MockExecutorActor {
-    type Reply = Result<Option<AccountTransactionsPage>>;
+    type Reply = DelegatedReply<Result<Option<AccountTransactionsPage>>>;
 
     async fn handle(
         &mut self,

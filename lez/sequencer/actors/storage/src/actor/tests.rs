@@ -10,7 +10,10 @@ use crate::{
     Stores, Writes,
     encoding::{BigEndian, SingletonKey},
     error::Error,
-    protocol::{Count, Delete, Get, GetFirst, GetLast, GetRange, Store, WriteBatch},
+    protocol::{
+        Count, Delete, Get, GetFirst, GetLast, GetRange, GetRangeBack, RangeStart, Store,
+        WriteBatch,
+    },
     utils::Pages,
 };
 
@@ -391,6 +394,40 @@ async fn a_range_continues_after_its_last_key() {
         .await
         .expect("Failed to get a range past the last key");
     assert!(past.is_empty());
+}
+
+#[tokio::test]
+async fn a_back_range_reads_down_from_its_start_to_its_end() {
+    let dir = tempfile::tempdir().expect("Failed to create temp dir");
+    let storage_ref = spawn(&dir);
+
+    for (id, text) in [(1, "a"), (2, "b"), (4, "d"), (5, "e")] {
+        store_note(&storage_ref, id, text).await;
+    }
+    let back = |start, end: Option<u64>, limit| {
+        storage_ref.ask(GetRangeBack::<Note> {
+            start,
+            end: end.map(|id| BigEndian::new(&id)),
+            limit,
+        })
+    };
+
+    let top = back(RangeStart::First, Some(2), 2)
+        .await
+        .expect("Failed to read down");
+    assert_eq!(values(top), vec![note("e"), note("d")]);
+    let at = back(RangeStart::At(BigEndian::new(&4)), None, 10)
+        .await
+        .expect("Failed to read down from a key");
+    assert_eq!(values(at), vec![note("d"), note("b"), note("a")]);
+    let below = back(RangeStart::After(BigEndian::new(&4)), Some(2), 10)
+        .await
+        .expect("Failed to read down past a key");
+    assert_eq!(values(below), vec![note("b")]);
+    let empty = back(RangeStart::After(BigEndian::new(&1)), None, 10)
+        .await
+        .expect("Failed to read down past the lowest key");
+    assert!(empty.is_empty());
 }
 
 /// The values of `entries`, dropping their keys.

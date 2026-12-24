@@ -108,6 +108,9 @@ pub struct SequencerConfig {
     /// This is a "per-node" setting, and should not be read from a shared config.
     #[serde(skip)]
     pub wait_for_channel: bool,
+    /// Lets the node start with `RISC0_DEV_MODE` set, which accepts fake proofs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub insecure_dev_proofs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +151,32 @@ impl SequencerConfig {
     /// Address [`Self::metrics_listen_address`] falls back to when the config omits it.
     pub const DEFAULT_METRICS_LISTEN_ADDRESS: SocketAddr =
         SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9000);
+
+    /// Refuses `RISC0_DEV_MODE`, read as risc0 reads it, unless [`Self::insecure_dev_proofs`].
+    pub fn check_dev_mode(&self) -> anyhow::Result<()> {
+        self.check_dev_mode_value(std::env::var("RISC0_DEV_MODE").ok().as_deref())
+    }
+
+    /// Fake proofs pass only when both `RISC0_DEV_MODE` and [`Self::insecure_dev_proofs`] allow.
+    #[must_use]
+    pub const fn dev_proofs(&self) -> lee::DevProofs {
+        if self.insecure_dev_proofs {
+            lee::DevProofs::Allowed
+        } else {
+            lee::DevProofs::Refused
+        }
+    }
+
+    fn check_dev_mode_value(&self, value: Option<&str>) -> anyhow::Result<()> {
+        let dev_mode = value
+            .is_some_and(|value| ["1", "true", "yes"].contains(&value.to_lowercase().as_str()));
+        anyhow::ensure!(
+            !dev_mode || self.insecure_dev_proofs,
+            "RISC0_DEV_MODE is set, under which the node accepts fake proofs; set \
+             insecure_dev_proofs in the config to run so on purpose"
+        );
+        Ok(())
+    }
 
     pub fn from_path(path: &Path) -> Result<Self> {
         Self::from_json(&std::fs::read_to_string(path)?)
@@ -318,5 +347,28 @@ pub const fn default_channel_params() -> ChannelParams {
         posting_timeout: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEOUT,
         max_block_size: system_accounts::DEFAULT_MAX_BLOCK_SIZE,
         finality_depth: system_accounts::DEFAULT_FINALITY_DEPTH,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SequencerConfig;
+
+    #[test]
+    fn dev_mode_needs_insecure_dev_proofs() {
+        let mut config =
+            SequencerConfig::from_json(include_str!("../../service/networks/testnet.json"))
+                .unwrap();
+        assert!(!config.insecure_dev_proofs);
+        assert_eq!(config.dev_proofs(), lee::DevProofs::Refused);
+        for unset in [None, Some("0"), Some("false")] {
+            config.check_dev_mode_value(unset).unwrap();
+        }
+        for set in [Some("1"), Some("TRUE"), Some("yes")] {
+            assert!(config.check_dev_mode_value(set).is_err());
+        }
+        config.insecure_dev_proofs = true;
+        config.check_dev_mode_value(Some("1")).unwrap();
+        assert_eq!(config.dev_proofs(), lee::DevProofs::Allowed);
     }
 }

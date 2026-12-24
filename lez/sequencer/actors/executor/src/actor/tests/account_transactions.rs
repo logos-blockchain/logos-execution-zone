@@ -160,3 +160,61 @@ async fn a_cursor_into_a_block_since_replaced_goes_on_from_the_next_block() {
     let latest_first = page_of(&storage_ref, cursor, 10, true).await;
     assert_eq!(latest_first.transactions, [clock_transaction(1)]);
 }
+
+#[test]
+async fn pages_span_more_blocks_than_one_index_read_in_either_direction() {
+    let oldest_first: Vec<_> = (1..=150).map(clock_transaction).collect();
+    let storage_ref = store_of(
+        oldest_first
+            .iter()
+            .zip(1..)
+            .map(|(transaction, block_id)| (block_id, vec![transaction.clone()]))
+            .collect(),
+    );
+    let mut latest_first = oldest_first.clone();
+    latest_first.reverse();
+
+    for (newest_first, expected) in [(false, oldest_first), (true, latest_first)] {
+        let mut read = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = page_of(
+                &storage_ref,
+                cursor,
+                MAX_ACCOUNT_TRANSACTIONS_PAGE,
+                newest_first,
+            )
+            .await;
+            read.extend(page.transactions);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(read, expected);
+    }
+}
+
+#[test]
+async fn a_page_ending_at_an_index_read_boundary_goes_on_from_the_next_block() {
+    let oldest_first: Vec<_> = (1..=130).map(clock_transaction).collect();
+    let storage_ref = store_of(
+        oldest_first
+            .iter()
+            .zip(1..)
+            .map(|(transaction, block_id)| (block_id, vec![transaction.clone()]))
+            .collect(),
+    );
+    let mut latest_first = oldest_first.clone();
+    latest_first.reverse();
+
+    for (newest_first, expected) in [(false, oldest_first), (true, latest_first)] {
+        let first = page_of(&storage_ref, None, 64, newest_first).await;
+        assert_eq!(first.transactions, expected[..64]);
+        let second = page_of(&storage_ref, first.next_cursor, 64, newest_first).await;
+        assert_eq!(second.transactions, expected[64..128]);
+        let third = page_of(&storage_ref, second.next_cursor, 64, newest_first).await;
+        assert_eq!(third.transactions, expected[128..]);
+        assert_eq!(third.next_cursor, None);
+    }
+}

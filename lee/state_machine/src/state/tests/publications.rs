@@ -370,6 +370,7 @@ fn a_private_sender_pays_a_bound_alias_in_clear_and_the_alias_holder_receives_it
         1,
         0,
         crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        crate::DevProofs::Allowed,
     )
     .unwrap();
     assert_eq!(charge.revert, None);
@@ -453,6 +454,7 @@ fn a_clear_credit_to_an_unbound_alias_reverts_its_transaction_to_the_fee_fallbac
         1,
         0,
         crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        crate::DevProofs::Allowed,
     )
     .unwrap();
     assert_eq!(
@@ -507,8 +509,15 @@ fn a_proofs_public_root_publishing_to_an_unbound_address_is_charged_the_cycles_i
         &Script::write(vec![1]).send_async(payout(), &credit(1)),
     );
     let settled = |state: &V03State| {
-        ValidatedStateDiff::from_privacy_preserving_transaction_metered(&tx, state, 1, 0, budget)
-            .unwrap()
+        ValidatedStateDiff::from_privacy_preserving_transaction_metered(
+            &tx,
+            state,
+            1,
+            0,
+            budget,
+            crate::DevProofs::Allowed,
+        )
+        .unwrap()
     };
 
     let (bound_diff, bound_charge) = settled(&bound);

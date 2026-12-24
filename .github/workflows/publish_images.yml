@@ -7,9 +7,37 @@ on:
       - "v*"
 
 jobs:
+  ci-image:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/ci-image.yml
+
+  # No image is published from a dependency tree with an open advisory or a banned source.
+  deny:
+    needs: ci-image
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ needs.ci-image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check licenses, bans, sources and advisories
+        run: >-
+          cargo deny --locked check
+          -D advisory-not-detected -D yanked-not-detected
+
   # Pushed, not just loaded: the docker-container builder resolves named
   # contexts from the registry rather than the host image store.
   risc0_base:
+    needs: deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

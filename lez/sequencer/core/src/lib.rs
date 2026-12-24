@@ -1143,6 +1143,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         opening: &fee_core::state::FeeState,
         tx_index: u64,
         summary: &mut fee_core::BlockFeeSummary,
+        dev_proofs: lee::DevProofs,
     ) -> Option<TransactionReceipt> {
         let tx_hash = tx.hash();
         if !matches!(origin, TransactionOrigin::Sequencer) {
@@ -1186,6 +1187,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             timestamp,
             tx_index,
             &mut scratch_summary,
+            dev_proofs,
         ) {
             Ok((_events, receipt)) => {
                 if receipt.success
@@ -1251,6 +1253,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
 
     async fn build_block_from(&mut self, taken: &mut Taken) -> Result<BlockWithMeta> {
         let now = Instant::now();
+        let dev_proofs = self.sequencer_config.dev_proofs();
 
         // Build on the head: its tip is the parent, its state the validation
         // base.
@@ -1598,6 +1601,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 &opening,
                 valid_transactions.len().try_into().expect("fits u64"),
                 &mut summary,
+                dev_proofs,
             );
             if applied.is_some()
                 && let Some((stake_entries_before, state, summary_before, withdrawal_count)) =
@@ -1720,6 +1724,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 &opening,
                 valid_transactions.len().try_into().expect("fits u64"),
                 &mut summary,
+                dev_proofs,
             ) {
                 receipts.push(receipt);
                 if !matches!(origin, TransactionOrigin::Sequencer) {
@@ -1844,7 +1849,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         let admission = self.pending.check(tx)?;
         if admission == pending::Admission::New
             && let LeeTransaction::PrivacyPreserving(tx) = tx
-            && !tx.has_valid_proof()
+            && !tx.has_valid_proof(self.sequencer_config.dev_proofs())
         {
             return Err(AdmissionError::InvalidProof);
         }

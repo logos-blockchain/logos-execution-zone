@@ -17,10 +17,10 @@ pub use self::{
 use crate::{
     Result, Storable, StorageActorTrait,
     error::Error,
-    keys::start_key,
+    keys::{back_bounds, start_key},
     protocol::{
-        Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, RangeStart, Store,
-        WriteBatch,
+        Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, GetRangeBack, RangeStart,
+        Store, WriteBatch,
     },
     writes::Writes,
 };
@@ -59,7 +59,7 @@ pub struct MockStorageActor {
 /// Whether a read of a key stalls, by the key bytes.
 type StallsKey = Box<dyn Fn(&[u8]) -> bool + Send>;
 
-/// [`Get`] and [`GetRange`] messages the mock takes but never answers.
+/// [`Get`], [`GetRange`] and [`GetRangeBack`] messages the mock takes but never answers.
 struct StalledReads {
     data_name: &'static str,
     stalls: StallsKey,
@@ -85,9 +85,9 @@ impl MockStorageActor {
         }
     }
 
-    /// Makes every later [`Get`] of a `T` whose key `stalls`, and every [`GetRange`] of a `T`
-    /// starting at a key that does, call `on_stall` and never get an answer, while the mock keeps
-    /// handling other messages.
+    /// Makes every later [`Get`] of a `T` whose key `stalls`, and every [`GetRange`] or
+    /// [`GetRangeBack`] of a `T` starting at a key that does, call `on_stall` and never get an
+    /// answer, while the mock keeps handling other messages.
     pub fn stall_reads<T: Storable>(
         &mut self,
         stalls: impl Fn(&[u8]) -> bool + Send + 'static,
@@ -210,6 +210,26 @@ impl<T: Storable> Message<GetRange<T>> for MockStorageActor {
         }
         self.values
             .read_range(start_key(&start), end.as_ref(), limit)
+    }
+}
+
+impl<T: Storable> Message<GetRangeBack<T>> for MockStorageActor {
+    type Reply = Result<Vec<(T::Key, T)>>;
+
+    async fn handle(
+        &mut self,
+        GetRangeBack { start, end, limit }: GetRangeBack<T>,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let stall_key = match &start {
+            RangeStart::At(key) => Some(key.as_ref()),
+            RangeStart::First | RangeStart::After(_) => None,
+        };
+        if self.stall::<T, _>(stall_key, ctx) {
+            return Ok(Vec::new());
+        }
+        self.values
+            .read_range_back::<T>(back_bounds::<T>(&start, end.as_ref()), limit)
     }
 }
 

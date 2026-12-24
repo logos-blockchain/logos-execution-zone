@@ -29,7 +29,7 @@ RUN --mount=type=cache,id=sequencer-cargo-registry-index,target=/usr/local/cargo
   && cp /sequencer_service/target/release/sequencer_service /usr/local/bin/sequencer_service
 
 # Runtime stage - minimal image
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y \

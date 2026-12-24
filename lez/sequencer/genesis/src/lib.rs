@@ -649,7 +649,8 @@ mod tests {
     fn a_follower_replaying_genesis_enters_the_founders_zone() {
         let (block, founder, _) = genesis_block_and_state(&spec([1; 32]));
         let mut follower = build_initial_state(CHANNEL_ID);
-        chain_state::apply_block(None, &block, &mut follower).expect("genesis applies");
+        chain_state::apply_block(None, &block, &mut follower, lee::DevProofs::Allowed)
+            .expect("genesis applies");
 
         assert_ne!(follower.zone(), CHANNEL_ID);
         assert_eq!(follower.zone(), founder.zone());

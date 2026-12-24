@@ -24,14 +24,13 @@ use crate::{
     },
 };
 
-pub trait ExecutorActorTrait:
-    Actor<Error = Error>
+pub trait ExecutorActorTrait: Actor<Error = Error>
     + Message<ProduceBlock, Reply = Result<()>>
     + Message<Transaction, Reply = Result<()>>
     + Message<GetBlock, Reply = Result<Option<Block>>>
     + Message<GetBlockRange, Reply = DelegatedReply<Result<Vec<Block>>>>
     + Message<GetBlockByHash, Reply = Result<Option<BlockId>>>
-    + Message<GetAccountTransactions, Reply = Result<Option<AccountTransactionsPage>>>
+    + Message<GetAccountTransactions, Reply = DelegatedReply<Result<Option<AccountTransactionsPage>>>>
     + Message<GetLastBlockId, Reply = Result<Option<BlockId>>>
     + Message<GetLastFinalizedBlockId, Reply = Result<Option<BlockId>>>
     + Message<GetAccountBalance, Reply = Result<Balance>>

@@ -81,6 +81,14 @@ impl<T: Storable> GetRange<T> {
     }
 }
 
+/// Up to `limit` values of `T` from `start` down to `end`, highest key first: `First` starts at the
+/// highest key and `After` below the key. `None` stops at the lowest key.
+pub struct GetRangeBack<T: Storable> {
+    pub start: RangeStart<T>,
+    pub end: Option<T::Key>,
+    pub limit: usize,
+}
+
 /// Where a [`GetRange`] starts.
 pub enum RangeStart<T: Storable> {
     /// At the first key.

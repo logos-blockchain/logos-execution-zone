@@ -4,7 +4,9 @@ use trait_set::trait_set;
 use crate::{
     Result, Storable,
     error::Error,
-    protocol::{Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, Store},
+    protocol::{
+        Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, GetRangeBack, Store,
+    },
 };
 
 pub trait StorageActorTrait:
@@ -21,6 +23,7 @@ trait_set! {
         + Message<Get<T>, Reply = Result<Option<T>>>
         + Message<Delete<T>, Reply = Result<()>>
         + Message<GetRange<T>, Reply = Result<Vec<(T::Key, T)>>>
+        + Message<GetRangeBack<T>, Reply = Result<Vec<(T::Key, T)>>>
         + Message<GetFirst<T>, Reply = Result<Option<(T::Key, T)>>>
         + Message<GetLast<T>, Reply = Result<Option<(T::Key, T)>>>
         + Message<Count<T>, Reply = Result<usize>>;

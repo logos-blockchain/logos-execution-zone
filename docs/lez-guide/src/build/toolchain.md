@@ -144,7 +144,7 @@ Because a handler sees only its own state and its input, these tests cover each 
 
 ## Proving in development
 
-Set `RISC0_DEV_MODE=1` to skip real proving while developing; private transactions then build in seconds. The proofs are fakes, so the sequencer accepts them only if it runs with `RISC0_DEV_MODE=1` too; otherwise it refuses them with `Invalid privacy preserving execution circuit proof`. Never use it on a real network.
+Set `RISC0_DEV_MODE=1` to skip real proving while developing; private transactions then build in seconds. The proofs are fakes, so the sequencer refuses them with `Invalid privacy preserving execution circuit proof` unless it runs with `RISC0_DEV_MODE=1` and `insecure_dev_proofs` in its config, which the local config sets. Never use it on a real network.
 
 ## Versioning
 

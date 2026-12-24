@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use lee::{
-    AccountId, Actor, Authority, SignedTransaction as _, V03State, ValidatedStateDiff,
+    AccountId, Actor, Authority, DevProofs, SignedTransaction as _, V03State, ValidatedStateDiff,
     encoding::privacy_preserving_transaction::MAX_BOUNDARY_STEPS,
 };
 use lee_core::{
@@ -210,8 +210,9 @@ impl LeeTransaction {
         state: &V03State,
         block_id: BlockId,
         timestamp: Timestamp,
+        dev_proofs: DevProofs,
     ) -> Result<ValidatedStateDiff, lee::error::LeeError> {
-        let diff = self.compute_state_diff(state, block_id, timestamp)?;
+        let diff = self.compute_state_diff(state, block_id, timestamp, dev_proofs)?;
         validate_no_restricted_account_modification(self, state, &diff)?;
         validate_bridge_account_modification(state, &diff, matches!(self, Self::Public(_)))?;
         Ok(diff)
@@ -224,14 +225,23 @@ impl LeeTransaction {
         state: &V03State,
         block_id: BlockId,
         timestamp: Timestamp,
+        dev_proofs: DevProofs,
     ) -> Result<ValidatedStateDiff, lee::error::LeeError> {
         match self {
             Self::Public(tx) => {
                 ValidatedStateDiff::from_public_transaction(tx, state, block_id, timestamp)
             }
-            Self::PrivacyPreserving(tx) => ValidatedStateDiff::from_privacy_preserving_transaction(
-                tx, state, block_id, timestamp,
-            ),
+            Self::PrivacyPreserving(tx) => {
+                ValidatedStateDiff::from_privacy_preserving_transaction_metered(
+                    tx,
+                    state,
+                    block_id,
+                    timestamp,
+                    lee::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+                    dev_proofs,
+                )
+                .map(|(diff, _charge)| diff)
+            }
         }
     }
 
@@ -242,9 +252,10 @@ impl LeeTransaction {
         state: &mut V03State,
         block_id: BlockId,
         timestamp: Timestamp,
+        dev_proofs: DevProofs,
     ) -> Result<Self, lee::error::LeeError> {
         let diff = self
-            .validate_on_state(state, block_id, timestamp)
+            .validate_on_state(state, block_id, timestamp, dev_proofs)
             .inspect_err(|err| warn!(error = ?err, "Error at transition"))?;
         state.apply_state_diff(diff)?;
         Ok(self)
@@ -259,9 +270,10 @@ impl LeeTransaction {
         state: &mut V03State,
         block_id: BlockId,
         timestamp: Timestamp,
+        dev_proofs: DevProofs,
     ) -> Result<Vec<TransactionEvent>, lee::error::LeeError> {
         let diff = self
-            .compute_state_diff(state, block_id, timestamp)
+            .compute_state_diff(state, block_id, timestamp, dev_proofs)
             .inspect_err(|err| warn!(error = ?err, "Error at transition"))?;
         state.apply_state_diff(diff)
     }
@@ -770,7 +782,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use lee::{
-        Account, AccountId, Authority, V03State,
+        Account, AccountId, Authority, DevProofs, V03State,
         test_utils::{TestSigner, witness_for},
     };
     use lee_core::{
@@ -983,7 +995,8 @@ mod tests {
         for fee_id in system_accounts::fee_account_ids() {
             let tx = create_transaction_native_token_transfer(sender_id, 0, fee_id, 100, &sender);
             assert!(
-                tx.validate_on_state(&state, 1, 0).is_err(),
+                tx.validate_on_state(&state, 1, 0, DevProofs::Refused)
+                    .is_err(),
                 "validate_on_state must reject a transfer that credits fee account {fee_id}",
             );
         }
@@ -1009,7 +1022,8 @@ mod tests {
         );
 
         assert!(
-            tx.validate_on_state(&state, 1, 0).is_err(),
+            tx.validate_on_state(&state, 1, 0, DevProofs::Refused)
+                .is_err(),
             "validate_on_state must reject a transfer that credits the clock system account",
         );
     }
