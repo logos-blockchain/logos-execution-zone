@@ -1,0 +1,214 @@
+# LEZ devnet deploy: one blockchain node and a four-sequencer committee, with the explorer.
+# Run by infra-role-compose-repo with `docker compose --file compose.deploy.yml pull --ignore-buildable`,
+# then `up --build`, and .env linked to .env.devnet. docker-compose.yml is for local development.
+#
+# Published images only. State lives in named volumes. Secrets are bind mounted from ./secrets,
+# which infra creates; nothing under ./secrets is in git.
+#
+# A release that is not compatible with the running chain (the LEZ team says for each release):
+#   1. Stop the stack.
+#   2. Remove the sequencer_data_* volumes.
+#   3. Push the new sequencer_config.json, with a new channel_id, and the new LEZ_TAG in one commit.
+#      The push starts the stack.
+
+x-sequencer: &sequencer
+  image: ${LEZ_REGISTRY:?LEZ_REGISTRY is not set in .env.devnet}/sequencer_service-logosctl:${LEZ_TAG:?LEZ_TAG is not set in .env.devnet}
+  restart: unless-stopped
+  depends_on:
+    blockchain:
+      condition: service_healthy
+
+services:
+  # Runs once and exits 0, also when the config already exists.
+  blockchain-init:
+    image: ${LEZ_BLOCKCHAIN_IMAGE:?LEZ_BLOCKCHAIN_IMAGE is not set in .env.devnet}:${LEZ_BLOCKCHAIN_TAG:?LEZ_BLOCKCHAIN_TAG is not set in .env.devnet}
+    restart: "no"
+    # The image entrypoint is the node binary; the script calls it itself.
+    entrypoint: ["/bin/bash", "/deploy/blockchain-init.sh"]
+    environment:
+      LEZ_BLOCKCHAIN_INITIAL_PEERS: ${LEZ_BLOCKCHAIN_INITIAL_PEERS:?LEZ_BLOCKCHAIN_INITIAL_PEERS is not set in .env.devnet}
+      LEZ_FUNDING_PUBLIC_KEY: ${LEZ_FUNDING_PUBLIC_KEY:?LEZ_FUNDING_PUBLIC_KEY is not set in .env.devnet}
+      LEZ_FUNDING_TARGET_BALANCE: ${LEZ_FUNDING_TARGET_BALANCE:?LEZ_FUNDING_TARGET_BALANCE is not set in .env.devnet}
+    volumes:
+      - ./deploy/blockchain-init.sh:/deploy/blockchain-init.sh:ro
+      - blockchain_config:/config
+      - type: bind
+        source: ./secrets/blockchain
+        target: /secrets/blockchain
+        read_only: true
+        bind:
+          create_host_path: false
+
+  blockchain:
+    image: ${LEZ_BLOCKCHAIN_IMAGE:?LEZ_BLOCKCHAIN_IMAGE is not set in .env.devnet}:${LEZ_BLOCKCHAIN_TAG:?LEZ_BLOCKCHAIN_TAG is not set in .env.devnet}
+    restart: unless-stopped
+    depends_on:
+      blockchain-init:
+        condition: service_completed_successfully
+    command: ["/config/config.yaml"]
+    ports:
+      - "127.0.0.1:${LEZ_BLOCKCHAIN_API_PORT:-8080}:8080/tcp"
+      - "${LEZ_BLOCKCHAIN_SWARM_PORT:-3000}:3000/udp"
+    volumes:
+      - blockchain_state:/data/state
+      - blockchain_config:/config
+      - type: bind
+        source: ./secrets/blockchain
+        target: /secrets/blockchain
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf localhost:8080/cryptarchia/info | grep -q '\"state\":\"Online\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 2h
+
+  # Creates the channel from the config's genesis; the others wait for it.
+  sequencer-0:
+    <<: *sequencer
+    environment:
+      SEQUENCER_START_OPTIONS: >-
+        {"config": "/etc/sequencer_service/sequencer_config.json",
+        "channel_signing_key_file": "/etc/sequencer_service/channel_signing_key",
+        "funding_public_key": "${LEZ_FUNDING_PUBLIC_KEY:?LEZ_FUNDING_PUBLIC_KEY is not set in .env.devnet}",
+        "bedrock_node_url": "http://blockchain:8080",
+        "create_channel": true,
+        "wait_for_channel": false,
+        "rpc_listen_address": "0.0.0.0:3040",
+        "metrics_listen_address": "0.0.0.0:9000",
+        "gossip_listen_addr": "0.0.0.0:4040",
+        "gossip_bootstrap_peers": ["sequencer-1:4040", "sequencer-2:4040", "sequencer-3:4040"]}
+    ports:
+      - "${LEZ_SEQ_0_RPC_PORT:-3040}:3040"
+      - "${LEZ_SEQ_0_METRICS_PORT:-9000}:9000"
+    volumes:
+      - sequencer_data_0:/var/lib/sequencer_service
+      - type: bind
+        source: ${LEZ_SEQUENCER_CONFIG_FILE:?LEZ_SEQUENCER_CONFIG_FILE is not set in .env.devnet}
+        target: /etc/sequencer_service/sequencer_config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/seq-0/channel_signing_key
+        target: /etc/sequencer_service/channel_signing_key
+        read_only: true
+        bind:
+          create_host_path: false
+
+  sequencer-1:
+    <<: *sequencer
+    environment:
+      SEQUENCER_START_OPTIONS: >-
+        {"config": "/etc/sequencer_service/sequencer_config.json",
+        "channel_signing_key_file": "/etc/sequencer_service/channel_signing_key",
+        "funding_public_key": "${LEZ_FUNDING_PUBLIC_KEY:?LEZ_FUNDING_PUBLIC_KEY is not set in .env.devnet}",
+        "bedrock_node_url": "http://blockchain:8080",
+        "create_channel": false,
+        "wait_for_channel": true,
+        "rpc_listen_address": "0.0.0.0:3040",
+        "metrics_listen_address": "0.0.0.0:9000",
+        "gossip_listen_addr": "0.0.0.0:4040",
+        "gossip_bootstrap_peers": ["sequencer-0:4040", "sequencer-2:4040", "sequencer-3:4040"]}
+    ports:
+      - "127.0.0.1:${LEZ_SEQ_1_RPC_PORT:-3041}:3040"
+      - "${LEZ_SEQ_1_METRICS_PORT:-9001}:9000"
+    volumes:
+      - sequencer_data_1:/var/lib/sequencer_service
+      - type: bind
+        source: ${LEZ_SEQUENCER_CONFIG_FILE:?LEZ_SEQUENCER_CONFIG_FILE is not set in .env.devnet}
+        target: /etc/sequencer_service/sequencer_config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/seq-1/channel_signing_key
+        target: /etc/sequencer_service/channel_signing_key
+        read_only: true
+        bind:
+          create_host_path: false
+
+  sequencer-2:
+    <<: *sequencer
+    environment:
+      SEQUENCER_START_OPTIONS: >-
+        {"config": "/etc/sequencer_service/sequencer_config.json",
+        "channel_signing_key_file": "/etc/sequencer_service/channel_signing_key",
+        "funding_public_key": "${LEZ_FUNDING_PUBLIC_KEY:?LEZ_FUNDING_PUBLIC_KEY is not set in .env.devnet}",
+        "bedrock_node_url": "http://blockchain:8080",
+        "create_channel": false,
+        "wait_for_channel": true,
+        "rpc_listen_address": "0.0.0.0:3040",
+        "metrics_listen_address": "0.0.0.0:9000",
+        "gossip_listen_addr": "0.0.0.0:4040",
+        "gossip_bootstrap_peers": ["sequencer-0:4040", "sequencer-1:4040", "sequencer-3:4040"]}
+    ports:
+      - "127.0.0.1:${LEZ_SEQ_2_RPC_PORT:-3042}:3040"
+      - "${LEZ_SEQ_2_METRICS_PORT:-9002}:9000"
+    volumes:
+      - sequencer_data_2:/var/lib/sequencer_service
+      - type: bind
+        source: ${LEZ_SEQUENCER_CONFIG_FILE:?LEZ_SEQUENCER_CONFIG_FILE is not set in .env.devnet}
+        target: /etc/sequencer_service/sequencer_config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/seq-2/channel_signing_key
+        target: /etc/sequencer_service/channel_signing_key
+        read_only: true
+        bind:
+          create_host_path: false
+
+  sequencer-3:
+    <<: *sequencer
+    environment:
+      SEQUENCER_START_OPTIONS: >-
+        {"config": "/etc/sequencer_service/sequencer_config.json",
+        "channel_signing_key_file": "/etc/sequencer_service/channel_signing_key",
+        "funding_public_key": "${LEZ_FUNDING_PUBLIC_KEY:?LEZ_FUNDING_PUBLIC_KEY is not set in .env.devnet}",
+        "bedrock_node_url": "http://blockchain:8080",
+        "create_channel": false,
+        "wait_for_channel": true,
+        "rpc_listen_address": "0.0.0.0:3040",
+        "metrics_listen_address": "0.0.0.0:9000",
+        "gossip_listen_addr": "0.0.0.0:4040",
+        "gossip_bootstrap_peers": ["sequencer-0:4040", "sequencer-1:4040", "sequencer-2:4040"]}
+    ports:
+      - "127.0.0.1:${LEZ_SEQ_3_RPC_PORT:-3043}:3040"
+      - "${LEZ_SEQ_3_METRICS_PORT:-9003}:9000"
+    volumes:
+      - sequencer_data_3:/var/lib/sequencer_service
+      - type: bind
+        source: ${LEZ_SEQUENCER_CONFIG_FILE:?LEZ_SEQUENCER_CONFIG_FILE is not set in .env.devnet}
+        target: /etc/sequencer_service/sequencer_config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/seq-3/channel_signing_key
+        target: /etc/sequencer_service/channel_signing_key
+        read_only: true
+        bind:
+          create_host_path: false
+
+  explorer:
+    image: ${LEZ_REGISTRY:?LEZ_REGISTRY is not set in .env.devnet}/explorer_service:${LEZ_TAG:?LEZ_TAG is not set in .env.devnet}
+    restart: unless-stopped
+    depends_on:
+      sequencer-0:
+        condition: service_started
+    environment:
+      SEQUENCER_RPC_URL: http://sequencer-0:3040
+    ports:
+      - "127.0.0.1:${LEZ_EXPLORER_PORT:-8081}:8080"
+
+volumes:
+  blockchain_state:
+  blockchain_config:
+  sequencer_data_0:
+  sequencer_data_1:
+  sequencer_data_2:
+  sequencer_data_3:

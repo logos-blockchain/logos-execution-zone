@@ -46,6 +46,9 @@
 /docker-compose.yml                           @arjentix @erhant
 /.dockerignore                                @arjentix
 /.env.local                                   @erhant
+/compose.deploy.yml                           @mendelskiv93 @arjentix @erhant
+/.env.devnet                                  @mendelskiv93 @arjentix @erhant
+/deploy/                                      @mendelskiv93 @arjentix @erhant
 /lez/docker/                                  @arjentix @erhant
 /lez/configs/                                 @arjentix @schouhy
 /tools/devnet_configs/                        @arjentix @schouhy
