@@ -11098,6 +11098,7 @@ dependencies = [
  "libp2p",
  "logos-blockchain-zone-sdk",
  "mempool",
+ "rand 0.8.6",
  "sequencer_channel_signing_actor",
  "sequencer_core",
  "sequencer_gossip_actor_metrics",

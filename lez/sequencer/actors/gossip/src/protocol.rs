@@ -17,7 +17,7 @@ pub enum Publish {
 #[cfg(feature = "actor")]
 pub struct PublishConfig(pub sequencer_channel_signing_actor::protocol::Wire);
 
-/// Re-dial the configured bootstrap peers if the node has no connected
-/// peers; sent periodically by the scheduler.
+/// Rediscover peers if none shares this node's channel, and refresh the peer metrics; sent
+/// periodically by the scheduler.
 #[derive(Copy, Clone)]
 pub struct RetryBootstrap;

@@ -12,6 +12,7 @@ use kameo::{
     message::{Context, Message},
 };
 use lee::test_utils::TestSigner;
+use libp2p::swarm::{ConnectionId, dial_opts::DialOpts};
 use logos_blockchain_zone_sdk::{
     core::proofs::channel_multi_sig_proof::IndexedSignature,
     key_management_system_service::keys::{Ed25519Key, Ed25519PublicKey},
@@ -23,7 +24,10 @@ use sequencer_slasher_actor::protocol::{Approval, Offence};
 use sequencer_stake_core::SequencerKey;
 use system_upgrader_core::SignedApproval;
 use testnet_initial_state::{initial_pub_accounts_private_keys, initial_public_user_accounts};
-use tokio::sync::{Notify, mpsc};
+use tokio::{
+    net::UdpSocket,
+    sync::{Notify, mpsc},
+};
 
 use super::{
     GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY, OUTAGE_WARN_INTERVAL,
@@ -47,6 +51,77 @@ struct NodeSinks {
     approvals: mpsc::UnboundedReceiver<Approval>,
     configs: mpsc::UnboundedReceiver<Wire>,
     system_approvals: mpsc::UnboundedReceiver<SignedApproval>,
+}
+
+struct DialAgain(libp2p::Multiaddr);
+
+impl Message<DialAgain> for GossipActor {
+    type Reply = usize;
+
+    async fn handle(
+        &mut self,
+        DialAgain(addr): DialAgain,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let opts = DialOpts::unknown_peer_id()
+            .address(addr)
+            .allocate_new_port()
+            .build();
+        let id = opts.connection_id().to_string().parse().unwrap();
+        self.swarm_mut().dial(opts).unwrap();
+        id
+    }
+}
+
+struct ConnectionCount;
+
+impl Message<ConnectionCount> for GossipActor {
+    type Reply = u32;
+
+    async fn handle(
+        &mut self,
+        ConnectionCount: ConnectionCount,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.swarm_mut()
+            .network_info()
+            .connection_counters()
+            .num_established()
+    }
+}
+
+struct FirstConnection;
+
+impl Message<FirstConnection> for GossipActor {
+    type Reply = Option<String>;
+
+    async fn handle(
+        &mut self,
+        FirstConnection: FirstConnection,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.first_connections
+            .values()
+            .next()
+            .map(ToString::to_string)
+    }
+}
+
+struct CloseBefore(usize);
+
+impl Message<CloseBefore> for GossipActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        CloseBefore(id): CloseBefore,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        for older in 0..id {
+            self.swarm_mut()
+                .close_connection(ConnectionId::new_unchecked(older));
+        }
+    }
 }
 
 /// Forwards every approval the gossip actor delivers into a channel the
@@ -217,6 +292,18 @@ fn test_config() -> GossipConfig {
     }
 }
 
+fn udp_port(addr: &libp2p::Multiaddr) -> u16 {
+    addr.iter()
+        .find_map(|protocol| {
+            if let libp2p::multiaddr::Protocol::Udp(port) = protocol {
+                Some(port)
+            } else {
+                None
+            }
+        })
+        .expect("a gossip address has a UDP port")
+}
+
 fn test_mempool_handle() -> MemPoolHandle<(TransactionOrigin, LeeTransaction)> {
     MemPool::new(1000).handle().clone()
 }
@@ -232,10 +319,14 @@ fn test_config_sink() -> kameo::actor::Recipient<Wire> {
 /// A real, validly-signed transfer, reusing the same helper the RPC-side
 /// admission tests use.
 fn valid_transaction() -> LeeTransaction {
+    transfer(0)
+}
+
+fn transfer(nonce: u128) -> LeeTransaction {
     let acc1 = initial_public_user_accounts()[0].account_id;
     let acc2 = initial_public_user_accounts()[1].account_id;
     let signer1 = TestSigner::from(&initial_pub_accounts_private_keys()[0].secret);
-    common::test_utils::create_transaction_native_token_transfer(acc1, 0, acc2, 10, &signer1)
+    common::test_utils::create_transaction_native_token_transfer(acc1, nonce, acc2, 10, &signer1)
 }
 
 /// Structurally well-formed but with no witness entry for its signer, so it decodes but fails
@@ -253,6 +344,14 @@ async fn start_node(secret: [u8; 32], bootstrap: Vec<libp2p::Multiaddr>) -> (Tes
     start_node_with_submit(secret, bootstrap, unscreened_mempool_submit).await
 }
 
+async fn start_node_at(listen_addr: libp2p::Multiaddr, secret: [u8; 32]) -> (TestNode, NodeSinks) {
+    let config = GossipConfig {
+        listen_addr,
+        ..test_config()
+    };
+    start_node_with_config(config, secret, unscreened_mempool_submit).await
+}
+
 /// Starts a node whose gossiped transactions go through `submit`, built over the node's mempool.
 async fn start_node_with_submit(
     secret: [u8; 32],
@@ -260,9 +359,17 @@ async fn start_node_with_submit(
     submit: impl FnOnce(MemPoolHandle<(TransactionOrigin, LeeTransaction)>) -> IngestSubmit,
 ) -> (TestNode, NodeSinks) {
     let config = GossipConfig {
-        listen_addr: "/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap(),
         bootstrap_peers: bootstrap,
+        ..test_config()
     };
+    start_node_with_config(config, secret, submit).await
+}
+
+async fn start_node_with_config(
+    config: GossipConfig,
+    secret: [u8; 32],
+    submit: impl FnOnce(MemPoolHandle<(TransactionOrigin, LeeTransaction)>) -> IngestSubmit,
+) -> (TestNode, NodeSinks) {
     let mempool = MemPool::new(1000);
     let mempool_handle = mempool.handle().clone();
     let (approval_tx, approvals) = mpsc::unbounded_channel();
@@ -473,6 +580,127 @@ async fn nodes_discover_each_other_via_bootstrap() {
             .collect::<Vec<_>>()
     );
     drop((node_a, node_b, node_c));
+}
+
+async fn wait_until_free(addr: &libp2p::Multiaddr) {
+    let port = udp_port(addr);
+    assert!(
+        wait_for(Duration::from_secs(10), async || {
+            UdpSocket::bind(("127.0.0.1", port)).await.is_ok()
+        })
+        .await,
+        "stopped node never released its port"
+    );
+}
+
+/// The other peer must not stop the node from redialing.
+async fn node_returns_to_a_restarted_bootstrap_peer(restarted_as: [u8; 32]) {
+    let (bootstrap, _bootstrap_sinks) = start_node([20; 32], vec![]).await;
+    let (other, _other_sinks) = start_node([21; 32], vec![]).await;
+    let bootstrap_addr = bootstrap.listen_addrs[0].clone();
+    let (node, mut node_sinks) = start_node(
+        [22; 32],
+        vec![bootstrap_addr.clone(), other.listen_addrs[0].clone()],
+    )
+    .await;
+    assert!(
+        wait_for(Duration::from_secs(10), async || {
+            node.connected_peers().await.len() == 2
+        })
+        .await,
+        "node never connected to both bootstrap peers"
+    );
+
+    bootstrap.actor_ref.kill();
+    bootstrap.actor_ref.wait_for_shutdown().await;
+    assert!(
+        wait_for(Duration::from_secs(20), async || {
+            node.connected_peers().await == vec![pubkey([21; 32])]
+        })
+        .await,
+        "node never noticed its bootstrap peer stopped"
+    );
+
+    wait_until_free(&bootstrap_addr).await;
+    let (restarted, mut restarted_sinks) = start_node_at(bootstrap_addr, restarted_as).await;
+    assert!(
+        wait_for(Duration::from_secs(40), async || {
+            node.connected_peers().await.contains(&pubkey(restarted_as))
+        })
+        .await,
+        "node never returned to its restarted bootstrap peer"
+    );
+    assert_deliver_to_each_other((&node, &mut node_sinks), (&restarted, &mut restarted_sinks))
+        .await;
+}
+
+#[tokio::test]
+async fn a_restarted_bootstrap_peer_is_redialed_while_another_peer_is_connected() {
+    node_returns_to_a_restarted_bootstrap_peer([20; 32]).await;
+}
+
+#[tokio::test]
+async fn a_bootstrap_peer_restarted_with_a_new_identity_is_redialed() {
+    node_returns_to_a_restarted_bootstrap_peer([23; 32]).await;
+}
+
+async fn is_connected(node: &TestNode, peer: [u8; 32]) -> bool {
+    wait_for(Duration::from_secs(60), async || {
+        node.connected_peers().await.contains(&pubkey(peer))
+    })
+    .await
+}
+
+async fn first_connection(node: &TestNode) -> Option<String> {
+    node.actor_ref.ask(FirstConnection).await.unwrap()
+}
+
+async fn connects_anew(node: &TestNode, old: Option<&String>) -> bool {
+    wait_for(Duration::from_secs(30), async || {
+        let current = first_connection(node).await;
+        current.is_some() && current.as_ref() != old
+    })
+    .await
+}
+
+async fn assert_deliver_to_each_other(
+    (first, first_sinks): (&TestNode, &mut NodeSinks),
+    (second, second_sinks): (&TestNode, &mut NodeSinks),
+) {
+    for (from, to, nonce) in [(first, second_sinks, 0), (second, first_sinks, 1)] {
+        let tx = transfer(nonce);
+        from.publish(tx.clone());
+        assert!(
+            wait_for(Duration::from_secs(20), async || {
+                to.mempool
+                    .pop()
+                    .is_some_and(|(_, received)| received.hash() == tx.hash())
+            })
+            .await,
+            "transaction {nonce} never delivered"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_peer_reconnects_when_only_its_second_connection_is_left() {
+    let (peer, mut peer_sinks) = start_node([24; 32], vec![]).await;
+    let addr = peer.listen_addrs[0].clone();
+    let (node, mut node_sinks) = start_node([25; 32], vec![addr.clone()]).await;
+    assert!(is_connected(&node, [24; 32]).await);
+    let connections = async || node.actor_ref.ask(ConnectionCount).await.unwrap();
+    assert_eq!(connections().await, 1);
+    // Lets the subscriptions settle on the first connection.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let second = node.actor_ref.ask(DialAgain(addr)).await.unwrap();
+    assert!(wait_for(Duration::from_secs(10), async || connections().await == 2).await);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let old = first_connection(&node).await;
+    node.actor_ref.ask(CloseBefore(second)).await.unwrap();
+    assert!(connects_anew(&node, old.as_ref()).await);
+    assert!(is_connected(&node, [24; 32]).await);
+    assert_deliver_to_each_other((&node, &mut node_sinks), (&peer, &mut peer_sinks)).await;
 }
 
 #[tokio::test]
