@@ -16,10 +16,7 @@ use kameo::{
 };
 use sequencer_executor_actor::{
     ExecutorActorTrait,
-    protocol::{
-        BoundedRangeInclusive, ExecutorStatus, GetEventsAtBlock, GetEventsRange, GetStatus,
-        MAX_BLOCK_RANGE_LEN,
-    },
+    protocol::{BoundedRangeInclusive, GetEventsAtBlock, GetEventsRange, MAX_BLOCK_RANGE_LEN},
 };
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
@@ -50,7 +47,7 @@ pub struct Service<E: ExecutorActorTrait> {
 }
 
 impl<E: ExecutorActorTrait> Service<E> {
-    pub async fn new(
+    pub fn new(
         executor_ref: ActorRef<E>,
         gossip: Option<Recipient<Publish>>,
         poll_interval: std::time::Duration,
@@ -61,8 +58,6 @@ impl<E: ExecutorActorTrait> Service<E> {
         let tx_sink = SinkHolderActor::spawn(SinkHolderActor::new());
         let event_sink = SinkHolderActor::spawn(SinkHolderActor::new());
 
-        Self::wait_executor_online(&executor_ref, poll_interval).await;
-
         let block_stream = Self::produce_block_id_stream(executor_ref.clone(), poll_interval)
             .map(StreamingFinalizedBlockIdResponse::from)
             .boxed();
@@ -70,15 +65,11 @@ impl<E: ExecutorActorTrait> Service<E> {
             StreamerActor::spawn(StreamerActor::new(block_sink.clone(), block_stream));
 
         let tx_stream = Self::produce_tx_stream(executor_ref.clone(), poll_interval)
-            .await
-            .expect("Startup guaranteed after executor going online")
             .map(StreamingTransactionResponse::from)
             .boxed();
         let tx_streamer = StreamerActor::spawn(StreamerActor::new(tx_sink.clone(), tx_stream));
 
         let event_stream = Self::produce_event_stream(executor_ref.clone(), poll_interval)
-            .await
-            .expect("Startup guaranteed after executor going online")
             .map(StreamingEventsResponse::from)
             .boxed();
         let event_streamer =
@@ -96,26 +87,6 @@ impl<E: ExecutorActorTrait> Service<E> {
         }
     }
 
-    async fn wait_executor_online(executor_ref: &ActorRef<E>, poll_interval: std::time::Duration) {
-        loop {
-            let status_res = executor_ref.ask(GetStatus).await;
-
-            if let Ok(status) = status_res {
-                match status {
-                    ExecutorStatus::Online {
-                        height: _,
-                        is_our_turn: _,
-                    } => {
-                        break;
-                    }
-                    ExecutorStatus::Bootstrapping { .. } => {
-                        tokio::time::sleep(poll_interval).await;
-                    }
-                }
-            }
-        }
-    }
-
     fn produce_block_id_stream(
         executor_ref: ActorRef<E>,
         poll_interval: std::time::Duration,
@@ -123,7 +94,7 @@ impl<E: ExecutorActorTrait> Service<E> {
         let stream_ref = executor_ref.clone();
 
         async_stream::try_stream! {
-            // Need to fait for first finalization, not guaranteed to be `Some`
+            // Need to wait for first finalization, not guaranteed to be `Some`
             // at executor `Online`.
             let mut tip = loop {
                 let tip_opt = executor_ref
@@ -157,28 +128,26 @@ impl<E: ExecutorActorTrait> Service<E> {
         }
     }
 
-    async fn produce_tx_stream(
+    fn produce_tx_stream(
         executor_ref: ActorRef<E>,
         poll_interval: std::time::Duration,
-    ) -> Result<
-        impl futures::Stream<Item = Result<(LeeTransaction, u64), ErrorObjectOwned>>,
-        ErrorObjectOwned,
-    > {
-        let mut tip = executor_ref
-            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
-            .await
-            .map_err(map_executor_error)?
-            .ok_or_else(|| {
-                ErrorObjectOwned::owned(
-                    ErrorCode::InternalError.code(),
-                    "Sequencer is not ready for streaming yet".to_owned(),
-                    None::<()>,
-                )
-            })?;
-
+    ) -> impl futures::Stream<Item = Result<(LeeTransaction, u64), ErrorObjectOwned>> {
         let stream_ref = executor_ref.clone();
 
-        Ok(async_stream::try_stream! {
+        async_stream::try_stream! {
+            let mut tip = loop {
+                let tip_opt = executor_ref
+                    .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+                    .await
+                    .map_err(map_executor_error)?;
+
+                if let Some(tip) = tip_opt {
+                    break tip;
+                }
+
+                tokio::time::sleep(poll_interval).await;
+            };
+
             loop {
                 let tip_next_opt = stream_ref
                             .ask(sequencer_executor_actor::protocol::GetLastBlockId)
@@ -208,29 +177,29 @@ impl<E: ExecutorActorTrait> Service<E> {
 
                 tokio::time::sleep(poll_interval).await;
             }
-        })
+        }
     }
 
-    async fn produce_event_stream(
+    fn produce_event_stream(
         executor_ref: ActorRef<E>,
         poll_interval: std::time::Duration,
-    ) -> Result<impl futures::Stream<Item = Result<EventRecord, ErrorObjectOwned>>, ErrorObjectOwned>
-    {
-        let mut tip = executor_ref
-            .ask(sequencer_executor_actor::protocol::GetLastBlockId)
-            .await
-            .map_err(map_executor_error)?
-            .ok_or_else(|| {
-                ErrorObjectOwned::owned(
-                    ErrorCode::InternalError.code(),
-                    "Sequencer is not ready for streaming yet".to_owned(),
-                    None::<()>,
-                )
-            })?;
-
+    ) -> impl futures::Stream<Item = Result<EventRecord, ErrorObjectOwned>> {
         let stream_ref = executor_ref.clone();
 
-        Ok(async_stream::try_stream! {
+        async_stream::try_stream! {
+            let mut tip = loop {
+                let tip_opt = executor_ref
+                    .ask(sequencer_executor_actor::protocol::GetLastBlockId)
+                    .await
+                    .map_err(map_executor_error)?;
+
+                if let Some(tip) = tip_opt {
+                    break tip;
+                }
+
+                tokio::time::sleep(poll_interval).await;
+            };
+
             loop {
                 let tip_next_opt = stream_ref
                             .ask(sequencer_executor_actor::protocol::GetLastBlockId)
@@ -260,7 +229,7 @@ impl<E: ExecutorActorTrait> Service<E> {
 
                 tokio::time::sleep(poll_interval).await;
             }
-        })
+        }
     }
 }
 
@@ -1056,10 +1025,8 @@ mod tests {
 
     use super::*;
 
-    const POLL_INTERVAL: u64 = 10;
-
     impl Service<MockExecutorActor> {
-        pub async fn new_mocked_streams(
+        pub fn new_mocked_streams(
             executor_ref: ActorRef<MockExecutorActor>,
             gossip: Option<Recipient<Publish>>,
             block_stream: BoxStream<'static, StreamingFinalizedBlockIdResponse>,
@@ -1071,12 +1038,6 @@ mod tests {
             let block_sink = SinkHolderActor::spawn(SinkHolderActor::new());
             let tx_sink = SinkHolderActor::spawn(SinkHolderActor::new());
             let event_sink = SinkHolderActor::spawn(SinkHolderActor::new());
-
-            Self::wait_executor_online(
-                &executor_ref,
-                std::time::Duration::from_secs(POLL_INTERVAL),
-            )
-            .await;
 
             let block_streamer =
                 StreamerActor::spawn(StreamerActor::new(block_sink.clone(), block_stream));
@@ -1109,22 +1070,9 @@ mod tests {
         )
     }
 
-    fn make_mock_executor() -> MockExecutorActor {
-        let mut executor = MockExecutorActor::new();
-
-        executor
-            .expect_handle_get_status()
-            .returning(|_, _| ExecutorStatus::Online {
-                height: 1,
-                is_our_turn: false,
-            });
-
-        executor
-    }
-
     #[tokio::test]
     async fn health_fails_once_the_executor_actor_is_stopped() {
-        let executor_ref = MockExecutorActor::spawn(make_mock_executor());
+        let executor_ref = MockExecutorActor::spawn(MockExecutorActor::new());
         let (block_stream, tx_stream, event_stream) = default_mocked_streams();
         let service = Service::new_mocked_streams(
             executor_ref.clone(),
@@ -1132,8 +1080,7 @@ mod tests {
             block_stream,
             tx_stream,
             event_stream,
-        )
-        .await;
+        );
 
         assert!(service.check_health().await.is_ok());
 
@@ -1147,7 +1094,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_transactions_cursor_goes_to_the_executor_and_the_next_one_comes_back() {
-        let mut executor = make_mock_executor();
+        let mut executor = MockExecutorActor::new();
         executor
             .expect_handle_get_account_transactions()
             .withf(|msg, _| {
@@ -1179,8 +1126,7 @@ mod tests {
             block_stream,
             tx_stream,
             event_stream,
-        )
-        .await;
+        );
 
         let page = service
             .get_transactions_by_account(
@@ -1200,7 +1146,7 @@ mod tests {
     #[tokio::test]
     async fn an_account_summary_carries_what_the_executor_replied() {
         let program = AccountId::new([1; 32]);
-        let mut executor = make_mock_executor();
+        let mut executor = MockExecutorActor::new();
         executor
             .expect_handle_get_account_summary()
             .returning(move |_, _| {
@@ -1217,8 +1163,7 @@ mod tests {
             block_stream,
             tx_stream,
             event_stream,
-        )
-        .await;
+        );
 
         let summary = service
             .get_account_summary(AccountId::new([0; 32]), None)
@@ -1237,7 +1182,7 @@ mod tests {
     #[tokio::test]
     async fn a_block_of_an_unknown_hash_is_none() {
         // No `GetBlock` expectation: with no id to look up, the executor is not asked again.
-        let mut executor = make_mock_executor();
+        let mut executor = MockExecutorActor::new();
         executor
             .expect_handle_get_block_by_hash()
             .returning(|_, _| Ok(None));
@@ -1248,8 +1193,7 @@ mod tests {
             block_stream,
             tx_stream,
             event_stream,
-        )
-        .await;
+        );
 
         let block = service
             .get_block_by_hash(HashType([0; 32]))
@@ -1275,7 +1219,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_events_fails_on_non_finalized_transaction_if_final_finality_is_requested() {
-        let mut executor = make_mock_executor();
+        let mut executor = MockExecutorActor::new();
         executor
             .expect_handle_get_last_finalized_block_id()
             .returning(|_, _| Ok(Some(10)));
@@ -1292,8 +1236,7 @@ mod tests {
             block_stream,
             tx_stream,
             event_stream,
-        )
-        .await;
+        );
 
         let event_records_vec = service
             .get_events(GetEventsFilter {
@@ -1311,7 +1254,7 @@ mod tests {
 
     #[tokio::test]
     async fn block_finality_stream_filtered_to_the_required_block() {
-        let executor = make_mock_executor();
+        let executor = MockExecutorActor::new();
 
         let block_stream = async_stream::stream! {
             for i in 0..10 {
@@ -1332,8 +1275,7 @@ mod tests {
             block_stream,
             tx_stream,
             event_stream,
-        )
-        .await;
+        );
 
         let module = service.into_rpc();
 

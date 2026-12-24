@@ -70,7 +70,7 @@ impl RpcServerActor {
 
         info!(%addr, "Starting RPC server");
 
-        let service = service::Service::new(executor_ref, gossip, poll_interval).await;
+        let service = service::Service::new(executor_ref, gossip, poll_interval);
         let server_handle = server.start(service.into_rpc());
 
         Ok(Self {
