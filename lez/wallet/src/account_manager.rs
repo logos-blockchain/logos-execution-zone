@@ -1081,9 +1081,10 @@ impl AccountManager {
         })
     }
 
-    /// What `WitnessSet::sign` takes for each public account whose secret the wallet holds. A
-    /// Keycard account gets none: it cannot rotate its key.
-    pub fn signing_keys(&self) -> Vec<Signer> {
+    /// What `WitnessSet::sign` takes for each public account whose secret the wallet holds,
+    /// rotating to a key of type `next`, or of its current type. A Keycard account gets none: it
+    /// cannot rotate its key.
+    pub fn signing_keys(&self, next: Option<KeyType>) -> Vec<Signer> {
         self.states
             .iter()
             .filter_map(|state| match state {
@@ -1092,7 +1093,7 @@ impl AccountManager {
                     key_type,
                     rotation_count,
                     ..
-                } => Some(signer(secret, *rotation_count, *key_type)),
+                } => Some(signer(secret, *rotation_count, *key_type, next)),
                 State::Public { secret: None, .. }
                 | State::PublicKeycard { .. }
                 | State::Private(_) => None,
@@ -1218,8 +1219,12 @@ async fn prepare_account<C: WalletSequencerClient>(
                 .managed_private_account(account_id)
                 .ok_or(ExecutionFailureKind::KeyNotFoundError)?;
             let account = managed.account.clone();
-            let (key, signer) =
-                regular_key(&managed.keys.authorization_secret_key, &account, authorizes);
+            let (key, signer) = regular_key(
+                &managed.keys.authorization_secret_key,
+                &account,
+                authorizes,
+                wallet.next_key_type,
+            );
             return Ok(State::Private(Box::new(AccountPreparedData {
                 signer,
                 ..prepared_data(
@@ -1235,7 +1240,7 @@ async fn prepare_account<C: WalletSequencerClient>(
         }
         AccountIdentity::PrivateShared { ask, vpk } => {
             let account = shared_account_state(wallet, account_id);
-            let (key, signer) = regular_key(&ask, &account, authorizes);
+            let (key, signer) = regular_key(&ask, &account, authorizes, wallet.next_key_type);
             let kind = WitnessKind::Regular {
                 initial_key: private_initial_key(&ask),
                 key,
@@ -1286,12 +1291,13 @@ fn regular_key(
     ask: &AuthorizationSecretKey,
     account: &Account,
     authorizes: bool,
+    next: Option<KeyType>,
 ) -> (RegularKey, Option<PrivateSigner>) {
     let nsk = NullifierSecretKey::from(ask);
     if !authorizes {
         return (RegularKey::Nullifying(nsk), None);
     }
-    let signer = private_signer(ask, account);
+    let signer = private_signer(ask, account, next);
     let auth = PrivateAuthorization {
         auth_data: Vec::new(),
         next: signer.next(),
@@ -1299,8 +1305,13 @@ fn regular_key(
     (RegularKey::Authorized { nsk, auth }, Some(signer))
 }
 
-/// Signs with the key at `account`'s stored rotation count and rotates to the next.
-fn private_signer(ask: &AuthorizationSecretKey, account: &Account) -> PrivateSigner {
+/// Signs with the key at `account`'s stored rotation count and rotates to the next, of type
+/// `next` or of the current key's type.
+fn private_signer(
+    ask: &AuthorizationSecretKey,
+    account: &Account,
+    next: Option<KeyType>,
+) -> PrivateSigner {
     let stored = SignatureState::stored(account.data.actor_state(signature_program_id()))
         .ok()
         .flatten();
@@ -1311,7 +1322,7 @@ fn private_signer(ask: &AuthorizationSecretKey, account: &Account) -> PrivateSig
         ask,
         SignatureState::count_of(stored),
         current,
-        INITIAL_KEY_TYPE,
+        next.unwrap_or(current),
     )
 }
 
@@ -1511,13 +1522,14 @@ pub fn recipient<C: WalletSequencerClient>(
 }
 
 /// What `WitnessSet::sign` takes for an account whose key of type `current` is at
-/// `rotation_count`. The wallet's transactions rotate to a Schnorr key.
+/// `rotation_count`, rotating to a key of type `next`, or of type `current`.
 pub fn signer(
     secret: &PublicAccountSecret,
     rotation_count: RotationCount,
     current: KeyType,
+    next: Option<KeyType>,
 ) -> Signer {
-    Signer::new(secret, rotation_count, current, KeyType::Schnorr)
+    Signer::new(secret, rotation_count, current, next.unwrap_or(current))
 }
 
 pub fn random_bytes() -> [u8; 32] {
@@ -1684,7 +1696,7 @@ mod tests {
         let ask = AuthorizationSecretKey([seed; 32]);
         let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
         let vpk = ViewingPublicKey::from_seed(&[seed; 32], &[seed; 32]);
-        let (key, signer) = regular_key(&ask, &Account::funded(balance), true);
+        let (key, signer) = regular_key(&ask, &Account::funded(balance), true, None);
         State::Private(Box::new(AccountPreparedData {
             kind: WitnessKind::Regular {
                 initial_key: TEST_INITIAL_KEY,
@@ -1828,7 +1840,7 @@ mod tests {
         let State::Private(mut on_wots) = private_signing_state(6, 0) else {
             unreachable!("a signing state is private");
         };
-        let (key, signer) = regular_key(&ask, &account, true);
+        let (key, signer) = regular_key(&ask, &account, true, None);
         on_wots.kind = WitnessKind::Regular {
             initial_key: TEST_INITIAL_KEY,
             key,
@@ -1836,16 +1848,18 @@ mod tests {
         on_wots.pre_state.account = account;
         on_wots.signer = signer;
         let wots_id = on_wots.pre_state.account_id;
-        let mut manager = manager(vec![State::Private(on_wots), private_signing_state(7, 0)]);
+        let fresh = private_signing_state(7, 0);
+        let fresh_id = fresh.account_id();
+        let mut manager = manager(vec![State::Private(on_wots), fresh]);
 
         let spent = manager
-            .choose_private_leaves(|account, count| {
-                assert_eq!((account, count), (wots_id, RotationCount(2)));
-                Ok::<_, ()>(3)
-            })
+            .choose_private_leaves(|_, _| Ok::<_, ()>(3))
             .unwrap();
 
-        assert_eq!(spent, vec![(wots_id, RotationCount(2))]);
+        assert_eq!(
+            spent,
+            vec![(wots_id, RotationCount(2)), (fresh_id, RotationCount(0))]
+        );
         let signer = manager
             .private_states()
             .next()
@@ -1869,7 +1883,7 @@ mod tests {
             .encode(),
         );
 
-        let (key, signer) = regular_key(&ask, &account, true);
+        let (key, signer) = regular_key(&ask, &account, true, None);
 
         let signer = signer.expect("an authorizing key has a signer");
         let next = lee::signature::private_key_state(&ask, INITIAL_KEY_TYPE, RotationCount(4));
@@ -2072,13 +2086,13 @@ mod tests {
                 account_id: authority,
                 seed,
             },
-            regular_key(&ask, &Account::default(), true).0,
+            regular_key(&ask, &Account::default(), true, None).0,
         );
         let regular = witness_kind(
             &PrivateAccountKind::Regular {
                 initial_key: TEST_INITIAL_KEY,
             },
-            regular_key(&ask, &Account::default(), true).0,
+            regular_key(&ask, &Account::default(), true, None).0,
         );
 
         assert!(matches!(
@@ -2159,7 +2173,7 @@ mod tests {
                 &PrivateAccountKind::Regular {
                     initial_key: TEST_INITIAL_KEY,
                 },
-                regular_key(&ask, &Account::funded(5), false).0,
+                regular_key(&ask, &Account::funded(5), false, None).0,
             ),
             vpk,
             pre_state: PreparedAccount {

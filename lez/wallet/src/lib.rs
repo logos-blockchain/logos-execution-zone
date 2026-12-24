@@ -554,6 +554,8 @@ pub struct WalletCore<C: WalletSequencerClient> {
     /// Asked before signing again at a rotation count a transaction was already sent at; without
     /// it the wallet warns and signs.
     confirm_resend: Option<fn(&str) -> Result<bool>>,
+    /// The key type each signer rotates to; `None` keeps its current type.
+    next_key_type: Option<KeyType>,
 }
 
 impl<C: WalletSequencerClient> WalletCore<C> {
@@ -652,6 +654,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             declared_fee: std::sync::Mutex::new(None),
             leaf_records: std::sync::Mutex::new(leaf_records),
             confirm_resend: None,
+            next_key_type: None,
         })
     }
 
@@ -748,6 +751,11 @@ impl<C: WalletSequencerClient> WalletCore<C> {
     /// with [`ExecutionFailureKind::DryRun`].
     pub const fn set_dry_run(&mut self, dry_run: bool) {
         self.dry_run = dry_run;
+    }
+
+    /// Rotates every signer to a key of type `next_key_type`; `None` keeps each one's type.
+    pub const fn set_next_key_type(&mut self, next_key_type: Option<KeyType>) {
+        self.next_key_type = next_key_type;
     }
 
     /// Asks `confirm` before signing again at a rotation count a transaction was already sent at.
@@ -858,6 +866,22 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             })
             .collect::<Result<Vec<_>, LeafError>>()?;
         Ok((signers, spent))
+    }
+
+    /// Signs a transaction built outside the wallet: `sign` gets `signers`, each WOTS+ one at the
+    /// next leaf of its rotation count. Unless this is a dry run, the leaves are recorded as spent
+    /// before this returns, so the signatures may be sent.
+    pub fn sign_and_spend_leaves<T>(
+        &self,
+        signers: Vec<Signer>,
+        sign: impl FnOnce(&[Signer]) -> T,
+    ) -> Result<T, ExecutionFailureKind> {
+        let (signers, leaves) = self.with_next_leaves(signers)?;
+        let signed = sign(&signers);
+        if !self.dry_run {
+            self.spend_leaves(&leaves)?;
+        }
+        Ok(signed)
     }
 
     /// Records the leaves of a transaction about to be sent as spent, and saves.
@@ -2317,7 +2341,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
             let (output, proof) = run_proven(input, acc_manager.presenter(None)).await??;
             let message = declared(fee, output);
-            let (signers, leaves) = self.with_next_leaves(acc_manager.signing_keys())?;
+            let (signers, leaves) =
+                self.with_next_leaves(acc_manager.signing_keys(self.next_key_type))?;
             let witness_set = lee::privacy_preserving_transaction::witness_set::WitnessSet::sign(
                 &message, proof, &zone, &signers,
             );
@@ -2401,7 +2426,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 admission_evidence: acc_manager.admission_evidence(),
                 ..Message::from_circuit_output(acc_manager.public_account_nonces(), output)
             };
-            let (signers, leaves) = self.with_next_leaves(acc_manager.signing_keys())?;
+            let (signers, leaves) =
+                self.with_next_leaves(acc_manager.signing_keys(self.next_key_type))?;
             let witness_set = lee::privacy_preserving_transaction::witness_set::WitnessSet::sign(
                 &message, proof, &zone, &signers,
             );
@@ -2876,7 +2902,12 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     .map_err(ExecutionFailureKind::SequencerError)?;
                 (
                     payer,
-                    Some(account_manager::signer(&secret, rotation_count, key_type)),
+                    Some(account_manager::signer(
+                        &secret,
+                        rotation_count,
+                        key_type,
+                        self.next_key_type,
+                    )),
                     Some(account.data.native_balance().unwrap_or(0)),
                 )
             }
@@ -2962,7 +2993,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let fee = lee::FeeDeclaration::new(payer, gas_limit, tip, max_fee);
         message.fee = Some(fee);
 
-        let mut signers = acc_manager.signing_keys();
+        let mut signers = acc_manager.signing_keys(self.next_key_type);
         signers.extend(co_signer);
         self.confirm_resends(
             signers
@@ -3500,6 +3531,7 @@ impl WalletCore<SequencerClient> {
             declared_fee: std::sync::Mutex::new(None),
             leaf_records: std::sync::Mutex::new(leaf_records),
             confirm_resend: None,
+            next_key_type: None,
         })
     }
 
@@ -5851,7 +5883,7 @@ mod tests {
         current: KeyType,
         send: bool,
     ) -> Result<Vec<u8>, ExecutionFailureKind> {
-        let signer = account_manager::signer(secret, RotationCount(0), current);
+        let signer = account_manager::signer(secret, RotationCount(0), current, None);
         let (signers, leaves) = wallet.with_next_leaves(vec![signer])?;
         let auth_data = signers.first().unwrap().auth_data(&[0; 32]);
         if send {
@@ -5864,7 +5896,7 @@ mod tests {
         secret: &lee::signature::PublicAccountSecret,
         key_type: KeyType,
     ) -> AccountId {
-        account_manager::signer(secret, RotationCount(0), key_type).account_id()
+        account_manager::signer(secret, RotationCount(0), key_type, None).account_id()
     }
 
     fn next_leaf(

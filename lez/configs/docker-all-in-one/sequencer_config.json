@@ -21,7 +21,7 @@
                 "supply_account": {
                     "recipient": {
                         "identified": {
-                            "key": "00f00d1e62fa5278307fbde46d84a022f571caff20c157b2831884cc3cc2ae4c29"
+                            "key": "017c6aefcead319457d53a6911301ee94dc4c2badf01af4c2dc837a4992fd53f8c"
                         }
                     },
                     "balance": 10000000000000
@@ -31,7 +31,7 @@
                 "supply_account": {
                     "recipient": {
                         "identified": {
-                            "key": "000223ea30d102c2f066dca058325ee30af21c23cf4dd9a16c3e4ab190ba0b49cb"
+                            "key": "01677dfa34312ac989343c1b7687fdbf4bd0eba7e8e17fea02c4fb7054400b14b5"
                         }
                     },
                     "balance": 20000000000000

@@ -200,8 +200,8 @@ mod tests {
 
     use super::*;
 
-    const PUB_ACC_A_TEXT_ADDR: &str = "4qnUmQnDn48Vup2E1Xj4KMFjDFFXFdNgawrgyDzfeYVX";
-    const PUB_ACC_B_TEXT_ADDR: &str = "6F7HeME4tSaDuuEHSv4kTYtmg9gk9iACwrjz7vxq84bD";
+    const PUB_ACC_A_TEXT_ADDR: &str = "Ba2756x4EubeWvRWr5XDNyJUUvdiaov9msn1svZXjc1w";
+    const PUB_ACC_B_TEXT_ADDR: &str = "5h5RfxEopgm8bghhKPVBAYan8igKAsNzau7EkWoLQ2c8";
 
     #[test]
     fn pub_state_consistency() {

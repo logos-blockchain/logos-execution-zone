@@ -88,7 +88,12 @@ async fn main() {
         }],
         ..Message::try_new_with_fees(caller, public_actors, nonces, callee_account_id, fee).unwrap()
     };
-    let witness_set = WitnessSet::sign(&message, &wallet_core.zone().await.unwrap(), &signing_keys);
+    let zone = wallet_core.zone().await.unwrap();
+    let witness_set = wallet_core
+        .sign_and_spend_leaves(signing_keys.into(), |signers| {
+            WitnessSet::sign(&message, &zone, signers)
+        })
+        .unwrap();
     let tx = PublicTransaction::new(message, witness_set);
 
     // Submit the transaction

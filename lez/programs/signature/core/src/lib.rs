@@ -511,6 +511,42 @@ mod tests {
     }
 
     #[test]
+    fn private_manual_rotation_checks_a_wots_initial_key() {
+        let schnorr_initial = signature_schemes::key_state(
+            SecretDomain::Private,
+            &PRIVATE_SECRET,
+            KeyType::Schnorr,
+            RotationCount(0),
+        );
+        let on_schnorr = PrivateAccountRotation {
+            account: AccountId::for_regular_private_account(
+                &NullifierPublicKey::from(&NullifierSecretKey::from(&AuthorizationSecretKey(
+                    PRIVATE_SECRET,
+                ))),
+                &private_vpk(),
+                &schnorr_initial,
+            ),
+            ..private_rotation()
+        };
+        assert_eq!(
+            refusal(&root_message(&Message::PrivateManualRotation {
+                rotations: vec![on_schnorr],
+            })),
+            Error::NotTheOwner
+        );
+        assert_eq!(
+            wots_key_at(0),
+            signature_schemes::initial_key(SecretDomain::Private, &PRIVATE_SECRET)
+        );
+        assert!(
+            handle_message(&root_message(&Message::PrivateManualRotation {
+                rotations: vec![private_rotation()],
+            }))
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn private_manual_rotation_refuses_an_empty_list() {
         assert_eq!(
             refusal(&root_message(&Message::PrivateManualRotation {

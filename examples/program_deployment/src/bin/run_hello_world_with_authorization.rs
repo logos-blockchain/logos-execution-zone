@@ -93,7 +93,12 @@ async fn main() {
     .unwrap();
     // Pass the signing key to sign the message. This will be used by the node
     // to flag the pre_state as `is_authorized` when executing the program
-    let witness_set = WitnessSet::sign(&message, &wallet_core.zone().await.unwrap(), &signing_keys);
+    let zone = wallet_core.zone().await.unwrap();
+    let witness_set = wallet_core
+        .sign_and_spend_leaves(signing_keys, |signers| {
+            WitnessSet::sign(&message, &zone, signers)
+        })
+        .unwrap();
     let tx = PublicTransaction::new(message, witness_set);
 
     // Submit the transaction

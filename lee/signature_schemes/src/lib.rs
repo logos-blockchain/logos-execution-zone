@@ -16,7 +16,7 @@ const DS_KEY_SEED: &[u8; 32] =
     b"/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 const DS_PRIVATE_KEY_SEED: &[u8; 32] = b"/LEE/v0.3/PrivateKeySeed/\x00\x00\x00\x00\x00\x00\x00";
 
-pub const INITIAL_KEY_TYPE: KeyType = KeyType::Schnorr;
+pub const INITIAL_KEY_TYPE: KeyType = KeyType::Wots;
 
 /// Append only.
 #[derive(

@@ -1,6 +1,6 @@
 use lee::{
     AccountId, FeeDeclaration, PublicAccountEvidence,
-    signature::{KeyType, Signer, initial_key},
+    signature::{Signer, initial_key},
 };
 use lee_core::account::Nonce;
 use program_loader_core::MAX_SEGMENT_DATA_LEN;
@@ -82,8 +82,9 @@ pub async fn fee_paid_by<C: WalletSequencerClient>(
 
 /// `account_id`'s signer, or `None` if this wallet does not hold its secret.
 ///
-/// It signs with the key at the account's stored rotation count and commits to its Schnorr key at
-/// the next count, which the account rotates to.
+/// It signs with the key at the account's stored rotation count and commits to its key of the
+/// same type at the next count, which the account rotates to. Sign with
+/// [`WalletCore::sign_and_spend_leaves`], which picks a WOTS+ key's unspent leaf.
 pub async fn current_signer<C: WalletSequencerClient>(
     wallet_core: &WalletCore<C>,
     account_id: AccountId,
@@ -100,7 +101,7 @@ pub async fn current_signer<C: WalletSequencerClient>(
         secret,
         rotation_count,
         key_type,
-        KeyType::Schnorr,
+        key_type,
     )))
 }
 

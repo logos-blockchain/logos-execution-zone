@@ -47,8 +47,8 @@ pub const PINNED_SECRET: [u8; 32] = [7; 32];
 
 /// The account id [`PINNED_SECRET`] owns.
 pub const PINNED_ACCOUNT_ID: AccountId = AccountId::new([
-    21, 237, 185, 197, 118, 223, 2, 228, 12, 236, 55, 201, 161, 215, 39, 20, 24, 237, 173, 27, 40,
-    147, 207, 139, 163, 30, 78, 88, 16, 239, 221, 40,
+    93, 28, 201, 116, 160, 116, 181, 250, 94, 255, 21, 2, 181, 128, 246, 75, 113, 247, 148, 137,
+    12, 229, 177, 194, 78, 66, 60, 246, 246, 159, 246, 112,
 ]);
 
 /// A public account's signing key material, as tests sign with it: its initial key type at

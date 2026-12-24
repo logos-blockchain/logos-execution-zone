@@ -15,8 +15,8 @@ use lee::{
     },
     public_transaction,
     signature::{
-        KeyType, PrivateSigner, PublicAccountSecret, Signer, initial_key, key_state,
-        private_key_state, program::SetKeyError,
+        INITIAL_KEY_TYPE, KeyType, PrivateSigner, PublicAccountSecret, Signer, initial_key,
+        key_state, private_key_state, program::SetKeyError,
     },
     test_utils::{
         TestPrivateKeys, TestSigner, execute_and_prove, init_witness, no_seal, private_witness,
@@ -586,7 +586,8 @@ fn of_two_manual_rotations_at_one_count_only_the_first_lands() {
 fn a_manual_rotation_of_one_of_its_own_signers_is_refused() {
     let (keys, root) = existing_root();
     let secret = PublicAccountSecret::new([34; 32]);
-    let signer = TestSigner::new(34);
+    // Signs with the Schnorr key `account_at` stores.
+    let signer = TestSigner::new(34).rotating_to(KeyType::Schnorr, Nonce(1));
     let account = lee::signature::public_account_id(&secret);
     assert_eq!(signer.account_id(), account);
     let mut state = state(&keys, &root);
@@ -920,7 +921,7 @@ fn the_rotated_private_account_signs_with_its_new_key_next() {
         &private_after(
             &target,
             &rotated,
-            private_key_state(&target.ask, KeyType::Schnorr, RotationCount(2)),
+            private_key_state(&target.ask, INITIAL_KEY_TYPE, RotationCount(2)),
             RotationCount(2),
         )
     ));

@@ -71,13 +71,17 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
                 .stored_signature_state(account)
                 .await
                 .map_err(ExecutionFailureKind::SequencerError)?;
+            let key_type = self
+                .0
+                .next_key_type
+                .unwrap_or_else(|| current_key_type(stored));
             let mut rotation_count = SignatureState::count_of(stored);
             rotation_count.increment();
             rotations.push(AccountRotation {
                 secret: *secret.value(),
                 account,
                 rotation_count,
-                next: key_state(&secret, KeyType::Schnorr, rotation_count),
+                next: key_state(&secret, key_type, rotation_count),
             });
         }
 
@@ -163,9 +167,10 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
                 SignatureState::stored(found.account.data.actor_state(signature_program_id()))
                     .ok()
                     .flatten();
-            let key_type = stored
-                .and_then(|state| KeyType::try_from(state.key.key_type).ok())
-                .unwrap_or(INITIAL_KEY_TYPE);
+            let key_type = self
+                .0
+                .next_key_type
+                .unwrap_or_else(|| current_key_type(stored));
             let mut rotation_count = SignatureState::count_of(stored);
             rotation_count.increment();
             let ask = &found.key_chain.private_key_holder.authorization_secret_key;
@@ -205,6 +210,13 @@ impl<C: WalletSequencerClient> Signature<'_, C> {
             .await?;
         Ok(tx_hash)
     }
+}
+
+/// The type of the stored key, or the initial type for an account with none.
+fn current_key_type(stored: Option<SignatureState>) -> KeyType {
+    stored
+        .and_then(|state| KeyType::try_from(state.key.key_type).ok())
+        .unwrap_or(INITIAL_KEY_TYPE)
 }
 
 fn first_duplicate(accounts: &[AccountId]) -> Option<AccountId> {

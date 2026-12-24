@@ -131,11 +131,12 @@ async fn main() {
                 )
                 .unwrap()
             };
-            let witness_set = public_transaction::WitnessSet::sign(
-                &message,
-                &wallet_core.zone().await.unwrap(),
-                &[payer_signer],
-            );
+            let zone = wallet_core.zone().await.unwrap();
+            let witness_set = wallet_core
+                .sign_and_spend_leaves(vec![payer_signer], |signers| {
+                    public_transaction::WitnessSet::sign(&message, &zone, signers)
+                })
+                .unwrap();
             let tx = PublicTransaction::new(message, witness_set);
 
             // Submit the transaction
@@ -187,11 +188,12 @@ async fn main() {
                 )
                 .unwrap()
             };
-            let witness_set = public_transaction::WitnessSet::sign(
-                &message,
-                &wallet_core.zone().await.unwrap(),
-                &[payer_signer],
-            );
+            let zone = wallet_core.zone().await.unwrap();
+            let witness_set = wallet_core
+                .sign_and_spend_leaves(vec![payer_signer], |signers| {
+                    public_transaction::WitnessSet::sign(&message, &zone, signers)
+                })
+                .unwrap();
             let tx = PublicTransaction::new(message, witness_set);
 
             // Submit the transaction

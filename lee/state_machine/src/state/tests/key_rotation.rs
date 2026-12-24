@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     HeadAuthError, ValidatedStateDiff, authenticate_transaction_at_head,
     public_transaction::WitnessEntry,
-    signature::{AuthError, KeyType, authenticate, current_key},
+    signature::{AuthError, INITIAL_KEY_TYPE, KeyType, WOTS_LEAVES, authenticate, current_key},
     validated_state_diff::StateDiff,
 };
 
@@ -47,8 +47,9 @@ fn assert_malformed<T>(result: Result<T, LeeError>) {
 }
 
 // What a signer at nonce 0 is refused with once its authentication data is changed at `position`:
-// a changed initial key no longer gives the account id (or no longer decodes), and a changed
-// public key may no longer decode, so the entry fits no head; otherwise the signature fails.
+// a changed initial key no longer gives the account id (or no longer decodes), a changed Schnorr
+// public key may no longer decode, and a changed WOTS+ leaf index may fall outside the tree, so
+// the entry fits no head; otherwise the signature fails.
 fn assert_tampered_refused<T>(
     result: Result<T, LeeError>,
     signer: AccountId,
@@ -56,15 +57,20 @@ fn assert_tampered_refused<T>(
     position: usize,
 ) {
     const INITIAL_KEY_LEN: usize = 33;
-    let public_key_start = INITIAL_KEY_LEN + 64;
     let fits_no_head = position < INITIAL_KEY_LEN
-        || (position >= public_key_start
-            && crate::PublicKey::try_new(
-                auth_data[public_key_start..]
-                    .try_into()
-                    .expect("a Schnorr entry ends with a 32-byte public key"),
-            )
-            .is_err());
+        || match INITIAL_KEY_TYPE {
+            KeyType::Schnorr => {
+                let public_key_start = INITIAL_KEY_LEN + 64;
+                position >= public_key_start
+                    && crate::PublicKey::try_new(
+                        auth_data[public_key_start..]
+                            .try_into()
+                            .expect("a Schnorr entry ends with a 32-byte public key"),
+                    )
+                    .is_err()
+            }
+            KeyType::Wots => position == INITIAL_KEY_LEN && auth_data[position] >= WOTS_LEAVES,
+        };
     if fits_no_head {
         assert_malformed(result);
     } else {

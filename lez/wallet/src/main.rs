@@ -31,6 +31,7 @@ async fn main() -> Result<()> {
         fee_headroom,
         fee_payer,
         refund_to,
+        next_key_type,
         command,
     } = Args::parse();
     let fee_params = FeeParams {
@@ -92,6 +93,7 @@ async fn main() -> Result<()> {
         wallet.set_dry_run(dry_run);
         wallet.set_allow_revert(allow_revert);
         wallet.set_confirm_resend(wallet::cli::confirm);
+        wallet.set_next_key_type(next_key_type);
         wallet.set_fee_params(fee_params);
         match execute_subcommand(&mut wallet, command).await {
             // A dry run stops the command with its report; that is its success.

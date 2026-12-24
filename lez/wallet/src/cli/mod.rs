@@ -156,6 +156,11 @@ pub struct Args {
     /// to it.
     #[arg(long, global = true, value_name = "ACCOUNT_ID")]
     pub refund_to: Option<lee::AccountId>,
+    /// Rotate each account signing a transaction of this command, and each account a manual
+    /// rotation names, to a key of this type (`wots` or `schnorr`), instead of one of its current
+    /// type.
+    #[arg(long, global = true, value_name = "TYPE", value_parser = parse_key_type)]
+    pub next_key_type: Option<lee::signature::KeyType>,
     /// Wallet command.
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -385,6 +390,14 @@ async fn execute_restore_keys<C: WalletSequencerClient>(
     wallet_core.restore_keys(depth).await
 }
 
+fn parse_key_type(name: &str) -> Result<lee::signature::KeyType> {
+    match name.to_lowercase().as_str() {
+        "wots" => Ok(lee::signature::KeyType::Wots),
+        "schnorr" => Ok(lee::signature::KeyType::Schnorr),
+        _ => anyhow::bail!("Unknown key type {name}, expected wots or schnorr"),
+    }
+}
+
 /// Asks on stderr; true without a terminal, so scripts never block.
 pub fn confirm(question: &str) -> Result<bool> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
@@ -497,9 +510,20 @@ pub fn read_mnemonic_from_stdin() -> Result<Mnemonic> {
 
 #[cfg(test)]
 mod tests {
+    use lee::signature::KeyType;
     use lee_core::{encryption::MlKem768EncapsulationKey, signing_key::TEST_INITIAL_KEY};
 
     use super::*;
+
+    #[test]
+    fn next_key_type_names_either_scheme_in_any_case() {
+        assert_eq!(parse_key_type("wots").unwrap(), KeyType::Wots);
+        assert_eq!(parse_key_type("Schnorr").unwrap(), KeyType::Schnorr);
+        assert_eq!(
+            parse_key_type("ed25519").unwrap_err().to_string(),
+            "Unknown key type ed25519, expected wots or schnorr"
+        );
+    }
 
     #[test]
     fn read_keys_file_roundtrip() {
