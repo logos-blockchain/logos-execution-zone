@@ -150,7 +150,7 @@ Helpers take a `Selector` (metric name plus label matchers: `label_eq` for `=`, 
 
 ### One sequencer at a time
 
-Every sequencer exports the same metric names, so an unscoped query mixes all of them. To tell them apart, `sequencer_service` labels every series it exports with its channel signing public key, in hex — the key `setup` prints and `stake --sequencer-key` takes:
+Every sequencer exports the same metric names, so an unscoped query mixes all of them. To tell them apart, `sequencer_service` labels every series it exports with its channel signing public key, in hex, the key `setup` prints and `stake --home` stakes:
 
 ```
 chain_height{sequencer="b0af2105…c68c"} 42

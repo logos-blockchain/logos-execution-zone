@@ -104,6 +104,10 @@ The genesis salt gives each genesis its own zone. The configuration may set it (
 
 One upgrade trap: the genesis fingerprint hashes the zone, commitments, nullifiers, publications and recovery bindings as well as the account set, so a sequencer home written by a build that hashed only the account set will have a different fingerprint. Wipe the store when you upgrade across that change.
 
+## Joining a running committee
+
+Joining a running committee takes its admission. `stake --home <home> --from <account>` with no approvals creates the stake's ownership account and prints what to ask for. Committee members each run `approve-admission --home <their home> --sequencer-key <key> --ownership <id>`, which prints an approval valid for 1000 blocks unless `--valid-until` says otherwise. Then rerun `stake` with the same `--home` and `--from`, `--ownership Public/<id>` and one `--approval` per member; it checks the approvals, signs the key's possession and submits. Admission takes at least two approvals, so a lone founder admits nobody and a network meant to grow stakes at least two founders at genesis. Until an approval expires it also admits the same key and ownership account again after a full exit.
+
 ## Voting channel parameters
 
 Channel parameters can change after genesis by committee vote, under the rule in [Sequencer stake](../build/system-programs.md#sequencer-stake); `vote-params` casts one:
