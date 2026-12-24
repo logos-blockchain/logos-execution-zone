@@ -1604,7 +1604,7 @@ enum FfiOperationError sequencer_ffi_setup(const char *home,
  *   (`<home>/sequencer_config.json`) and keys.
  * - `overrides_json`: `start`'s other options as a JSON object of their names, each left out
  *   taking its default: `config` (null for `<home>/sequencer_config.json`, the config `setup`
- *   wrote), `create_channel`, `wait_for_channel`, `channel_signing_key_file`,
+ *   wrote), `create_channel`, `wait_for_channel`, `eras_dir`, `channel_signing_key_file`,
  *   `funding_public_key`, `bedrock_node_url`, `channel_id`, `rpc_listen_address` (`127.0.0.1:3040`
  *   unless given), `metrics_listen_address`, `gossip_listen_addr` and `gossip_bootstrap_peers` (an
  *   array). See `sequencer_service start --help`. Unlike `start`, no option falls back to a

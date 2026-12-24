@@ -278,7 +278,11 @@ pub fn run(
     Box::pin(async move {
         let block_timeout = config.block_create_timeout;
 
-        let past_eras = PastEras::load(Path::new(era_host::BUILT_ERAS_DIR), era_core::PAST_ERAS)
+        let eras_dir = config
+            .eras_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new(era_host::BUILT_ERAS_DIR));
+        let past_eras = PastEras::load(eras_dir, era_core::PAST_ERAS)
             .context("Failed to load the libraries of past eras")?;
 
         let gossip_config = config.gossip.clone();

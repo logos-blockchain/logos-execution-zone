@@ -2,7 +2,7 @@
 
 Four error types matter to a caller. `ExecutionError` comes from the engine during execution and reaches a caller wrapped in `LeeError::InvalidProgramBehavior` (except `EmptyValidityWindowIntersection`, which becomes `LeeError::OutOfValidityWindow`). `InvalidTransaction` comes from the checks before execution and reaches a caller as `LeeError::InvalidInput` carrying its message. `ClassifyError` comes from fee classification, before execution; a client sees its message, not its name. `LeeError` is everything else: proving, validation, serialization, settlement.
 
-Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src/transaction_message.rs`, `lez/chain_state/src/classify.rs` and `lee/state_machine/src/error.rs`.
+Sources: `lee/state_machine/core/src/execution_state.rs`, `lee/state_machine/src/transaction_message.rs`, `lez/block_execution/src/classify.rs` and `lee/state_machine/src/error.rs`.
 
 ## Common errors
 

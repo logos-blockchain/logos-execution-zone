@@ -108,6 +108,10 @@ pub struct SequencerConfig {
     /// This is a "per-node" setting, and should not be read from a shared config.
     #[serde(skip)]
     pub wait_for_channel: bool,
+    /// Holds the libraries of past eras, `None` for where the build put them.
+    /// This is a "per-node" setting, and should not be read from a shared config.
+    #[serde(skip)]
+    pub eras_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

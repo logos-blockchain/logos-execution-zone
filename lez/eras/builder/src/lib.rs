@@ -66,7 +66,8 @@ pub enum BuildOutput {
 
 #[derive(Clone, Debug)]
 pub struct Builder {
-    /// Where libraries are installed. Sources and builds are kept under its `build` directory.
+    /// Where libraries are installed, an absolute path. Sources and builds are kept under its
+    /// `build` directory.
     pub eras_dir: PathBuf,
     /// A directory of a git repository to take an era commit from when it has it.
     pub local_repo: Option<PathBuf>,

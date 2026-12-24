@@ -24,8 +24,14 @@ jobs:
       packages: write
     uses: ./.github/workflows/ci-image.yml
 
-  valid-proof-test:
+  eras:
     needs: ci-image
+    uses: ./.github/workflows/eras.yml
+    with:
+      image: ${{ needs.ci-image.outputs.image }}
+
+  valid-proof-test:
+    needs: [ci-image, eras]
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -40,6 +46,9 @@ jobs:
             timeout: 300
     steps:
       - uses: actions/checkout@v5
+
+      - name: Download past eras
+        uses: ./.github/actions/download-eras
 
       - name: Pull Git LFS files
         uses: ./.github/actions/pull-lfs

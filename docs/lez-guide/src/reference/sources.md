@@ -25,7 +25,7 @@ The guide describes the code on `dev` at commit `09ff4d0ca`: the `v0.4.1` releas
 | Settlement, admission, publication of async messages | `lee/state_machine/src/validated_state_diff/` |
 | Group keys | `lee/key_protocol/src/key_management/group_key_holder.rs` |
 | Shipped programs | `lez/programs/` (bridge, clock, fee, sequencer stake, system upgrader); token and AMM are in `logos-blockchain/lez-programs` |
-| Block rules for system transactions | `lez/chain_state/src/apply.rs`, `lez/common/src/transaction.rs` |
+| Block rules for system transactions | `lez/block_execution/src/apply.rs`, `lez/common/src/transaction.rs` |
 | Wallet: sending, collecting, groups | `lez/wallet/src/` |
 | Worked example and tutorial | `examples/program_deployment/` |
 

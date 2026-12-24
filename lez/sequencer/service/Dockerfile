@@ -17,7 +17,8 @@ ARG FEATURES="prove"
 
 COPY . .
 
-# `target` is a cache mount, so rebuilds only recompile what changed; copy the binary out of it.
+# `target` is a cache mount, so rebuilds only recompile what changed; copy the binary and the
+# libraries of past eras out of it. The build fetches the sources of a past era itself.
 RUN --mount=type=cache,id=sequencer-cargo-registry-index,target=/usr/local/cargo/registry/index \
   --mount=type=cache,id=sequencer-cargo-registry-cache,target=/usr/local/cargo/registry/cache \
   --mount=type=cache,id=sequencer-cargo-git,target=/usr/local/cargo/git \
@@ -26,7 +27,10 @@ RUN --mount=type=cache,id=sequencer-cargo-registry-index,target=/usr/local/cargo
   if [ "$STANDALONE" = "true" ]; then features="${features:+$features,}standalone"; fi; \
   cargo build --release ${features:+--features "$features"} --bin sequencer_service \
   && strip /sequencer_service/target/release/sequencer_service \
-  && cp /sequencer_service/target/release/sequencer_service /usr/local/bin/sequencer_service
+  && cp /sequencer_service/target/release/sequencer_service /usr/local/bin/sequencer_service \
+  && mkdir -p /usr/local/lib/sequencer_eras /sequencer_service/target/eras \
+  && find /sequencer_service/target/eras -maxdepth 1 -name 'libera_*.so' \
+    -exec install -s -t /usr/local/lib/sequencer_eras {} +
 
 # Runtime stage - minimal image
 FROM debian:trixie-slim
@@ -45,6 +49,9 @@ RUN useradd -m -u 1000 -s /bin/bash sequencer_service_user && \
 # Copy binary from builder
 COPY --from=builder --chown=sequencer_service_user:sequencer_service_user /usr/local/bin/sequencer_service /usr/local/bin/sequencer_service
 
+# Copy the libraries of past eras from builder
+COPY --from=builder --chown=sequencer_service_user:sequencer_service_user /usr/local/lib/sequencer_eras /usr/local/lib/sequencer_eras
+
 # Copy r0vm binary from builder
 COPY --from=builder --chown=sequencer_service_user:sequencer_service_user /usr/local/bin/r0vm /usr/local/bin/r0vm
 
@@ -56,6 +63,7 @@ EXPOSE 9000
 
 # Defaults for `start`, as env so a deployment can override each one the same way.
 ENV SEQUENCER_HOME=/var/lib/sequencer_service
+ENV SEQUENCER_ERAS_DIR=/usr/local/lib/sequencer_eras
 ENV SEQUENCER_RPC_LISTEN_ADDRESS=0.0.0.0:3040
 ENV SEQUENCER_METRICS_LISTEN_ADDRESS=0.0.0.0:9000
 

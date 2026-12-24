@@ -1,7 +1,10 @@
 //! `era_builder [--out DIR] [ERA...]`: builds the libraries of the past eras named, or of every
 //! past era, into `DIR`: by default `$LEZ_ERAS_DIR`, else `eras`.
 
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{self, PathBuf},
+};
 
 use anyhow::{Context as _, Result, bail};
 use era_builder::{BuildOutput, Builder, ERAS_DIR_VAR};
@@ -35,7 +38,7 @@ fn main() -> Result<()> {
     }
 
     let builder = Builder {
-        eras_dir,
+        eras_dir: path::absolute(eras_dir)?,
         local_repo: env::current_dir().ok(),
         source: era_builder::default_source(),
         output: BuildOutput::Shown,
