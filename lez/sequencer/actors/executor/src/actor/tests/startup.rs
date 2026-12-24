@@ -105,7 +105,7 @@ fn entry(block: &Block, parent: &Block) -> ChannelEntry {
     ChannelEntry {
         msg: mock_msg_of(block),
         parent: mock_msg_of(parent),
-        block: Some(block.clone()),
+        block: Some(block.clone().into()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
@@ -354,7 +354,7 @@ fn view_entry(block: &Block, parent: MsgId) -> ChannelEntry {
     ChannelEntry {
         msg: mock_msg_of(block),
         parent,
-        block: Some(block.clone()),
+        block: Some(block.clone().into()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,

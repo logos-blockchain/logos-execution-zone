@@ -2,7 +2,7 @@
 
 pub use apply::{
     Tip, apply_block, apply_block_to_state, apply_judged_block_to_state, check_injected_deposits,
-    validate_against_tip,
+    validate_against_tip, validate_link,
 };
 pub use ingest_error::BlockIngestError;
 pub use migration::{MigrationError, state_from_previous_era};

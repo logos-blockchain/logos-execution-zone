@@ -198,8 +198,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
 
         // A joining node's config carries no channel params, so check the chain's. Read them at
         // the head: the genesis may not be final yet.
-        if let Some(params) =
-            sequencer_core::committee_discovery::channel_params(chain.head_state())
+        if let Some(params) = chain
+            .head_state()
+            .and_then(sequencer_core::committee_discovery::channel_params)
         {
             check_startup_channel_params(&params, &config)?;
         }
@@ -460,7 +461,7 @@ fn published_entry(outcome: &PublishOutcome, block: &Block) -> ChannelEntry {
     ChannelEntry {
         msg: outcome.this_msg,
         parent: outcome.parent,
-        block: Some(block.clone()),
+        block: Some(block.clone().into()),
         finally_absent_keys: chain_state::full_stake_releases::finalize_unstake_keys(block),
         final_slot: None,
         final_index: None,

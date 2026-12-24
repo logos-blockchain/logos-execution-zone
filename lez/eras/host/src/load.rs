@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeMap,
+    ops::Bound,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -67,6 +68,15 @@ impl PastEras {
     #[must_use]
     pub fn get(&self, era: EraId) -> Option<&dyn EraLibrary> {
         self.libraries.get(&era).map(AsRef::as_ref)
+    }
+
+    /// The library of the past era that follows `era`, `None` when the node's own era does.
+    #[must_use]
+    pub fn after(&self, era: EraId) -> Option<&dyn EraLibrary> {
+        self.libraries
+            .range((Bound::Excluded(era), Bound::Unbounded))
+            .next()
+            .map(|(_, library)| library.as_ref())
     }
 }
 

@@ -197,8 +197,8 @@ fn a_custom_tx_yields_its_block() {
         .block
         .as_ref()
         .expect("the entry carries a block");
-    assert_eq!(carried.header.block_id, 7);
-    assert_eq!(carried.header.hash, block.header.hash);
+    assert_eq!(carried.block_id(), 7);
+    assert_eq!(carried.hash(), block.header.hash);
 }
 
 /// `block` encoded as if it were of `era`.

@@ -11,7 +11,7 @@ pub mod abi;
 /// The era this code runs natively.
 pub const CURRENT_ERA: EraId = EraId(0);
 
-/// Every past era, oldest first.
+/// Every past era, oldest first and without gaps: each one migrates from the era before it.
 pub const PAST_ERAS: &[PastEra] = &[];
 
 /// A LEZ era. Not Bedrock's era, which is a separate schedule of L1 parameters.
@@ -162,8 +162,9 @@ mod tests {
     }
 
     #[test]
-    fn past_eras_are_ordered_and_before_the_current_one() {
-        assert!(PAST_ERAS.is_sorted_by(|older, newer| older.id < newer.id));
-        assert!(PAST_ERAS.iter().all(|past| past.id < CURRENT_ERA));
+    fn past_eras_are_all_eras_before_the_current_one_in_order() {
+        let past: Vec<_> = PAST_ERAS.iter().map(|past| past.id).collect();
+        let expected: Vec<_> = (0..CURRENT_ERA.0).map(EraId).collect();
+        assert_eq!(past, expected);
     }
 }

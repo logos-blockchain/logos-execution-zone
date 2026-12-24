@@ -91,13 +91,22 @@ pub fn validate_against_tip(tip: Option<&Tip>, block: &Block) -> Result<(), Bloc
             header: block.header.hash,
         });
     }
+    validate_link(tip, block.header.block_id, block.header.prev_block_hash)
+}
 
+/// Checks that a block with this id and parent continues `tip`. A `None` tip expects the genesis
+/// block.
+pub fn validate_link(
+    tip: Option<&Tip>,
+    block_id: BlockId,
+    prev_block_hash: HashType,
+) -> Result<(), BlockIngestError> {
     match tip {
         None => {
-            if block.header.block_id != GENESIS_BLOCK_ID {
+            if block_id != GENESIS_BLOCK_ID {
                 return Err(BlockIngestError::UnexpectedBlockId {
                     expected: GENESIS_BLOCK_ID,
-                    got: block.header.block_id,
+                    got: block_id,
                 });
             }
         }
@@ -106,16 +115,16 @@ pub fn validate_against_tip(tip: Option<&Tip>, block: &Block) -> Result<(), Bloc
                 .block_id
                 .checked_add(1)
                 .expect("block id should not overflow");
-            if block.header.block_id != expected {
+            if block_id != expected {
                 return Err(BlockIngestError::UnexpectedBlockId {
                     expected,
-                    got: block.header.block_id,
+                    got: block_id,
                 });
             }
-            if block.header.prev_block_hash != tip.hash {
+            if prev_block_hash != tip.hash {
                 return Err(BlockIngestError::BrokenChainLink {
                     expected_prev: tip.hash,
-                    got_prev: block.header.prev_block_hash,
+                    got_prev: prev_block_hash,
                 });
             }
         }

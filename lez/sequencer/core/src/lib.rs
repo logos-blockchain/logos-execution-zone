@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow};
 use chain_state::{
-    AcceptOutcome, ChainState, ChannelEntry, L1DepositRecord, L1Order, PublishRecord,
-    full_stake_releases, note_key,
+    AcceptOutcome, ChainState, ChannelEntry, Deposit, EraBlock, L1DepositRecord, L1Order,
+    PublishRecord, StateInPastEra, full_stake_releases, note_key,
 };
 use common::{
     Finality, HashType,
@@ -179,6 +179,8 @@ pub enum AdmissionError {
     /// A commitment, nullifier or recovery binding the head already holds.
     #[error(transparent)]
     AlreadySeen(lee::error::LeeError),
+    #[error(transparent)]
+    PastEra(#[from] StateInPastEra),
 }
 
 pub struct SequencerCore<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
@@ -394,7 +396,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             record_l1_deposits(&mut chain, deposits, &self.observed_deposits);
 
             // Finalized first: the view below is what lies above it.
-            let mut irreversible_redelivered: Vec<Block> = Vec::new();
+            let mut irreversible_redelivered: Vec<EraBlock> = Vec::new();
             let mut events = Vec::new();
             let mut judged = Vec::new();
             for entry in finalized {
@@ -425,7 +427,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     }
                     AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err) => {
                         warn!(
-                            block_id = block.header.block_id,
+                            block_id = block.block_id(),
                             final_tip = chain.final_tip().map(|tip| tip.block_id),
                             error = format_args!("{:#}", anyhow!(err.clone())),
                             "Finalized block did not apply, the final tier stays where it was"
@@ -445,6 +447,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             let irreversible: Vec<Block> = newly_final
                 .iter()
                 .chain(&irreversible_redelivered)
+                .filter_map(EraBlock::as_current)
                 .cloned()
                 .collect();
 
@@ -465,8 +468,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             // or that finalized, keeps its transactions.
             let kept: HashSet<HashType> = chain
                 .head_blocks()
-                .chain(newly_final.iter())
                 .map(|block| block.header.hash)
+                .chain(newly_final.iter().map(EraBlock::hash))
                 .collect();
             let resubmit_txs: Vec<LeeTransaction> = head_before
                 .iter()
@@ -481,10 +484,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             // dropped. Keyed by op id, not block id: a record only goes once its own
             // deposit finalizes, never because some other block finalized at its
             // height.
-            let finalized_deposit_ids: HashSet<HashType> = irreversible
+            let finalized_deposit_ids: HashSet<HashType> = newly_final
                 .iter()
-                .flat_map(|block| block.body.transactions.iter())
-                .filter_map(extract_bridge_deposit_id)
+                .chain(&irreversible_redelivered)
+                .flat_map(minted_deposit_ids)
                 .collect();
             self.tell_final_mints(&finalized_deposit_ids).await;
 
@@ -616,11 +619,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             }
         };
         let mut chain = self.chain.lock().await;
-        retain_on_branch(
-            &mut self.observed_deposits,
-            chain.head_state(),
-            &channel_notes,
-        );
+        let Some(head_state) = chain.head_state() else {
+            return;
+        };
+        retain_on_branch(&mut self.observed_deposits, head_state, &channel_notes);
         let observed: HashSet<[u8; 32]> = self
             .observed_deposits
             .iter()
@@ -703,11 +705,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     /// have. Sent from the follow path, turn or not: a peer only signs a draft
     /// matching the config it derived for itself.
     pub async fn on_channel_config_update(&mut self, live: &LiveChannelConfig) {
-        let target = config_target(
-            self.chain.lock().await.final_state(),
-            live,
-            self.finalized_config,
-        );
+        let target = {
+            let chain = self.chain.lock().await;
+            let Some(final_state) = chain.final_state() else {
+                debug!("No committee to configure the channel for while finality is in a past era");
+                return;
+            };
+            config_target(final_state, live, self.finalized_config)
+        };
         let view = channel_signing::ChannelView {
             live_keys: live.keys.clone(),
             required_signatures: live.required_signatures,
@@ -1274,7 +1279,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             });
             let prev = tip.map_or(HashType([0; 32]), |head| head.hash);
 
-            (prev, height, chain.head_state().clone(), parent)
+            let state = chain.head_state().ok_or(StateInPastEra)?.clone();
+            (prev, height, state, parent)
         };
 
         // Slots below the head nonce were filled by included transactions.
@@ -1812,11 +1818,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         &self,
         f: impl FnOnce(&lee::V03State) -> R,
         finality: Option<Finality>,
-    ) -> R {
-        match finality.unwrap_or(Finality::Head) {
-            Finality::Head => f(self.chain.lock().await.head_state()),
-            Finality::Final => f(self.chain.lock().await.final_state()),
-        }
+    ) -> Result<R, StateInPastEra> {
+        let chain = self.chain.lock().await;
+        let state = match finality.unwrap_or(Finality::Head) {
+            Finality::Head => chain.head_state(),
+            Finality::Final => chain.final_state(),
+        };
+        state.map(f).ok_or(StateInPastEra)
     }
 
     /// Admission against the head state and the mempool's pending slots: a privacy-preserving
@@ -1830,7 +1838,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     ) -> Result<pending::Admission, AdmissionError> {
         {
             let chain = self.chain.lock().await;
-            let state = chain.head_state();
+            let state = chain.head_state().ok_or(StateInPastEra)?;
             // First, so a replay is refused as one however its proof or fee was altered.
             if let LeeTransaction::PrivacyPreserving(tx) = tx {
                 tx.check_unseen(state)
@@ -1870,7 +1878,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     ) -> Result<()> {
         let (committee, next_block) = {
             let chain = self.chain.lock().await;
-            let committee = committee_discovery::read_config(chain.head_state())
+            let committee = chain
+                .head_state()
+                .and_then(committee_discovery::read_config)
                 .context("the head state has no committee config")?;
             let next_block = chain
                 .head_tip()
@@ -1884,7 +1894,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     /// The approvals the head's committee must reach for a change, and every proposal held with
     /// its approvals.
     pub async fn system_proposals(&self) -> Result<system_approvals::SystemProposals> {
-        let committee = committee_discovery::read_config(self.chain.lock().await.head_state())
+        let committee = self
+            .chain
+            .lock()
+            .await
+            .head_state()
+            .and_then(committee_discovery::read_config)
             .context("the head state has no committee config")?;
         let threshold = sequencer_stake_core::slash_approval_threshold(
             committee.accredited_committee_members_count(),
@@ -2001,7 +2016,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     /// Hands the slasher and the gossip mesh the committee the head now holds. The
     /// produce path also refreshes it, but only a producing node takes turns.
     async fn refresh_committee(&mut self) -> Result<()> {
-        let config = committee_discovery::read_config(self.chain.lock().await.head_state());
+        let config = self
+            .chain
+            .lock()
+            .await
+            .head_state()
+            .and_then(committee_discovery::read_config);
         let Some(config) = config else {
             return Ok(());
         };
@@ -2196,7 +2216,7 @@ pub async fn record_published_block<S: CoreStorage>(
     let record = chain.record_publish(ChannelEntry {
         msg: this_msg,
         parent,
-        block: Some(block.clone()),
+        block: Some(block.clone().into()),
         finally_absent_keys: full_stake_releases::finalize_unstake_keys(&block),
         final_slot: None,
         final_index: None,
@@ -2299,38 +2319,42 @@ pub fn record_l1_deposits(
             .iter()
             .map(|(at, deposit)| (deposit, Some(*at)))
             .chain(observed.iter().map(|deposit| (deposit, None)))
-            .filter_map(|(deposit, final_at)| {
-                let mint =
-                    build_bridge_deposit_tx_from_event(&pending_deposit_event_record(deposit))
-                        .ok()?
-                        .hash();
-                Some(L1DepositRecord {
-                    op_id: deposit.op_id,
-                    mint,
-                    notes: deposit
-                        .notes
-                        .iter()
-                        .map(|note| note_key(&note.note_id))
-                        .collect(),
-                    is_final: final_at.is_some(),
-                    final_at,
-                })
+            .map(|(deposit, final_at)| L1DepositRecord {
+                deposit: l1_deposit(pending_deposit_event_record(deposit)),
+                notes: deposit
+                    .notes
+                    .iter()
+                    .map(|note| note_key(&note.note_id))
+                    .collect(),
+                is_final: final_at.is_some(),
+                final_at,
             }),
     );
 }
 
 /// Records the stored final deposits not yet minted, which a restored view may lack.
 pub fn record_stored_l1_deposits(chain: &mut ChainState, records: &[PendingDepositEventRecord]) {
-    chain.record_l1_deposits(records.iter().filter_map(|record| {
-        let mint = build_bridge_deposit_tx_from_event(record).ok()?.hash();
-        Some(L1DepositRecord {
-            op_id: record.deposit_op_id.0,
-            mint,
-            notes: Vec::new(),
-            is_final: true,
-            final_at: None,
-        })
+    chain.record_l1_deposits(records.iter().map(|record| L1DepositRecord {
+        deposit: l1_deposit(record.clone()),
+        notes: Vec::new(),
+        is_final: true,
+        final_at: None,
     }));
+}
+
+fn l1_deposit(record: PendingDepositEventRecord) -> Deposit {
+    let PendingDepositEventRecord {
+        deposit_op_id,
+        source_tx_hash,
+        amount,
+        metadata,
+    } = record;
+    Deposit {
+        op_id: deposit_op_id.0,
+        source_tx_hash: source_tx_hash.0,
+        amount,
+        metadata,
+    }
 }
 
 /// The pending record `deposit` leaves until its mint finalizes.
@@ -2575,6 +2599,20 @@ pub fn inscribed_block_deposits(inscription: &[u8]) -> Option<Vec<[u8; 32]>> {
             .map(|op_id| op_id.0)
             .collect(),
     )
+}
+
+/// The L1 deposits `block` mints.
+#[must_use]
+pub fn minted_deposit_ids(block: &EraBlock) -> Vec<HashType> {
+    match block {
+        EraBlock::Current(block) => block
+            .body
+            .transactions
+            .iter()
+            .filter_map(extract_bridge_deposit_id)
+            .collect(),
+        EraBlock::Past(_) => block.deposit_op_ids().into_iter().map(HashType).collect(),
+    }
 }
 
 #[must_use]

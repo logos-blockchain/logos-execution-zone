@@ -2,7 +2,7 @@
 //!
 //! Kept apart from the logic so the callers stay one line each.
 
-use chain_state::ChannelEntry;
+use chain_state::{ChannelEntry, EraBlock};
 use sequencer_bedrock_actor::protocol::{MsgId, ViewChange};
 use tracing::{info, warn};
 
@@ -28,7 +28,7 @@ pub(crate) fn log_update(view: &ViewChange, finalized: &[ChannelEntry], head: Op
         id_span(
             &entries
                 .filter_map(|entry| entry.block.as_ref())
-                .map(|block| block.header.block_id)
+                .map(EraBlock::block_id)
                 .collect::<Vec<_>>(),
         )
     };

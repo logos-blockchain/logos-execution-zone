@@ -275,7 +275,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
         // nothing is anchored yet: no final tip and no folded block.
         if chain.head_tip().is_some()
             && let Some(state) = &stored_head_state
-            && chain.head_state() != state
+            && chain.head_state() != Some(state)
         {
             return Err(Error::StorageInconsistency(
                 "Persisted state does not match the replayed chain; \

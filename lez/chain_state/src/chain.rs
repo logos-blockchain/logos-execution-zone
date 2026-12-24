@@ -8,11 +8,8 @@ use std::{
 };
 
 use borsh::{BorshDeserialize, BorshSerialize};
-use common::{
-    HashType,
-    block::Block,
-    transaction::{TxEvents, injected_deposit_op_id},
-};
+use common::{block::Block, transaction::TxEvents};
+use era_host::Deposit;
 use lee::V03State;
 use lee_core::BlockId;
 use logos_blockchain_zone_sdk::core::mantle::{NoteId, ops::channel::MsgId};
@@ -21,7 +18,8 @@ use tracing::{error, warn};
 
 use crate::{
     BlockIngestError,
-    apply::{Tip, apply_judged_block_to_state, check_injected_deposits, validate_against_tip},
+    apply::Tip,
+    era::{EraBlock, EraState, Eras, mint_hash},
 };
 
 /// Attempts at a block whose failure may be transient before it counts as invalid.
@@ -29,7 +27,7 @@ const APPLY_ATTEMPTS: usize = 3;
 
 /// Outcome of feeding a parsed L2 block to a validated tip.
 pub enum AcceptOutcome {
-    /// Chained and applied; the tip advances.
+    /// Chained and applied; the tip advances. Holds no events of a past-era block.
     Applied(Vec<(BlockId, Vec<TxEvents>)>),
     /// A duplicate re-delivery of an already-applied block. No state change.
     AlreadyApplied,
@@ -47,7 +45,7 @@ pub struct ChannelEntry {
     pub msg: MsgId,
     pub parent: MsgId,
     /// `None` for an entry that carries no block: an empty or undecodable payload.
-    pub block: Option<Block>,
+    pub block: Option<EraBlock>,
     /// Keys `block` may release in full: those absent from the config in effect `finality_depth`
     /// L1 blocks under where it landed and from every config since.
     pub finally_absent_keys: BTreeSet<SequencerKey>,
@@ -90,11 +88,10 @@ pub enum PublishRecord {
     Stale,
 }
 
-/// A deposit this node saw on L1: the mint it backs, its channel notes, whether it is final, and
-/// where when known.
+/// A deposit this node saw on L1: its channel notes, whether it is final, and where when known.
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
 struct L1Deposit {
-    mint: HashType,
+    deposit: Deposit,
     notes: Vec<[u8; 32]>,
     is_final: bool,
     final_at: Option<L1Order>,
@@ -102,8 +99,7 @@ struct L1Deposit {
 
 /// A deposit seen on L1, to record with [`ChainState::record_l1_deposits`].
 pub struct L1DepositRecord {
-    pub op_id: [u8; 32],
-    pub mint: HashType,
+    pub deposit: Deposit,
     /// Its channel notes, which a pin of it spends. Empty when unknown.
     pub notes: Vec<[u8; 32]>,
     pub is_final: bool,
@@ -122,6 +118,8 @@ struct StoredView {
 struct StoredEntry {
     msg: [u8; 32],
     parent: [u8; 32],
+    /// `None` for a past-era block too: none applies any more once the final tier, which is the
+    /// only one stored, is in this node's era.
     block: Option<Block>,
     finally_absent_keys: BTreeSet<SequencerKey>,
     pinned_notes: BTreeSet<[u8; 32]>,
@@ -137,13 +135,17 @@ struct StoredEntry {
 /// Each entry keeps the head it folded to, so a view that changes past an
 /// entry refolds from there rather than from `final_state`. The states share
 /// structure, so keeping one per entry costs only what each block changed.
+///
+/// Both tiers may be in a past era, the head never behind the final tier. The first block of the
+/// next era migrates the state it applies to.
 pub struct ChainState {
-    final_state: V03State,
+    eras: Eras,
+    final_state: EraState,
     final_tip: Option<Tip>,
     /// The newest finalized entry on the message lineage, block or not.
     final_msg: MsgId,
     /// Blocks the final tier applied since the last [`Self::take_newly_final`].
-    newly_final: Vec<Block>,
+    newly_final: Vec<EraBlock>,
 
     /// The unfinalized message lineage, oldest first, chained on `final_msg`.
     view: Vec<ChannelEntry>,
@@ -158,7 +160,7 @@ pub struct ChainState {
 
 /// The head after folding one view entry.
 struct Fold {
-    state: V03State,
+    state: EraState,
     tip: Option<Tip>,
     /// The events of the entry's block, when the fold applied it.
     applied: Option<Vec<TxEvents>>,
@@ -167,15 +169,16 @@ struct Fold {
 impl ChainState {
     /// Fresh state anchored at the genesis/initial state, no blocks applied.
     #[must_use]
-    pub const fn new(initial_state: V03State) -> Self {
+    pub fn new(initial_state: impl Into<EraState>) -> Self {
         Self::from_final(initial_state, None)
     }
 
     /// State restored from a persisted final tier, with an empty view.
     #[must_use]
-    pub const fn from_final(final_state: V03State, final_tip: Option<Tip>) -> Self {
+    pub fn from_final(final_state: impl Into<EraState>, final_tip: Option<Tip>) -> Self {
         Self {
-            final_state,
+            eras: Eras::default(),
+            final_state: final_state.into(),
             final_tip,
             final_msg: MsgId::root(),
             newly_final: Vec::new(),
@@ -186,39 +189,65 @@ impl ChainState {
         }
     }
 
-    /// State the sequencer builds its next block on.
+    /// The same chain running through `eras`; by default it knows only this node's.
     #[must_use]
-    pub fn head_state(&self) -> &V03State {
-        self.folds
-            .last()
-            .map_or(&self.final_state, |fold| &fold.state)
+    pub fn with_eras(self, eras: Eras) -> Self {
+        Self { eras, ..self }
+    }
+
+    /// State the sequencer builds its next block on, `None` while the head is in a past era.
+    #[must_use]
+    pub fn head_state(&self) -> Option<&V03State> {
+        self.head().as_current()
     }
 
     /// A shared handle on the head state, for callers that need to own it.
     #[must_use]
-    pub fn share_head_state(&self) -> Arc<V03State> {
-        Arc::new(self.head_state().clone())
+    pub fn share_head_state(&self) -> Option<Arc<V03State>> {
+        self.head_state().cloned().map(Arc::new)
     }
 
     /// The last fold's state, or the final state when the view is empty, for
     /// tests to mutate.
+    ///
+    /// # Panics
+    /// If the head is in a past era.
     #[cfg(any(test, feature = "test-utils"))]
     #[must_use]
     pub fn head_state_mut(&mut self) -> &mut V03State {
-        self.folds
+        let head = self
+            .folds
             .last_mut()
-            .map_or(&mut self.final_state, |fold| &mut fold.state)
+            .map_or(&mut self.final_state, |fold| &mut fold.state);
+        match head {
+            EraState::Current(state) => state,
+            EraState::Past(_) => panic!("The head is in a past era"),
+        }
     }
 
+    /// The irreversible state, `None` while it is in a past era.
     #[must_use]
-    pub const fn final_state(&self) -> &V03State {
-        &self.final_state
+    pub const fn final_state(&self) -> Option<&V03State> {
+        self.final_state.as_current()
     }
 
     /// A shared handle on the final state, for callers that need to own it.
     #[must_use]
-    pub fn share_final_state(&self) -> Arc<V03State> {
-        Arc::new(self.final_state.clone())
+    pub fn share_final_state(&self) -> Option<Arc<V03State>> {
+        self.final_state().cloned().map(Arc::new)
+    }
+
+    /// The removal finality depth of the final state, `None` before genesis.
+    #[must_use]
+    pub fn finality_depth(&self) -> Option<u64> {
+        self.final_state.finality_depth()
+    }
+
+    /// The head's state, whatever its era.
+    fn head(&self) -> &EraState {
+        self.folds
+            .last()
+            .map_or(&self.final_state, |fold| &fold.state)
     }
 
     /// Parent the next produced block must chain on.
@@ -229,13 +258,13 @@ impl ChainState {
             .map_or_else(|| self.final_tip.clone(), |fold| fold.tip.clone())
     }
 
-    /// The blocks the head holds above the final tier.
+    /// The blocks of this node's era the head holds above the final tier.
     pub fn head_blocks(&self) -> impl Iterator<Item = &Block> {
         self.view
             .iter()
             .zip(&self.folds)
             .filter(|(_, fold)| fold.applied.is_some())
-            .filter_map(|(entry, _)| entry.block.as_ref())
+            .filter_map(|(entry, _)| entry.block.as_ref()?.as_current())
     }
 
     /// Parent the next inscription must chain on: the view's last entry.
@@ -246,7 +275,7 @@ impl ChainState {
 
     /// Every block the final tier applied since the last call, ancestors a
     /// finalized entry pulled in included.
-    pub fn take_newly_final(&mut self) -> Vec<Block> {
+    pub fn take_newly_final(&mut self) -> Vec<EraBlock> {
         std::mem::take(&mut self.newly_final)
     }
 
@@ -264,7 +293,7 @@ impl ChainState {
             entry
                 .block
                 .as_ref()
-                .is_some_and(|block| final_id.is_some_and(|id| block.header.block_id <= id))
+                .is_some_and(|block| final_id.is_some_and(|id| block.block_id() <= id))
         };
         let start = self
             .view
@@ -332,10 +361,15 @@ impl ChainState {
     pub fn record_l1_deposits(&mut self, deposits: impl IntoIterator<Item = L1DepositRecord>) {
         let mut changed = HashSet::new();
         for record in deposits {
-            let deposit = self.l1_deposits.entry(record.op_id).or_insert_with(|| {
-                changed.insert(record.op_id);
+            // Nothing will ever mint it, so it would be held forever.
+            if self.final_state().is_some() && mint_hash(&record.deposit).is_none() {
+                continue;
+            }
+            let op_id = record.deposit.op_id;
+            let deposit = self.l1_deposits.entry(op_id).or_insert_with(|| {
+                changed.insert(op_id);
                 L1Deposit {
-                    mint: record.mint,
+                    deposit: record.deposit,
                     notes: Vec::new(),
                     is_final: false,
                     final_at: None,
@@ -343,22 +377,20 @@ impl ChainState {
             });
             if deposit.notes.is_empty() && !record.notes.is_empty() {
                 deposit.notes = record.notes;
-                changed.insert(record.op_id);
+                changed.insert(op_id);
             }
             if record.is_final && !deposit.is_final {
                 deposit.is_final = true;
-                changed.insert(record.op_id);
+                changed.insert(op_id);
             }
             deposit.final_at = deposit.final_at.or(record.final_at);
         }
         let first_minting = self.view.iter().position(|entry| {
             entry.block.as_ref().is_some_and(|block| {
                 block
-                    .body
-                    .transactions
+                    .deposit_op_ids()
                     .iter()
-                    .filter_map(injected_deposit_op_id)
-                    .any(|op_id| changed.contains(&op_id))
+                    .any(|op_id| changed.contains(op_id))
             })
         });
         if let Some(idx) = first_minting {
@@ -378,13 +410,7 @@ impl ChainState {
             .view
             .iter()
             .filter_map(|entry| entry.block.as_ref())
-            .flat_map(|block| {
-                block
-                    .body
-                    .transactions
-                    .iter()
-                    .filter_map(injected_deposit_op_id)
-            })
+            .flat_map(EraBlock::deposit_op_ids)
             .collect();
         self.l1_deposits.retain(|op_id, deposit| {
             deposit.is_final || keep(op_id) || minted_in_view.contains(op_id)
@@ -396,10 +422,14 @@ impl ChainState {
         self.final_tip.clone()
     }
 
-    /// The view and `final_msg` in their persisted form. A skipped entry keeps its block: a
-    /// deposit recorded later can back it.
+    /// The view and `final_msg` in their persisted form, `None` while the final state is in a past
+    /// era. A skipped entry keeps its block: a deposit recorded later can back it.
+    ///
+    /// TODO: persist past-era states and blocks. Until then a restart during the replay of past
+    /// eras starts it over.
     #[must_use]
-    pub fn encode_view(&self) -> Vec<u8> {
+    pub fn encode_view(&self) -> Option<Vec<u8>> {
+        self.final_state()?;
         let stored = StoredView {
             final_msg: self.final_msg.into(),
             entries: self
@@ -408,14 +438,14 @@ impl ChainState {
                 .map(|entry| StoredEntry {
                     msg: entry.msg.into(),
                     parent: entry.parent.into(),
-                    block: entry.block.clone(),
+                    block: entry.block.as_ref().and_then(EraBlock::as_current).cloned(),
                     finally_absent_keys: entry.finally_absent_keys.clone(),
                     pinned_notes: entry.pinned_notes.clone(),
                 })
                 .collect(),
             l1_deposits: self.l1_deposits.clone(),
         };
-        borsh::to_vec(&stored).expect("view serializes")
+        Some(borsh::to_vec(&stored).expect("view serializes"))
     }
 
     /// Installs a persisted view on the restored final tier and folds it.
@@ -429,7 +459,7 @@ impl ChainState {
             .map(|entry| ChannelEntry {
                 msg: MsgId::from(entry.msg),
                 parent: MsgId::from(entry.parent),
-                block: entry.block,
+                block: entry.block.map(EraBlock::Current),
                 finally_absent_keys: entry.finally_absent_keys,
                 final_slot: None,
                 final_index: None,
@@ -499,7 +529,7 @@ impl ChainState {
         if self.view.iter().any(|held| held.msg == entry.msg) {
             return PublishRecord::AlreadyInView;
         }
-        let hash = entry.block.as_ref().map(|block| block.header.hash);
+        let hash = entry.block.as_ref().map(EraBlock::hash);
         let in_head = |chain: &Self| {
             chain
                 .head_blocks()
@@ -526,7 +556,7 @@ impl ChainState {
         &mut self,
         msg: MsgId,
         parent: MsgId,
-        block: Option<&Block>,
+        block: Option<&EraBlock>,
         finally_absent_keys: &BTreeSet<SequencerKey>,
         at: Option<L1Order>,
     ) -> Option<AcceptOutcome> {
@@ -544,7 +574,7 @@ impl ChainState {
         &mut self,
         msg: MsgId,
         parent: MsgId,
-        block: Option<&Block>,
+        block: Option<&EraBlock>,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) -> Option<AcceptOutcome> {
         // Finality is prefix-monotone: the held entries this one chains on
@@ -563,7 +593,7 @@ impl ChainState {
             let outcome = self.apply_finalized_redelivery(msg, block, finally_absent_keys);
             if let (Some(AcceptOutcome::Applied(_)), Some(block)) = (&outcome, block) {
                 error!(
-                    block_id = block.header.block_id,
+                    block_id = block.block_id(),
                     msg_id = %msg,
                     "Block in a finalized message extended the final tier"
                 );
@@ -579,7 +609,7 @@ impl ChainState {
     pub fn apply_reconstructed(
         &mut self,
         msg: MsgId,
-        block: Option<&Block>,
+        block: Option<&EraBlock>,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) -> Option<AcceptOutcome> {
         let outcome = block.map(|block| self.apply_final_block(block, finally_absent_keys));
@@ -592,7 +622,7 @@ impl ChainState {
     pub fn apply_finalized_redelivery(
         &mut self,
         msg: MsgId,
-        block: Option<&Block>,
+        block: Option<&EraBlock>,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) -> Option<AcceptOutcome> {
         // TODO: Drop this apply once host failures retry until they succeed (see
@@ -677,89 +707,166 @@ impl ChainState {
 
     /// The head after folding `entry` onto the current one.
     fn fold_next(&self, entry: &ChannelEntry) -> Fold {
-        let tip = self.head_tip();
         if let Some(block) = &entry.block
-            && let Some((state, events)) = fold_block(
-                tip.as_ref(),
-                block,
-                self.head_state(),
-                &entry.finally_absent_keys,
-                &entry.pinned_notes,
-                &self.l1_deposits,
-            )
+            && let Some((state, events)) = self.fold_block(entry, block)
         {
             return Fold {
                 state,
-                tip: Some(Tip::from(block)),
+                tip: Some(block.tip()),
                 applied: Some(events),
             };
         }
         Fold {
-            state: self.head_state().clone(),
-            tip,
+            state: self.head().clone(),
+            tip: self.head_tip(),
             applied: None,
+        }
+    }
+
+    /// The head after `block` of `entry` when it extends the head, `None` when the fold skips it.
+    ///
+    /// A deposit backs a mint once final, or when the entry pins every note of it: the pin is
+    /// valid on L1 only where the deposit precedes it.
+    fn fold_block(
+        &self,
+        entry: &ChannelEntry,
+        block: &EraBlock,
+    ) -> Option<(EraState, Vec<TxEvents>)> {
+        let tip = self.head_tip();
+        block.validate_against_tip(tip.as_ref()).ok()?;
+        let deposits = self.deposits_backing(block, |deposit| {
+            deposit.is_final
+                || (!deposit.notes.is_empty()
+                    && deposit
+                        .notes
+                        .iter()
+                        .all(|note| entry.pinned_notes.contains(note)))
+        });
+        block
+            .check_deposits(&deposits)
+            .and_then(|()| {
+                self.apply_with_retries(
+                    self.head(),
+                    tip.as_ref(),
+                    block,
+                    &deposits,
+                    &entry.finally_absent_keys,
+                )
+            })
+            .inspect_err(|err| {
+                warn!(
+                    block_id = block.block_id(),
+                    block_hash = %block.hash(),
+                    error = %err,
+                    "Skipping channel block"
+                );
+            })
+            .ok()
+    }
+
+    /// The deposits `block` mints that this node saw on L1 and `backs` accepts.
+    fn deposits_backing(
+        &self,
+        block: &EraBlock,
+        backs: impl Fn(&L1Deposit) -> bool,
+    ) -> Vec<Deposit> {
+        block
+            .deposit_op_ids()
+            .iter()
+            .filter_map(|op_id| self.l1_deposits.get(op_id))
+            .filter(|deposit| backs(deposit))
+            .map(|deposit| deposit.deposit.clone())
+            .collect()
+    }
+
+    /// Applies `block` on a copy of `state`, retrying a failure that may be transient.
+    fn apply_with_retries(
+        &self,
+        state: &EraState,
+        tip: Option<&Tip>,
+        block: &EraBlock,
+        deposits: &[Deposit],
+        finally_absent_keys: &BTreeSet<SequencerKey>,
+    ) -> Result<(EraState, Vec<TxEvents>), BlockIngestError> {
+        let mut attempt = 1;
+        loop {
+            match self
+                .eras
+                .apply(state, tip, block, deposits, finally_absent_keys)
+            {
+                Err(err) if err.is_retryable() && attempt < APPLY_ATTEMPTS => {
+                    warn!(
+                        block_id = block.block_id(),
+                        attempt,
+                        error = %err,
+                        "Block failed to apply, retrying"
+                    );
+                    attempt = attempt.saturating_add(1);
+                }
+                applied => return applied,
+            }
         }
     }
 
     /// Applies a finalized block straight to the final tier.
     fn apply_final_block(
         &mut self,
-        block: &Block,
+        block: &EraBlock,
         finally_absent_keys: &BTreeSet<SequencerKey>,
     ) -> AcceptOutcome {
         // The final tip again is a re-delivery. A block below it cannot be
         // checked against the tier, so it is not taken as final; a different
         // block at the tip height falls through to validation and parks.
         if let Some(tip) = &self.final_tip {
-            if block.header.block_id == tip.block_id && block.header.hash == tip.hash {
+            if block.tip() == *tip {
                 return AcceptOutcome::AlreadyApplied;
             }
-            if block.header.block_id < tip.block_id {
+            if block.block_id() < tip.block_id {
                 return AcceptOutcome::Parked(BlockIngestError::UnexpectedBlockId {
                     expected: tip.block_id.saturating_add(1),
-                    got: block.header.block_id,
+                    got: block.block_id(),
                 });
             }
         }
 
-        if let Err(err) = check_injected_deposits(block, |op_id| {
-            self.l1_deposits
-                .get(op_id)
-                .filter(|deposit| {
-                    deposit.is_final
-                        && match (deposit.final_at, self.finalizing_at) {
-                            (Some(deposit_at), Some(block_at)) => deposit_at < block_at,
-                            _ => true,
-                        }
-                })
-                .map(|deposit| deposit.mint)
-        }) {
+        let deposits = self.deposits_backing(block, |deposit| {
+            deposit.is_final
+                && match (deposit.final_at, self.finalizing_at) {
+                    (Some(deposit_at), Some(block_at)) => deposit_at < block_at,
+                    _ => true,
+                }
+        });
+        if let Err(err) = block.check_deposits(&deposits) {
             return AcceptOutcome::Parked(err);
         }
 
-        let applied = match self.folded(block, finally_absent_keys) {
+        let applied = match self.folded(block, &deposits, finally_absent_keys) {
             Some(folded) => Ok(folded),
-            None => apply_with_retries(
+            None => self.apply_with_retries(
+                &self.final_state,
                 self.final_tip.as_ref(),
                 block,
-                &self.final_state,
+                &deposits,
                 finally_absent_keys,
             ),
         };
         match applied {
             Ok((state, events)) => {
-                for op_id in block
-                    .body
-                    .transactions
-                    .iter()
-                    .filter_map(injected_deposit_op_id)
-                {
+                for op_id in block.deposit_op_ids() {
                     self.l1_deposits.remove(&op_id);
                 }
+                let was_past = self.final_state().is_none();
                 self.final_state = state;
-                self.final_tip = Some(Tip::from(block));
+                self.final_tip = Some(block.tip());
                 self.newly_final.push(block.clone());
-                AcceptOutcome::Applied(vec![(block.header.block_id, events)])
+                if was_past && self.final_state().is_some() {
+                    self.l1_deposits
+                        .retain(|_, deposit| mint_hash(&deposit.deposit).is_some());
+                }
+                AcceptOutcome::Applied(match block {
+                    EraBlock::Current(_) => vec![(block.block_id(), events)],
+                    EraBlock::Past(_) => Vec::new(),
+                })
             }
             Err(err) => AcceptOutcome::Parked(err),
         }
@@ -770,18 +877,23 @@ impl ChainState {
     /// it was applied to holds the same chain as the final state.
     ///
     /// A block the fold skipped is applied again rather than taken as skipped,
-    /// so a transient failure gets another chance before it parks.
+    /// so a transient failure gets another chance before it parks. So is a
+    /// past-era block that mints more than `deposits`: only its library can
+    /// refuse it, and the fold gave it deposits that are not final.
     fn folded(
         &self,
-        block: &Block,
+        block: &EraBlock,
+        deposits: &[Deposit],
         finally_absent_keys: &BTreeSet<SequencerKey>,
-    ) -> Option<(V03State, Vec<TxEvents>)> {
-        validate_against_tip(self.final_tip.as_ref(), block).ok()?;
+    ) -> Option<(EraState, Vec<TxEvents>)> {
+        block.validate_against_tip(self.final_tip.as_ref()).ok()?;
+        if matches!(block, EraBlock::Past(_)) && deposits.len() != block.deposit_op_ids().len() {
+            return None;
+        }
         self.view.iter().zip(&self.folds).find_map(|(entry, fold)| {
             let events = fold.applied.as_ref()?;
             let held = entry.block.as_ref()?;
-            (held.header.hash == block.header.hash
-                && entry.finally_absent_keys == *finally_absent_keys)
+            (held.hash() == block.hash() && entry.finally_absent_keys == *finally_absent_keys)
                 .then(|| (fold.state.clone(), events.clone()))
         })
     }
@@ -796,71 +908,8 @@ pub fn note_key(note: &NoteId) -> [u8; 32] {
         .expect("`NoteId` is a 32-byte field element")
 }
 
-/// `state` after `block` when it extends `tip`, `None` when the fold skips it.
-///
-/// A deposit backs a mint once final, or when the entry pins every note of it: the pin is valid on
-/// L1 only where the deposit precedes it.
-fn fold_block(
-    tip: Option<&Tip>,
-    block: &Block,
-    state: &V03State,
-    finally_absent_keys: &BTreeSet<SequencerKey>,
-    pinned_notes: &BTreeSet<[u8; 32]>,
-    l1_deposits: &BTreeMap<[u8; 32], L1Deposit>,
-) -> Option<(V03State, Vec<TxEvents>)> {
-    validate_against_tip(tip, block).ok()?;
-    check_injected_deposits(block, |op_id| {
-        l1_deposits
-            .get(op_id)
-            .filter(|deposit| {
-                deposit.is_final
-                    || (!deposit.notes.is_empty()
-                        && deposit.notes.iter().all(|note| pinned_notes.contains(note)))
-            })
-            .map(|deposit| deposit.mint)
-    })
-    .and_then(|()| apply_with_retries(tip, block, state, finally_absent_keys))
-    .inspect_err(|err| {
-        warn!(
-            block_id = block.header.block_id,
-            block_hash = %block.header.hash,
-            error = %err,
-            "Skipping channel block"
-        );
-    })
-    .ok()
-}
-
-/// Applies `block` on a copy of `state`, retrying a failure that may be transient.
-fn apply_with_retries(
-    tip: Option<&Tip>,
-    block: &Block,
-    state: &V03State,
-    finally_absent_keys: &BTreeSet<SequencerKey>,
-) -> Result<(V03State, Vec<TxEvents>), BlockIngestError> {
-    let mut attempt = 1;
-    loop {
-        let mut next = state.clone();
-        match validate_against_tip(tip, block)
-            .and_then(|()| apply_judged_block_to_state(block, &mut next, Some(finally_absent_keys)))
-        {
-            Ok(block_events) => return Ok((next, block_events)),
-            Err(err) if err.is_retryable() && attempt < APPLY_ATTEMPTS => {
-                warn!(
-                    block_id = block.header.block_id,
-                    attempt,
-                    error = %err,
-                    "Block failed to apply, retrying"
-                );
-                attempt = attempt.saturating_add(1);
-            }
-            Err(err) => return Err(err),
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use common::{
         HashType,
         test_utils::{create_transaction_native_token_transfer_in, produce_dummy_block},
@@ -871,9 +920,9 @@ mod tests {
     use super::*;
 
     const INITIAL_TO_BALANCE: u128 = 20_000_000_000_000;
-    const NO_RELEASES: &BTreeSet<SequencerKey> = &BTreeSet::new();
+    pub const NO_RELEASES: &BTreeSet<SequencerKey> = &BTreeSet::new();
 
-    fn msg(n: u8) -> MsgId {
+    pub fn msg(n: u8) -> MsgId {
         MsgId::from([n; 32])
     }
 
@@ -885,10 +934,14 @@ mod tests {
     }
 
     fn entry(n: u8, parent: MsgId, block: Option<&Block>) -> ChannelEntry {
+        era_entry(n, parent, block.cloned().map(EraBlock::Current))
+    }
+
+    pub fn era_entry(n: u8, parent: MsgId, block: Option<EraBlock>) -> ChannelEntry {
         ChannelEntry {
             msg: msg(n),
             parent,
-            block: block.cloned(),
+            block,
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
             final_index: None,
@@ -896,15 +949,18 @@ mod tests {
         }
     }
 
-    fn deposit(
-        op_id: [u8; 32],
-        mint: HashType,
-        is_final: bool,
-        final_at: Option<L1Order>,
-    ) -> L1DepositRecord {
+    /// A deposit crediting a test account.
+    pub fn deposit(op_id: [u8; 32], is_final: bool, final_at: Option<L1Order>) -> L1DepositRecord {
+        let recipient = bridge_core::DepositRecipient::Identified(
+            TestSigner::from(&initial_pub_accounts_private_keys()[0].secret).evidence(),
+        );
         L1DepositRecord {
-            op_id,
-            mint,
+            deposit: Deposit {
+                op_id,
+                source_tx_hash: [0; 32],
+                amount: 5,
+                metadata: borsh::to_vec(&bridge_core::DepositMetadata { recipient }).unwrap(),
+            },
             notes: vec![[0xd0; 32]],
             is_final,
             final_at,
@@ -942,27 +998,33 @@ mod tests {
         let mut on_block1 = ChainState::new(claimed_initial_state());
         on_block1.apply_extension(vec![entry(1, MsgId::root(), Some(&blocks[0]))]);
         let tx = create_transaction_native_token_transfer_in(
-            &on_block1.head_state().zone(),
+            &on_block1.head_state().unwrap().zone(),
             accounts[0].account_id,
             0,
             accounts[1].account_id,
             1,
             &signer,
         );
-        settled(on_block1.head_state(), 2, blocks[0].header.hash, vec![tx])
+        settled(
+            on_block1.head_state().unwrap(),
+            2,
+            blocks[0].header.hash,
+            vec![tx],
+        )
     }
 
     fn head_id(chain: &ChainState) -> Option<u64> {
         chain.head_tip().map(|tip| tip.block_id)
     }
 
-    fn state_bytes(state: &V03State) -> Vec<u8> {
+    pub fn state_bytes(state: &V03State) -> Vec<u8> {
         borsh::to_vec(state).expect("state serializes")
     }
 
     /// The head equals a fresh fold of `final` over the view.
     fn assert_head_is_the_fold(chain: &ChainState) {
-        let mut fresh = ChainState::from_final(chain.final_state().clone(), chain.final_tip());
+        let mut fresh =
+            ChainState::from_final(chain.final_state().unwrap().clone(), chain.final_tip());
         fresh.final_msg = chain.final_msg;
         fresh.view = chain.view.clone();
         fresh.fold_from(0);
@@ -973,14 +1035,14 @@ mod tests {
         };
         assert_eq!(hashes(&fresh), hashes(chain));
         assert_eq!(
-            state_bytes(fresh.head_state()),
-            state_bytes(chain.head_state()),
+            state_bytes(fresh.head_state().unwrap()),
+            state_bytes(chain.head_state().unwrap()),
             "head_state must equal final_state folded over the view"
         );
     }
 
     /// Builds a block whose fee transaction settles `txs` against `state`.
-    fn settled(
+    pub fn settled(
         state: &V03State,
         id: u64,
         prev: HashType,
@@ -1181,27 +1243,16 @@ mod tests {
         assert_head_is_the_fold(&chain);
     }
 
-    /// A block-2 deposit in the injected shape, unbacked unless its mint is recorded.
-    fn block_minting(op_id: [u8; 32], parent: &Block) -> (Block, HashType) {
-        let receipt = lee::Actor::new(lee::AccountId::new([1; 32]), programs::bridge_account_id());
-        let mint = common::transaction::LeeTransaction::Public(lee::PublicTransaction::new(
-            lee::public_transaction::Message::try_new(
-                receipt,
-                vec![(receipt, lee::Authority::None)],
-                std::collections::BTreeMap::new(),
-                bridge_core::Message::Deposit {
-                    l1_deposit_op_id: op_id,
-                    recipient_id: lee::AccountId::new([3; 32]),
-                    amount: 5,
-                },
-            )
-            .expect("a deposit message builds"),
-            lee::public_transaction::WitnessSet::from_raw_parts(vec![]),
-        ));
-        let hash = mint.hash();
-        (
-            produce_dummy_block(2, Some(parent.header.hash), vec![mint]),
-            hash,
+    /// Block 2 on `parent`, minting [`deposit`] `op_id`.
+    fn block_minting(op_id: [u8; 32], parent: &Block) -> Block {
+        let Deposit {
+            amount, metadata, ..
+        } = deposit(op_id, true, None).deposit;
+        let mint = sequencer_bridge::deposit_mint(op_id, amount, &metadata).unwrap();
+        produce_dummy_block(
+            2,
+            Some(parent.header.hash),
+            vec![common::transaction::LeeTransaction::Public(mint)],
         )
     }
 
@@ -1209,11 +1260,11 @@ mod tests {
     fn an_unbacked_deposit_is_skipped_in_the_view_and_parks_final() {
         let mut chain = ChainState::new(claimed_initial_state());
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, _) = block_minting([7; 32], &genesis);
+        let block = block_minting([7; 32], &genesis);
         chain.apply_extension(entries_for(&[genesis, block.clone()]));
 
         assert_eq!(head_id(&chain), Some(1));
-        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&block), NO_RELEASES);
+        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&block.into()), NO_RELEASES);
         assert!(matches!(
             outcome,
             Some(AcceptOutcome::Parked(BlockIngestError::UnbackedDeposit {
@@ -1227,33 +1278,17 @@ mod tests {
     fn a_deposit_seen_only_before_finality_does_not_back_a_final_block() {
         let mut chain = ChainState::new(claimed_initial_state());
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, mint) = block_minting([7; 32], &genesis);
-        chain.record_l1_deposits([deposit([7; 32], mint, false, None)]);
+        let block = block_minting([7; 32], &genesis);
+        chain.record_l1_deposits([deposit([7; 32], false, None)]);
         chain.apply_extension(entries_for(&[genesis, block.clone()]));
 
-        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&block), NO_RELEASES);
+        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&block.into()), NO_RELEASES);
         assert!(matches!(
             outcome,
             Some(AcceptOutcome::Parked(
                 BlockIngestError::UnbackedDeposit { .. }
             ))
         ));
-    }
-
-    /// A block on `parent` minting a deposit that executes, with the mint's hash.
-    fn block_minting_for_real(op_id: [u8; 32], parent: &Block) -> (Block, HashType) {
-        let recipient = bridge_core::DepositRecipient::Identified(
-            TestSigner::from(&initial_pub_accounts_private_keys()[0].secret).evidence(),
-        );
-        let metadata = borsh::to_vec(&bridge_core::DepositMetadata { recipient }).unwrap();
-        let mint = common::transaction::LeeTransaction::Public(
-            sequencer_bridge::deposit_mint(op_id, 5, &metadata).unwrap(),
-        );
-        let hash = mint.hash();
-        (
-            produce_dummy_block(2, Some(parent.header.hash), vec![mint]),
-            hash,
-        )
     }
 
     /// The head tip once `block`, pinned on `pinned_notes`, extends genesis.
@@ -1272,9 +1307,9 @@ mod tests {
     #[test]
     fn a_final_deposit_backs_an_unpinned_mint_in_the_head() {
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, mint) = block_minting_for_real([7; 32], &genesis);
+        let block = block_minting([7; 32], &genesis);
         let mut chain = ChainState::new(claimed_initial_state());
-        chain.record_l1_deposits([deposit([7; 32], mint, true, None)]);
+        chain.record_l1_deposits([deposit([7; 32], true, None)]);
 
         assert_eq!(
             head_with_mint(&mut chain, &genesis, &block, BTreeSet::new()),
@@ -1285,11 +1320,11 @@ mod tests {
     #[test]
     fn a_deposit_backs_a_pinned_mint_only_once_its_notes_are_known() {
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, mint) = block_minting_for_real([7; 32], &genesis);
+        let block = block_minting([7; 32], &genesis);
         let mut chain = ChainState::new(claimed_initial_state());
         chain.record_l1_deposits([L1DepositRecord {
             notes: Vec::new(),
-            ..deposit([7; 32], mint, false, None)
+            ..deposit([7; 32], false, None)
         }]);
 
         assert_eq!(
@@ -1298,18 +1333,18 @@ mod tests {
             "a deposit with no notes is pinned by any entry"
         );
 
-        chain.record_l1_deposits([deposit([7; 32], mint, false, None)]);
+        chain.record_l1_deposits([deposit([7; 32], false, None)]);
         assert_eq!(chain.head_tip().map(|tip| tip.block_id), Some(2));
     }
 
     #[test]
     fn a_pin_of_some_of_a_deposits_notes_backs_no_mint() {
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, mint) = block_minting_for_real([7; 32], &genesis);
+        let block = block_minting([7; 32], &genesis);
         let mut chain = ChainState::new(claimed_initial_state());
         chain.record_l1_deposits([L1DepositRecord {
             notes: vec![[0xd0; 32], [0xd1; 32]],
-            ..deposit([7; 32], mint, false, None)
+            ..deposit([7; 32], false, None)
         }]);
 
         assert_eq!(
@@ -1321,21 +1356,17 @@ mod tests {
     #[test]
     fn recorded_deposits_survive_a_view_restore() {
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, mint) = block_minting([7; 32], &genesis);
+        let block = block_minting([7; 32], &genesis);
         let mut chain = ChainState::new(claimed_initial_state());
-        chain.record_l1_deposits([deposit([7; 32], mint, true, None)]);
+        chain.record_l1_deposits([deposit([7; 32], true, None)]);
         let mut restored = ChainState::new(claimed_initial_state());
-        restored.restore_view(&chain.encode_view()).unwrap();
+        restored
+            .restore_view(&chain.encode_view().unwrap())
+            .unwrap();
         restored.apply_extension(entries_for(&[genesis]));
 
-        // Backed, so it reaches execution, where the stub deposit fails on its accounts.
-        let outcome = restored.apply_finalized(msg(2), msg(1), Some(&block), NO_RELEASES);
-        assert!(matches!(
-            outcome,
-            Some(AcceptOutcome::Parked(
-                BlockIngestError::StateTransition { .. }
-            ))
-        ));
+        let outcome = restored.apply_finalized(msg(2), msg(1), Some(&block.into()), NO_RELEASES);
+        assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
     }
 
     #[test]
@@ -1347,7 +1378,9 @@ mod tests {
         chain.apply_extension(vec![pinned]);
 
         let mut restored = ChainState::new(claimed_initial_state());
-        restored.restore_view(&chain.encode_view()).unwrap();
+        restored
+            .restore_view(&chain.encode_view().unwrap())
+            .unwrap();
 
         assert_eq!(
             restored.view()[0].pinned_notes,
@@ -1358,18 +1391,25 @@ mod tests {
     #[test]
     fn a_restored_deposit_keeps_its_order_and_backs_no_block_before_it() {
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, mint) = block_minting([7; 32], &genesis);
+        let block = block_minting([7; 32], &genesis);
         let mut chain = ChainState::new(claimed_initial_state());
         let deposit_at = L1Order { slot: 10, index: 2 };
-        chain.record_l1_deposits([deposit([7; 32], mint, true, Some(deposit_at))]);
+        chain.record_l1_deposits([deposit([7; 32], true, Some(deposit_at))]);
         // A crash before the checkpoint: the update is read again on the restored view.
         let mut restored = ChainState::new(claimed_initial_state());
-        restored.restore_view(&chain.encode_view()).unwrap();
+        restored
+            .restore_view(&chain.encode_view().unwrap())
+            .unwrap();
         restored.apply_extension(entries_for(&[genesis]));
 
         let before = L1Order { slot: 10, index: 1 };
-        let outcome =
-            restored.apply_finalized_at(msg(2), msg(1), Some(&block), NO_RELEASES, Some(before));
+        let outcome = restored.apply_finalized_at(
+            msg(2),
+            msg(1),
+            Some(&block.into()),
+            NO_RELEASES,
+            Some(before),
+        );
         assert!(matches!(
             outcome,
             Some(AcceptOutcome::Parked(
@@ -1381,13 +1421,13 @@ mod tests {
     #[test]
     fn only_unkept_unfinal_deposits_no_view_block_mints_are_forgotten() {
         let genesis = produce_dummy_block(1, None, vec![]);
-        let (block, mint) = block_minting([7; 32], &genesis);
+        let block = block_minting([7; 32], &genesis);
         let mut chain = ChainState::new(claimed_initial_state());
         chain.record_l1_deposits([
-            deposit([1; 32], mint, true, None),
-            deposit([2; 32], mint, false, None),
-            deposit([3; 32], mint, false, None),
-            deposit([7; 32], mint, false, None),
+            deposit([1; 32], true, None),
+            deposit([2; 32], false, None),
+            deposit([3; 32], false, None),
+            deposit([7; 32], false, None),
         ]);
         chain.apply_extension(entries_for(&[genesis, block]));
 
@@ -1404,9 +1444,10 @@ mod tests {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(3);
         chain.apply_extension(entries_for(&blocks));
-        let head_before = state_bytes(chain.head_state());
+        let head_before = state_bytes(chain.head_state().unwrap());
 
-        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES);
+        let outcome =
+            chain.apply_finalized(msg(2), msg(1), Some(&blocks[1].clone().into()), NO_RELEASES);
 
         // Block 1 finalized first, as the parent of the entry that finalized.
         assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
@@ -1414,7 +1455,7 @@ mod tests {
         assert_eq!(chain.final_msg(), msg(2));
         assert_eq!(chain.view().len(), 1);
         assert_eq!(head_id(&chain), Some(3));
-        assert_eq!(state_bytes(chain.head_state()), head_before);
+        assert_eq!(state_bytes(chain.head_state().unwrap()), head_before);
         assert_head_is_the_fold(&chain);
     }
 
@@ -1438,11 +1479,21 @@ mod tests {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(3);
         chain.apply_extension(entries_for(&blocks));
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         // Block 1 again, and a garbage entry the lineage already passed.
         assert!(matches!(
-            chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES),
+            chain.apply_finalized(
+                msg(1),
+                MsgId::root(),
+                Some(&blocks[0].clone().into()),
+                NO_RELEASES
+            ),
             Some(AcceptOutcome::AlreadyApplied)
         ));
         chain.apply_finalized(msg(30), msg(31), None, NO_RELEASES);
@@ -1458,10 +1509,16 @@ mod tests {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(2);
         chain.apply_extension(entries_for(&blocks));
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         // Block 2 again, on an entry we never saw.
-        let outcome = chain.apply_finalized(msg(9), msg(8), Some(&blocks[1]), NO_RELEASES);
+        let outcome =
+            chain.apply_finalized(msg(9), msg(8), Some(&blocks[1].clone().into()), NO_RELEASES);
 
         assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
@@ -1519,10 +1576,18 @@ mod tests {
             entry(2, msg(1), Some(&broken)),
             entry(3, msg(2), Some(&blocks[1])),
         ]);
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
-        let mut restored = ChainState::from_final(chain.final_state().clone(), chain.final_tip());
-        restored.restore_view(&chain.encode_view()).unwrap();
+        let mut restored =
+            ChainState::from_final(chain.final_state().unwrap().clone(), chain.final_tip());
+        restored
+            .restore_view(&chain.encode_view().unwrap())
+            .unwrap();
 
         assert_eq!(restored.final_msg(), msg(1));
         assert_eq!(restored.pin(), msg(3));
@@ -1532,8 +1597,8 @@ mod tests {
         );
         assert_eq!(head_id(&restored), Some(2));
         assert_eq!(
-            state_bytes(restored.head_state()),
-            state_bytes(chain.head_state())
+            state_bytes(restored.head_state().unwrap()),
+            state_bytes(chain.head_state().unwrap())
         );
     }
 
@@ -1543,12 +1608,12 @@ mod tests {
         let blocks = chain_of(3);
         chain.apply_extension(entries_for(&blocks[..2]));
 
-        chain.apply_finalized(msg(3), msg(2), Some(&blocks[2]), NO_RELEASES);
+        chain.apply_finalized(msg(3), msg(2), Some(&blocks[2].clone().into()), NO_RELEASES);
 
         let ids: Vec<u64> = chain
             .take_newly_final()
             .iter()
-            .map(|block| block.header.block_id)
+            .map(EraBlock::block_id)
             .collect();
         assert_eq!(ids, vec![1, 2, 3]);
         assert!(chain.take_newly_final().is_empty());
@@ -1561,7 +1626,8 @@ mod tests {
         chain.apply_extension(entries_for(&blocks[..2]));
 
         // Entry 3 was never adopted, but it chains on entry 2.
-        let outcome = chain.apply_finalized(msg(3), msg(2), Some(&blocks[2]), NO_RELEASES);
+        let outcome =
+            chain.apply_finalized(msg(3), msg(2), Some(&blocks[2].clone().into()), NO_RELEASES);
 
         assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
         assert_eq!(chain.final_tip().unwrap().block_id, 3);
@@ -1575,10 +1641,16 @@ mod tests {
     fn a_block_reinscribed_under_a_new_entry_is_already_final() {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(1);
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         // The same block again, as the next entry on the lineage.
-        let outcome = chain.apply_finalized(msg(2), msg(1), Some(&blocks[0]), NO_RELEASES);
+        let outcome =
+            chain.apply_finalized(msg(2), msg(1), Some(&blocks[0].clone().into()), NO_RELEASES);
 
         assert!(matches!(outcome, Some(AcceptOutcome::AlreadyApplied)));
         assert_eq!(chain.final_tip().unwrap().hash, blocks[0].header.hash);
@@ -1589,7 +1661,12 @@ mod tests {
     fn a_hash_alias_with_the_wrong_id_is_not_absorbed() {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(2);
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         // Block 1's hash claimed at height 2: the hash no longer matches.
         let mut alias = blocks[0].clone();
@@ -1605,7 +1682,7 @@ mod tests {
 
         // Finalized, it parks.
         assert!(matches!(
-            chain.apply_finalized(msg(2), msg(1), Some(&alias), NO_RELEASES),
+            chain.apply_finalized(msg(2), msg(1), Some(&alias.into()), NO_RELEASES),
             Some(AcceptOutcome::Parked(BlockIngestError::HashMismatch { .. }))
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 1);
@@ -1618,13 +1695,13 @@ mod tests {
         let blocks = chain_of(5);
         for (block, n) in blocks[..3].iter().zip(1_u8..) {
             let parent = if n == 1 { MsgId::root() } else { msg(n - 1) };
-            chain.apply_finalized(msg(n), parent, Some(block), NO_RELEASES);
+            chain.apply_finalized(msg(n), parent, Some(&block.clone().into()), NO_RELEASES);
         }
         // Entry 5 arrives before entry 4 finalizes.
         chain.apply_extension(vec![entry(5, msg(4), Some(&blocks[4]))]);
         assert_eq!(head_id(&chain), Some(3));
 
-        chain.apply_finalized(msg(4), msg(3), Some(&blocks[3]), NO_RELEASES);
+        chain.apply_finalized(msg(4), msg(3), Some(&blocks[3].clone().into()), NO_RELEASES);
 
         assert_eq!(chain.view().len(), 1);
         assert_eq!(chain.pin(), msg(5));
@@ -1644,7 +1721,12 @@ mod tests {
         ]);
         assert_eq!(head_id(&chain), Some(3));
 
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         assert_eq!(chain.view().len(), 1);
         assert_eq!(chain.pin(), msg(2));
@@ -1658,12 +1740,12 @@ mod tests {
         let blocks = chain_of(3);
         for (block, n) in blocks.iter().zip(1_u8..) {
             let parent = if n == 1 { MsgId::root() } else { msg(n - 1) };
-            chain.apply_finalized(msg(n), parent, Some(block), NO_RELEASES);
+            chain.apply_finalized(msg(n), parent, Some(&block.clone().into()), NO_RELEASES);
         }
         let foreign = competing_block2(&blocks);
 
         assert!(matches!(
-            chain.apply_finalized(msg(4), msg(3), Some(&foreign), NO_RELEASES),
+            chain.apply_finalized(msg(4), msg(3), Some(&foreign.into()), NO_RELEASES),
             Some(AcceptOutcome::Parked(_))
         ));
         assert_eq!(chain.final_tip().unwrap().hash, blocks[2].header.hash);
@@ -1680,15 +1762,15 @@ mod tests {
             entry(3, msg(2), Some(&blocks[1])),
             entry(4, msg(3), Some(&blocks[2])),
         ]);
-        let head_before = state_bytes(chain.head_state());
+        let head_before = state_bytes(chain.head_state().unwrap());
 
-        chain.apply_finalized(msg(3), msg(2), Some(&blocks[1]), NO_RELEASES);
+        chain.apply_finalized(msg(3), msg(2), Some(&blocks[1].clone().into()), NO_RELEASES);
 
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
         assert_eq!(chain.final_msg(), msg(3));
         assert_eq!(chain.view().len(), 1);
         assert_eq!(head_id(&chain), Some(3));
-        assert_eq!(state_bytes(chain.head_state()), head_before);
+        assert_eq!(state_bytes(chain.head_state().unwrap()), head_before);
         assert_head_is_the_fold(&chain);
     }
 
@@ -1697,17 +1779,22 @@ mod tests {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(2);
         chain.apply_extension(entries_for(&blocks));
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
         let rival = competing_block2(&blocks);
 
-        chain.apply_finalized(msg(9), msg(1), Some(&rival), NO_RELEASES);
+        chain.apply_finalized(msg(9), msg(1), Some(&rival.clone().into()), NO_RELEASES);
 
         assert!(chain.view().is_empty());
         assert_eq!(chain.head_blocks().count(), 0);
         assert_eq!(chain.head_tip().unwrap().hash, rival.header.hash);
         assert_eq!(
-            state_bytes(chain.head_state()),
-            state_bytes(chain.final_state())
+            state_bytes(chain.head_state().unwrap()),
+            state_bytes(chain.final_state().unwrap())
         );
     }
 
@@ -1722,11 +1809,11 @@ mod tests {
             entry(3, msg(2), Some(&blocks[1])),
         ]);
         let mut restored = ChainState::new(claimed_initial_state());
-        restored.restore_view(&live.encode_view()).unwrap();
+        restored.restore_view(&live.encode_view().unwrap()).unwrap();
         assert_eq!(restored.encode_view(), live.encode_view());
 
         for chain in [&mut live, &mut restored] {
-            chain.apply_finalized(msg(2), msg(1), Some(&bad), NO_RELEASES);
+            chain.apply_finalized(msg(2), msg(1), Some(&bad.clone().into()), NO_RELEASES);
             assert_eq!(chain.final_msg(), msg(2));
             assert_eq!(chain.view().len(), 1);
             assert_eq!(head_id(chain), Some(2));
@@ -1797,7 +1884,7 @@ mod tests {
         chain.apply_conflict(canonical);
 
         assert_eq!(chain.view().len(), 2);
-        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES);
+        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1].clone().into()), NO_RELEASES);
         assert!(chain.view().is_empty());
         assert_eq!(chain.pin(), msg(2));
     }
@@ -1809,8 +1896,13 @@ mod tests {
         chain.apply_extension(entries_for(&blocks));
 
         // Out of order.
-        chain.apply_finalized(msg(3), msg(2), Some(&blocks[2]), NO_RELEASES);
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(msg(3), msg(2), Some(&blocks[2].clone().into()), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         assert_eq!(chain.final_tip().unwrap().block_id, 3);
         assert_eq!(
@@ -1825,11 +1917,16 @@ mod tests {
     fn an_invalid_finalized_block_parks_and_the_lineage_moves_past_it() {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(1);
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         let bad = produce_dummy_block(3, Some(blocks[0].header.hash), vec![]);
         assert!(matches!(
-            chain.apply_finalized(msg(2), msg(1), Some(&bad), NO_RELEASES),
+            chain.apply_finalized(msg(2), msg(1), Some(&bad.into()), NO_RELEASES),
             Some(AcceptOutcome::Parked(_))
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 1);
@@ -1840,12 +1937,17 @@ mod tests {
     fn a_valid_finalized_successor_applies_after_an_invalid_one() {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(2);
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
         let bad = produce_dummy_block(3, Some(blocks[0].header.hash), vec![]);
-        chain.apply_finalized(msg(2), msg(1), Some(&bad), NO_RELEASES);
+        chain.apply_finalized(msg(2), msg(1), Some(&bad.into()), NO_RELEASES);
 
         assert!(matches!(
-            chain.apply_finalized(msg(3), msg(2), Some(&blocks[1]), NO_RELEASES),
+            chain.apply_finalized(msg(3), msg(2), Some(&blocks[1].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
@@ -1856,12 +1958,17 @@ mod tests {
     fn a_conflicting_finalized_block_at_the_final_tip_parks() {
         let mut chain = ChainState::new(claimed_initial_state());
         let blocks = chain_of(2);
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
-        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
+        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1].clone().into()), NO_RELEASES);
 
         let block2_prime = produce_dummy_block(2, Some(HashType([9; 32])), vec![]);
         assert!(matches!(
-            chain.apply_finalized(msg(3), msg(1), Some(&block2_prime), NO_RELEASES),
+            chain.apply_finalized(msg(3), msg(1), Some(&block2_prime.into()), NO_RELEASES),
             Some(AcceptOutcome::Parked(_))
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
@@ -1871,7 +1978,7 @@ mod tests {
     fn finalize_all(chain: &mut ChainState, blocks: &[Block]) {
         let mut parent = MsgId::root();
         for (block, n) in blocks.iter().zip(1_u8..) {
-            chain.apply_finalized(msg(n), parent, Some(block), NO_RELEASES);
+            chain.apply_finalized(msg(n), parent, Some(&block.clone().into()), NO_RELEASES);
             parent = msg(n);
         }
     }
@@ -1885,7 +1992,12 @@ mod tests {
         // The sdk reports entry 1 as adopted after the tier already passed it.
         chain.apply_extension(vec![entry(1, MsgId::root(), Some(&blocks[0]))]);
         assert!(matches!(
-            chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES),
+            chain.apply_finalized(
+                msg(1),
+                MsgId::root(),
+                Some(&blocks[0].clone().into()),
+                NO_RELEASES
+            ),
             Some(AcceptOutcome::Parked(
                 BlockIngestError::UnexpectedBlockId { .. }
             ))
@@ -1897,7 +2009,7 @@ mod tests {
         // The final tip's own entry, re-adopted and re-finalized.
         chain.apply_extension(vec![entry(3, msg(2), Some(&blocks[2]))]);
         assert!(matches!(
-            chain.apply_finalized(msg(3), msg(2), Some(&blocks[2]), NO_RELEASES),
+            chain.apply_finalized(msg(3), msg(2), Some(&blocks[2].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::AlreadyApplied)
         ));
         assert_eq!(chain.final_msg(), msg(3));
@@ -1905,7 +2017,7 @@ mod tests {
 
         chain.apply_extension(vec![entry(4, msg(3), Some(&blocks[3]))]);
         assert!(matches!(
-            chain.apply_finalized(msg(4), msg(3), Some(&blocks[3]), NO_RELEASES),
+            chain.apply_finalized(msg(4), msg(3), Some(&blocks[3].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_msg(), msg(4));
@@ -1919,7 +2031,7 @@ mod tests {
         finalize_all(&mut chain, &blocks);
 
         chain.apply_extension(entries_for(&blocks[..2]));
-        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES);
+        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1].clone().into()), NO_RELEASES);
 
         assert_eq!(chain.final_msg(), msg(3));
         assert!(chain.view().is_empty());
@@ -1936,7 +2048,7 @@ mod tests {
         let skips_ahead = produce_dummy_block(3, Some(blocks[0].header.hash), vec![]);
         chain.apply_extension(vec![entry(2, msg(1), Some(&skips_ahead))]);
         assert!(matches!(
-            chain.apply_finalized(msg(2), msg(1), Some(&skips_ahead), NO_RELEASES),
+            chain.apply_finalized(msg(2), msg(1), Some(&skips_ahead.into()), NO_RELEASES),
             Some(AcceptOutcome::Parked(
                 BlockIngestError::UnexpectedBlockId { .. }
             ))
@@ -1955,7 +2067,7 @@ mod tests {
         // Chained on an entry never seen, carrying a block that does not apply.
         chain.apply_extension(vec![entry(3, msg(2), Some(&blocks[2]))]);
         assert!(matches!(
-            chain.apply_finalized(msg(3), msg(2), Some(&blocks[2]), NO_RELEASES),
+            chain.apply_finalized(msg(3), msg(2), Some(&blocks[2].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Parked(_))
         ));
         assert_eq!(chain.final_msg(), msg(1));
@@ -1963,7 +2075,7 @@ mod tests {
 
         // A block past the gap still advances the tier, not the lineage.
         assert!(matches!(
-            chain.apply_finalized(msg(9), msg(8), Some(&blocks[1]), NO_RELEASES),
+            chain.apply_finalized(msg(9), msg(8), Some(&blocks[1].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
@@ -1980,7 +2092,7 @@ mod tests {
         chain.apply_finalized(msg(3), msg(2), None, NO_RELEASES);
 
         assert!(matches!(
-            chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES),
+            chain.apply_finalized(msg(2), msg(1), Some(&blocks[1].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
@@ -1993,7 +2105,7 @@ mod tests {
         let blocks = chain_of(2);
 
         assert!(matches!(
-            chain.apply_reconstructed(msg(1), Some(&blocks[0]), NO_RELEASES),
+            chain.apply_reconstructed(msg(1), Some(&blocks[0].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert!(
@@ -2003,7 +2115,7 @@ mod tests {
         );
         assert_eq!(chain.final_msg(), msg(2));
         assert!(matches!(
-            chain.apply_reconstructed(msg(3), Some(&blocks[1]), NO_RELEASES),
+            chain.apply_reconstructed(msg(3), Some(&blocks[1].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_msg(), msg(3));
@@ -2019,7 +2131,7 @@ mod tests {
 
         // A warm start re-reads entries 1 and 2 before resuming the lineage.
         for (block, n) in blocks[..2].iter().zip(1_u8..) {
-            chain.apply_finalized_redelivery(msg(n), Some(block), NO_RELEASES);
+            chain.apply_finalized_redelivery(msg(n), Some(&block.clone().into()), NO_RELEASES);
         }
 
         assert_eq!(chain.final_msg(), msg(2));
@@ -2035,8 +2147,11 @@ mod tests {
         finalize_all(&mut chain, &blocks[..3]);
         chain.apply_extension(vec![entry(4, msg(3), Some(&blocks[3]))]);
 
-        let mut restored = ChainState::from_final(chain.final_state().clone(), chain.final_tip());
-        restored.restore_view(&chain.encode_view()).unwrap();
+        let mut restored =
+            ChainState::from_final(chain.final_state().unwrap().clone(), chain.final_tip());
+        restored
+            .restore_view(&chain.encode_view().unwrap())
+            .unwrap();
 
         // After a restart the sdk re-reports the final tip's entry after entry 4.
         restored.apply_extension(vec![
@@ -2047,7 +2162,7 @@ mod tests {
         assert_eq!(view, vec![msg(4), msg(3)]);
 
         assert!(matches!(
-            restored.apply_finalized(msg(3), msg(2), Some(&blocks[2]), NO_RELEASES),
+            restored.apply_finalized(msg(3), msg(2), Some(&blocks[2].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::AlreadyApplied)
         ));
         assert_eq!(
@@ -2060,7 +2175,7 @@ mod tests {
         assert_eq!(head_id(&restored), Some(4));
 
         assert!(matches!(
-            restored.apply_finalized(msg(4), msg(3), Some(&blocks[3]), NO_RELEASES),
+            restored.apply_finalized(msg(4), msg(3), Some(&blocks[3].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(restored.final_msg(), msg(4));
@@ -2078,7 +2193,7 @@ mod tests {
 
         // Entry 4 finalizes first, so the walk reaches the stale entry 3.
         assert!(matches!(
-            chain.apply_finalized(msg(4), msg(3), Some(&blocks[3]), NO_RELEASES),
+            chain.apply_finalized(msg(4), msg(3), Some(&blocks[3].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_msg(), msg(4));
@@ -2097,7 +2212,7 @@ mod tests {
         ]);
 
         assert!(matches!(
-            chain.apply_finalized(msg(3), msg(2), Some(&blocks[1]), NO_RELEASES),
+            chain.apply_finalized(msg(3), msg(2), Some(&blocks[1].clone().into()), NO_RELEASES),
             Some(AcceptOutcome::Applied(_))
         ));
         assert_eq!(chain.final_msg(), msg(3));
@@ -2116,20 +2231,26 @@ mod tests {
         chain.apply_extension(vec![entry(1, MsgId::root(), Some(&genesis))]);
 
         let tx = create_transaction_native_token_transfer_in(
-            &chain.head_state().zone(),
+            &chain.head_state().unwrap().zone(),
             from,
             0,
             to,
             10,
             &signer,
         );
-        let block2 = settled(chain.head_state(), 2, genesis.header.hash, vec![tx]);
+        let block2 = settled(
+            chain.head_state().unwrap(),
+            2,
+            genesis.header.hash,
+            vec![tx],
+        );
         chain.apply_extension(vec![entry(2, msg(1), Some(&block2))]);
 
         assert_eq!(head_id(&chain), Some(2));
         assert_eq!(
             chain
                 .head_state()
+                .unwrap()
                 .get_account_by_id(to)
                 .data
                 .native_balance()
@@ -2144,8 +2265,11 @@ mod tests {
     fn mark_fold(chain: &mut ChainState, idx: usize) {
         let state = &mut chain.folds[idx].state;
         *state = state
+            .as_current()
+            .unwrap()
             .clone()
-            .with_public_accounts([(marker(), lee::Account::funded(1))]);
+            .with_public_accounts([(marker(), lee::Account::funded(1))])
+            .into();
     }
 
     fn marker() -> lee::AccountId {
@@ -2169,8 +2293,8 @@ mod tests {
             entry(12, msg(1), Some(&block2_prime)),
         ]);
 
-        assert!(is_marked(&chain.folds[0].state));
-        assert!(is_marked(chain.head_state()));
+        assert!(is_marked(chain.folds[0].state.as_current().unwrap()));
+        assert!(is_marked(chain.head_state().unwrap()));
         assert_eq!(chain.head_tip().unwrap().hash, block2_prime.header.hash);
     }
 
@@ -2186,7 +2310,7 @@ mod tests {
             entry(12, msg(11), Some(&blocks[1])),
         ]);
 
-        assert!(!is_marked(chain.head_state()));
+        assert!(!is_marked(chain.head_state().unwrap()));
         assert_head_is_the_fold(&chain);
     }
 
@@ -2197,10 +2321,15 @@ mod tests {
         chain.apply_extension(entries_for(&blocks));
         mark_fold(&mut chain, 0);
 
-        let outcome = chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        let outcome = chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
-        assert!(is_marked(chain.final_state()));
+        assert!(is_marked(chain.final_state().unwrap()));
         assert_eq!(chain.view().len(), 1);
         assert_eq!(head_id(&chain), Some(2));
     }
@@ -2212,10 +2341,15 @@ mod tests {
         chain.apply_extension(entries_for(&blocks));
         mark_fold(&mut chain, 1);
 
-        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
-        assert!(!is_marked(chain.final_state()));
-        assert!(is_marked(chain.head_state()));
+        assert!(!is_marked(chain.final_state().unwrap()));
+        assert!(is_marked(chain.head_state().unwrap()));
         assert_eq!(head_id(&chain), Some(2));
     }
 
@@ -2233,8 +2367,8 @@ mod tests {
         chain.apply_finalized_redelivery(msg(9), None, NO_RELEASES);
 
         assert_eq!(chain.view().len(), 2);
-        assert!(is_marked(&chain.folds[0].state));
-        assert!(is_marked(chain.head_state()));
+        assert!(is_marked(chain.folds[0].state.as_current().unwrap()));
+        assert!(is_marked(chain.head_state().unwrap()));
         assert_eq!(head_id(&chain), Some(2));
     }
 
@@ -2250,8 +2384,8 @@ mod tests {
 
         chain.record_publish(entry(2, msg(1), Some(&blocks[1])));
 
-        assert!(is_marked(&chain.folds[0].state));
-        assert!(is_marked(chain.head_state()));
+        assert!(is_marked(chain.folds[0].state.as_current().unwrap()));
+        assert!(is_marked(chain.head_state().unwrap()));
         assert_eq!(head_id(&chain), Some(3));
     }
 
@@ -2263,13 +2397,18 @@ mod tests {
         // As if block 1 had failed transiently while folding, and block 2,
         // no longer chaining, had been skipped too.
         let unfolded = || Fold {
-            state: chain.final_state().clone(),
+            state: chain.final_state.clone(),
             tip: None,
             applied: None,
         };
         chain.folds = vec![unfolded(), unfolded()];
 
-        let outcome = chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        let outcome = chain.apply_finalized(
+            msg(1),
+            MsgId::root(),
+            Some(&blocks[0].clone().into()),
+            NO_RELEASES,
+        );
 
         assert!(matches!(outcome, Some(AcceptOutcome::Applied(_))));
         assert_eq!(chain.final_tip().unwrap().hash, blocks[0].header.hash);
@@ -2293,7 +2432,7 @@ mod tests {
         chain.folds[2] = third;
         assert_eq!(head_id(&chain), Some(1));
 
-        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES);
+        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1].clone().into()), NO_RELEASES);
 
         assert_eq!(chain.final_tip().unwrap().block_id, 2);
         assert_eq!(chain.view().len(), 1);

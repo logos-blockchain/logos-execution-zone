@@ -73,7 +73,7 @@ pub(in crate::actor) fn with_view(store: CannedStore) -> CannedStore {
             let entry = ChannelEntry {
                 msg: mock_msg_of(&block),
                 parent,
-                block: Some(block),
+                block: Some(block.into()),
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
                 final_index: None,
@@ -84,7 +84,7 @@ pub(in crate::actor) fn with_view(store: CannedStore) -> CannedStore {
         })
         .collect();
     chain.apply_conflict(entries);
-    store_view(&store, chain.encode_view());
+    store_view(&store, chain.encode_view().unwrap());
     store
 }
 

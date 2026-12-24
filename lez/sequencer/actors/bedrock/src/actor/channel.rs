@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow};
-use chain_state::{L1Order, note_key, timeout_node::TimeoutNode};
+use chain_state::{EraBlock, L1Order, note_key, timeout_node::TimeoutNode};
 use common::block::Block;
 use era_core::{EraId, EraKind, era_kind};
 use logos_blockchain_zone_sdk::{
@@ -943,7 +943,7 @@ fn channel_entry(
     let block = if <Inscription as AsRef<[u8]>>::as_ref(&inscription.payload).is_empty() {
         None
     } else {
-        block_from_inscription(inscription)
+        block_from_inscription(inscription).map(EraBlock::Current)
     };
     ChannelEntry {
         msg: inscription.this_msg,

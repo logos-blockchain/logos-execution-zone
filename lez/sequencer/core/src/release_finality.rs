@@ -5,9 +5,7 @@ use std::{
     time::Duration,
 };
 
-pub use chain_state::full_stake_releases::finality_depth;
-use chain_state::{ChainState, ChannelEntry, full_stake_releases};
-use common::block::Block;
+use chain_state::{ChainState, ChannelEntry, EraBlock, full_stake_releases};
 use kameo::actor::ActorRef;
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
@@ -35,10 +33,10 @@ pub async fn finally_absent_keys<B: BedrockActorTrait>(
     bedrock_pool_ref: &ActorRef<ShardingPoolActor<B, ChannelId>>,
     channel_id: ChannelId,
     at: L1Position,
-    block: &Block,
+    block: &EraBlock,
     depth: Option<u64>,
 ) -> BTreeSet<SequencerKey> {
-    let keys = full_stake_releases::finalize_unstake_keys(block);
+    let keys = block.release_keys();
     let Some(depth) = depth.filter(|_| !keys.is_empty()) else {
         return BTreeSet::new();
     };
@@ -53,7 +51,7 @@ pub async fn finally_absent_keys<B: BedrockActorTrait>(
             Ok(absent_keys) => return absent_keys,
             Err(err) => {
                 warn!(
-                    block_id = block.header.block_id,
+                    block_id = block.block_id(),
                     error = %err,
                     "Failed to read whether the block's stake releases are final, retrying"
                 );
@@ -74,7 +72,7 @@ pub async fn judged_update<B: BedrockActorTrait>(
     let (depth, held_entries) = {
         let chain = chain.lock().await;
         (
-            finality_depth(chain.final_state()),
+            chain.finality_depth(),
             held_entries_finalized_with(&chain, finalized),
         )
     };
@@ -183,7 +181,8 @@ pub async fn producible_releases<B: BedrockActorTrait>(
     state: &lee::V03State,
 ) -> BTreeSet<SequencerKey> {
     let keys = full_stake_releases::fully_pending_keys(&full_stake_releases::stake_entries(state));
-    let Some(depth) = finality_depth(state).filter(|_| !keys.is_empty()) else {
+    let Some(depth) = full_stake_releases::finality_depth(state).filter(|_| !keys.is_empty())
+    else {
         return BTreeSet::new();
     };
     let depth = depth.saturating_mul(2).saturating_sub(1);

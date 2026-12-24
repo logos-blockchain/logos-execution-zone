@@ -565,7 +565,7 @@ pub(super) fn finalized_updates(
                     finalized: vec![ChannelEntry {
                         msg: finalized.msg,
                         parent: entry_parent,
-                        block: finalized.block,
+                        block: finalized.block.map(Into::into),
                         finally_absent_keys: BTreeSet::new(),
                         final_slot: Some(finalized.slot),
                         final_index: Some(0),

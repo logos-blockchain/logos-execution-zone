@@ -48,6 +48,9 @@ pub enum Error {
     #[error("The sequencer is not online, wait until bootstrap completes")]
     NotOnline,
 
+    #[error(transparent)]
+    StateInPastEra(#[from] chain_state::StateInPastEra),
+
     #[error("The mempool is full")]
     MempoolIsFull,
 

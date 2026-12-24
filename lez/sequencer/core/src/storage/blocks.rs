@@ -40,9 +40,13 @@ pub struct StoredChain {
 }
 
 impl StoredChain {
-    /// The chain `chain` holds, when the store holds the same.
+    /// The chain `chain` holds, when the store holds the same: nothing while the final state is
+    /// in a past era, see [`chain_writes`].
     #[must_use]
     pub fn of(chain: &ChainState) -> Self {
+        if chain.final_state().is_none() {
+            return Self::new(Vec::new(), None);
+        }
         Self::new(chain.head_blocks().cloned().collect(), chain.final_tip())
     }
 
@@ -83,7 +87,7 @@ struct BlockStores {
 }
 
 /// Writes moving the store from one chain to another, as [`chain_writes`] builds them.
-#[derive(Writes)]
+#[derive(Writes, Default)]
 pub struct ChainWrites {
     /// Before [`Self::stores`], so a block replaced at the same height is deleted before its
     /// replacement is stored.
@@ -92,14 +96,14 @@ pub struct ChainWrites {
     events: Vec<Store<BlockEventsRecord>>,
     head_state: Option<Store<HeadStateRecord>>,
     final_snapshot: Option<Store<FinalSnapshotRecord>>,
-    view: Store<ChannelViewRecord>,
+    view: Option<Store<ChannelViewRecord>>,
 }
 
 /// Writes of the head state and the view of a chain.
 #[derive(Writes)]
 pub struct HeadWrites {
-    head_state: Store<HeadStateRecord>,
-    view: Store<ChannelViewRecord>,
+    head_state: Option<Store<HeadStateRecord>>,
+    view: Option<Store<ChannelViewRecord>>,
 }
 
 /// Writes moving the store from `before` to `chain`.
@@ -109,6 +113,9 @@ pub struct HeadWrites {
 /// finalized, or found finalized again. `events` are the events of the blocks the update applied.
 ///
 /// The head state is written only when the chain moved or the final tier advanced, as it is large.
+///
+/// Nothing is written while the final state is in a past era: a store with no final state to build
+/// on would not restore. The first final block of this node's era writes the chain from there.
 #[must_use]
 pub fn chain_writes(
     before: &StoredChain,
@@ -116,6 +123,9 @@ pub fn chain_writes(
     finalized: &[Block],
     events: Vec<(BlockId, Vec<TxEvents>)>,
 ) -> ChainWrites {
+    let Some(final_state) = chain.share_final_state() else {
+        return ChainWrites::default();
+    };
     let kept: HashSet<HashType> = chain
         .head_blocks()
         .chain(finalized)
@@ -166,10 +176,12 @@ pub fn chain_writes(
     let final_advanced = final_tip != before.final_tip;
     let chain_moved =
         chain.head_tip() != before.head_tip() || !removed.is_empty() || !added.is_empty();
-    let head_state = (chain_moved || final_advanced).then(|| head_state(chain));
+    let head_state = (chain_moved || final_advanced)
+        .then(|| head_state(chain))
+        .flatten();
     let final_snapshot = final_tip.filter(|_| final_advanced).map(|tip| {
         Store::from_value(FinalSnapshotRecord {
-            state: BorshArc(chain.share_final_state()),
+            state: BorshArc(final_state),
             meta: BlockMeta::from(&tip),
         })
     });
@@ -203,16 +215,14 @@ pub fn head_writes(chain: &ChainState) -> HeadWrites {
     }
 }
 
-fn head_state(chain: &ChainState) -> Store<HeadStateRecord> {
-    Store::from_value(HeadStateRecord {
-        state: BorshArc(chain.share_head_state()),
-    })
+fn head_state(chain: &ChainState) -> Option<Store<HeadStateRecord>> {
+    let state = BorshArc(chain.share_head_state()?);
+    Some(Store::from_value(HeadStateRecord { state }))
 }
 
-fn view(chain: &ChainState) -> Store<ChannelViewRecord> {
-    Store::from_value(ChannelViewRecord {
-        bytes: chain.encode_view(),
-    })
+fn view(chain: &ChainState) -> Option<Store<ChannelViewRecord>> {
+    let bytes = chain.encode_view()?;
+    Some(Store::from_value(ChannelViewRecord { bytes }))
 }
 
 /// Stores `block` with its index entries.
@@ -351,7 +361,7 @@ mod tests {
                 let entry = ChannelEntry {
                     msg: mock_msg_of(block),
                     parent,
-                    block: Some(block.clone()),
+                    block: Some(block.clone().into()),
                     finally_absent_keys: BTreeSet::new(),
                     final_slot: None,
                     final_index: None,
@@ -513,8 +523,7 @@ mod tests {
             genesis.block.as_ref(),
             &BTreeSet::new(),
         );
-        let newly_final = chain.take_newly_final();
-        write(&values, &stored, &chain, &newly_final);
+        write(&values, &stored, &chain, &blocks[..1]);
 
         assert!(matches!(
             stored_block(&values, 1)

@@ -1,7 +1,8 @@
 //! Startup check that a local store still belongs to the chain the connected
 //! channel serves.
 
-use common::{HashType, block::Block};
+use block_execution::Tip;
+use common::HashType;
 use lee_core::BlockId;
 use logos_blockchain_zone_sdk::Slot;
 
@@ -108,9 +109,10 @@ impl Anchor {
         Self { slot, block }
     }
 
-    /// Probes a channel message read at/after the anchor slot, `block` being [`None`] for one
-    /// that is not a decodable block. See [`verify_chain_consistency`].
-    fn probe_anchor_slot(&self, block: Option<&Block>, slot: Slot) -> AnchorProbe {
+    /// Probes a channel message read at/after the anchor slot. `block_tip` is the id and hash of
+    /// the block the message carries, [`None`] when it is not a decodable block. See
+    /// [`verify_chain_consistency`].
+    fn probe_anchor_slot(&self, block_tip: Option<Tip>, slot: Slot) -> AnchorProbe {
         if slot < self.slot {
             return AnchorProbe::KeepLooking;
         }
@@ -125,10 +127,10 @@ impl Anchor {
                 })
             };
         };
-        let Some(block) = block else {
+        let Some(tip) = block_tip else {
             return AnchorProbe::KeepLooking;
         };
-        let (id, hash) = (block.header.block_id, block.header.hash);
+        let (id, hash) = (tip.block_id, tip.hash);
         if id == anchor_id {
             return if hash == anchor_hash {
                 AnchorProbe::SameChain
@@ -188,12 +190,12 @@ impl AnchorConsistencyCheck {
         }
     }
 
-    /// Feeds the next channel message in slot order, `block` being [`None`] for one that is not
-    /// a decodable block. Returns the verdict once it is known so the caller can stop, or `None`
-    /// while still undetermined.
-    pub fn observe(&mut self, block: Option<&Block>, slot: Slot) -> Option<&ChainConsistency> {
+    /// Feeds the next channel message in slot order. `block_tip` is the id and hash of the block
+    /// the message carries, [`None`] when it is not a decodable block. Returns the verdict once
+    /// it is known so the caller can stop, or `None` while still undetermined.
+    pub fn observe(&mut self, block_tip: Option<Tip>, slot: Slot) -> Option<&ChainConsistency> {
         if self.verdict.is_none() {
-            self.verdict = match self.anchor.probe_anchor_slot(block, slot) {
+            self.verdict = match self.anchor.probe_anchor_slot(block_tip, slot) {
                 AnchorProbe::SameChain => Some(ChainConsistency::Consistent),
                 AnchorProbe::Mismatch(mismatch) => Some(ChainConsistency::Inconsistent(mismatch)),
                 AnchorProbe::Bail => Some(ChainConsistency::Inconclusive),
@@ -245,7 +247,7 @@ fn frontier_verdict(anchor_slot: Slot, channel_tip_slot: Option<Slot>) -> Option
 
 #[cfg(test)]
 mod tests {
-    use common::block::HashableBlockData;
+    use common::block::{Block, HashableBlockData};
 
     use super::*;
 
@@ -269,7 +271,7 @@ mod tests {
         let tip = test_block(5, 42);
         let anchor = anchor_for(&tip, Slot::from(1_000));
         assert!(matches!(
-            anchor.probe_anchor_slot(Some(&tip), Slot::from(1_000)),
+            anchor.probe_anchor_slot(Some(Tip::from(&tip)), Slot::from(1_000)),
             AnchorProbe::SameChain
         ));
     }
@@ -281,7 +283,7 @@ mod tests {
         // Same id, different content (timestamp) => different hash.
         let other = test_block(5, 43);
         assert!(matches!(
-            anchor.probe_anchor_slot(Some(&other), Slot::from(1_000)),
+            anchor.probe_anchor_slot(Some(Tip::from(&other)), Slot::from(1_000)),
             AnchorProbe::Mismatch(ChainMismatch::Block { .. })
         ));
     }
@@ -295,7 +297,7 @@ mod tests {
         let anchor = anchor_for(&tip, Slot::from(1_000));
         let genesis = test_block(1, 0);
         assert!(matches!(
-            anchor.probe_anchor_slot(Some(&genesis), Slot::from(1_001)),
+            anchor.probe_anchor_slot(Some(Tip::from(&genesis)), Slot::from(1_001)),
             AnchorProbe::Mismatch(ChainMismatch::ReinscribedBlock { .. })
         ));
     }
@@ -306,7 +308,7 @@ mod tests {
         let anchor = anchor_for(&tip, Slot::from(1_000));
         let earlier = test_block(4, 41);
         assert!(matches!(
-            anchor.probe_anchor_slot(Some(&earlier), Slot::from(1_000)),
+            anchor.probe_anchor_slot(Some(Tip::from(&earlier)), Slot::from(1_000)),
             AnchorProbe::KeepLooking
         ));
     }
@@ -319,7 +321,7 @@ mod tests {
         let anchor = anchor_for(&tip, Slot::from(1_000));
         let newer = test_block(6, 43);
         assert!(matches!(
-            anchor.probe_anchor_slot(Some(&newer), Slot::from(1_001)),
+            anchor.probe_anchor_slot(Some(Tip::from(&newer)), Slot::from(1_001)),
             AnchorProbe::Bail
         ));
     }
@@ -345,7 +347,7 @@ mod tests {
             Some(ChainConsistency::Consistent)
         ));
         assert!(matches!(
-            check.observe(Some(&test_block(6, 43)), Slot::from(1_001)),
+            check.observe(Some(Tip::from(&test_block(6, 43))), Slot::from(1_001)),
             Some(ChainConsistency::Consistent)
         ));
     }
@@ -355,7 +357,7 @@ mod tests {
         let mut check = AnchorConsistencyCheck::new(Anchor::new(Slot::from(1_000), None));
 
         assert!(matches!(
-            check.observe(Some(&test_block(6, 43)), Slot::from(1_001)),
+            check.observe(Some(Tip::from(&test_block(6, 43))), Slot::from(1_001)),
             Some(ChainConsistency::Inconsistent(
                 ChainMismatch::AnchorSlotChanged { .. }
             ))

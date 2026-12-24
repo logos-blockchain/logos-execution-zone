@@ -6,7 +6,6 @@ use common::{
     transaction::LeeTransaction,
 };
 use fee_core::validity::FeeError;
-use futures::FutureExt as _;
 use kameo::{
     actor::{ActorId, ActorRef, WeakActorRef},
     error::ActorStopReason,
@@ -325,7 +324,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
         if let Some(max) = online
             .sequencer()
             .with_state(sequencer_core::max_transaction_size, None)
-            .await
+            .await?
             && size > max
         {
             return Err(Error::TransactionTooLarge { size, max });
@@ -473,7 +472,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -492,8 +491,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetFee
             .online()?
             .sequencer()
             .with_state(sequencer_core::fees::fee_quote, None)
-            .map(Into::into)
-            .await)
+            .await?
+            .into())
     }
 }
 
@@ -565,7 +564,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -605,7 +604,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPro
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -630,7 +629,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 |state| state.get_account_by_id_ref(account_id).cloned(),
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -663,7 +662,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -703,7 +702,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -732,7 +731,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPub
                     |state| state.publications_page(from_position, limit),
                     finality,
                 )
-                .await,
+                .await?,
         })
     }
 }
@@ -752,7 +751,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetMes
             .online()?
             .sequencer()
             .with_state(|state| state.get_proof_for_position(position), finality)
-            .await)
+            .await?)
     }
 }
 
@@ -771,7 +770,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetRec
             .online()?
             .sequencer()
             .with_state(|state| state.recovery_binding(address).cloned(), finality)
-            .await)
+            .await?)
     }
 }
 
@@ -804,7 +803,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetZon
             .online()?
             .sequencer()
             .with_state(lee::V03State::zone, None)
-            .await)
+            .await?)
     }
 }
 
@@ -1006,6 +1005,7 @@ fn admission_error(err: sequencer_core::AdmissionError) -> Error {
         }
         sequencer_core::AdmissionError::Pending(refusal) => Error::PendingSlot(refusal.into()),
         sequencer_core::AdmissionError::AlreadySeen(err) => Error::AlreadySeen(err),
+        sequencer_core::AdmissionError::PastEra(err) => Error::StateInPastEra(err),
         sequencer_core::AdmissionError::InvalidProof => {
             Error::InvalidTransaction(lee::error::LeeError::InvalidPrivacyPreservingProof)
         }

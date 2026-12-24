@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 
-use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState};
+use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState, EraBlock};
 use common::{HashType, block::Block, transaction::TxEvents};
 use lee_core::BlockId;
 use sequencer_bedrock_actor::{
@@ -179,7 +179,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             &self.actors.bedrock_pool_ref,
             self.config.bedrock_config.channel_id,
             &mut view,
-            release_finality::finality_depth(self.chain.final_state()),
+            self.chain.finality_depth(),
         )
         .await;
         match view {
@@ -269,7 +269,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             );
         }
         if let Some(check) = &mut self.consistency_check
-            && let Some(ChainConsistency::Inconsistent(mismatch)) = check.observe(entry_block, slot)
+            && let Some(ChainConsistency::Inconsistent(mismatch)) =
+                check.observe(entry_block.map(EraBlock::tip), slot)
         {
             return Err(Error::StoreAndChannelDivergence(mismatch.clone()));
         }
@@ -281,7 +282,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     self.config.bedrock_config.channel_id,
                     L1Position::FinalSlot(slot.into_inner()),
                     block,
-                    release_finality::finality_depth(self.chain.final_state()),
+                    self.chain.finality_depth(),
                 )
                 .await
             }
@@ -307,7 +308,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                 &outcome
         {
             return Err(Error::BlockReconstructionFailed {
-                block_id: block.header.block_id,
+                block_id: block.block_id(),
                 source: err.clone(),
             });
         }
@@ -332,17 +333,18 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         replayed.settled_deposits.extend(
             newly_final
                 .iter()
-                .flat_map(|block| block.body.transactions.iter())
-                .filter_map(sequencer_core::extract_bridge_deposit_id),
+                .flat_map(sequencer_core::minted_deposit_ids),
         );
-        replayed.finalized.extend(newly_final);
+        replayed
+            .finalized
+            .extend(newly_final.iter().filter_map(EraBlock::as_current).cloned());
 
         if let Some(block) = entry_block {
-            let block_id = block.header.block_id;
+            let block_id = block.block_id();
             let record = ZoneAnchorRecord {
                 slot: slot.into_inner(),
                 block_id,
-                hash: block.header.hash,
+                hash: block.hash(),
             };
             let held_final = if self
                 .chain
@@ -353,13 +355,16 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     .ask(Get::<BlockRecord>::new(BigEndian::new(&block_id)))
                     .await?
                     .map(|stored| stored.block)
-                    .filter(|stored| stored.header.hash == block.header.hash)
+                    .filter(|stored| stored.header.hash == block.hash())
             } else {
                 None
             };
             match outcome {
                 Some(AcceptOutcome::Applied(events)) => {
-                    replayed.anchor = Some(record);
+                    // The store holds no past-era block to anchor on.
+                    if block.as_current().is_some() {
+                        replayed.anchor = Some(record);
+                    }
                     replayed.events.extend(events);
                 }
                 // A block we already hold verbatim needs no replay, but the
