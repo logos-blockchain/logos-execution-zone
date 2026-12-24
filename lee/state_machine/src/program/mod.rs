@@ -25,6 +25,15 @@ mod tests;
 /// `gas_limit` instead.
 pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
 
+/// The most bytes a run's guest writes, every descriptor but the journal together, and kept of its
+/// failure message. The host reads guest writes without metering them in cycles.
+const GUEST_OUTPUT_CAP: usize = 4096;
+
+/// One past the highest descriptor risc0 gives a guest pipe (its `sys_pipe` `MAX_FD`): holding
+/// them all, with stdin on 0, leaves a guest no pipe to fill. The executor takes 3 back for the
+/// journal.
+const GUEST_FDS: u32 = 1000;
+
 /// What `execute_session` needs off a no-proof run: the committed journal and the user-cycle
 /// count. Narrower than `risc0_zkvm::SessionInfo`, which is `#[non_exhaustive]` and so cannot be
 /// built outside risc0.
@@ -39,6 +48,28 @@ pub(crate) struct SessionOutcome {
 pub struct Program {
     id: ProgramId,
     elf: Cow<'static, [u8]>,
+}
+
+/// A run's guest output, logged at debug. A write past the cap fails the run, the same on every
+/// node; nothing about the host fails one.
+#[derive(Clone, Default)]
+struct GuestOutput(std::rc::Rc<std::cell::Cell<usize>>);
+
+impl std::io::Write for GuestOutput {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.0.get();
+        let take = buf.len().min(GUEST_OUTPUT_CAP.saturating_sub(written));
+        if take == 0 && !buf.is_empty() {
+            return Err(std::io::Error::other("guest output past its cap"));
+        }
+        self.0.set(written.saturating_add(take));
+        tracing::debug!(target: "guest", output = ?String::from_utf8_lossy(&buf[..take]));
+        Ok(take)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Program {
@@ -109,8 +140,7 @@ impl Program {
         write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
         cycle_budget: Cycles,
     ) -> Result<(Vec<u8>, Cycles), LeeError> {
-        let mut env_builder = ExecutorEnv::builder();
-        env_builder.session_limit(Some(cycle_budget));
+        let mut env_builder = guest_env(cycle_budget);
         write(&mut env_builder)?;
         let env = env_builder.build().unwrap();
 
@@ -126,35 +156,29 @@ impl Program {
         elf: &[u8],
         cycle_budget: Cycles,
     ) -> Result<SessionOutcome, LeeError> {
-        #[cfg(feature = "prove")]
-        let raw = image_cache::execute(env, elf);
+        // Built outside the catch, so a misconfigured executor still fails loudly.
         #[cfg(not(feature = "prove"))]
-        let raw = default_executor().execute(env, elf).map(|info| {
-            // Cycles first so the journal moves instead of cloning.
-            let cycles = info.cycles();
-            SessionOutcome {
-                journal: info.journal.bytes,
-                cycles,
-                exit_code: info.exit_code,
-            }
-        });
+        let executor = default_executor();
+        let raw = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(feature = "prove")]
+            return image_cache::execute(env, elf);
+            #[cfg(not(feature = "prove"))]
+            executor.execute(env, elf).map(|info| {
+                // Cycles first so the journal moves instead of cloning.
+                let cycles = info.cycles();
+                SessionOutcome {
+                    journal: info.journal.bytes,
+                    cycles,
+                    exit_code: info.exit_code,
+                }
+            })
+        }))
+        .map_err(executor_panic)?;
 
         // NOTE: risc0 bails with an untyped anyhow error and the r0vm IPC path
         // flattens it to a string. the best we can do is a string match...
-        let outcome = raw.map_err(|e| {
-            // check the root cause specifically to avoid spoofed errors
-            // like "Guest panicked: Session limit exceeded"
-            if e.root_cause()
-                .to_string()
-                .starts_with("Session limit exceeded:")
-            {
-                LeeError::OutOfGas {
-                    budget: cycle_budget,
-                }
-            } else {
-                LeeError::ProgramExecutionFailed(e.to_string())
-            }
-        })?;
+        let outcome =
+            raw.map_err(|e| execution_error(&e, cycle_budget, cfg!(not(feature = "prove"))))?;
 
         check_exit_code(
             outcome.exit_code,
@@ -173,6 +197,77 @@ impl Program {
         env_builder.write_slice(&to_frame(&payload));
         Ok(())
     }
+}
+
+/// An executor environment whose guest writes go to one capped [`GuestOutput`].
+fn guest_env(cycle_budget: Cycles) -> ExecutorEnvBuilder<'static> {
+    let mut env_builder = ExecutorEnv::builder();
+    env_builder.session_limit(Some(cycle_budget));
+    let output = GuestOutput::default();
+    for fd in 1..GUEST_FDS {
+        env_builder.write_fd(fd, output.clone());
+    }
+    env_builder
+}
+
+/// A panic in the executor as lee's error. A guest can panic the executor, which is its own
+/// failure; a thread the host cannot spawn is the host's.
+fn executor_panic(payload: Box<dyn std::any::Any + Send>) -> LeeError {
+    let mut message = match payload.downcast::<String>() {
+        Ok(message) => *message,
+        Err(payload) => payload.downcast_ref::<&str>().map_or_else(
+            || "a non-string payload".to_owned(),
+            |message| (*message).to_owned(),
+        ),
+    };
+    if message.starts_with("failed to spawn thread") {
+        return LeeError::HostFailure(message);
+    }
+    let end = message.floor_char_boundary(GUEST_OUTPUT_CAP);
+    message.truncate(end);
+    LeeError::ProgramExecutionFailed(format!("the executor panicked: {message}"))
+}
+
+/// The executor's error as lee's, `r0vm` when it came through the r0vm subprocess.
+fn execution_error(err: &anyhow::Error, cycle_budget: Cycles, r0vm: bool) -> LeeError {
+    // check the root cause specifically to avoid spoofed errors
+    // like "Guest panicked: Session limit exceeded"
+    let root = err.root_cause().to_string();
+    if root.starts_with("Session limit exceeded:") {
+        LeeError::OutOfGas {
+            budget: cycle_budget,
+        }
+    } else if r0vm && is_r0vm_host_failure(err, &root) {
+        LeeError::HostFailure(format!("{err:#}"))
+    } else {
+        let mut message = err.to_string();
+        if message.len() > GUEST_OUTPUT_CAP {
+            let end = message.floor_char_boundary(GUEST_OUTPUT_CAP);
+            message.truncate(end);
+        }
+        LeeError::ProgramExecutionFailed(message)
+    }
+}
+
+/// Whether r0vm failed on this host rather than the guest, whose failure it reports as a bare
+/// message. Only the r0vm path asks: in process, a guest's own I/O errors could pose as one.
+/// Exit 101 is r0vm's panic, which a guest can cause; a killed r0vm surfaces as an I/O error.
+fn is_r0vm_host_failure(err: &anyhow::Error, root: &str) -> bool {
+    err.chain().any(|cause| {
+        cause.is::<std::io::Error>()
+            || cause.is::<std::sync::mpsc::RecvTimeoutError>()
+            || cause.is::<std::string::FromUtf8Error>()
+            || cause.to_string() == "rx decode failed"
+    }) || (root.starts_with("Child finished with:") && root != "Child finished with: 101")
+        || [
+            "Your installation of the r0vm server",
+            "failed to parse server version number",
+            "incompatible server version",
+            "Malformed error",
+            "Illegal client callback",
+        ]
+        .iter()
+        .any(|prefix| root.starts_with(prefix))
 }
 
 /// Gates a finished session on its exit code.

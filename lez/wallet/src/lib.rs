@@ -152,10 +152,18 @@ impl PendingMessage {
     /// if it is a native credit.
     #[must_use]
     pub fn native_credit(&self) -> Option<u128> {
-        if self.body.to.program_account_id != NATIVE_TOKEN_PROGRAM_ID {
+        Self::native_credit_of(&self.body)
+    }
+
+    /// The native credit `body` carries. The native token settles a credit only from itself, so a
+    /// foreign sender's would fail any claim it joins.
+    fn native_credit_of(body: &MessageBody) -> Option<u128> {
+        if body.to.program_account_id != NATIVE_TOKEN_PROGRAM_ID
+            || body.from.program_account_id != NATIVE_TOKEN_PROGRAM_ID
+        {
             return None;
         }
-        match borsh::from_slice(&self.body.message).ok()? {
+        match borsh::from_slice(&body.message).ok()? {
             lee_core::native_token::Message::Credit(amount) => Some(amount),
             lee_core::native_token::Message::Transfer { .. }
             | lee_core::native_token::Message::ReadState => None,
@@ -3940,6 +3948,25 @@ mod tests {
             to,
             message: borsh::to_vec(&native_token::Message::Credit(amount)).unwrap(),
         }
+    }
+
+    #[test]
+    fn only_the_native_token_sends_a_native_credit() {
+        let to = Actor::native_balance(AccountId::new([1; 32]));
+        let native = Actor::native_balance(AccountId::new([2; 32]));
+        let forged = Actor::new(AccountId::new([2; 32]), AccountId::new([9; 32]));
+        assert_eq!(
+            PendingMessage::native_credit_of(&credit_message(native, to, 5)),
+            Some(5)
+        );
+        assert_eq!(
+            PendingMessage::native_credit_of(&credit_message(forged, to, u128::MAX)),
+            None
+        );
+        assert_eq!(
+            PendingMessage::native_credit_of(&credit_message(to, forged, 5)),
+            None
+        );
     }
 
     // The refusal of `count` clear messages that no durable async message matches, one of them

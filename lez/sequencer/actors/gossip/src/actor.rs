@@ -138,14 +138,14 @@ pub type IngestSubmit =
 #[derive(Debug)]
 pub enum IngestVerdict {
     Admitted,
-    /// Refused off the local head state (fee, authentication, mempool room), which drifts, so
-    /// peers legitimately disagree: the transaction is still forwarded.
+    /// Refused off the local head state (fee, pending authentication, mempool room), which drifts,
+    /// so peers legitimately disagree: the transaction is still forwarded.
     Refused(String),
     /// Can never be valid, whatever the head: not forwarded, and its sender is penalized.
     Invalid(String),
-    /// Already applied at the head, a replay: not forwarded, and its sender is not penalized
-    /// since the head may be reorged.
-    AlreadySeen(String),
+    /// Refused at the head (see `Error::is_refused_at_head` in the executor): not forwarded, and
+    /// its sender is not penalized.
+    RefusedAtHead(String),
 }
 
 impl IngestVerdict {
@@ -156,7 +156,7 @@ impl IngestVerdict {
             Self::Admitted => (gossipsub::MessageAcceptance::Accept, true),
             Self::Refused(_) => (gossipsub::MessageAcceptance::Accept, false),
             Self::Invalid(_) => (gossipsub::MessageAcceptance::Reject, true),
-            Self::AlreadySeen(_) => (gossipsub::MessageAcceptance::Ignore, false),
+            Self::RefusedAtHead(_) => (gossipsub::MessageAcceptance::Ignore, false),
         }
     }
 }
@@ -614,8 +614,8 @@ impl GossipActor {
 
     /// Reports the mesh acceptance for a transaction the node has judged. A refusal is advisory:
     /// the tx is forwarded, and stays unseen so a rebroadcast can retry once e.g. its payer is
-    /// funded or the mempool has room. A replay is not forwarded. An invalid tx is neither
-    /// forwarded nor checked again.
+    /// funded or the mempool has room. A refusal at the head is not forwarded. An invalid tx is
+    /// neither forwarded nor checked again.
     fn on_admission_verdict(&mut self, verdict: AdmissionVerdict) {
         let AdmissionVerdict {
             source,
@@ -627,7 +627,7 @@ impl GossipActor {
         sequencer_gossip_actor_metrics::record_admission_queue_size(self.admitting.len());
         match &verdict {
             IngestVerdict::Admitted => {}
-            IngestVerdict::Refused(reason) | IngestVerdict::AlreadySeen(reason) => {
+            IngestVerdict::Refused(reason) | IngestVerdict::RefusedAtHead(reason) => {
                 tracing::debug!(tx_hash = %hash, %reason, "Not admitting gossiped tx");
             }
             IngestVerdict::Invalid(reason) => {

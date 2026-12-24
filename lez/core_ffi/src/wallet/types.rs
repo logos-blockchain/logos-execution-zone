@@ -2,7 +2,7 @@
 
 use core::slice;
 use std::{
-    ffi::{CString, c_char},
+    ffi::{CStr, CString, c_char},
     ptr,
     str::FromStr as _,
 };
@@ -254,7 +254,8 @@ pub enum FfiAccountIdentityKind {
 pub struct FfiAccountIdentity {
     pub kind: FfiAccountIdentityKind,
     pub account_id: FfiBytes32,
-    /// C-compatible string.
+    /// NUL-terminated UTF-8, borrowed on input. When returned by `wallet_ffi_resolve_*` it is the
+    /// wallet's, freed by `wallet_ffi_free_account_identity`.
     pub key_path: *mut c_char,
     pub initial_key: FfiSigningKeyState,
     pub authority: FfiBytes32,
@@ -559,7 +560,11 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                 Ok(Self::PublicPda { program, seed })
             }
             FfiAccountIdentityKind::PublicKeycard => {
-                let key_path = unsafe { CString::from_raw(value.key_path) }
+                if value.key_path.is_null() {
+                    return Err(FfiOperationError::NullPointer);
+                }
+                // Borrowed: the identity keeps its path until it is freed.
+                let key_path = unsafe { CStr::from_ptr(value.key_path) }
                     .to_str()?
                     .to_owned();
                 Ok(Self::PublicKeycard {
@@ -843,6 +848,11 @@ mod tests {
         assert_eq!(acc_identity_res_6, acc_identity_6);
         assert_eq!(acc_identity_res_7, acc_identity_7);
         assert_eq!(acc_identity_res_8, acc_identity_8);
+
+        let mut ffi_acc_identity_2_5 = ffi_acc_identity_2_5;
+        unsafe {
+            crate::wallet::keys::wallet_ffi_free_account_identity(&raw mut ffi_acc_identity_2_5);
+        }
     }
 
     #[test]

@@ -68,7 +68,7 @@ use crate::{
     SequencerCore, TransactionOrigin, build_bridge_deposit_tx_from_event,
     build_finalize_unstake_tx, build_finalize_unstake_txs,
     config::{self, BedrockConfig, SequencerConfig},
-    config_target, deposit_already_minted, extract_bridge_deposit_recipient,
+    config_target, deposit_already_minted, deposit_never_mints, extract_bridge_deposit_recipient,
     is_restricted_recipient, is_sequencer_only_program, resubmittable_txs,
     storage::{
         self, ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord,
@@ -171,16 +171,6 @@ async fn start_sequencer_on(
     (sequencer, mempool_handle)
 }
 
-/// A sequencer whose channel reports nothing.
-async fn start_sequencer_bare(
-    config: SequencerConfig,
-) -> (
-    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
-    MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) {
-    start_sequencer_bare_on(config, CannedChannel::empty().share()).await
-}
-
 /// A sequencer over the store at `config`'s home, seeded with the genesis this
 /// node stakes itself in when it holds nothing yet. The chain is restored from
 /// the store the way the executor restores it: the final tier, with the stored
@@ -242,12 +232,15 @@ async fn start_sequencer_bare_on(
             },
         );
     let mut chain = ChainState::from_final(final_state, final_tip);
-    // An undecodable view leaves the chain on the final tier, as it does the executor's.
-    let _restored = storage_ref
+    if let Some(view) = storage_ref
         .ask(Get::<ChannelViewRecord>::default())
         .await
         .unwrap()
-        .is_some_and(|view| chain.restore_view(&view.bytes).is_ok());
+    {
+        chain
+            .restore_view(&view.bytes)
+            .expect("the stored view decodes");
+    }
 
     let bedrock_pool_ref = ShardingPoolActor::spawn(ShardingPoolActor::new(
         RestartConfig {
@@ -3083,6 +3076,38 @@ fn a_deposit_mint_names_its_recipient_and_fee_accounts_are_restricted() {
     assert!(!is_restricted_recipient(deposit_recipient()));
 }
 
+#[test]
+fn only_a_minted_or_restricted_deposit_never_mints() {
+    let state = testnet_initial_state::initial_state();
+    let record = |op_id: u8, metadata: Vec<u8>| PendingDepositEventRecord {
+        deposit_op_id: HashType([op_id; 32]),
+        source_tx_hash: HashType([op_id; 32]),
+        amount: 1,
+        metadata,
+    };
+    let to = |recipient| borsh::to_vec(&DepositMetadata { recipient }).unwrap();
+    let inbox = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
+        program: programs::fee_account_id(),
+        seed: fee_core::fee_inbox_seed(),
+    });
+    let user = DepositRecipient::Identified(create_signing_key_for_account2().evidence());
+
+    assert!(deposit_never_mints(&state, &record(1, to(inbox))));
+    assert!(!deposit_never_mints(&state, &record(2, vec![0xff])));
+    assert!(!deposit_never_mints(&state, &record(3, to(user.clone()))));
+
+    let mut state = state;
+    let LeeTransaction::Public(mint) =
+        build_bridge_deposit_tx_from_event(&record(3, to(user.clone()))).unwrap()
+    else {
+        panic!("a bridge deposit is a public transaction");
+    };
+    state
+        .transition_from_public_transaction(&mint, 2, 0)
+        .unwrap();
+    assert!(deposit_never_mints(&state, &record(3, to(user))));
+}
+
 #[tokio::test]
 async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
     for (op_id, seed) in [
@@ -4240,68 +4265,6 @@ async fn a_block_back_on_the_head_is_stored_again() {
         .expect("the block is back in the store");
     assert_eq!(stored.header.hash, block2.header.hash);
     assert!(matches!(stored.bedrock_status, BedrockStatus::Pending));
-}
-
-/// A store with a checkpoint but no readable view restarts on the final tier
-/// and takes its blocks back as the channel finalizes them.
-#[tokio::test]
-async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
-    #[derive(Writes)]
-    struct UnreadableViewWrites {
-        view: Store<ChannelViewRecord>,
-        block: Store<BlockRecord>,
-        head_state: Store<HeadStateRecord>,
-    }
-
-    let config = setup_sequencer_config();
-    let (storage_weak, view) = {
-        let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
-        sequencer.run_production_turn().await.unwrap();
-        let view = sequencer.chain().lock().await.view().to_vec();
-        let block = view[1].block.clone().unwrap();
-        let writes = UnreadableViewWrites {
-            view: Store::from_value(ChannelViewRecord { bytes: vec![0xff] }),
-            block: Store::new(
-                BigEndian::new(&block.header.block_id),
-                BlockRecord { block },
-            ),
-            head_state: Store::from_value(HeadStateRecord {
-                state: BorshArc(sequencer.chain().lock().await.share_head_state()),
-            }),
-        };
-        sequencer.storage_ref.ask(WriteBatch(writes)).await.unwrap();
-        (sequencer.storage_ref.downgrade(), view)
-    };
-    storage_weak.wait_for_shutdown_with_result(|_| ()).await;
-
-    let (mut sequencer, _mempool_handle) = start_sequencer_bare(config).await;
-    {
-        let chain = sequencer.chain();
-        let chain = chain.lock().await;
-        assert!(chain.view().is_empty());
-        assert!(chain.head_tip().is_none(), "nothing finalized yet");
-    }
-
-    let finalized = view;
-    sequencer
-        .on_channel_update(&ChannelUpdate {
-            finalized,
-            ..empty_channel_update()
-        })
-        .await;
-
-    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
-    assert_eq!(
-        sequencer
-            .storage_ref
-            .ask(GetLast::<BlockRecord>::new())
-            .await
-            .unwrap()
-            .map(|(_block_id, record)| BlockMeta::from(&record.block))
-            .unwrap()
-            .id,
-        2
-    );
 }
 
 /// Diagnostic repro: exercises `sequencer_stake`'s `Stake` instruction (the outer call writes
@@ -6315,8 +6278,10 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
         )
     };
 
-    assert!(apply(fee_less).is_none());
-    let receipt = apply(paying).expect("a fee-paying stake is included");
+    assert!(apply(fee_less).unwrap().is_none());
+    let receipt = apply(paying)
+        .unwrap()
+        .expect("a fee-paying stake is included");
     assert!(receipt.success);
     let balance = state
         .get_account_by_id(funding_id)
@@ -6355,9 +6320,9 @@ async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
         )
     };
 
-    assert!(apply(TransactionOrigin::User).is_none());
-    assert!(apply(TransactionOrigin::Gossip).is_none());
-    assert!(apply(TransactionOrigin::Sequencer).is_some());
+    assert!(apply(TransactionOrigin::User).unwrap().is_none());
+    assert!(apply(TransactionOrigin::Gossip).unwrap().is_none());
+    assert!(apply(TransactionOrigin::Sequencer).unwrap().is_some());
 }
 
 #[tokio::test]
@@ -7638,6 +7603,55 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
             .iter()
             .any(|(_, included)| included.hash() == tx.hash()),
         "the next block includes the transaction"
+    );
+}
+
+#[tokio::test]
+async fn a_host_failure_skips_the_turn_and_keeps_its_transactions() {
+    let (mut sequencer, mempool_handle) = common_setup().await;
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let txs: Vec<_> = [(0, 1), (1, 0)]
+        .into_iter()
+        .map(|(from, to)| {
+            common::test_utils::create_transaction_native_token_transfer_in(
+                &zone,
+                accounts[from].account_id,
+                0,
+                accounts[to].account_id,
+                1,
+                &TestSigner::from(&accounts[from].secret),
+            )
+        })
+        .collect();
+    for tx in &txs {
+        sequencer.admit(tx).await.unwrap();
+        mempool_handle
+            .push((TransactionOrigin::User, tx.clone()))
+            .await
+            .unwrap();
+        sequencer.record_pending(tx);
+    }
+
+    sequencer.host_failure_on = Some(txs[1].hash());
+    assert!(sequencer.build_block_from_mempool().await.is_err());
+    sequencer.host_failure_on = None;
+
+    for tx in &txs {
+        assert_eq!(
+            sequencer.admit(tx).await.unwrap(),
+            crate::pending::Admission::Duplicate
+        );
+    }
+    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let included: Vec<_> = built
+        .mempool_transactions
+        .iter()
+        .map(|(_, tx)| tx.hash())
+        .collect();
+    assert_eq!(
+        included,
+        txs.iter().map(LeeTransaction::hash).collect::<Vec<_>>()
     );
 }
 

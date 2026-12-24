@@ -14,6 +14,13 @@ pub(crate) struct Finalized {
     pub next: bool,
 }
 
+/// Whether `final_msg` moved onto `msg` in this call, so a re-read of the final entry is not
+/// judged again.
+#[must_use]
+pub fn became_next(judgeable: bool, final_before: MsgId, final_after: MsgId, msg: MsgId) -> bool {
+    judgeable && final_before != msg && final_after == msg
+}
+
 /// Every offence an update proves; `signers` names who wrote each finalized entry.
 pub(crate) fn judge(
     undecodable: &[(MsgId, Ed25519PublicKey)],
@@ -102,11 +109,6 @@ mod tests {
         let finalized = [
             finalized(1, AcceptOutcome::Applied(vec![]), true),
             finalized(2, AcceptOutcome::AlreadyApplied, true),
-            finalized(
-                3,
-                AcceptOutcome::RetryableFailure(BlockIngestError::EmptyBlock),
-                true,
-            ),
             finalized(4, AcceptOutcome::Parked(BlockIngestError::EmptyBlock), true),
             finalized(5, AcceptOutcome::Parked(wrong_id.clone()), true),
             finalized(6, AcceptOutcome::Parked(wrong_id), false),
@@ -126,6 +128,17 @@ mod tests {
                 offence(msg(5), signer(), Fault::MisplacedBlock),
             ]
         );
+    }
+
+    #[test]
+    fn only_an_entry_this_call_made_final_is_next() {
+        assert!(became_next(true, msg(1), msg(2), msg(2)));
+        assert!(!became_next(true, msg(2), msg(2), msg(2)), "a re-read");
+        assert!(
+            !became_next(true, msg(1), msg(1), msg(2)),
+            "off the lineage"
+        );
+        assert!(!became_next(false, msg(1), msg(2), msg(2)));
     }
 
     #[test]

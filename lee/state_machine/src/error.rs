@@ -51,6 +51,10 @@ pub enum LeeError {
     #[error("Failed to execute program: {0}")]
     ProgramExecutionFailed(String),
 
+    /// The executor failed on this host, so the outcome says nothing about the transaction.
+    #[error("Executor failed on this host: {0}")]
+    HostFailure(String),
+
     #[error("Program exited with non-zero code {code} after {cycles} cycles")]
     ProgramExitedWithCode { code: u32, cycles: Cycles },
 
@@ -102,13 +106,14 @@ impl LeeError {
     /// - A malformed transaction is caught before the program runs, costs no cycles, and rejects
     ///   the block.
     /// - Auth and nonce failures never reach here; they bail before execution.
+    /// - A host failure of the executor is this node's, not the transaction's.
     /// - Every other failure that surfaces during or after execution, so it is charged and
     ///   reverted: the payer pays and the nonce advances.
     #[must_use]
     pub const fn is_chargeable(&self) -> bool {
         !matches!(
             self,
-            Self::InvalidInput(_) | Self::UnknownProgram { at_root: true }
+            Self::InvalidInput(_) | Self::UnknownProgram { at_root: true } | Self::HostFailure(_)
         )
     }
 }
@@ -197,5 +202,6 @@ mod tests {
         // A malformed transaction is caught before execution, so it costs no
         // cycles and rejects the block instead of charging.
         assert!(!LeeError::InvalidInput("malformed".into()).is_chargeable());
+        assert!(!LeeError::HostFailure("broken pipe".into()).is_chargeable());
     }
 }
