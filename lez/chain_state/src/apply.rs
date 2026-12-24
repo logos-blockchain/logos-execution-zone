@@ -525,9 +525,10 @@ pub fn settle_transaction(
 /// reserve; a surplus above [`market::MIN_PRIVATE_REFUND`] is refunded to the
 /// proof's public refund target if it names one, else published to the payer's
 /// bound alias, and a smaller or unrefundable one is kept as tip. A public part
-/// failing in a chargeable way reverts to the proof's fee fallback, which still
-/// pays the reserve in; a proof without one has no revert that keeps the fee,
-/// so its failure invalidates the transaction, as every other failure does.
+/// failing in a chargeable way or breaking a settlement guard reverts to the
+/// proof's fee fallback, which still pays the reserve in; a proof without one has
+/// no revert that keeps the fee, so its failure invalidates the transaction, as
+/// every other failure does.
 ///
 /// Also returns its receipt.
 #[expect(
@@ -611,12 +612,28 @@ fn settle_private_transaction(
         )
     })?;
 
-    validate_user_state_modification(transaction, state, &diff)
-        .and_then(|()| validate_private_fee_credit(state, &diff, *reserve))
-        .map_err(|err| BlockIngestError::RestrictedAccountModification {
-            tx_index,
-            reason: err.to_string(),
-        })?;
+    let guards = |checked: &lee::ValidatedStateDiff| {
+        validate_user_state_modification(transaction, state, checked)
+            .and_then(|()| validate_private_fee_credit(state, checked, *reserve))
+            .map_err(|err| BlockIngestError::RestrictedAccountModification {
+                tx_index,
+                reason: err.to_string(),
+            })
+    };
+    let (diff, guard_reverted) = match guards(&diff) {
+        Ok(()) => (diff, false),
+        Err(broken) if charge.revert.is_none() => {
+            let Some(fallback) = diff
+                .into_fee_fallback(private_tx, state, block_id, timestamp, cycle_budget)
+                .map_err(|err| transition_error(tx_index, err))?
+            else {
+                return Err(broken);
+            };
+            guards(&fallback)?;
+            (fallback, true)
+        }
+        Err(err) => return Err(err),
+    };
     let events = state
         .apply_state_diff(diff)
         .map_err(|err| fee_error(tx_index, "private action", err))?;
@@ -671,7 +688,7 @@ fn settle_private_transaction(
         .checked_add(tip)
         .expect("block tips fit u128");
     let receipt = TransactionReceipt {
-        success: charge.revert.is_none(),
+        success: charge.revert.is_none() && !guard_reverted,
         fee: FeeReceipt {
             gas_exec: market::PRIVATE_VERIFY_GAS
                 .checked_add(charged_cycles)
@@ -2085,14 +2102,26 @@ mod tests {
 
     fn public_root_private_tx_paid(
         state: &V03State,
-        (keys, funded): &(TestPrivateKeys, lee::Account),
+        sender: &(TestPrivateKeys, lee::Account),
         root: RootCall,
         fee: Option<lee_core::FeeTransfer>,
         declared: Option<lee::FeeDeclaration>,
     ) -> LeeTransaction {
+        public_root_private_tx_signed(state, sender, root, fee, declared, declared.is_some())
+    }
+
+    /// [`public_root_private_tx_paid`] with [`public_payer`] signing when `signed`.
+    fn public_root_private_tx_signed(
+        state: &V03State,
+        (keys, funded): &(TestPrivateKeys, lee::Account),
+        root: RootCall,
+        fee: Option<lee_core::FeeTransfer>,
+        declared: Option<lee::FeeDeclaration>,
+        signed: bool,
+    ) -> LeeTransaction {
         let signer_key =
-            declared.map(|_| TestSigner::from(&initial_pub_accounts_private_keys()[1].secret));
-        let signer = declared.map(|_| public_payer());
+            signed.then(|| TestSigner::from(&initial_pub_accounts_private_keys()[1].secret));
+        let signer = signed.then(public_payer);
         let public_actors = vec![
             root.to,
             Actor::native_balance(system_accounts::fee_inbox_account_id()),
@@ -2557,6 +2586,253 @@ mod tests {
                 assert!(settled.get_proof_for_commitment(&commitment).is_none());
             }
         }
+    }
+
+    /// A private transaction paying `fee` whose public root writes a scripted shard on the inbox.
+    fn guard_breaking_private_tx(
+        state: &V03State,
+        sender: &(TestPrivateKeys, lee::Account),
+        fee: lee_core::FeeTransfer,
+    ) -> LeeTransaction {
+        public_root_private_tx_paid(
+            state,
+            sender,
+            RootCall {
+                to: Actor::new(
+                    system_accounts::fee_inbox_account_id(),
+                    AccountId::from_builtin_program(event_emitter().id()),
+                ),
+                message: borsh::to_vec(&Script::write(vec![7; 4])).unwrap(),
+            },
+            Some(fee),
+            None,
+        )
+    }
+
+    /// The cycles the public part of `tx` meters at genesis when it succeeds.
+    fn main_run_cycles(state: &V03State, tx: &LeeTransaction) -> u64 {
+        let LeeTransaction::PrivacyPreserving(private_tx) = tx else {
+            unreachable!("a privacy-preserving transaction was built");
+        };
+        let (_, charge) = lee::ValidatedStateDiff::from_privacy_preserving_transaction_metered(
+            private_tx,
+            state,
+            1,
+            100,
+            lee::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        )
+        .expect("the public part runs");
+        assert_eq!(charge.revert, None);
+        assert!(charge.cycles < 1_000_000);
+        charge.cycles
+    }
+
+    /// Checks `tx`, breaking a settlement guard, reverts to its fee fallback priced on its main
+    /// run.
+    fn assert_guard_reverts_to_fallback(
+        state: V03State,
+        tx: &LeeTransaction,
+        build: impl Fn(u128) -> LeeTransaction,
+        reserve: u128,
+        tip: u64,
+        alias: AccountId,
+    ) -> V03State {
+        let LeeTransaction::PrivacyPreserving(private_tx) = tx else {
+            unreachable!("a privacy-preserving transaction was built");
+        };
+        let fallback = private_tx
+            .message
+            .execution
+            .proven_fee
+            .as_ref()
+            .and_then(|fee| fee.fallback.as_ref())
+            .expect("the payer's pre-state covers the reserve");
+        let inbox = system_accounts::fee_inbox_account_id();
+        let inbox_pre = state.get_account_by_id(inbox);
+        let cycles = main_run_cycles(&state, tx);
+        let fee_base = required_for(cycles, build);
+        let paid = fee_base.checked_add(u128::from(tip)).unwrap();
+        let refund = reserve
+            .checked_sub(paid)
+            .expect("the reserve covers the fee and tip");
+        assert!(refund > fee_core::market::MIN_PRIVATE_REFUND);
+
+        let mut settled = state;
+        let mut summary = BlockFeeSummary::default();
+        let (events, receipt) = settle_transaction(
+            tx,
+            &mut settled,
+            &FeeState::genesis(),
+            1,
+            100,
+            0,
+            &mut summary,
+        )
+        .expect("a guard breaking private transaction reverts to the fallback");
+        assert_eq!(
+            receipt,
+            TransactionReceipt {
+                success: false,
+                fee: FeeReceipt {
+                    gas_exec: fee_core::market::PRIVATE_VERIFY_GAS
+                        .checked_add(cycles)
+                        .unwrap(),
+                    gas_stor: size_of(tx),
+                    fee_base,
+                    tip: u128::from(tip),
+                    refund,
+                },
+            }
+        );
+        assert_eq!(summary.revenue_base, fee_base);
+        assert!(events.is_empty());
+        let inbox_post = settled.get_account_by_id(inbox);
+        assert_eq!(
+            inbox_post.data.native_balance().unwrap(),
+            inbox_pre
+                .data
+                .native_balance()
+                .unwrap()
+                .checked_add(paid)
+                .unwrap()
+        );
+        let non_native = |account: &lee::Account| {
+            account
+                .data
+                .actor_states
+                .iter()
+                .filter(|(program, _)| **program != native_token::NATIVE_TOKEN_PROGRAM_ID)
+                .map(|(program, shard)| (*program, shard.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(non_native(&inbox_post), non_native(&inbox_pre));
+        assert_eq!(published_credit(&settled, alias), Some(refund));
+        assert!(
+            settled
+                .get_proof_for_commitment(&fallback.commitment)
+                .is_some()
+        );
+        for commitment in private_tx.message.execution.commitments() {
+            if commitment != fallback.commitment {
+                assert!(settled.get_proof_for_commitment(&commitment).is_none());
+            }
+        }
+
+        let replay = settle_transaction(
+            tx,
+            &mut settled.clone(),
+            &FeeState::genesis(),
+            2,
+            200,
+            0,
+            &mut BlockFeeSummary::default(),
+        );
+        assert!(
+            matches!(replay, Err(BlockIngestError::StateTransition { .. })),
+            "a settled revert cannot be replayed"
+        );
+        settled
+    }
+
+    #[test]
+    fn a_private_transaction_breaking_a_guard_reverts_to_its_fee_fallback() {
+        let (state, senders) = private_sender_state(&[0x5b]);
+        let state = state.with_programs(vec![event_emitter()]);
+        let sender = &senders[0];
+        let tip = 5;
+        let build = |amount| {
+            guard_breaking_private_tx(
+                &state,
+                sender,
+                lee_core::FeeTransfer {
+                    tip,
+                    ..inbox_fee(amount, sender.0.account_id())
+                },
+            )
+        };
+        let reserve = required_for(1_000_000, build) + u128::from(tip);
+        let tx = build(reserve);
+        let settled = assert_guard_reverts_to_fallback(
+            state.clone(),
+            &tx,
+            build,
+            reserve,
+            tip,
+            sender.0.account_id().blinded(&ALIAS_OPENING),
+        );
+        assert_eq!(
+            settled
+                .get_account_by_id(system_accounts::fee_inbox_account_id())
+                .data
+                .actor_states
+                .get(&AccountId::from_builtin_program(event_emitter().id())),
+            None
+        );
+    }
+
+    #[test]
+    fn a_private_transaction_crediting_the_inbox_past_its_reserve_reverts_to_its_fee_fallback() {
+        let (state, senders) = private_sender_state(&[0x5d]);
+        let sender = &senders[0];
+        let payer = public_payer();
+        let tip = 5;
+        let build = |amount| {
+            public_root_private_tx_signed(
+                &state,
+                sender,
+                RootCall {
+                    to: Actor::native_balance(payer),
+                    message: borsh::to_vec(&native_token::Message::Transfer {
+                        to: system_accounts::fee_inbox_account_id(),
+                        amount: 1,
+                    })
+                    .unwrap(),
+                },
+                Some(lee_core::FeeTransfer {
+                    tip,
+                    ..inbox_fee(amount, sender.0.account_id())
+                }),
+                None,
+                true,
+            )
+        };
+        let reserve = required_for(1_000_000, build) + u128::from(tip);
+        let tx = build(reserve);
+        let payer_pre = state.get_account_by_id(payer);
+        let settled = assert_guard_reverts_to_fallback(
+            state.clone(),
+            &tx,
+            build,
+            reserve,
+            tip,
+            sender.0.account_id().blinded(&ALIAS_OPENING),
+        );
+        // The signer's nonce still advances; its transfer does not land.
+        let payer_post = settled.get_account_by_id(payer);
+        assert_eq!(payer_post.nonce.0, payer_pre.nonce.0 + 1);
+        assert_eq!(
+            payer_post.data.native_balance(),
+            payer_pre.data.native_balance()
+        );
+    }
+
+    #[test]
+    fn a_block_carrying_a_guard_reverted_private_transaction_applies() {
+        let (state, senders) = private_sender_state(&[0x5c]);
+        let mut state = state.with_programs(vec![event_emitter()]);
+        let genesis = produce_dummy_block(1, None, vec![]);
+        apply_block(None, &genesis, &mut state).expect("genesis applies");
+        let sender = &senders[0];
+        let build = |amount| {
+            guard_breaking_private_tx(&state, sender, inbox_fee(amount, sender.0.account_id()))
+        };
+        let tx = build(required_for(1_000_000, build));
+
+        let block = settled_block(2, genesis.header.hash, vec![tx], &state);
+        assert!(!block.body.receipts[0].success);
+        assert!(block.body.receipts[0].fee.fee_base > 0);
+        apply_block(Some(&tip_of(&genesis)), &block, &mut state)
+            .expect("the validator settles the revert as the builder did");
     }
 
     #[test]
