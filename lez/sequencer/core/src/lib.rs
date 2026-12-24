@@ -2138,7 +2138,8 @@ pub fn new_mempool(max_size: usize, eviction_bump_percent: u64) -> SequencerMemP
         max_size,
         |(_, tx)| priority(tx),
         |(_, tx)| nonce_slots(tx),
-        move |new, old| outbids(*new, *old, eviction_bump_percent),
+        |new, old, bump_percent| outbids(*new, *old, bump_percent),
+        eviction_bump_percent,
     )
 }
 

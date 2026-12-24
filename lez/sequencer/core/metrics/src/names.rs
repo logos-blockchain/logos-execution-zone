@@ -8,3 +8,4 @@ pub const MEMPOOL_TRANSACTION_APPLICATION_TIME: &str =
 pub const TRANSACTIONS_PER_BLOCK: &str = "transactions_per_block";
 pub const MEMPOOL_FAILED_TRANSACTIONS_TOTAL: &str = "mempool_failed_transactions_total";
 pub const MEMPOOL_DROPPED_TRANSACTIONS_TOTAL: &str = "mempool_dropped_transactions_total";
+pub const DROP_REASON_LABEL: &str = "reason";

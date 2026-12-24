@@ -19,9 +19,6 @@ pub enum Rejected {
     Cycle,
 }
 
-/// Whether a bid may evict another from a full pool.
-type Outbids<K> = Box<dyn Fn(&K, &K) -> bool + Send + Sync>;
-
 /// Where a popped item stood, to [`MemPool::defer`] it back there.
 #[derive(Debug, Clone, Copy)]
 pub struct Ticket {
@@ -59,7 +56,8 @@ struct Entry<T, K, G, N> {
 /// - `slots_of`: the lane slots an item takes (one per signer, at its `nonce`). A lane pops in slot
 ///   order: an item is ready only once it holds the first slot of every lane it is in. An item in
 ///   no lane is always ready.
-/// - `outbids`: whether a bid may evict the lowest lane tail from a full pool.
+/// - `outbids`: whether a bid may evict the lowest lane tail from a full pool, given
+///   `bump_percent`.
 ///
 /// This is Kahn's algorithm with a priority heap, kept across pops:
 /// - items are the nodes of a DAG
@@ -70,7 +68,8 @@ pub struct MemPool<T, K = (), G = (), N = ()> {
     max_size: usize,
     priority: fn(&T) -> K,
     slots_of: fn(&T) -> Vec<(G, N)>,
-    outbids: Outbids<K>,
+    outbids: fn(&K, &K, u64) -> bool,
+    bump_percent: u64,
     /// Arrival numbers: counting up from 0 for inserted items, down from -1 for given back ones.
     next_arrival: i64,
     next_given_back: i64,
@@ -90,7 +89,7 @@ impl<T> MemPool<T> {
     /// A pool with no priorities nor lanes, simple arrival order (FIFO).
     #[must_use]
     pub fn new_fifo(max_size: usize) -> Self {
-        Self::new(max_size, |_| (), |_| Vec::new(), |(), ()| false)
+        Self::new(max_size, |_| (), |_| Vec::new(), |(), (), _| false, 0)
     }
 }
 
@@ -100,13 +99,15 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         max_size: usize,
         priority: fn(&T) -> K,
         slots_of: fn(&T) -> Vec<(G, N)>,
-        outbids: impl Fn(&K, &K) -> bool + Send + Sync + 'static,
+        outbids: fn(&K, &K, u64) -> bool,
+        bump_percent: u64,
     ) -> Self {
         Self {
             max_size,
             priority,
             slots_of,
-            outbids: Box::new(outbids),
+            outbids,
+            bump_percent,
             next_arrival: 0,
             next_given_back: -1,
             items: HashMap::new(),
@@ -153,10 +154,9 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         let evicted = if self.len() >= self.max_size {
             let (victim, stuck) = self.eviction_candidate(&slots).ok_or(Rejected::Full)?;
             let outbid = stuck
-                || self
-                    .items
-                    .get(&victim)
-                    .is_some_and(|held| (self.outbids)(&(self.priority)(&item), &held.priority));
+                || self.items.get(&victim).is_some_and(|held| {
+                    (self.outbids)(&(self.priority)(&item), &held.priority, self.bump_percent)
+                });
             if !outbid {
                 return Err(Rejected::Underpriced);
             }
@@ -465,7 +465,8 @@ mod tests {
             max_size,
             |&(priority, _, _)| priority,
             |(_, slots, _)| slots.clone(),
-            |new, old| new > old,
+            |new, old, _| new > old,
+            0,
         )
     }
 
