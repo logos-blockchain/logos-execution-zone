@@ -3,7 +3,7 @@
 //! unfinalized message lineage.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -14,6 +14,7 @@ use common::{
     transaction::{TxEvents, injected_deposit_op_id},
 };
 use lee::V03State;
+use lee_core::BlockId;
 use logos_blockchain_zone_sdk::core::mantle::{NoteId, ops::channel::MsgId};
 use sequencer_stake_core::SequencerKey;
 use tracing::{error, warn};
@@ -125,6 +126,12 @@ struct StoredEntry {
 pub struct ChainState {
     final_state: V03State,
     final_tip: Option<Tip>,
+    /// The final states before `final_state`, oldest first: the state after each of the
+    /// finalized blocks below the final tip, one per block id with none missing, at most
+    /// `final_history_len` of them. They share structure with `final_state`, so each costs only
+    /// what its block changed.
+    final_history: VecDeque<(BlockId, V03State)>,
+    final_history_len: usize,
     /// The newest finalized entry on the message lineage, block or not.
     final_msg: MsgId,
     /// Blocks the final tier applied since the last [`Self::take_newly_final`].
@@ -139,6 +146,22 @@ pub struct ChainState {
     l1_deposits: BTreeMap<[u8; 32], L1Deposit>,
     /// Where the entry being finalized sits on L1, set only during [`Self::apply_finalized_at`].
     finalizing_at: Option<L1Order>,
+}
+
+/// Why [`ChainState::final_state_at`] has no state after a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FinalStateUnavailable {
+    /// The block is above the final tip, or nothing is final yet.
+    #[error("Block {block_id} is not final; the final tip is {final_tip:?}")]
+    NotFinal {
+        block_id: BlockId,
+        final_tip: Option<BlockId>,
+    },
+    /// The block is final, but below the oldest state the final history keeps.
+    #[error(
+        "The state after block {block_id} is not kept; the oldest kept is after block {oldest}"
+    )]
+    NotRetained { block_id: BlockId, oldest: BlockId },
 }
 
 /// The head after folding one view entry.
@@ -162,6 +185,8 @@ impl ChainState {
         Self {
             final_state,
             final_tip,
+            final_history: VecDeque::new(),
+            final_history_len: 0,
             final_msg: MsgId::root(),
             newly_final: Vec::new(),
             view: Vec::new(),
@@ -198,6 +223,90 @@ impl ChainState {
     #[must_use]
     pub const fn final_state(&self) -> &V03State {
         &self.final_state
+    }
+
+    /// Keeps the states after the `blocks` finalized blocks below the final tip from now on, so
+    /// [`Self::final_state_at`] answers for them. History is not persisted: it starts at the
+    /// final tip the chain is built with.
+    #[must_use]
+    pub fn with_final_history(mut self, blocks: usize) -> Self {
+        self.final_history_len = blocks;
+        self.trim_final_history();
+        self
+    }
+
+    /// The state after the finalized block `block_id`: the final state at the final tip, or one
+    /// the final history keeps below it.
+    ///
+    /// # Errors
+    ///
+    /// When `block_id` is above the final tip, or below the oldest state the history keeps.
+    pub fn final_state_at(&self, block_id: BlockId) -> Result<&V03State, FinalStateUnavailable> {
+        let final_tip = self.final_tip.as_ref().map(|tip| tip.block_id);
+        match final_tip {
+            Some(tip) if block_id == tip => return Ok(&self.final_state),
+            Some(tip) if block_id < tip => {}
+            _ => {
+                return Err(FinalStateUnavailable::NotFinal {
+                    block_id,
+                    final_tip,
+                });
+            }
+        }
+        let oldest = self
+            .final_history
+            .front()
+            .map_or(final_tip, |(oldest, _)| Some(*oldest));
+        let Some(oldest) = oldest.filter(|oldest| *oldest <= block_id) else {
+            return Err(FinalStateUnavailable::NotRetained {
+                block_id,
+                oldest: oldest.unwrap_or(block_id),
+            });
+        };
+        // The history has no gaps, so the state after `block_id` sits `block_id - oldest` in.
+        let kept = block_id
+            .checked_sub(oldest)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .and_then(|index| self.final_history.get(index));
+        match kept {
+            Some((kept_id, state)) if *kept_id == block_id => Ok(state),
+            _ => Err(FinalStateUnavailable::NotRetained { block_id, oldest }),
+        }
+    }
+
+    /// The ids of the oldest and the newest finalized block [`Self::final_state_at`] answers
+    /// for, `None` before any block is final.
+    #[must_use]
+    pub fn final_state_range(&self) -> Option<(BlockId, BlockId)> {
+        let tip = self.final_tip.as_ref()?.block_id;
+        let oldest = self
+            .final_history
+            .front()
+            .map_or(tip, |(oldest, _)| *oldest);
+        Some((oldest, tip))
+    }
+
+    /// Moves the final state the tier leaves into the history.
+    fn retain_final(&mut self, block_id: BlockId, state: V03State) {
+        if self.final_history_len == 0 {
+            return;
+        }
+        // A tier that moved by more than one block, or back, would leave a gap.
+        if self
+            .final_history
+            .back()
+            .is_some_and(|(newest, _)| newest.checked_add(1) != Some(block_id))
+        {
+            self.final_history.clear();
+        }
+        self.final_history.push_back((block_id, state));
+        self.trim_final_history();
+    }
+
+    fn trim_final_history(&mut self) {
+        while self.final_history.len() > self.final_history_len {
+            self.final_history.pop_front();
+        }
     }
 
     /// A shared handle on the final state, for callers that need to own it.
@@ -741,8 +850,10 @@ impl ChainState {
                 {
                     self.l1_deposits.remove(&op_id);
                 }
-                self.final_state = state;
-                self.final_tip = Some(Tip::from(block));
+                let left = std::mem::replace(&mut self.final_state, state);
+                if let Some(tip) = self.final_tip.replace(Tip::from(block)) {
+                    self.retain_final(tip.block_id, left);
+                }
                 self.newly_final.push(block.clone());
                 AcceptOutcome::Applied(vec![(block.header.block_id, events)])
             }
@@ -1859,6 +1970,104 @@ mod tests {
             chain.apply_finalized(msg(n), parent, Some(block), NO_RELEASES);
             parent = msg(n);
         }
+    }
+
+    /// Adopts `blocks`, then finalizes them one by one, returning the final state after each.
+    fn finalize_each(chain: &mut ChainState, blocks: &[Block]) -> Vec<Vec<u8>> {
+        chain.apply_extension(entries_for(blocks));
+        let mut parent = MsgId::root();
+        let mut states = Vec::new();
+        for (block, n) in blocks.iter().zip(1_u8..) {
+            chain.apply_finalized(msg(n), parent, Some(block), NO_RELEASES);
+            parent = msg(n);
+            states.push(state_bytes(chain.final_state()));
+        }
+        states
+    }
+
+    #[test]
+    fn the_final_history_answers_for_each_kept_block_and_refuses_the_rest() {
+        let mut chain = ChainState::new(claimed_initial_state()).with_final_history(2);
+        let blocks = chain_of(4);
+        let states = finalize_each(&mut chain, &blocks);
+        assert_ne!(states[1], states[2], "each block moves the clock");
+
+        assert_eq!(chain.final_state_range(), Some((2, 4)));
+        for block_id in 2..=4_u64 {
+            let state = chain.final_state_at(block_id).expect("a kept block");
+            let after = states.get(usize::try_from(block_id).expect("small id") - 1);
+            assert_eq!(Some(&state_bytes(state)), after, "state after {block_id}");
+        }
+        assert_eq!(
+            chain.final_state_at(1).err(),
+            Some(FinalStateUnavailable::NotRetained {
+                block_id: 1,
+                oldest: 2
+            })
+        );
+        assert_eq!(
+            chain.final_state_at(5).err(),
+            Some(FinalStateUnavailable::NotFinal {
+                block_id: 5,
+                final_tip: Some(4)
+            })
+        );
+    }
+
+    #[test]
+    fn without_a_final_history_only_the_final_tip_answers() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        assert_eq!(chain.final_state_range(), None);
+        assert_eq!(
+            chain.final_state_at(0).err(),
+            Some(FinalStateUnavailable::NotFinal {
+                block_id: 0,
+                final_tip: None
+            })
+        );
+
+        finalize_each(&mut chain, &chain_of(3));
+        assert_eq!(chain.final_state_range(), Some((3, 3)));
+        assert_eq!(
+            state_bytes(chain.final_state_at(3).expect("the final tip")),
+            state_bytes(chain.final_state())
+        );
+        assert_eq!(
+            chain.final_state_at(2).err(),
+            Some(FinalStateUnavailable::NotRetained {
+                block_id: 2,
+                oldest: 3
+            })
+        );
+    }
+
+    #[test]
+    fn a_head_block_is_not_in_the_final_history() {
+        let mut chain = ChainState::new(claimed_initial_state()).with_final_history(8);
+        let blocks = chain_of(3);
+        chain.apply_extension(entries_for(&blocks));
+        chain.apply_finalized(msg(1), MsgId::root(), Some(&blocks[0]), NO_RELEASES);
+        chain.apply_finalized(msg(2), msg(1), Some(&blocks[1]), NO_RELEASES);
+
+        assert_eq!(head_id(&chain), Some(3));
+        assert_eq!(chain.final_state_range(), Some((1, 2)));
+        assert_eq!(
+            chain.final_state_at(3).err(),
+            Some(FinalStateUnavailable::NotFinal {
+                block_id: 3,
+                final_tip: Some(2)
+            })
+        );
+    }
+
+    #[test]
+    fn shrinking_the_final_history_drops_the_oldest_states() {
+        let mut chain = ChainState::new(claimed_initial_state()).with_final_history(8);
+        finalize_each(&mut chain, &chain_of(5));
+        assert_eq!(chain.final_state_range(), Some((1, 5)));
+
+        let chain = chain.with_final_history(1);
+        assert_eq!(chain.final_state_range(), Some((4, 5)));
     }
 
     #[test]

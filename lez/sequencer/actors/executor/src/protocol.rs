@@ -151,6 +151,19 @@ pub struct GetAccountView {
     pub finality: Option<Finality>,
 }
 
+/// The account as it was after the finalized block `block_id`.
+pub struct GetAccountAtBlock {
+    pub account_id: AccountId,
+    pub block_id: BlockId,
+}
+
+/// The account's nonce and the selected actor state as they were after the finalized block
+/// `block_id`.
+pub struct GetAccountViewAtBlock {
+    pub actor_state_selector: Actor,
+    pub block_id: BlockId,
+}
+
 /// `finality`: `None` means data at head state.
 pub struct GetAccountSummary {
     pub account_id: AccountId,

@@ -30,6 +30,8 @@ The sequencer can answer clients about both the latest and finalized state, and 
 | `getRecoveryBinding(address, finality)` | the binding that lets an owner recognise a stored message. If `finality` is not provided, returns latest state |
 | `getProofsAndRoot(commitments, message_positions, finality)` | two lists of membership paths, one per commitment and one per message leaf (null for one not in the tree), plus the root they are all under. If `finality` is not provided, returns latest state |
 | `getAccount(account_id, finality)`| account at `finality`. If `finality` is not provided, returns latest state |
+| `getAccountAtBlock(account_id, block_id)`| account as it was after the finalized block `block_id`, see [Reading at a past block](#reading-at-a-past-block) |
+| `getAccountViewAtBlock(actor_state_selector, block_id)`| account view as it was after the finalized block `block_id` |
 | `getProgramIds()` | one hardcoded entry for the privacy circuit, the single id `wallet check-health` compares. Its implementation carries a TODO to read programs from state, so it is not a program inventory |
 | `getChannelId()` | the L1 channel this zone is written to |
 | `getZoneId()` | the zone a signature must be for |
@@ -52,6 +54,17 @@ A submission can be refused before it reaches the mempool:
 | the sequencer is not online yet | `-31902` |
 
 The sequencer also answers reads at its head, so a client needing only current state can talk to one service: `getAccount`, `getAccountView`, `getAccountBalance`, `getAccountsNonces`, `getBlock(block_id)`, `getBlockRange(start, end)`, `getLastBlockId`, `getTransaction(hash)` (the transaction and its block id), and `getTransactionReceipt(hash)`, plus `checkHealth`. Blocks and transactions come back as base64 of their borsh bytes, not JSON, so reading them takes the Rust types.
+
+## Reading at a past block
+
+`getAccountAtBlock` and `getAccountViewAtBlock` read an account as it was after a finalized block, so a client can check what a transaction it found in a block did, or pin several reads to one block: read `getLastFinalizedBlockId`, then read every account at that id, however far the final tier moves meanwhile.
+
+The sequencer keeps the final state after each of the `final_state_history` finalized blocks below its final tip (1024 by default) in memory, where the states share structure, so each costs about what its block changed. It does not persist them: after a restart the history starts again at the final tip, and fills as blocks finalize. A read outside what it keeps is refused:
+
+| Condition | Answer |
+|---|---|
+| `block_id` is above the final tip | `-31903`: read again once it is final |
+| `block_id` is below the oldest kept state | `-31904`: this sequencer cannot answer it |
 
 ## The shape an account comes back in
 
