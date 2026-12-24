@@ -58,6 +58,14 @@ The fit is not a good one at the low end. Its intercept is above the whole wall 
 
 The bench calls risc0's `default_executor().execute(env, elf)` with the raw ELF bytes per call, from a `prove` build where that executor runs in-process. Nodes run public programs on lee's own executor (`lee/state_machine/src/program/public_executor.rs`), on the same rv32im executor with the image cached, so these rates are an upper bound on its overhead. Public execution is cycle-capped at `DEFAULT_PUBLIC_CYCLE_BUDGET`.
 
+### Program resolution charge
+
+Resolving a program for public execution (header and segment reads, kernel attach, then an image cache lookup or an image build) runs outside the guest, so settlement charges it on the first call to each program address in a transaction: `RESOLVE_BASE (25,000) + user_elf_len / 32 + loadable_memory`. Later calls to that address in the transaction reuse the resolved program and its built image, so they skip the lookup and pay only the executor's copy of the image. Measured on a loaded M5, a warm cache costs about 1 cycle of executor time per 28 to 32 ELF bytes (the hash and compare), and a cold build about 9 to 13 ms of fixed work (the kernel, image and id, about 105k to 155k cycles) plus about 6 cycles per byte of loadable memory (`PT_LOAD` `p_memsz`). The charge covers the warm path and, by design, about a sixth of a cold miss, for small and large programs alike; the underpaid work stays bounded because `MAX_LOADABLE_MEMORY` of 1 MiB caps a forced miss at about 6M cycles and the 32 MiB process cache keeps hot programs built. Against the 5M gas target this adds about 443k cycles to a call into amm, and about 920k to a swap touching amm, token and ata.
+
+A header write (`CreateHeader`, `CreateHeaderOf`, `UpdateHeader`) builds the image to compute its id, so on top of the bytes it reads it pays the cold cost in full each time: `HEADER_BUILD_BASE (150,000) + 6 * loadable_memory` (`DEPLOY_CYCLES_PER_LOADABLE_BYTE`). A 1 MiB program deploys for about 6.45M cycles plus its chain bytes, inside `MAX_GAS_EXEC` (10M).
+
+The wallet simulates from its program catalog, so after a header change earlier in the same transaction it charges and runs the catalog's program rather than the new code, and its prediction differs there, as its execution already did.
+
 ## Real proving (`--prove`)
 
 `prover.prove(env, elf)` wall time per transition on CPU. `total_cycles` is what proving pays for: each segment's user and paging cycles, rounded up to a power of two.

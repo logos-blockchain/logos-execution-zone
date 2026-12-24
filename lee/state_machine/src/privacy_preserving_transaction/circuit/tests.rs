@@ -1005,6 +1005,7 @@ fn preparation_meters_a_public_self_call_chain_as_settlement_does() {
             },
             cycle_budget,
             cycles_used: 0,
+            resolved: BTreeSet::new(),
         };
         WholeExecution::new(
             tx.message.public_context.clone(),

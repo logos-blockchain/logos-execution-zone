@@ -27,7 +27,7 @@ pub const MAX_SEGMENT_DATA_LEN: usize = 96 * 1024;
 pub const MAX_LOAD_SEGMENTS: usize = 8;
 
 /// Most summed `p_memsz` a deployed program's `PT_LOAD` segments may carry.
-pub const MAX_LOADABLE_MEMORY: u64 = 4 << 20;
+pub const MAX_LOADABLE_MEMORY: u64 = 1 << 20;
 
 /// Variants are append-only. Borsh encodes the variant as a leading tag byte, so inserting one
 /// ahead of `WriteSegment` shifts every existing encoding.
@@ -219,6 +219,20 @@ pub fn handle_message<'state>(
     input: &ReceiveInput,
     actor_state: impl Fn(AccountId) -> &'state ActorState,
 ) -> (Transition, Option<Commitment>) {
+    match handle_message_with(input, actor_state, |_| {
+        Ok::<(), core::convert::Infallible>(())
+    }) {
+        Ok(output) => output,
+        Err(never) => match never {},
+    }
+}
+
+/// Calls `before_build` with a header write's loadable memory before its unmetered image build.
+pub fn handle_message_with<'state, E>(
+    input: &ReceiveInput,
+    actor_state: impl Fn(AccountId) -> &'state ActorState,
+    before_build: impl FnOnce(u64) -> Result<(), E>,
+) -> Result<(Transition, Option<Commitment>), E> {
     let message: Message = borsh::from_slice(&input.message).expect("a loader message must decode");
     assert_eq!(
         input.receiver.program_account_id, PROGRAM_LOADER_ACCOUNT_ID,
@@ -260,7 +274,14 @@ pub fn handle_message<'state>(
                 input.is_authorized(),
                 "CreateHeader target must be an authorized account"
             );
-            header_write(input, first_segment, immutable, None, &actor_state)
+            header_write(
+                input,
+                first_segment,
+                immutable,
+                None,
+                &actor_state,
+                before_build,
+            )?
         }
         Message::CreateHeaderOf {
             first_segment,
@@ -278,7 +299,8 @@ pub fn handle_message<'state>(
                 immutable,
                 Some(image_id),
                 &actor_state,
-            )
+                before_build,
+            )?
         }
         Message::UpdateHeader {
             first_segment,
@@ -295,20 +317,27 @@ pub fn handle_message<'state>(
                 input.is_authorized(),
                 "UpdateHeader target must be authorized by the signer"
             );
-            header_write(input, first_segment, immutable, None, &actor_state)
+            header_write(
+                input,
+                first_segment,
+                immutable,
+                None,
+                &actor_state,
+                before_build,
+            )?
         }
         Message::AssertMutable => {
             let header = ProgramHeader::from_loader_actor_state(&input.pre_state)
                 .expect("AssertMutable target must hold a valid header");
             assert!(!header.immutable, "AssertMutable target is immutable");
-            return (Response::keep_state().into_transition(input.clone()), None);
+            return Ok((Response::keep_state().into_transition(input.clone()), None));
         }
     };
 
-    (
+    Ok((
         Response::set_state(bytes).into_transition(input.clone()),
         new_commitment,
-    )
+    ))
 }
 
 fn reject_reserved_target(account_id: AccountId) {
@@ -324,14 +353,19 @@ fn reject_reserved_target(account_id: AccountId) {
     );
 }
 
-fn header_write<'state>(
+fn header_write<'state, E>(
     input: &ReceiveInput,
     first_segment: AccountId,
     immutable: bool,
     expected_image_id: Option<ProgramId>,
     actor_state: impl Fn(AccountId) -> &'state ActorState,
-) -> (Vec<u8>, Option<Commitment>) {
-    let header = build_header(first_segment, immutable, actor_state);
+    before_build: impl FnOnce(u64) -> Result<(), E>,
+) -> Result<(Vec<u8>, Option<Commitment>), E> {
+    let header = ProgramHeader {
+        image_id: compute_image_id(first_segment, actor_state, before_build)?,
+        program_first_segment: first_segment,
+        immutable,
+    };
     if let Some(expected) = expected_image_id {
         assert_eq!(
             header.image_id, expected,
@@ -340,25 +374,14 @@ fn header_write<'state>(
     }
     let new_commitment =
         immutable.then(|| immutable_mirror_commitment(input.receiver.account_id, &header));
-    (header.to_loader_actor_state(), new_commitment)
+    Ok((header.to_loader_actor_state(), new_commitment))
 }
 
-fn build_header<'state>(
-    first_segment: AccountId,
-    immutable: bool,
-    actor_state: impl Fn(AccountId) -> &'state ActorState,
-) -> ProgramHeader {
-    ProgramHeader {
-        image_id: compute_image_id(first_segment, actor_state),
-        program_first_segment: first_segment,
-        immutable,
-    }
-}
-
-fn compute_image_id<'state>(
+fn compute_image_id<'state, E>(
     first_segment: AccountId,
     actor_state: impl Fn(AccountId) -> &'state ActorState,
-) -> ProgramId {
+    before_build: impl FnOnce(u64) -> Result<(), E>,
+) -> Result<ProgramId, E> {
     let mut elf = Vec::new();
     let mut expected_next = Some(first_segment);
     let mut segment_count = 0_usize;
@@ -374,7 +397,6 @@ fn compute_image_id<'state>(
         expected_next = segment.next_segment;
     }
 
-    // risc0-binfmt builds the image unmetered.
     let (segments, memory) =
         loadable_memory(&elf).expect("program bytecode must carry parseable ELF32 program headers");
     assert!(
@@ -385,12 +407,13 @@ fn compute_image_id<'state>(
         memory <= MAX_LOADABLE_MEMORY,
         "loadable memory exceeds the cap of {MAX_LOADABLE_MEMORY} bytes"
     );
+    before_build(memory)?;
 
     let full_binary =
         risc0_binfmt::ProgramBinary::new(&elf, risc0_zkos_v1compat::V1COMPAT_ELF).encode();
-    risc0_binfmt::compute_image_id(&full_binary)
+    Ok(risc0_binfmt::compute_image_id(&full_binary)
         .expect("concatenated segment bytecode must decode as a valid RISC0 program binary")
-        .into()
+        .into())
 }
 
 #[cfg(test)]
