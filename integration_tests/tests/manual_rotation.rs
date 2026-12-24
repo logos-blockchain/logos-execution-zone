@@ -12,7 +12,7 @@ use integration_tests::{
 };
 use lee::{
     AccountId,
-    signature::{KeyType, PublicAccountSecret, private_key_state},
+    signature::{INITIAL_KEY_TYPE, KeyType, PublicAccountSecret, private_key_state},
 };
 use lee_core::{
     account::{ActorState, Nonce},
@@ -82,7 +82,7 @@ async fn rotation_count(ctx: &TestContext, account: AccountId) -> Result<Rotatio
 /// The signature state holding the account's key at `rotation_count`.
 fn rotated(secret: &PublicAccountSecret, rotation_count: RotationCount) -> ActorState {
     SignatureState {
-        key: lee::signature::key_state(secret, KeyType::Schnorr, rotation_count),
+        key: lee::signature::key_state(secret, INITIAL_KEY_TYPE, rotation_count),
         rotation_count,
     }
     .encode()
@@ -194,7 +194,7 @@ async fn a_fresh_account_is_rotated_manually_at_nonce_zero() -> Result<()> {
     );
     assert_eq!(
         ctx.wallet().current_signing_key(account).await?,
-        (KeyType::Schnorr, RotationCount(1))
+        (INITIAL_KEY_TYPE, RotationCount(1))
     );
     Ok(())
 }
@@ -217,6 +217,7 @@ fn private_signature_state(
 
 #[test]
 async fn a_private_account_is_rotated_manually_then_spends() -> Result<()> {
+    assert_eq!(INITIAL_KEY_TYPE, KeyType::Wots);
     let mut ctx = TestContext::new().await?;
     let account = ctx.existing_private_accounts()[1];
     let fee_payer = ctx.existing_private_accounts()[0];
@@ -237,7 +238,7 @@ async fn a_private_account_is_rotated_manually_then_spends() -> Result<()> {
     assert_eq!(
         private_signature_state(&ctx, account)?,
         Some(SignatureState {
-            key: private_key_state(&ask, KeyType::Schnorr, plus(count, 1)),
+            key: private_key_state(&ask, KeyType::Wots, plus(count, 1)),
             rotation_count: plus(count, 1),
         }),
         "the private key is replaced"

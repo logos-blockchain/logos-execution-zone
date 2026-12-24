@@ -8,7 +8,12 @@ use integration_tests::{
     TestContext, private_mention, public_mention,
     utils::{account_balance, get_account, new_account, send, wait_for_inclusion},
 };
-use lee::{AccountId, program::Program, test_utils::TestSigner};
+use lee::{
+    AccountId,
+    program::Program,
+    signature::{INITIAL_KEY_TYPE, KeyType},
+    test_utils::TestSigner,
+};
 use lee_core::{
     account::{ActorState, Nonce},
     native_token::Message,
@@ -228,6 +233,44 @@ async fn a_charged_revert_rotates_the_key_and_the_next_transfer_follows() -> Res
     let (next, next_key) = stored_key(&ctx, sender).await?;
     assert_eq!(next.0, before.0 + 2);
     assert_eq!(next_key, signer.signature_state(next));
+
+    Ok(())
+}
+
+/// A new account signs its first transfer with its initial WOTS+ key, rotates to Schnorr, then
+/// back to WOTS+.
+#[test]
+async fn rotate_a_new_account_from_wots_to_schnorr_and_back() -> Result<()> {
+    assert_eq!(INITIAL_KEY_TYPE, KeyType::Wots);
+    let mut ctx = TestContext::new().await?;
+    let funder = ctx.existing_public_accounts()[0];
+    let recipient = ctx.existing_public_accounts()[1];
+    let account = new_account(&mut ctx, false, None).await?;
+    send(
+        &mut ctx,
+        public_mention(funder),
+        public_mention(account),
+        1_000_000_000,
+    )
+    .await?;
+    let signer = test_signer(&ctx, account)?
+        .rotating_to(KeyType::Schnorr, Nonce(1))
+        .rotating_to(KeyType::Wots, Nonce(2));
+
+    for (next, key_type) in [(Nonce(1), KeyType::Schnorr), (Nonce(2), KeyType::Wots)] {
+        ctx.wallet_mut().set_next_key_type(Some(key_type));
+        send(
+            &mut ctx,
+            public_mention(account),
+            public_mention(recipient),
+            10,
+        )
+        .await?;
+        let (nonce, key) = stored_key(&ctx, account).await?;
+        assert_eq!(nonce, next);
+        assert_eq!(key, signer.signature_state(nonce));
+    }
+    ctx.wallet_mut().set_next_key_type(None);
 
     Ok(())
 }

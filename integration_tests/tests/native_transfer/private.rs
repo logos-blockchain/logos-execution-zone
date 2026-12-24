@@ -21,6 +21,7 @@ use lee::{
     Simulation,
     privacy_preserving_transaction::circuit::ProgramCatalog,
     program::Program,
+    signature::KeyType,
     test_utils::{authorized_key, execute_and_prove},
 };
 use lee_core::{
@@ -82,6 +83,7 @@ async fn two_private_transfers_in_a_row() -> Result<()> {
     let stored = SignatureState::stored(sender.data.actor_state(signature_program_id()))?
         .context("the sender's signature state is stored")?;
     assert_eq!(stored.rotation_count, RotationCount(2));
+    assert_eq!(stored.key.key_type, u8::from(KeyType::Wots));
 
     Ok(())
 }
