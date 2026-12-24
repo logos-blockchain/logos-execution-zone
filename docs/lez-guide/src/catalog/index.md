@@ -44,12 +44,11 @@ Most entries are the smallest program that shows their idea. A real token has fr
 
 ## What works with the reference wallet today
 
-The protocol supports every design in the catalog except those the [Idea catalog](ideas.md) lists as not fitting the model. The reference wallet (`lez/wallet`) lacks four things some of them need, and those need a client built on the [wallet library](../integrate/wallet-sdk.md):
+The protocol supports every design in the catalog except those the [Idea catalog](ideas.md) lists as not fitting the model. The reference wallet (`lez/wallet`) lacks three things some of them need, and those need a client built on the [wallet library](../integrate/wallet-sdk.md):
 
 - A stable blinded address. The wallet presents a private sender at a fresh blinded address for each message (`WalletPresenter`, `lez/wallet/src/account_manager.rs`; the fee payer keeps one alias per transaction). A design that recognises a private party by the address it registered (a multisig seat, an escrow party, an auction paddle, a Battleship board, a radio call sign) works with the wallet only for public parties.
 - Registering an address. No CLI command publishes a [recovery binding](../build/private-accounts.md#recovery-bindings) for an address on its own, and the CLI pays a private account only at an id it holds or by the recipient's keys, never at a bare blinded address.
 - Private calls. `wallet program call` sends only public transactions. The CLI runs a deployed program privately only to collect a stored message (`wallet pending receive`); `auth-transfer send` runs only the native token privately.
-- Group PDAs of a deployed program. `wallet account new private-gms --pda`, and the library's `create_shared_pda_account` behind it, take the program's account id to be its image id's bytes (`AccountId::from_builtin_program`), where only test programs sit, so for a deployed program the derived account does not match the chain. A client derives the id itself with `AccountId::for_private_pda` and the program's account id ([Shared private accounts](../build/private-accounts.md#shared-private-accounts)).
 
 ## A caution
 

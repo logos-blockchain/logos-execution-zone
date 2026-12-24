@@ -413,7 +413,7 @@ pub mod tests {
         let state = state_for_tests();
         let nonces = BTreeMap::from([(addr1, Nonce(0)), (addr2, Nonce(0))]);
         let instruction = 1337;
-        let unknown_program_id = AccountId::from_builtin_program([0xdead_beef; 8]);
+        let unknown_program_id = AccountId::for_test_program([0xdead_beef; 8]);
         let to = Actor::new(addr1, unknown_program_id);
         let message = Message::try_new(
             to,

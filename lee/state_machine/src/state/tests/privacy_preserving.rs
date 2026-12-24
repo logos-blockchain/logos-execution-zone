@@ -632,7 +632,7 @@ fn a_private_roots_public_outputs_settle_against_live_state() {
 
 fn assert_forged_field_is_refused(forge_field: ForgeField) {
     let mut root = PrivateRoot::new();
-    let program_id = AccountId::from_builtin_program(crate::test_methods::forges_echo().id());
+    let program_id = AccountId::for_test_program(crate::test_methods::forges_echo().id());
     let forger = Actor::new(AccountId::new([77; 32]), program_id);
     root.state
         .force_insert_account(forger.account_id, Account::default());
