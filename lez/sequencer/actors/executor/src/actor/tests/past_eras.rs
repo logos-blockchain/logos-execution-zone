@@ -5,19 +5,24 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 use borsh::BorshDeserialize as _;
-use chain_state::Eras;
-use common::{block::Block, test_utils::produce_dummy_block};
+use chain_state::{EraBlock, Eras};
+use common::{
+    HashType, block::Block, test_utils::produce_dummy_block, transaction::LeeTransaction,
+};
 use era_host::test_utils::{current_era_as_past, read_as_past};
 use kameo::actor::{ActorRef, Spawn as _};
 use lee::V03State;
 use sequencer_bedrock_actor::{
     mock::{CannedChannel, mock_msg_of},
     protocol::{
-        ChannelEntry, ChannelEventHandled, ChannelEventKind, ChannelId, ChannelUpdate, Ed25519Key,
-        MsgId, Slot, ViewChange,
+        ChannelEntry, ChannelEventKind, ChannelId, ChannelUpdate, Ed25519Key, MsgId, Slot,
+        ViewChange,
     },
 };
-use sequencer_core::config::SequencerConfig;
+use sequencer_core::{
+    config::SequencerConfig,
+    storage::{FinalState, bridge::PendingDepositEventRecord},
+};
 use sequencer_storage_actor::mock::{MockStorageActor, SharedStore};
 use tokio::test;
 
@@ -26,7 +31,9 @@ use super::{
     junk_at, ready,
     reconstruction::slash_recorded,
     sequencer_config, spawn_bedrock_pool,
-    stored_chain::{genesis, stored_blocks, stored_final_snapshot, stored_view},
+    stored_chain::{
+        genesis, stored_blocks, stored_final_snapshot, stored_head_state, stored_pending_deposits,
+    },
 };
 use crate::{
     ExecutorActor,
@@ -61,8 +68,17 @@ async fn start(
         tip_slot: Some(Slot::from(SLOT)),
         tip: Some(mock_msg_of(tip)),
         ..CannedChannel::absent()
-    }
-    .share();
+    };
+    start_on(config, store, channel).await
+}
+
+/// Starts an executor over `store` that knows the past era, on `channel`.
+async fn start_on(
+    config: &SequencerConfig,
+    store: &SharedStore,
+    channel: CannedChannel,
+) -> Result<ActorRef<MockExecutor>> {
+    let channel = channel.share();
     let mut args = Box::pin(executor_args(
         config.clone(),
         MockStorageActor::spawn(store.mock()),
@@ -81,27 +97,21 @@ async fn start(
     Ok(executor)
 }
 
-/// Reports `history` finalized, returning how the executor handled the last entry.
+/// Reports `history` finalized.
 async fn finalize(
     executor: &ActorRef<MockExecutor>,
     channel_id: ChannelId,
     history: impl IntoIterator<Item = Finalized>,
-) -> Result<ChannelEventHandled> {
-    let mut handled = None;
+) -> Result<()> {
     for update in finalized_updates(channel_id, history) {
-        handled = Some(executor.ask(update).await?);
+        executor.ask(update).await?;
     }
-    Ok(handled.expect("the history holds an entry"))
+    Ok(())
 }
 
-/// Reports `block` unfinalized, on top of the block before it.
-async fn adopt(
-    executor: &ActorRef<MockExecutor>,
-    channel_id: ChannelId,
-    block: chain_state::EraBlock,
-    parent: MsgId,
-) -> Result<ChannelEventHandled> {
-    let entry = ChannelEntry {
+/// `block`, unfinalized, on top of `parent`.
+fn unfinalized(block: EraBlock, parent: MsgId) -> ChannelEntry {
+    ChannelEntry {
         msg: MsgId::from(block.hash().0),
         parent,
         block: Some(block),
@@ -109,11 +119,19 @@ async fn adopt(
         final_slot: None,
         final_index: None,
         pinned_notes: BTreeSet::new(),
-    };
+    }
+}
+
+/// Reports `view`, with nothing finalized.
+async fn change_view(
+    executor: &ActorRef<MockExecutor>,
+    channel_id: ChannelId,
+    view: ViewChange,
+) -> Result<()> {
     let update = ChannelUpdate {
         lib_slot: Slot::from(SLOT),
         finalized_config: MsgId::root(),
-        view: ViewChange::Extension(vec![entry]),
+        view,
         finalized: Vec::new(),
         deposits: Vec::new(),
         pending_deposits: Vec::new(),
@@ -121,12 +139,19 @@ async fn adopt(
         undecodable: Vec::new(),
         finalized_signers: Vec::new(),
     };
-    Ok(executor
+    executor
         .ask(channel_event(
             channel_id,
             ChannelEventKind::Update(Box::new(update)),
         ))
-        .await?)
+        .await?;
+    Ok(())
+}
+
+async fn stop(executor: ActorRef<MockExecutor>) -> Result<()> {
+    executor.stop_gracefully().await?;
+    executor.wait_for_shutdown().await;
+    Ok(())
 }
 
 async fn assert_bootstrapping_at(executor: &ActorRef<MockExecutor>, expected: u64) -> Result<()> {
@@ -147,11 +172,11 @@ async fn assert_online_at(executor: &ActorRef<MockExecutor>, expected: u64) -> R
     Ok(())
 }
 
-fn assert_nothing_stored(store: &SharedStore) {
-    let values = store.values();
-    assert!(stored_blocks(&values).is_empty());
-    assert!(stored_final_snapshot(&values).is_none());
-    assert!(stored_view(store).is_none());
+/// The stored final state is `block`'s, of the past era.
+fn assert_past_final_at(store: &SharedStore, block: &Block) {
+    let (state, meta) = stored_final_snapshot(&store.values()).expect("a final state is stored");
+    assert!(matches!(state, FinalState::Past { .. }));
+    assert_eq!(meta.hash, block.header.hash);
 }
 
 fn stored_ids(store: &SharedStore) -> Vec<u64> {
@@ -170,31 +195,24 @@ async fn a_node_goes_online_once_a_block_of_this_era_is_final() -> Result<()> {
     let executor = start(&config, &store, &third).await?;
 
     let past = [finalized_in_past(&genesis), finalized_in_past(&second)];
-    let replayed = finalize(&executor, channel_id, past).await?;
-    assert_eq!(replayed, ChannelEventHandled::NotStored);
+    finalize(&executor, channel_id, past).await?;
     executor.ask(ready(channel_id)).await?;
     assert_bootstrapping_at(&executor, 2).await?;
+    assert_past_final_at(&store, &second);
+    assert!(stored_ids(&store).is_empty(), "the view alone holds them");
 
-    let adopted = adopt(
-        &executor,
-        channel_id,
-        third.clone().into(),
-        mock_msg_of(&second),
-    )
-    .await?;
-    assert_eq!(adopted, ChannelEventHandled::NotStored);
+    let adopted = unfinalized(third.clone().into(), mock_msg_of(&second));
+    change_view(&executor, channel_id, ViewChange::Extension(vec![adopted])).await?;
     assert_bootstrapping_at(&executor, 3).await?;
-    assert_nothing_stored(&store);
 
-    let handled = finalize(&executor, channel_id, [finalized_at(&third, SLOT)]).await?;
-    assert_eq!(handled, ChannelEventHandled::Stored);
+    finalize(&executor, channel_id, [finalized_at(&third, SLOT)]).await?;
     assert_online_at(&executor, 3).await?;
-    assert_eq!(stored_ids(&store), [3], "past-era blocks are not stored");
+    assert_eq!(stored_ids(&store), [3]);
     Ok(())
 }
 
 #[test]
-async fn a_node_restarts_in_this_era_without_the_past_one() -> Result<()> {
+async fn a_node_restarts_in_this_era() -> Result<()> {
     let [genesis, second, third] = blocks();
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
@@ -206,8 +224,7 @@ async fn a_node_restarts_in_this_era_without_the_past_one() -> Result<()> {
         finalized_at(&third, SLOT),
     ];
     finalize(&executor, channel_id, history).await?;
-    executor.stop_gracefully().await?;
-    executor.wait_for_shutdown().await;
+    stop(executor).await?;
 
     let restarted = start(&config, &store, &third).await?;
     restarted.ask(ready(channel_id)).await?;
@@ -215,44 +232,148 @@ async fn a_node_restarts_in_this_era_without_the_past_one() -> Result<()> {
     assert_online_at(&restarted, 3).await
 }
 
-/// Nothing of a past era is stored, so the channel is read from its start again.
 #[test]
-async fn a_restart_in_a_past_era_replays_it_again() -> Result<()> {
+async fn a_restart_in_a_past_era_continues_from_the_stored_state() -> Result<()> {
     let [genesis, second, third] = blocks();
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let store = SharedStore::default();
-    let past = [finalized_in_past(&genesis), finalized_in_past(&second)];
     let executor = start(&config, &store, &third).await?;
-    finalize(&executor, channel_id, past.clone()).await?;
-    executor.stop_gracefully().await?;
-    executor.wait_for_shutdown().await;
+    let past = [finalized_in_past(&genesis), finalized_in_past(&second)];
+    finalize(&executor, channel_id, past).await?;
+    stop(executor).await?;
 
     let restarted = start(&config, &store, &third).await?;
-    let history = past.into_iter().chain([finalized_at(&third, SLOT)]);
-    finalize(&restarted, channel_id, history).await?;
+    assert_bootstrapping_at(&restarted, 2).await?;
+    finalize(&restarted, channel_id, [finalized_at(&third, SLOT)]).await?;
     restarted.ask(ready(channel_id)).await?;
 
     assert_online_at(&restarted, 3).await
 }
 
-/// The first block can reach the node before it is final.
+/// Nothing is final yet, so only the view says which era the chain starts in.
 #[test]
-async fn an_unfinalized_genesis_of_a_past_era_starts_the_chain_there() -> Result<()> {
-    let [genesis, second, _] = blocks();
+async fn unfinalized_blocks_of_a_past_era_survive_a_restart() -> Result<()> {
+    let [genesis, second, third] = blocks();
     let (config, _home) = sequencer_config();
     let channel_id = config.bedrock_config.channel_id;
     let store = SharedStore::default();
-    let executor = start(&config, &store, &second).await?;
+    let executor = start(&config, &store, &third).await?;
     executor.ask(ready(channel_id)).await?;
-
     let past = |block: &Block| read_as_past(borsh::to_vec(block).unwrap()).into();
-    let handled = adopt(&executor, channel_id, past(&genesis), MsgId::root()).await?;
-    assert_eq!(handled, ChannelEventHandled::NotStored);
-    adopt(&executor, channel_id, past(&second), mock_msg_of(&genesis)).await?;
+    let view = vec![
+        unfinalized(past(&genesis), MsgId::root()),
+        unfinalized(past(&second), mock_msg_of(&genesis)),
+        unfinalized(third.clone().into(), mock_msg_of(&second)),
+    ];
+    change_view(&executor, channel_id, ViewChange::Extension(view)).await?;
+    assert_bootstrapping_at(&executor, 3).await?;
+    let head_state = stored_head_state(&store.values()).expect("the head is in this era");
+    stop(executor).await?;
 
-    assert_bootstrapping_at(&executor, 2).await?;
-    assert_nothing_stored(&store);
+    let restarted = start(&config, &store, &third).await?;
+
+    assert_bootstrapping_at(&restarted, 3).await?;
+    assert!(stored_final_snapshot(&store.values()).is_none());
+    assert!(stored_head_state(&store.values()) == Some(head_state));
+    Ok(())
+}
+
+/// A head state left over from this era would not match the chain a restart rebuilds.
+#[test]
+async fn a_head_taken_back_to_a_past_era_leaves_no_head_state() -> Result<()> {
+    let [genesis, second, third] = blocks();
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &third).await?;
+    let past = [finalized_in_past(&genesis), finalized_in_past(&second)];
+    finalize(&executor, channel_id, past).await?;
+    let adopted = unfinalized(third.clone().into(), mock_msg_of(&second));
+    change_view(
+        &executor,
+        channel_id,
+        ViewChange::Extension(vec![adopted.clone()]),
+    )
+    .await?;
+    assert_eq!(stored_ids(&store), [3]);
+    assert!(stored_head_state(&store.values()).is_some());
+
+    let conflict = ViewChange::Conflict {
+        orphaned: vec![adopted],
+        canonical: Vec::new(),
+    };
+    change_view(&executor, channel_id, conflict).await?;
+
+    assert!(stored_ids(&store).is_empty());
+    assert!(stored_head_state(&store.values()).is_none());
+    stop(executor).await?;
+    let restarted = start(&config, &store, &third).await?;
+    assert_bootstrapping_at(&restarted, 2).await
+}
+
+/// A crash before the checkpoint makes the channel report the last block and its deposit again.
+#[test]
+async fn a_past_era_mint_reported_again_settles_its_deposit() -> Result<()> {
+    let deposit = PendingDepositEventRecord {
+        deposit_op_id: HashType([0x1a; 32]),
+        source_tx_hash: HashType([0; 32]),
+        amount: 400,
+        metadata: borsh::to_vec(&bridge_core::DepositMetadata {
+            recipient: bridge_core::DepositRecipient::Identified(lee::PublicAccountEvidence::Key(
+                lee::signature::initial_key(
+                    &testnet_initial_state::initial_pub_accounts_private_keys()[0].secret,
+                ),
+            )),
+        })?,
+    };
+    let mint =
+        sequencer_bridge::deposit_mint(deposit.deposit_op_id.0, deposit.amount, &deposit.metadata)?;
+    let genesis = genesis();
+    let minting = produce_dummy_block(
+        2,
+        Some(genesis.header.hash),
+        vec![LeeTransaction::Public(mint)],
+    );
+    let (config, _home) = sequencer_config();
+    let channel_id = config.bedrock_config.channel_id;
+    let record_deposit =
+        |store: &SharedStore| store.values().store(&deposit.deposit_op_id, &deposit);
+    let store = SharedStore::default();
+    record_deposit(&store)?;
+    let executor = start(&config, &store, &minting).await?;
+    let past = [finalized_in_past(&genesis), finalized_in_past(&minting)];
+    finalize(&executor, channel_id, past).await?;
+    assert_past_final_at(&store, &minting);
+    assert!(stored_pending_deposits(&store.values()).is_empty());
+    stop(executor).await?;
+
+    record_deposit(&store)?;
+    let restarted = start(&config, &store, &minting).await?;
+    finalize(&restarted, channel_id, [finalized_in_past(&minting)]).await?;
+
+    assert!(stored_pending_deposits(&store.values()).is_empty());
+    Ok(())
+}
+
+#[test]
+async fn a_store_in_a_past_era_does_not_start_on_a_missing_channel() -> Result<()> {
+    let [genesis, _, _] = blocks();
+    let (config, _home) = sequencer_config();
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &genesis).await?;
+    let past = [finalized_in_past(&genesis)];
+    finalize(&executor, config.bedrock_config.channel_id, past).await?;
+    stop(executor).await?;
+
+    let err = start_on(&config, &store, CannedChannel::absent())
+        .await
+        .expect_err("the channel is gone");
+
+    assert!(
+        err.to_string().contains("StoreAndChannelDivergence"),
+        "{err}"
+    );
     Ok(())
 }
 

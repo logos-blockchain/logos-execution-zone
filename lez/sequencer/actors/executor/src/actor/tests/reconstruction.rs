@@ -306,7 +306,7 @@ fn final_through(block2: &Block, final_msg: Option<MsgId>, held: &[Block]) -> Sh
         parent = mock_msg_of(block);
     }
     if final_msg.is_some() {
-        store_view(&store, chain.encode_view().unwrap());
+        store_view(&store, chain.encode_view());
     }
     store.share()
 }

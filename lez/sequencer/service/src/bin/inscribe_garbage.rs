@@ -19,9 +19,9 @@ use kameo::{
 use sequencer_bedrock_actor::{
     BasicAuthCredentials, BedrockActor, PastEras,
     protocol::{
-        ChannelEntry, ChannelEvent, ChannelEventFailed, ChannelEventHandled, ChannelEventKind,
-        ChannelId, CheckIsOurTurn, FollowChannel, GetChannelTipMessageId,
-        InitializeChannelPublisher, MsgId, PublishRawInscription, ViewChange,
+        ChannelEntry, ChannelEvent, ChannelEventFailed, ChannelEventKind, ChannelId,
+        CheckIsOurTurn, FollowChannel, GetChannelTipMessageId, InitializeChannelPublisher, MsgId,
+        PublishRawInscription, ViewChange,
     },
 };
 use sequencer_storage_actor::mock::MockStorageActor;
@@ -53,7 +53,7 @@ struct BlockWatcherActor {
 }
 
 impl Message<ChannelEvent> for BlockWatcherActor {
-    type Reply = Result<ChannelEventHandled, ChannelEventFailed>;
+    type Reply = Result<(), ChannelEventFailed>;
 
     async fn handle(
         &mut self,
@@ -61,7 +61,7 @@ impl Message<ChannelEvent> for BlockWatcherActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         let ChannelEventKind::Update(update) = msg.event else {
-            return Ok(ChannelEventHandled::NotStored);
+            return Ok(());
         };
 
         self.finalized = highest(self.finalized.iter().chain(blocks_of(&update.finalized)));
@@ -71,7 +71,7 @@ impl Message<ChannelEvent> for BlockWatcherActor {
             ViewChange::Conflict { canonical, .. } => highest(blocks_of(canonical)),
         };
         self.latest = highest(self.finalized.iter().chain(&self.view));
-        Ok(ChannelEventHandled::NotStored)
+        Ok(())
     }
 }
 

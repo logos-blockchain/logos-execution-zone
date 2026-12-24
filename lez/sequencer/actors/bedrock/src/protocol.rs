@@ -33,17 +33,7 @@ pub enum ViewChange {
 
 /// Where the events of a followed channel go. The channel is read on only once the recipient has
 /// replied, and an `Err` reply stops the Bedrock actor.
-pub type ChannelEventRecipient =
-    ReplyRecipient<ChannelEvent, ChannelEventHandled, ChannelEventFailed>;
-
-/// Whether the recipient stored what a [`ChannelEvent`] changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChannelEventHandled {
-    /// A restart may follow the channel from after the event.
-    Stored,
-    /// A restart needs the event again.
-    NotStored,
-}
+pub type ChannelEventRecipient = ReplyRecipient<ChannelEvent, (), ChannelEventFailed>;
 
 /// Why the recipient failed to handle a [`ChannelEvent`].
 #[derive(Debug, thiserror::Error)]

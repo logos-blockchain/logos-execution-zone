@@ -573,7 +573,7 @@ fn map_executor_error<M>(
             | sequencer_executor_actor::error::Error::ChannelWithoutBlocks(_)
             | sequencer_executor_actor::error::Error::UnsupportedChannelParams(_)
             | sequencer_executor_actor::error::Error::FundingKeyUnavailable(_)
-            | sequencer_executor_actor::error::Error::PastEraUnavailable { .. }
+            | sequencer_executor_actor::error::Error::PastState(_)
             | sequencer_executor_actor::error::Error::BlockReconstructionFailed {
                 ..
             }

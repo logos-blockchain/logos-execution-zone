@@ -12,7 +12,7 @@ use lee::AccountId;
 use lee_core::BlockId;
 use sequencer_storage_actor::{
     Writes,
-    encoding::{BigEndian, BorshArc},
+    encoding::{BigEndian, BorshArc, SingletonKey},
     protocol::{Delete, Store},
 };
 
@@ -23,7 +23,7 @@ pub use self::{
     block_id_by_hash::BlockIdByHashRecord,
     block_id_by_transaction::BlockIdByTransactionRecord,
 };
-use super::{ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord};
+use super::{ChannelViewRecord, FinalSnapshotRecord, FinalState, HeadStateRecord};
 
 pub mod account_block;
 pub mod block;
@@ -36,34 +36,19 @@ pub mod block_id_by_transaction;
 pub struct StoredChain {
     /// The stored blocks above the final tier, lowest first.
     head_blocks: Vec<Block>,
+    head_tip: Option<Tip>,
     final_tip: Option<Tip>,
 }
 
 impl StoredChain {
-    /// The chain `chain` holds, when the store holds the same: nothing while the final state is
-    /// in a past era, see [`chain_writes`].
+    /// The chain `chain` holds, when the store holds the same.
     #[must_use]
     pub fn of(chain: &ChainState) -> Self {
-        if chain.final_state().is_none() {
-            return Self::new(Vec::new(), None);
-        }
-        Self::new(chain.head_blocks().cloned().collect(), chain.final_tip())
-    }
-
-    /// The chain of `head_blocks`, lowest first, over the final tier at `final_tip`.
-    #[must_use]
-    pub const fn new(head_blocks: Vec<Block>, final_tip: Option<Tip>) -> Self {
         Self {
-            head_blocks,
-            final_tip,
+            head_blocks: chain.head_blocks().cloned().collect(),
+            head_tip: chain.head_tip(),
+            final_tip: chain.final_tip(),
         }
-    }
-
-    fn head_tip(&self) -> Option<Tip> {
-        self.head_blocks
-            .last()
-            .map(Tip::from)
-            .or_else(|| self.final_tip.clone())
     }
 }
 
@@ -87,23 +72,30 @@ struct BlockStores {
 }
 
 /// Writes moving the store from one chain to another, as [`chain_writes`] builds them.
-#[derive(Writes, Default)]
+#[derive(Writes)]
 pub struct ChainWrites {
     /// Before [`Self::stores`], so a block replaced at the same height is deleted before its
     /// replacement is stored.
     deletes: BlockDeletes,
     stores: BlockStores,
     events: Vec<Store<BlockEventsRecord>>,
-    head_state: Option<Store<HeadStateRecord>>,
+    head_state: Option<HeadStateWrites>,
     final_snapshot: Option<Store<FinalSnapshotRecord>>,
-    view: Option<Store<ChannelViewRecord>>,
+    view: Store<ChannelViewRecord>,
 }
 
 /// Writes of the head state and the view of a chain.
 #[derive(Writes)]
 pub struct HeadWrites {
-    head_state: Option<Store<HeadStateRecord>>,
-    view: Option<Store<ChannelViewRecord>>,
+    head_state: HeadStateWrites,
+    view: Store<ChannelViewRecord>,
+}
+
+/// Stores the head state, or deletes the stored one when the head is in a past era.
+#[derive(Writes)]
+struct HeadStateWrites {
+    store: Option<Store<HeadStateRecord>>,
+    delete: Option<Delete<HeadStateRecord>>,
 }
 
 /// Writes moving the store from `before` to `chain`.
@@ -114,8 +106,8 @@ pub struct HeadWrites {
 ///
 /// The head state is written only when the chain moved or the final tier advanced, as it is large.
 ///
-/// Nothing is written while the final state is in a past era: a store with no final state to build
-/// on would not restore. The first final block of this node's era writes the chain from there.
+/// A past-era block is stored only in the view: the indexes and queries read blocks of this node's
+/// era.
 #[must_use]
 pub fn chain_writes(
     before: &StoredChain,
@@ -123,9 +115,6 @@ pub fn chain_writes(
     finalized: &[Block],
     events: Vec<(BlockId, Vec<TxEvents>)>,
 ) -> ChainWrites {
-    let Some(final_state) = chain.share_final_state() else {
-        return ChainWrites::default();
-    };
     let kept: HashSet<HashType> = chain
         .head_blocks()
         .chain(finalized)
@@ -175,13 +164,11 @@ pub fn chain_writes(
     let final_tip = chain.final_tip();
     let final_advanced = final_tip != before.final_tip;
     let chain_moved =
-        chain.head_tip() != before.head_tip() || !removed.is_empty() || !added.is_empty();
-    let head_state = (chain_moved || final_advanced)
-        .then(|| head_state(chain))
-        .flatten();
+        chain.head_tip() != before.head_tip || !removed.is_empty() || !added.is_empty();
+    let head_state = (chain_moved || final_advanced).then(|| head_state(chain));
     let final_snapshot = final_tip.filter(|_| final_advanced).map(|tip| {
         Store::from_value(FinalSnapshotRecord {
-            state: BorshArc(final_state),
+            state: FinalState::from(chain.final_era_state()),
             meta: BlockMeta::from(&tip),
         })
     });
@@ -215,14 +202,18 @@ pub fn head_writes(chain: &ChainState) -> HeadWrites {
     }
 }
 
-fn head_state(chain: &ChainState) -> Option<Store<HeadStateRecord>> {
-    let state = BorshArc(chain.share_head_state()?);
-    Some(Store::from_value(HeadStateRecord { state }))
+fn head_state(chain: &ChainState) -> HeadStateWrites {
+    let state = chain.share_head_state().map(BorshArc);
+    HeadStateWrites {
+        delete: state.is_none().then(|| Delete::new(SingletonKey)),
+        store: state.map(|state| Store::from_value(HeadStateRecord { state })),
+    }
 }
 
-fn view(chain: &ChainState) -> Option<Store<ChannelViewRecord>> {
-    let bytes = chain.encode_view()?;
-    Some(Store::from_value(ChannelViewRecord { bytes }))
+fn view(chain: &ChainState) -> Store<ChannelViewRecord> {
+    Store::from_value(ChannelViewRecord {
+        bytes: chain.encode_view(),
+    })
 }
 
 /// Stores `block` with its index entries.
@@ -537,11 +528,10 @@ mod tests {
                 .bedrock_status,
             BedrockStatus::Pending
         ));
-        let (_, meta) = values
-            .get::<FinalSnapshotRecord>(&SingletonKey)
+        let FinalSnapshotRecord { meta, .. } = values
+            .get(&SingletonKey)
             .expect("Failed to read the final snapshot")
-            .expect("The final snapshot is stored")
-            .into_parts();
+            .expect("The final snapshot is stored");
         assert_eq!(meta.id, 1);
         assert_eq!(meta.hash, blocks[0].header.hash);
     }

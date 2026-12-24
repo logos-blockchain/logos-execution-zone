@@ -9,8 +9,8 @@ use crate::{
     Result,
     error::Error,
     protocol::{
-        ChannelEvent, ChannelEventHandled, ChannelEventKind, ChannelEventRecipient, ChannelId,
-        ChannelUpdate, SequencerCheckpoint,
+        ChannelEvent, ChannelEventKind, ChannelEventRecipient, ChannelId, ChannelUpdate,
+        SequencerCheckpoint,
     },
 };
 
@@ -31,16 +31,15 @@ pub struct Deliveries {
 /// An event waiting to be asked of the recipient.
 struct Delivery {
     event: ChannelEventKind,
-    /// The checkpoint to store once the recipient stored the event, set by
+    /// The checkpoint to store once the recipient applied the event, set by
     /// [`Deliveries::push_update`] only.
     checkpoint: Option<SequencerCheckpoint>,
     /// The span the event was queued in, which the ask runs in.
     span: Span,
 }
 
-/// Resolves to the checkpoint of the delivered event and how the recipient handled it.
-type DeliveryFuture =
-    BoxFuture<'static, Result<(Option<SequencerCheckpoint>, ChannelEventHandled)>>;
+/// Resolves to the checkpoint of the delivered event, once the recipient handled it.
+type DeliveryFuture = BoxFuture<'static, Result<Option<SequencerCheckpoint>>>;
 
 impl Deliveries {
     /// Deliveries of `channel_id`'s events to `recipient`, [`None`] for none.
@@ -63,8 +62,8 @@ impl Deliveries {
         self.push_delivery(event, None);
     }
 
-    /// Queues `update` for the recipient, with the checkpoint to store once the recipient stored
-    /// the update. Publishes are refused until it is applied.
+    /// Queues `update` for the recipient, with the checkpoint to store once it is applied.
+    /// Publishes are refused until it is.
     pub fn push_update(&mut self, update: ChannelUpdate, checkpoint: SequencerCheckpoint) {
         if self.recipient.is_some() {
             self.undelivered_updates = self.undelivered_updates.saturating_add(1);
@@ -103,12 +102,11 @@ impl Deliveries {
             .expect("A delivery is started first");
         let delivered = in_flight.await;
         self.in_flight = None;
-        let (checkpoint, handled) = delivered?;
         // Only an update carries a checkpoint.
-        if checkpoint.is_some() {
+        if matches!(delivered, Ok(Some(_))) {
             self.undelivered_updates = self.undelivered_updates.saturating_sub(1);
         }
-        Ok(checkpoint.filter(|_| handled == ChannelEventHandled::Stored))
+        delivered
     }
 
     /// Refuses a publish while an update the recipient has not applied yet moved the channel.
@@ -131,14 +129,14 @@ impl Deliveries {
         };
         Box::pin(
             async move {
-                let handled = recipient.ask(event).await.map_err(|err| {
+                recipient.ask(event).await.map_err(|err| {
                     Error::ChannelEventDeliveryFailed(if let SendError::HandlerError(err) = err {
                         err.0
                     } else {
                         anyhow!("{err}")
                     })
                 })?;
-                Ok((delivery.checkpoint, handled))
+                Ok(delivery.checkpoint)
             }
             .instrument(delivery.span),
         )

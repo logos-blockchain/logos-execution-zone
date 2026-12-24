@@ -22,9 +22,7 @@ use lee_core::{
 use sequencer_actors_common::{Reply, SendErrorExt};
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
-    protocol::{
-        ChannelEvent, ChannelEventFailed, ChannelEventHandled, ChannelEventKind, Ed25519Key,
-    },
+    protocol::{ChannelEvent, ChannelEventFailed, ChannelEventKind, Ed25519Key},
 };
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{
@@ -932,7 +930,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
     for ExecutorActor<S, B, Sl>
 {
     /// An `Err` stops the Bedrock actor, and so this one, as they are linked.
-    type Reply = std::result::Result<ChannelEventHandled, ChannelEventFailed>;
+    type Reply = std::result::Result<(), ChannelEventFailed>;
 
     async fn handle(
         &mut self,
@@ -941,7 +939,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
     ) -> Self::Reply {
         if !self.channel_events_resumed {
             debug!("Dropping a channel event of the Bedrock actor of an earlier start");
-            return Ok(ChannelEventHandled::NotStored);
+            return Ok(());
         }
 
         if msg.channel_id != self.channel_id {
@@ -990,11 +988,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
             },
         }
 
-        Ok(if self.state.is_stored() {
-            ChannelEventHandled::Stored
-        } else {
-            ChannelEventHandled::NotStored
-        })
+        Ok(())
     }
 }
 

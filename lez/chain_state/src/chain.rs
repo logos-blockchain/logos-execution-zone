@@ -4,12 +4,14 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
+    io,
     sync::Arc,
 };
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use common::{block::Block, transaction::TxEvents};
-use era_host::Deposit;
+use era_core::EraId;
+use era_host::{Deposit, PastEras};
 use lee::V03State;
 use lee_core::BlockId;
 use logos_blockchain_zone_sdk::core::mantle::{NoteId, ops::channel::MsgId};
@@ -118,11 +120,42 @@ struct StoredView {
 struct StoredEntry {
     msg: [u8; 32],
     parent: [u8; 32],
-    /// `None` for a past-era block too: none applies any more once the final tier, which is the
-    /// only one stored, is in this node's era.
-    block: Option<Block>,
+    block: Option<StoredBlock>,
     finally_absent_keys: BTreeSet<SequencerKey>,
     pinned_notes: BTreeSet<[u8; 32]>,
+}
+
+/// The persisted form of an [`EraBlock`].
+#[derive(BorshSerialize, BorshDeserialize)]
+enum StoredBlock {
+    Current(Block),
+    /// The encoded block, era id first.
+    Past(Vec<u8>),
+}
+
+impl StoredBlock {
+    fn into_era_block(self, past_eras: &PastEras) -> io::Result<EraBlock> {
+        let bytes = match self {
+            Self::Current(block) => return Ok(EraBlock::Current(block)),
+            Self::Past(bytes) => bytes,
+        };
+        let library = EraId::of_encoded_block(&bytes)
+            .and_then(|era| past_eras.get(era))
+            .ok_or_else(|| io::Error::other("no library reads a stored past-era block"))?;
+        library
+            .read_block(bytes)
+            .map(EraBlock::Past)
+            .map_err(io::Error::other)
+    }
+}
+
+impl From<&EraBlock> for StoredBlock {
+    fn from(block: &EraBlock) -> Self {
+        match block {
+            EraBlock::Current(block) => Self::Current(block.clone()),
+            EraBlock::Past(block) => Self::Past(block.bytes().to_vec()),
+        }
+    }
 }
 
 /// The final tier (irreversible, from `finalized`) and the head, which is
@@ -255,10 +288,10 @@ impl ChainState {
         self.final_state.as_current()
     }
 
-    /// A shared handle on the final state, for callers that need to own it.
+    /// The irreversible state, whatever its era.
     #[must_use]
-    pub fn share_final_state(&self) -> Option<Arc<V03State>> {
-        self.final_state().cloned().map(Arc::new)
+    pub const fn final_era_state(&self) -> &EraState {
+        &self.final_state
     }
 
     /// The removal finality depth of the final state, `None` before genesis.
@@ -446,14 +479,10 @@ impl ChainState {
         self.final_tip.clone()
     }
 
-    /// The view and `final_msg` in their persisted form, `None` while the final state is in a past
-    /// era. A skipped entry keeps its block: a deposit recorded later can back it.
-    ///
-    /// TODO: persist past-era states and blocks. Until then a restart during the replay of past
-    /// eras starts it over.
+    /// The view and `final_msg` in their persisted form. A skipped entry keeps its block: a deposit
+    /// recorded later can back it.
     #[must_use]
-    pub fn encode_view(&self) -> Option<Vec<u8>> {
-        self.final_state()?;
+    pub fn encode_view(&self) -> Vec<u8> {
         let stored = StoredView {
             final_msg: self.final_msg.into(),
             entries: self
@@ -462,34 +491,42 @@ impl ChainState {
                 .map(|entry| StoredEntry {
                     msg: entry.msg.into(),
                     parent: entry.parent.into(),
-                    block: entry.block.as_ref().and_then(EraBlock::as_current).cloned(),
+                    block: entry.block.as_ref().map(StoredBlock::from),
                     finally_absent_keys: entry.finally_absent_keys.clone(),
                     pinned_notes: entry.pinned_notes.clone(),
                 })
                 .collect(),
             l1_deposits: self.l1_deposits.clone(),
         };
-        Some(borsh::to_vec(&stored).expect("view serializes"))
+        borsh::to_vec(&stored).expect("view serializes")
     }
 
-    /// Installs a persisted view on the restored final tier and folds it.
-    pub fn restore_view(&mut self, bytes: &[u8]) -> Result<(), std::io::Error> {
+    /// Installs a persisted view on the restored final tier and folds it. The libraries of
+    /// [`Self::with_eras`] read its past-era blocks. A failure changes nothing.
+    pub fn restore_view(&mut self, bytes: &[u8]) -> io::Result<()> {
         let stored = StoredView::try_from_slice(bytes)?;
-        self.l1_deposits = stored.l1_deposits;
-        self.final_msg = MsgId::from(stored.final_msg);
-        self.view = stored
+        let view = stored
             .entries
             .into_iter()
-            .map(|entry| ChannelEntry {
-                msg: MsgId::from(entry.msg),
-                parent: MsgId::from(entry.parent),
-                block: entry.block.map(EraBlock::Current),
-                finally_absent_keys: entry.finally_absent_keys,
-                final_slot: None,
-                final_index: None,
-                pinned_notes: entry.pinned_notes,
+            .map(|entry| {
+                let block = entry
+                    .block
+                    .map(|block| block.into_era_block(self.eras.past()))
+                    .transpose()?;
+                Ok(ChannelEntry {
+                    msg: MsgId::from(entry.msg),
+                    parent: MsgId::from(entry.parent),
+                    block,
+                    finally_absent_keys: entry.finally_absent_keys,
+                    final_slot: None,
+                    final_index: None,
+                    pinned_notes: entry.pinned_notes,
+                })
             })
-            .collect();
+            .collect::<io::Result<_>>()?;
+        self.view = view;
+        self.l1_deposits = stored.l1_deposits;
+        self.final_msg = MsgId::from(stored.final_msg);
         self.fold_from(0);
         Ok(())
     }
@@ -1384,9 +1421,7 @@ pub(crate) mod tests {
         let mut chain = ChainState::new(claimed_initial_state());
         chain.record_l1_deposits([deposit([7; 32], true, None)]);
         let mut restored = ChainState::new(claimed_initial_state());
-        restored
-            .restore_view(&chain.encode_view().unwrap())
-            .unwrap();
+        restored.restore_view(&chain.encode_view()).unwrap();
         restored.apply_extension(entries_for(&[genesis]));
 
         let outcome = restored.apply_finalized(msg(2), msg(1), Some(&block.into()), NO_RELEASES);
@@ -1402,9 +1437,7 @@ pub(crate) mod tests {
         chain.apply_extension(vec![pinned]);
 
         let mut restored = ChainState::new(claimed_initial_state());
-        restored
-            .restore_view(&chain.encode_view().unwrap())
-            .unwrap();
+        restored.restore_view(&chain.encode_view()).unwrap();
 
         assert_eq!(
             restored.view()[0].pinned_notes,
@@ -1421,9 +1454,7 @@ pub(crate) mod tests {
         chain.record_l1_deposits([deposit([7; 32], true, Some(deposit_at))]);
         // A crash before the checkpoint: the update is read again on the restored view.
         let mut restored = ChainState::new(claimed_initial_state());
-        restored
-            .restore_view(&chain.encode_view().unwrap())
-            .unwrap();
+        restored.restore_view(&chain.encode_view()).unwrap();
         restored.apply_extension(entries_for(&[genesis]));
 
         let before = L1Order { slot: 10, index: 1 };
@@ -1609,9 +1640,7 @@ pub(crate) mod tests {
 
         let mut restored =
             ChainState::from_final(chain.final_state().unwrap().clone(), chain.final_tip());
-        restored
-            .restore_view(&chain.encode_view().unwrap())
-            .unwrap();
+        restored.restore_view(&chain.encode_view()).unwrap();
 
         assert_eq!(restored.final_msg(), msg(1));
         assert_eq!(restored.pin(), msg(3));
@@ -1833,7 +1862,7 @@ pub(crate) mod tests {
             entry(3, msg(2), Some(&blocks[1])),
         ]);
         let mut restored = ChainState::new(claimed_initial_state());
-        restored.restore_view(&live.encode_view().unwrap()).unwrap();
+        restored.restore_view(&live.encode_view()).unwrap();
         assert_eq!(restored.encode_view(), live.encode_view());
 
         for chain in [&mut live, &mut restored] {
@@ -2173,9 +2202,7 @@ pub(crate) mod tests {
 
         let mut restored =
             ChainState::from_final(chain.final_state().unwrap().clone(), chain.final_tip());
-        restored
-            .restore_view(&chain.encode_view().unwrap())
-            .unwrap();
+        restored.restore_view(&chain.encode_view()).unwrap();
 
         // After a restart the sdk re-reports the final tip's entry after entry 4.
         restored.apply_extension(vec![

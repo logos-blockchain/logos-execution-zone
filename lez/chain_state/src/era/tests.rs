@@ -161,7 +161,6 @@ fn a_chain_crosses_into_this_era_in_both_tiers() {
     assert!(matches!(applied, AcceptOutcome::Applied(events) if events.is_empty()));
     assert_eq!(chain.final_tip().unwrap().block_id, 2);
     assert!(chain.final_state().is_none());
-    assert!(chain.encode_view().is_none());
     assert_eq!(
         chain.finality_depth(),
         Some(system_accounts::DEFAULT_FINALITY_DEPTH)
@@ -173,7 +172,6 @@ fn a_chain_crosses_into_this_era_in_both_tiers() {
         state_bytes(chain.final_state().unwrap()),
         state_bytes(&blocks[2].1)
     );
-    assert!(chain.encode_view().is_some());
     assert_eq!(head_id(&chain), Some(4));
     let newly_final: Vec<_> = chain
         .take_newly_final()
@@ -305,8 +303,47 @@ fn a_held_past_era_block_is_not_final_before_genesis() {
     assert!(chain.final_tip().is_none());
 }
 
+/// `chain` as its stored final state and view restore it.
+fn restored(chain: &ChainState) -> ChainState {
+    let final_state = match chain.final_era_state() {
+        EraState::Current(state) => state.clone().into(),
+        EraState::Past(state) => chain
+            .eras()
+            .import_state(state.era(), &state.export().unwrap())
+            .unwrap(),
+    };
+    let mut restored =
+        ChainState::from_final(final_state, chain.final_tip()).with_eras(chain.eras().clone());
+    restored.restore_view(&chain.encode_view()).unwrap();
+    restored
+}
+
 #[test]
-fn stale_past_era_blocks_leave_the_stored_view() {
+fn a_chain_restored_in_a_past_era_continues_into_this_one() {
+    let blocks = chain_of(4);
+    let entries = entries_for(&blocks, 3);
+    let mut chain = chain_in_past();
+    chain.apply_extension(entries.clone());
+    finalize(&mut chain, &entries[0]);
+
+    let mut restored = restored(&chain);
+
+    assert!(restored.final_state().is_none());
+    assert_eq!(restored.encode_view(), chain.encode_view());
+    assert_eq!(head_id(&restored), Some(4));
+    assert_eq!(
+        state_bytes(restored.head_state().unwrap()),
+        state_bytes(&blocks[3].1)
+    );
+    finalize(&mut restored, &entries[3]);
+    assert_eq!(
+        state_bytes(restored.final_state().unwrap()),
+        state_bytes(&blocks[3].1)
+    );
+}
+
+#[test]
+fn a_stale_past_era_block_stays_in_the_stored_view() {
     let blocks = chain_of(3);
     let mut entries = entries_for(&blocks, 1);
     entries[2].block = Some(past(&blocks[2].0));
@@ -314,13 +351,28 @@ fn stale_past_era_blocks_leave_the_stored_view() {
     chain.apply_extension(entries.clone());
     finalize(&mut chain, &entries[1]);
 
-    let mut restored =
-        ChainState::from_final(chain.final_state().unwrap().clone(), chain.final_tip());
-    restored
-        .restore_view(&chain.encode_view().unwrap())
-        .unwrap();
+    let restored = restored(&chain);
 
-    assert_eq!(restored.pin(), entries[2].msg, "the entry itself is kept");
-    assert!(restored.view()[0].block.is_none());
-    assert_eq!(head_id(&restored), head_id(&chain));
+    assert_eq!(restored.pin(), entries[2].msg);
+    assert!(matches!(restored.view()[0].block, Some(EraBlock::Past(_))));
+    assert_eq!(head_id(&restored), Some(2), "skipped as before");
+}
+
+#[test]
+fn a_view_with_past_era_blocks_needs_their_library() {
+    let entries = entries_for(&chain_of(1), 1);
+    let mut chain = chain_in_past();
+    chain.apply_extension(entries);
+
+    let mut without_library = ChainState::new(V03State::default());
+    let empty = without_library.encode_view();
+
+    assert!(without_library.restore_view(&chain.encode_view()).is_err());
+    assert_eq!(without_library.encode_view(), empty);
+    let err = without_library
+        .eras()
+        .import_state(CURRENT_ERA, &[])
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("not loaded"), "{err}");
 }

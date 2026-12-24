@@ -48,15 +48,14 @@ use super::{
     channel::{
         self, channel_entries, genesis_config_op, genesis_config_proof, pin_entry, pinned_notes,
     },
-    delivery::Deliveries,
     keep_newest_block_summaries,
 };
 use crate::{
     Result,
     error::Error,
     protocol::{
-        ChannelEvent, ChannelEventFailed, ChannelEventHandled, ChannelEventKind, ChannelParams,
-        ChannelUpdate, FollowChannel, PublishBlock, PublishOutcome, ViewChange,
+        ChannelEvent, ChannelEventFailed, ChannelEventKind, ChannelParams, ChannelUpdate,
+        FollowChannel, PublishBlock, PublishOutcome, ViewChange,
     },
 };
 
@@ -91,23 +90,27 @@ impl Message<QueueUpdate> for TestBedrockActor {
     type Reply = ();
 
     async fn handle(&mut self, _msg: QueueUpdate, _ctx: &mut Context<Self, Self::Reply>) {
-        push_empty_update(&mut self.deliveries);
-    }
-}
-
-/// A follower that replies the same to every event.
-#[derive(Actor)]
-struct ReplyingFollower(ChannelEventHandled);
-
-impl Message<ChannelEvent> for ReplyingFollower {
-    type Reply = std::result::Result<ChannelEventHandled, ChannelEventFailed>;
-
-    async fn handle(
-        &mut self,
-        _msg: ChannelEvent,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self.0)
+        let update = ChannelUpdate {
+            lib_slot: Slot::from(0),
+            finalized_config: MsgId::root(),
+            view: ViewChange::Extension(Vec::new()),
+            finalized: Vec::new(),
+            deposits: Vec::new(),
+            pending_deposits: Vec::new(),
+            withdrawals: Vec::new(),
+            undecodable: Vec::new(),
+            finalized_signers: Vec::new(),
+        };
+        let checkpoint = SequencerCheckpoint {
+            last_msg_id: MsgId::root(),
+            pending_txs: Vec::new(),
+            lib: HeaderId::from([0; 32]),
+            lib_slot: Slot::from(0),
+            channel_notes: Vec::new(),
+            finalized_config: MsgId::root(),
+            funding: Vec::new(),
+        };
+        self.deliveries.push_update(update, checkpoint);
     }
 }
 
@@ -121,7 +124,7 @@ struct PublishingFollower {
 }
 
 impl Message<ChannelEvent> for PublishingFollower {
-    type Reply = std::result::Result<ChannelEventHandled, ChannelEventFailed>;
+    type Reply = std::result::Result<(), ChannelEventFailed>;
 
     async fn handle(
         &mut self,
@@ -129,7 +132,7 @@ impl Message<ChannelEvent> for PublishingFollower {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         if !matches!(msg.event, ChannelEventKind::Update(_)) {
-            return Ok(ChannelEventHandled::Stored);
+            return Ok(());
         }
         let publish = self
             .bedrock
@@ -143,33 +146,8 @@ impl Message<ChannelEvent> for PublishingFollower {
             .await
             .expect("the Bedrock actor is running");
         self.publishes.send(publish).expect("the test is listening");
-        Ok(ChannelEventHandled::Stored)
+        Ok(())
     }
-}
-
-/// Queues an update carrying nothing, with a checkpoint.
-fn push_empty_update(deliveries: &mut Deliveries) {
-    let update = ChannelUpdate {
-        lib_slot: Slot::from(0),
-        finalized_config: MsgId::root(),
-        view: ViewChange::Extension(Vec::new()),
-        finalized: Vec::new(),
-        deposits: Vec::new(),
-        pending_deposits: Vec::new(),
-        withdrawals: Vec::new(),
-        undecodable: Vec::new(),
-        finalized_signers: Vec::new(),
-    };
-    let checkpoint = SequencerCheckpoint {
-        last_msg_id: MsgId::root(),
-        pending_txs: Vec::new(),
-        lib: HeaderId::from([0; 32]),
-        lib_slot: Slot::from(0),
-        channel_notes: Vec::new(),
-        finalized_config: MsgId::root(),
-        funding: Vec::new(),
-    };
-    deliveries.push_update(update, checkpoint);
 }
 
 /// A tx wrapping `block` in one inscribe op on `channel`.
@@ -270,28 +248,6 @@ fn junk_named_after_a_past_era_carries_no_block() {
 
     assert_eq!(entries.len(), 1);
     assert!(entries[0].block.is_none());
-}
-
-/// A restart from the checkpoint of an update the follower did not store would skip that update.
-#[tokio::test]
-async fn an_update_the_follower_did_not_store_leaves_no_checkpoint() {
-    let channel_id = ChannelId::from([1; 32]);
-    for (handled, is_checkpoint_stored) in [
-        (ChannelEventHandled::NotStored, false),
-        (ChannelEventHandled::Stored, true),
-    ] {
-        let follower = ReplyingFollower::spawn(ReplyingFollower(handled));
-        let mut deliveries = Deliveries::new(channel_id, Some(follower.reply_recipient()));
-        push_empty_update(&mut deliveries);
-        assert!(deliveries.start_next());
-
-        let checkpoint = deliveries.delivered().await.expect("the follower replies");
-
-        assert_eq!(checkpoint.is_some(), is_checkpoint_stored, "{handled:?}");
-        deliveries
-            .check_not_moved()
-            .expect("the follower applied the update either way");
-    }
 }
 
 /// A distinct channel note id per `seed`.

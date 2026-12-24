@@ -8,7 +8,7 @@ use std::{
 };
 
 use bridge_core::{DepositMetadata, DepositRecipient};
-use chain_state::{ChainState, ChannelEntry, EraBlock};
+use chain_state::{ChainState, ChannelEntry, EraBlock, Eras};
 use common::{
     HashType,
     block::{BedrockStatus, Block, BlockMeta, HashableBlockData},
@@ -229,15 +229,13 @@ async fn start_sequencer_bare_on(
         .unwrap()
         .map_or_else(
             || {
-                (
-                    sequencer_genesis::build_initial_state(
-                        *config.bedrock_config.channel_id.as_ref(),
-                    ),
-                    None,
-                )
+                let state = sequencer_genesis::build_initial_state(
+                    *config.bedrock_config.channel_id.as_ref(),
+                );
+                (state.into(), None)
             },
             |snapshot| {
-                let (state, meta) = snapshot.into_parts();
+                let (state, meta) = snapshot.into_parts(&Eras::default()).unwrap();
                 (state, Some(chain_state::Tip::from(meta)))
             },
         );
@@ -3954,8 +3952,9 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
         .await
         .unwrap()
         .expect("the final snapshot is persisted")
-        .into_parts();
-    assert_eq!(snapshot.zone(), zone);
+        .into_parts(&Eras::default())
+        .unwrap();
+    assert_eq!(snapshot.as_current().unwrap().zone(), zone);
 }
 
 #[tokio::test]

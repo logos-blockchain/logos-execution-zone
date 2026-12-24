@@ -78,6 +78,10 @@ fn the_current_era_replays_through_its_library() {
     );
     assert_ne!(pre_genesis.export().unwrap(), after_genesis);
 
+    let imported = library.import_state(&after_genesis).unwrap();
+    assert_eq!(imported.export().unwrap(), after_genesis);
+    assert!(library.import_state(&[1, 2, 3]).is_err());
+
     let far_block =
         produce_dummy_block(first.tip().block_id + 2, Some(genesis.header.hash), vec![]);
     let err = state

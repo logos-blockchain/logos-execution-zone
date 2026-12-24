@@ -11052,6 +11052,7 @@ dependencies = [
  "chrono",
  "clock_core",
  "common",
+ "era_core",
  "fee_core",
  "futures",
  "hex",

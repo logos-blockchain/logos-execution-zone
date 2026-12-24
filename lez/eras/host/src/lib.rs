@@ -29,6 +29,9 @@ pub trait EraLibrary: Send + Sync {
     /// The state before genesis on the channel `channel_id`.
     fn open_pre_genesis(&self, channel_id: &[u8; 32]) -> Result<Box<dyn LibraryState>, CallError>;
 
+    /// The state a [`LibraryState::export`] of this era holds.
+    fn import_state(&self, exported: &[u8]) -> Result<Box<dyn LibraryState>, CallError>;
+
     /// The state this era starts from, given the [`LibraryState::export`] of the previous era's
     /// last state.
     fn migrate_from_previous(&self, exported: &[u8]) -> Result<Box<dyn LibraryState>, CallError>;
@@ -49,7 +52,8 @@ pub trait LibraryState: Send + Sync {
     /// Applies a block, leaving the state as it was on failure.
     fn apply_block(&mut self, input: &ApplyInput) -> Result<(), CallError>;
 
-    /// The state's bytes, for [`EraLibrary::migrate_from_previous`] of the next era.
+    /// The state's bytes, for [`EraLibrary::import_state`] of this era or
+    /// [`EraLibrary::migrate_from_previous`] of the next one.
     fn export(&self) -> Result<Vec<u8>, CallError>;
 }
 

@@ -1,9 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 
-use anyhow::anyhow;
-use chain_state::{
-    AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState, EraBlock, EraState,
-};
+use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState, EraBlock};
 use common::{HashType, block::Block, transaction::TxEvents};
 use lee_core::BlockId;
 use sequencer_bedrock_actor::{
@@ -34,7 +31,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     Result,
-    actor::state::{ActorsBundle, State, online},
+    actor::state::{ActorsBundle, State, online, pre_genesis_state},
     error::Error,
 };
 
@@ -110,8 +107,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
     }
 
     /// Goes online once the finalized history is read up to the node's LIB and the chain holds a
-    /// block, finalized or not. The final state must be in this node's era, as nothing is stored
-    /// before that.
+    /// block, finalized or not. The final state must be in this node's era, so that no reorg takes
+    /// the head of an online node back to a past one, which it can't build on.
     ///
     /// TODO: once era switches are scheduled, go online before the era's first block is final: a
     /// node must write that block, and the others must not wait for its finality.
@@ -269,24 +266,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             return Ok(());
         }
 
-        let channel_id = *self.config.bedrock_config.channel_id.as_ref();
-        let state = match first {
-            EraBlock::Current(_) => {
-                EraState::from(sequencer_genesis::build_initial_state(channel_id))
-            }
-            EraBlock::Past(block) => {
-                let era = block.era();
-                let failed = |source| Error::PastEraUnavailable { era: era.0, source };
-                self.chain
-                    .eras()
-                    .past()
-                    .get(era)
-                    .ok_or_else(|| failed(anyhow!("it is not loaded")))?
-                    .open_pre_genesis(&channel_id)
-                    .map_err(|err| failed(err.into()))?
-                    .into()
-            }
-        };
+        let channel_id = self.config.bedrock_config.channel_id;
+        let state = pre_genesis_state(self.chain.eras(), channel_id.as_ref(), first)?;
         info!(era = %first.era(), "Replaying the channel from the era of its first block");
         self.chain.set_pre_genesis_state(state);
         Ok(())
@@ -426,10 +407,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             };
             match outcome {
                 Some(AcceptOutcome::Applied(events)) => {
-                    // The store holds no past-era block to anchor on.
-                    if block.as_current().is_some() {
-                        replayed.anchor = Some(record);
-                    }
+                    replayed.anchor = Some(record);
                     replayed.events.extend(events);
                 }
                 // A block we already hold verbatim needs no replay, but the
@@ -447,6 +425,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     );
                     replayed.anchor = Some(record);
                     replayed.finalized.push(stored);
+                }
+                // The final tip again. The store holds no past-era block to tell an earlier one by.
+                Some(AcceptOutcome::AlreadyApplied) if block.as_current().is_none() => {
+                    replayed
+                        .settled_deposits
+                        .extend(sequencer_core::minted_deposit_ids(block));
+                    replayed.anchor = Some(record);
                 }
                 Some(AcceptOutcome::AlreadyApplied) | None => {}
                 Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) => {

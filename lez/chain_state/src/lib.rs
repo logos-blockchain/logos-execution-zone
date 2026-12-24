@@ -10,7 +10,7 @@ pub use chain::{
     AcceptOutcome, ChainState, ChannelEntry, L1DepositRecord, L1Order, PublishRecord, note_key,
 };
 pub use consistency::{Anchor, AnchorConsistencyCheck, ChainConsistency, ChainMismatch};
-pub use era::{EraBlock, EraState, Eras, StateInPastEra};
+pub use era::{EraBlock, EraState, Eras, PastStateError, StateInPastEra};
 pub use era_host::Deposit;
 pub use stall_reason::StallReason;
 

@@ -12,7 +12,7 @@ use common::{
     transaction::{LeeTransaction, TxEvents, injected_deposit_op_id},
 };
 use era_core::{CURRENT_ERA, EraId};
-use era_host::{ApplyInput, CallError, Deposit, LibraryState, PastBlock, PastEras};
+use era_host::{ApplyInput, CallError, Deposit, EraLibrary, LibraryState, PastBlock, PastEras};
 use lee::V03State;
 use sequencer_stake_core::SequencerKey;
 
@@ -23,6 +23,14 @@ mod tests;
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 #[error("The chain is still in a past era at this finality")]
 pub struct StateInPastEra;
+
+/// The library of a past era is not loaded, or did not make the state asked for.
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("No state from the library of era {era}: {reason}")]
+pub struct PastStateError {
+    pub era: u32,
+    pub reason: String,
+}
 
 /// A block of this node's era, or of a past one.
 #[derive(Clone, Debug)]
@@ -246,6 +254,35 @@ impl Eras {
     #[must_use]
     pub const fn past(&self) -> &PastEras {
         &self.past
+    }
+
+    /// The state before genesis on the channel `channel_id`, in the past era `era`.
+    pub fn open_pre_genesis(
+        &self,
+        era: EraId,
+        channel_id: &[u8; 32],
+    ) -> Result<EraState, PastStateError> {
+        self.past_state(era, |library| library.open_pre_genesis(channel_id))
+    }
+
+    /// The state of the past era `era` that `exported`, a [`LibraryState::export`], holds.
+    pub fn import_state(&self, era: EraId, exported: &[u8]) -> Result<EraState, PastStateError> {
+        self.past_state(era, |library| library.import_state(exported))
+    }
+
+    fn past_state(
+        &self,
+        era: EraId,
+        make: impl FnOnce(&dyn EraLibrary) -> Result<Box<dyn LibraryState>, CallError>,
+    ) -> Result<EraState, PastStateError> {
+        let failed = |reason: String| PastStateError { era: era.0, reason };
+        let library = self
+            .past
+            .get(era)
+            .ok_or_else(|| failed("it is not loaded".to_owned()))?;
+        make(library)
+            .map(EraState::Past)
+            .map_err(|err| failed(err.to_string()))
     }
 
     /// `state` after `block`, which continues `tip` and may mint `deposits`. A block of the next

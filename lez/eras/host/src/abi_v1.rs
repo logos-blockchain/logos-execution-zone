@@ -8,9 +8,9 @@ use era_core::{
     abi::{
         stable::{Buf, Slice},
         v1::{
-            self, ApplyBlockFn, ApplyInput, BlockSummaryFn, ExportStateFn, MigrateFromPreviousFn,
-            OpenPreGenesisFn, State, StateCloneFn, StateFreeFn, StateSummary, StateSummaryFn,
-            Status,
+            self, ApplyBlockFn, ApplyInput, BlockSummaryFn, ExportStateFn, ImportStateFn,
+            MigrateFromPreviousFn, OpenPreGenesisFn, State, StateCloneFn, StateFreeFn,
+            StateSummary, StateSummaryFn, Status,
         },
     },
 };
@@ -24,6 +24,7 @@ use crate::{CallError, EraLibrary, LibraryState, PastBlock};
 pub struct AbiV1 {
     era: EraId,
     open_pre_genesis: OpenPreGenesisFn,
+    import_state: ImportStateFn,
     migrate_from_previous: MigrateFromPreviousFn,
     state_clone: StateCloneFn,
     state_free: StateFreeFn,
@@ -47,6 +48,7 @@ impl AbiV1 {
             Ok(Self {
                 era,
                 open_pre_genesis: *library.get(v1::OPEN_PRE_GENESIS_SYMBOL)?,
+                import_state: *library.get(v1::IMPORT_STATE_SYMBOL)?,
                 migrate_from_previous: *library.get(v1::MIGRATE_FROM_PREVIOUS_SYMBOL)?,
                 state_clone: *library.get(v1::STATE_CLONE_SYMBOL)?,
                 state_free: *library.get(v1::STATE_FREE_SYMBOL)?,
@@ -77,6 +79,11 @@ impl EraLibrary for AbiV1 {
     fn open_pre_genesis(&self, channel_id: &[u8; 32]) -> Result<Box<dyn LibraryState>, CallError> {
         // SAFETY: `channel_id` is valid for reads, `state` and `out` for writes.
         self.new_state(|state, out| unsafe { (self.open_pre_genesis)(channel_id, state, out) })
+    }
+
+    fn import_state(&self, exported: &[u8]) -> Result<Box<dyn LibraryState>, CallError> {
+        // SAFETY: `state` and `out` are valid for writes.
+        self.new_state(|state, out| unsafe { (self.import_state)(exported.into(), state, out) })
     }
 
     fn migrate_from_previous(&self, exported: &[u8]) -> Result<Box<dyn LibraryState>, CallError> {

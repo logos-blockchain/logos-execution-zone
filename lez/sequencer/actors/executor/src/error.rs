@@ -51,12 +51,8 @@ pub enum Error {
     #[error(transparent)]
     StateInPastEra(#[from] chain_state::StateInPastEra),
 
-    #[error("The library of era {era} does not open the state before genesis")]
-    PastEraUnavailable {
-        era: u32,
-        #[source]
-        source: anyhow::Error,
-    },
+    #[error(transparent)]
+    PastState(#[from] chain_state::PastStateError),
 
     #[error("The mempool is full")]
     MempoolIsFull,
