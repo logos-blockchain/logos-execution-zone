@@ -3,7 +3,8 @@ use super::{
     *,
 };
 use crate::{
-    NullifierWitness, RegularKey, WitnessKind, native_token,
+    EphemeralPublicKey, ML_KEM_768_CIPHERTEXT_LEN, NoteEncapsulation, NullifierWitness, RegularKey,
+    SharedSecretKey, WitnessKind, native_token,
     program::{AsyncMessage, BlockValidityWindow, Response, SyncMessage},
     test_utils::TestPrivateAccount,
 };
@@ -811,6 +812,49 @@ fn a_private_root_grants_only_the_actors_its_witness_marks() {
     )
     .unwrap();
     assert_eq!(authorized(&root_script), vec![(unmarked, false)]);
+}
+
+#[test]
+fn only_a_witness_holding_a_regular_accounts_authorization_key_brings_its_own_encapsulation() {
+    let keys = TestPrivateAccount::new(1);
+    let run = |witness: PrivateWitness| {
+        let holder = Actor::new(witness.account_id(), id(8));
+        let mut script = Script::default().on(holder, sending(Vec::new()));
+        private_part(
+            PublicExecutionContext::default(),
+            &[PrivateWitness {
+                encapsulation: NoteEncapsulation::Host {
+                    shared_secret: SharedSecretKey([0; 32]),
+                    epk: EphemeralPublicKey(vec![0; ML_KEM_768_CIPHERTEXT_LEN]),
+                },
+                ..witness
+            }],
+            root(holder),
+            Vec::new(),
+            &mut script,
+        )
+        .map(|_| ())
+    };
+
+    let fee_only = PrivateWitness {
+        kind: WitnessKind::Regular(RegularKey::FeeOnly(keys.ask())),
+        ..regular(&keys, true)
+    };
+    for witness in [regular(&keys, true), fee_only] {
+        run(witness).unwrap();
+    }
+    for witness in [
+        regular(&keys, false),
+        regular(&keys.clone().shared(), true),
+        pda_witness(&keys, id(3), PdaSeed::new([4; 32])),
+    ] {
+        let account_id = witness.account_id();
+        assert!(matches!(
+            run(witness),
+            Err(ExecutionError::HostEncapsulationNotAllowed { account_id: refused })
+                if refused == account_id
+        ));
+    }
 }
 
 #[test]

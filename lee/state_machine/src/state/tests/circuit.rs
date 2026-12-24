@@ -1,5 +1,6 @@
 use lee_core::{
-    EncryptionScheme, ProgramImageClaim,
+    EncryptionScheme, EphemeralPublicKey, ML_KEM_768_CIPHERTEXT_LEN, NoteEncapsulation,
+    ProgramImageClaim, SharedSecretKey,
     execution_state::{Authority, BoundaryStep, Delivery},
     program::{PrivateAccountKind, ProgramHeader, immutable_mirror_commitment},
 };
@@ -42,8 +43,8 @@ fn prove_root_of(
     .map(|(output, _proof)| output)
 }
 
-// A seeded account of the shared `keys`, and a membership proof for its commitment.
-fn seeded_shared_account(keys: &TestPrivateAccount) -> (Account, lee_core::MembershipProof) {
+// A seeded account of `keys`, and a membership proof for its commitment.
+fn seeded_account(keys: &TestPrivateAccount) -> (Account, lee_core::MembershipProof) {
     let account = Account {
         nonce: Nonce(9),
         ..Account::funded(42)
@@ -53,6 +54,44 @@ fn seeded_shared_account(keys: &TestPrivateAccount) -> (Account, lee_core::Membe
         .get_proof_for_commitment(&Commitment::new(&keys.account_id(), &account))
         .expect("the shared account's commitment must be in state");
     (account, proof)
+}
+
+#[test]
+fn a_host_encapsulated_witness_proves_the_output_the_guest_would() {
+    let keys = test_private_account_keys_1();
+    let (account, membership_proof) = seeded_account(&keys);
+    let witness = PrivateWitness {
+        signer_programs: BTreeSet::from([scripted_id()]),
+        ..keys.update_witness(account, membership_proof)
+    };
+
+    let guest = prove_root_of(keys.account_id(), witness.clone(), &authorized()).unwrap();
+    let host = prove_root_of(
+        keys.account_id(),
+        witness.with_host_encapsulation(),
+        &authorized(),
+    )
+    .unwrap();
+
+    assert_eq!(guest, host);
+}
+
+#[test]
+fn a_shared_witness_bringing_its_own_encapsulation_is_refused() {
+    let keys = test_private_account_keys_1().shared();
+    let (account, membership_proof) = seeded_account(&keys);
+    let witness = PrivateWitness {
+        encapsulation: NoteEncapsulation::Host {
+            shared_secret: SharedSecretKey([0; 32]),
+            epk: EphemeralPublicKey(vec![0; ML_KEM_768_CIPHERTEXT_LEN]),
+        },
+        ..keys.update_witness(account, membership_proof)
+    };
+
+    assert!(matches!(
+        execution_error(prove_root_of(keys.account_id(), witness, &Script::default())),
+        ExecutionError::HostEncapsulationNotAllowed { account_id } if account_id == keys.account_id()
+    ));
 }
 
 #[test]
@@ -85,7 +124,7 @@ fn a_shared_account_initializes_with_a_note_of_shared_kind_under_the_shared_id()
 #[test]
 fn a_shared_witness_authorizes_the_actors_it_marks() {
     let keys = test_private_account_keys_1().shared();
-    let (account, membership_proof) = seeded_shared_account(&keys);
+    let (account, membership_proof) = seeded_account(&keys);
     let witness = PrivateWitness {
         signer_programs: BTreeSet::from([scripted_id()]),
         ..keys.update_witness(account.clone(), membership_proof.clone())
@@ -104,7 +143,7 @@ fn a_shared_witness_authorizes_the_actors_it_marks() {
 fn a_regular_witness_cannot_act_for_a_shared_account() {
     let keys = test_private_account_keys_1();
     let shared_keys = keys.clone().shared();
-    let (account, membership_proof) = seeded_shared_account(&shared_keys);
+    let (account, membership_proof) = seeded_account(&shared_keys);
     let shared = Actor::new(shared_keys.account_id(), scripted_id());
 
     let result = prove_root_of(

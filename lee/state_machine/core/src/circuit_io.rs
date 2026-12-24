@@ -8,7 +8,9 @@ use crate::{
     MembershipProof, Nullifier, NullifierPublicKey, NullifierSecretKey,
     account::{Account, AccountId, Actor, Balance, Fee, Nonce},
     compute_digest_for_path,
-    encryption::{Ciphertext, EncryptedNote, ViewingPublicKey},
+    encryption::{
+        Ciphertext, EncryptedNote, EphemeralPublicKey, SharedSecretKey, ViewingPublicKey,
+    },
     execution_state::{Boundary, PredictedCrossMessages, PublicExecutionContext, TransactionEntry},
     program::{
         MessageBody, MessageData, PdaSeed, PrivateAccountKind, ProgramHeader, ProgramId,
@@ -309,6 +311,20 @@ pub struct PrivateWitness {
     pub address_openings: BTreeSet<[u8; 32]>,
     /// Programs whose actor on this account an authorized witness grants at the root.
     pub signer_programs: BTreeSet<AccountId>,
+    pub encapsulation: NoteEncapsulation,
+}
+
+/// Where a private account's note is encapsulated.
+#[derive(Clone, BorshSerialize, BorshDeserialize)]
+pub enum NoteEncapsulation {
+    /// The guest encapsulates toward the witness's viewing key.
+    Guest,
+    /// The prover's encapsulation, which the guest uses unchecked. Only a witness holding a
+    /// regular account's authorization key may bring one.
+    Host {
+        shared_secret: SharedSecretKey,
+        epk: EphemeralPublicKey,
+    },
 }
 
 /// Struct representing a presentation of a private sender address.
@@ -465,6 +481,28 @@ impl PrivateWitness {
             predecessor.nonce.private_account_nonce_increment(&nsk),
         ))
     }
+
+    /// This witness with its note encapsulated here, as the guest would encapsulate it, when it
+    /// may bring its own encapsulation. Otherwise, or if its transition or viewing key does not
+    /// hold, the witness unchanged.
+    #[cfg(feature = "host")]
+    #[must_use]
+    pub fn with_host_encapsulation(self) -> Self {
+        use crate::encryption::EphemeralSecretKey;
+
+        if !self.kind.may_encapsulate_on_host() {
+            return self;
+        }
+        let Ok((_, _, nonce)) = self.transition() else {
+            return self;
+        };
+        let esk = EphemeralSecretKey::new(&self.account_id(), &self.random_seed, &nonce);
+        let (shared_secret, epk) = SharedSecretKey::encapsulate_deterministic(&self.vpk, &esk);
+        Self {
+            encapsulation: NoteEncapsulation::Host { shared_secret, epk },
+            ..self
+        }
+    }
 }
 
 impl WitnessKind {
@@ -494,6 +532,15 @@ impl WitnessKind {
             Self::Regular(RegularKey::Authorized(_) | RegularKey::FeeOnly(_))
                 | Self::Shared(RegularKey::Authorized(_) | RegularKey::FeeOnly(_))
         )
+    }
+
+    /// Whether the witness may bring its own note encapsulation.
+    #[must_use]
+    pub const fn may_encapsulate_on_host(&self) -> bool {
+        match self {
+            Self::Regular(RegularKey::Authorized(_) | RegularKey::FeeOnly(_)) => true,
+            Self::Regular(RegularKey::Nullifying(_)) | Self::Shared(_) | Self::Pda { .. } => false,
+        }
     }
 
     /// The same witness authorizing only the transaction's fee entry, if it authorizes.
@@ -640,6 +687,7 @@ mod tests {
             },
             address_openings: BTreeSet::from([[6; 32]]),
             signer_programs: BTreeSet::new(),
+            encapsulation: NoteEncapsulation::Guest,
         }
     }
 
@@ -881,6 +929,7 @@ mod tests {
             },
             address_openings: BTreeSet::new(),
             signer_programs: BTreeSet::new(),
+            encapsulation: NoteEncapsulation::Guest,
         };
         let program = AccountId::new([6; 32]);
         let seed = PdaSeed::new([7; 32]);
@@ -995,6 +1044,7 @@ mod tests {
             &[6; 32],
             &[1, 0, 0, 0], // signer_programs: one
             &[12; 32],
+            &[0], // encapsulation: Guest
         ]
         .concat();
         let expected_pda: Vec<u8> = [
@@ -1008,6 +1058,7 @@ mod tests {
             &[5; 32],
             &[0, 0, 0, 0], // address_openings: none
             &[0, 0, 0, 0], // signer_programs: none
+            &[0],          // encapsulation: Guest
         ]
         .concat();
 
@@ -1020,6 +1071,7 @@ mod tests {
             &[5; 32],
             &[0, 0, 0, 0], // address_openings: none
             &[0, 0, 0, 0], // signer_programs: none
+            &[0],          // encapsulation: Guest
         ]
         .concat();
 

@@ -19,8 +19,8 @@ use lee::{
     test_utils::privacy_witness_for,
 };
 use lee_core::{
-    Commitment, Nullifier, NullifierWitness, PrivateAccountKind, PrivateWitness, RegularKey,
-    RootCall, WitnessKind,
+    Commitment, NoteEncapsulation, Nullifier, NullifierWitness, PrivateAccountKind, PrivateWitness,
+    RegularKey, RootCall, WitnessKind,
     execution_state::TransactionEntry,
     native_token,
     program::{PdaSeed, SyncMessage},
@@ -95,6 +95,7 @@ async fn spend_input(ctx: &TestContext, input: AccountId, seed: u8) -> Result<Pr
         },
         address_openings: BTreeSet::new(),
         signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
+        encapsulation: NoteEncapsulation::Guest,
     })
 }
 

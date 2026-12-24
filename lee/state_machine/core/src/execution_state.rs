@@ -4,7 +4,7 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FeeTransfer, PrivateWitness, RootCall, SenderPresentation,
+    FeeTransfer, NoteEncapsulation, PrivateWitness, RootCall, SenderPresentation,
     account::{AccountData, AccountId, Actor, ActorState},
     native_token,
     program::{
@@ -228,6 +228,9 @@ pub enum ExecutionError {
 
     #[error("Two witnesses derive the same private account {account_id}")]
     DuplicateWitness { account_id: AccountId },
+
+    #[error("The witness of {account_id} brings its own note encapsulation but may not")]
+    HostEncapsulationNotAllowed { account_id: AccountId },
 
     #[error(
         "Two different accounts resolved under the same (program, seed) in one transaction: existing {existing}, new {account_id}"
@@ -994,6 +997,11 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
             let account_id = witness.account_id();
             if witness_index.insert(account_id, index).is_some() {
                 return Err(ExecutionError::DuplicateWitness { account_id });
+            }
+            if matches!(witness.encapsulation, NoteEncapsulation::Host { .. })
+                && !witness.kind.may_encapsulate_on_host()
+            {
+                return Err(ExecutionError::HostEncapsulationNotAllowed { account_id });
             }
             openings.extend(
                 witness

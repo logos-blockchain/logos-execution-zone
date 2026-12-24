@@ -137,6 +137,7 @@ impl From<ExecutionError> for LeeError {
             ExecutionError::EmptyValidityWindowIntersection => Self::OutOfValidityWindow,
             ExecutionError::PublicActorStateUnavailable { .. }
             | ExecutionError::DuplicateWitness { .. }
+            | ExecutionError::HostEncapsulationNotAllowed { .. }
             | ExecutionError::FamilyBindingConflict { .. }
             | ExecutionError::PublicFamilyMemberDeclared { .. }
             | ExecutionError::AliasCollision { .. }

@@ -1,7 +1,7 @@
 use lee_core::{
     Commitment, CommitmentSetDigest, DummyInput, DummyOutput, EncryptedNote, EncryptionScheme,
-    EphemeralSecretKey, FeeFallback, FeeTransfer, ML_KEM_768_CIPHERTEXT_LEN, Nullifier,
-    PrivacyPreservingCircuitOutput, PrivateAction, PrivateWitness, ProgramImageClaim,
+    EphemeralSecretKey, FeeFallback, FeeTransfer, ML_KEM_768_CIPHERTEXT_LEN, NoteEncapsulation,
+    Nullifier, PrivacyPreservingCircuitOutput, PrivateAction, PrivateWitness, ProgramImageClaim,
     ProvenExecution, ProvenFee, PublicationMode, RecipientEncryption, RootCall, SharedSecretKey,
     account::{Account, AccountData, Actor, Nonce},
     execution_state::{Boundary, BoundaryStep, PrivatePartOutcome, PublicExecutionContext},
@@ -262,6 +262,7 @@ fn private_action(
         nullifier: _,
         address_openings: _,
         signer_programs: _,
+        encapsulation,
     } = witness;
     let account_id = witness.account_id();
     let (nullifier, root, nonce) = witness
@@ -274,7 +275,10 @@ fn private_action(
     let account_kind = kind.account_kind();
 
     let esk = EphemeralSecretKey::new(&account_id, random_seed, &post_state.nonce);
-    let (shared_secret, epk) = SharedSecretKey::encapsulate_deterministic(vpk, &esk);
+    let (shared_secret, epk) = match encapsulation {
+        NoteEncapsulation::Guest => SharedSecretKey::encapsulate_deterministic(vpk, &esk),
+        NoteEncapsulation::Host { shared_secret, epk } => (*shared_secret, epk.clone()),
+    };
 
     let commitment = Commitment::new(&account_id, &post_state);
     let encrypted_account = EncryptionScheme::encrypt(
@@ -361,6 +365,7 @@ mod tests {
                 },
                 address_openings: BTreeSet::new(),
                 signer_programs: BTreeSet::new(),
+                encapsulation: NoteEncapsulation::Guest,
             }
         }
 
@@ -599,44 +604,27 @@ mod tests {
         assert!(fee_fallback(&fee, &Vec::new(), &witness, &main, &key, None).is_none());
     }
 
-    #[test]
-    fn the_fee_fallback_and_recovery_follow_the_payers_action_through_the_output() {
-        // The payer is neither the first nor the last witness, each of which could cover the
-        // fee, and padding reorders the actions.
-        let (other, payer, last) = (Owner::new(4), Owner::new(3), Owner::new(5));
-        let account = Account::funded(100);
-        let witnesses = [
-            other.update_witness(Account::funded(50)),
-            payer.update_witness(account.clone()),
-            last.update_witness(Account::funded(50)),
-        ];
+    /// Three witnesses, the middle one paying a fee of 30 to `[8; 32]` under `recovery`, padded
+    /// with three dummy inputs.
+    fn fee_paying_output(
+        witnesses: &[PrivateWitness; 3],
+        recovery: &RecipientEncryption,
+    ) -> ProvenExecution {
         let inbox = AccountId::new([8; 32]);
-        let (_, key) = private_action(&witnesses[1], Account::funded(40).data, None);
-        let recovery = RecipientEncryption {
-            recipient: lee_core::Recipient {
-                npk: NullifierPublicKey::from(&payer.nsk()),
-                vpk: payer.vpk(),
-                kind: PrivateAccountKind::Regular,
-                opening: Some([4; 32]),
-            },
-            esk: key.esk,
-        };
-
-        let output = compute_circuit_output(
+        compute_circuit_output(
             PrivatePartOutcome {
                 validity: ValidityWindows::new_unbounded(),
-                private_accounts: [
-                    (other.account_id(), Account::funded(50).data),
-                    (payer.account_id(), Account::funded(40).data),
-                    (last.account_id(), Account::funded(50).data),
-                ]
-                .into(),
+                private_accounts: witnesses
+                    .iter()
+                    .zip([50, 40, 50])
+                    .map(|(witness, balance)| (witness.account_id(), Account::funded(balance).data))
+                    .collect(),
                 boundary: vec![fee_crossing(inbox, 30), BoundaryStep::EndPublicSubtree],
                 async_messages: Vec::new(),
             },
             PublicExecutionContext::default(),
             None,
-            &witnesses,
+            witnesses,
             Vec::new(),
             (0..3)
                 .map(|tag| DummyInput {
@@ -650,17 +638,45 @@ mod tests {
                 .collect(),
             None,
             Vec::new(),
-            std::slice::from_ref(&recovery),
+            std::slice::from_ref(recovery),
             Vec::new(),
             Some(FeeTransfer {
-                payer: payer.account_id(),
+                payer: witnesses[1].account_id(),
                 recipient: inbox,
                 amount: 30,
                 refund_to: None,
                 tip: 0,
             }),
         )
-        .execution;
+        .execution
+    }
+
+    /// The payer's recovery under its note's ephemeral key.
+    fn note_key_recovery(payer: &Owner, witness: &PrivateWitness) -> RecipientEncryption {
+        let (_, key) = private_action(witness, Account::funded(40).data, None);
+        RecipientEncryption {
+            recipient: lee_core::Recipient {
+                npk: NullifierPublicKey::from(&payer.nsk()),
+                vpk: payer.vpk(),
+                kind: PrivateAccountKind::Regular,
+                opening: Some([4; 32]),
+            },
+            esk: key.esk,
+        }
+    }
+
+    #[test]
+    fn the_fee_fallback_and_recovery_follow_the_payers_action_through_the_output() {
+        // The payer is neither the first nor the last witness, each of which could cover the
+        // fee, and padding reorders the actions.
+        let (other, payer, last) = (Owner::new(4), Owner::new(3), Owner::new(5));
+        let account = Account::funded(100);
+        let witnesses = [
+            other.update_witness(Account::funded(50)),
+            payer.update_witness(account.clone()),
+            last.update_witness(Account::funded(50)),
+        ];
+        let output = fee_paying_output(&witnesses, &note_key_recovery(&payer, &witnesses[1]));
 
         let nonce = account.nonce.private_account_nonce_increment(&payer.nsk());
         let state = |balance| {
@@ -685,6 +701,62 @@ mod tests {
         assert_eq!(
             output.recovery_bindings[0].note.epk,
             main.encrypted_post_state.epk
+        );
+    }
+
+    #[test]
+    fn a_host_encapsulated_note_is_the_note_the_guest_would_make() {
+        let (other, payer, last) = (Owner::new(4), Owner::new(3), Owner::new(5));
+        let witnesses = [
+            other.update_witness(Account::funded(50)),
+            payer.update_witness(Account::funded(100)),
+            last.update_witness(Account::funded(50)),
+        ];
+        let recovery = note_key_recovery(&payer, &witnesses[1]);
+        let host = witnesses
+            .clone()
+            .map(PrivateWitness::with_host_encapsulation);
+        assert!(
+            host.iter()
+                .all(|witness| matches!(witness.encapsulation, NoteEncapsulation::Host { .. }))
+        );
+
+        // Notes, the fee fallback and the recovery sharing the payer's encapsulation.
+        assert_eq!(
+            fee_paying_output(&witnesses, &recovery),
+            fee_paying_output(&host, &recovery)
+        );
+    }
+
+    #[test]
+    fn a_wrong_host_secret_writes_a_note_its_owner_cannot_open() {
+        let owner = Owner::new(3);
+        let witness = owner.update_witness(Account::funded(100));
+        let NoteEncapsulation::Host { epk, .. } =
+            witness.clone().with_host_encapsulation().encapsulation
+        else {
+            panic!("an authorized regular witness encapsulates on the host");
+        };
+        let wrong = PrivateWitness {
+            encapsulation: NoteEncapsulation::Host {
+                shared_secret: SharedSecretKey([0; 32]),
+                epk,
+            },
+            ..witness
+        };
+
+        let (action, _) = private_action(&wrong, Account::funded(100).data, None);
+
+        let shared =
+            SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &owner.d, &owner.z)
+                .expect("the note's ephemeral key decapsulates");
+        assert!(
+            EncryptionScheme::decrypt(
+                &action.encrypted_post_state.ciphertext,
+                &shared,
+                &action.commitment,
+            )
+            .is_none()
         );
     }
 

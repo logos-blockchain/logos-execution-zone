@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 
 use crate::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, EncryptedNote, EphemeralPublicKey,
-    MembershipProof, NullifierPublicKey, NullifierSecretKey, NullifierWitness, PrivateAccountKind,
-    PrivateWitness, Recipient, RegularKey, SealedMessage, SharedSecretKey, WitnessKind,
+    MembershipProof, NoteEncapsulation, NullifierPublicKey, NullifierSecretKey, NullifierWitness,
+    PrivateAccountKind, PrivateWitness, Recipient, RegularKey, SealedMessage, SharedSecretKey,
+    WitnessKind,
     account::{Account, AccountId},
     encryption::ViewingPublicKey,
     native_token::NATIVE_TOKEN_PROGRAM_ID,
@@ -212,6 +213,7 @@ impl TestPrivateAccount {
             nullifier,
             address_openings: BTreeSet::new(),
             signer_programs,
+            encapsulation: NoteEncapsulation::Guest,
         }
     }
 }

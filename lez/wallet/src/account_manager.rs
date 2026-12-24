@@ -12,9 +12,9 @@ use lee::{
 };
 use lee_core::{
     AuthorizationSecretKey, Commitment, CommitmentPosition, CommitmentSetDigest, DummyInput,
-    DummyOutput, EphemeralSecretKey, MembershipProof, NullifierPublicKey, NullifierSecretKey,
-    NullifierWitness, PrivateAccountKind, PrivateWitness, RegularKey, SenderPresentation,
-    SharedSecretKey, WitnessKind,
+    DummyOutput, EphemeralSecretKey, MembershipProof, NoteEncapsulation, NullifierPublicKey,
+    NullifierSecretKey, NullifierWitness, PrivateAccountKind, PrivateWitness, RegularKey,
+    SenderPresentation, SharedSecretKey, WitnessKind,
     account::{Account, Actor, ActorState, Nonce},
     compute_digest_for_path,
     encryption::{Ciphertext, EncryptedNote, MlKem768EncapsulationKey, ViewingPublicKey},
@@ -821,6 +821,7 @@ impl AccountManager {
                     },
                     address_openings: pre.address_openings.clone(),
                     signer_programs: pre.signer_programs.clone(),
+                    encapsulation: NoteEncapsulation::Guest,
                 })
             })
             .collect()

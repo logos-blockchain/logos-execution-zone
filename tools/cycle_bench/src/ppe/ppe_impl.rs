@@ -17,10 +17,10 @@ use lee::{
 };
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, DummyInput, DummyOutput, EncryptedNote,
-    EphemeralSecretKey, FeeTransfer, MessageWitness, NullifierPublicKey, NullifierSecretKey,
-    NullifierWitness, PrivacyPreservingCircuitOutput, PrivateAccountKind, PrivateWitness,
-    PublicationMode, Recipient, RecipientEncryption, RegularKey, RootCall, SharedSecretKey,
-    WitnessKind,
+    EphemeralSecretKey, FeeTransfer, MessageWitness, NoteEncapsulation, NullifierPublicKey,
+    NullifierSecretKey, NullifierWitness, PrivacyPreservingCircuitOutput, PrivateAccountKind,
+    PrivateWitness, PublicationMode, Recipient, RecipientEncryption, RegularKey, RootCall,
+    SharedSecretKey, WitnessKind,
     account::{Account, AccountId, Actor},
     encryption::{Ciphertext, MlKem768EncapsulationKey, ViewingPublicKey},
     execution_state::TransactionEntry,
@@ -100,6 +100,7 @@ fn private_account(tag: u8, account: Option<Account>) -> (AccountId, PrivateWitn
         nullifier,
         address_openings: BTreeSet::new(),
         signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
+        encapsulation: NoteEncapsulation::Guest,
     };
     (account_id, witness)
 }
