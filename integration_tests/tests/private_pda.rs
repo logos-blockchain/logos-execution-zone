@@ -81,7 +81,9 @@ async fn spend_private_pda(
     let recipient = AccountIdentity::PrivateForeign {
         npk: recipient_npk,
         vpk: recipient_vpk,
-        kind: PrivateAccountKind::Regular,
+        kind: PrivateAccountKind::Regular {
+            initial_key: lee_core::signing_key::TEST_INITIAL_KEY,
+        },
     };
     let to = recipient.account_id();
     let (_, async_messages) = wallet

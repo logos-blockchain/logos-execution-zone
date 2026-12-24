@@ -67,19 +67,21 @@ impl ChildKeysPrivate {
 
         let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
         let vpk = ViewingPublicKey::from(&vsk);
+        let key_chain = KeyChain {
+            secret_spending_key: ssk,
+            nullifier_public_key: npk,
+            viewing_public_key: vpk,
+            private_key_holder: PrivateKeyHolder {
+                authorization_secret_key: ask,
+                viewing_secret_key: vsk,
+            },
+        };
+        let kind = key_chain.regular_kind();
 
         Self {
             value: (
-                KeyChain {
-                    secret_spending_key: ssk,
-                    nullifier_public_key: npk,
-                    viewing_public_key: vpk,
-                    private_key_holder: PrivateKeyHolder {
-                        authorization_secret_key: ask,
-                        viewing_secret_key: vsk,
-                    },
-                },
-                BTreeMap::from_iter([(PrivateAccountKind::Regular, lee::Account::default())]),
+                key_chain,
+                BTreeMap::from_iter([(kind, lee::Account::default())]),
             ),
             ccc,
             cci,

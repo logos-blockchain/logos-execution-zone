@@ -8,6 +8,7 @@ use crate::{
     BlockId, Commitment, NullifierPublicKey, SealedMessage, Timestamp,
     account::{Account, AccountId, Actor, ActorState},
     encryption::ViewingPublicKey,
+    signing_key::SigningKeyState,
 };
 
 #[macro_export]
@@ -154,7 +155,9 @@ impl AsRef<[u8]> for PdaSeed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(any(feature = "host", test), derive(PartialOrd, Ord))]
 pub enum PrivateAccountKind {
-    Regular,
+    Regular {
+        initial_key: SigningKeyState,
+    },
     Pda {
         account_id: AccountId,
         seed: PdaSeed,
@@ -165,7 +168,7 @@ impl PrivateAccountKind {
     /// Borsh layout (variant index is u8):
     ///
     /// ```text
-    /// Regular:                  0x00 || [0u8; 64]
+    /// Regular { initial_key }:  0x00 || initial_key (33) || [0u8; 31]
     /// Pda { account_id, seed }: 0x01 || account_id (32) || seed (32)
     /// ```
     ///
@@ -281,7 +284,9 @@ impl AccountId {
         kind: &PrivateAccountKind,
     ) -> Self {
         match kind {
-            PrivateAccountKind::Regular => Self::for_regular_private_account(npk, vpk),
+            PrivateAccountKind::Regular { initial_key } => {
+                Self::for_regular_private_account(npk, vpk, initial_key)
+            }
             PrivateAccountKind::Pda { account_id, seed } => {
                 Self::for_private_pda(account_id, seed, npk, vpk)
             }

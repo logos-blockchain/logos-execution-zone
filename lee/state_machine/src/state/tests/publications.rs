@@ -1,6 +1,6 @@
 use lee_core::{
-    EncryptedNote, EphemeralSecretKey, FeeTransfer, MessageWitness, PrivateAccountKind,
-    PublicationMode, Recipient, RecipientEncryption, RecoveryBinding,
+    EncryptedNote, EphemeralSecretKey, FeeTransfer, MessageWitness, PublicationMode, Recipient,
+    RecipientEncryption, RecoveryBinding,
     program::{MessageBody, Publication},
 };
 
@@ -23,7 +23,7 @@ fn bob() -> Recipient {
     Recipient {
         npk: keys.npk(),
         vpk: keys.vpk(),
-        kind: PrivateAccountKind::Regular,
+        kind: keys.regular_kind(),
         opening: Some(OPENING),
     }
 }
@@ -56,7 +56,7 @@ fn publications(state: &V03State) -> Vec<(u64, Publication)> {
 
 fn alice() -> AccountId {
     let keys = test_private_account_keys_2();
-    AccountId::for_regular_private_account(&keys.npk(), &keys.vpk())
+    keys.account_id()
 }
 
 fn funded_state() -> V03State {
@@ -470,10 +470,14 @@ fn a_clear_credit_to_an_unbound_alias_reverts_its_transaction_to_the_fee_fallbac
     let alice_after = |balance| {
         Commitment::new(
             &alice(),
-            &Account {
-                nonce: Nonce::default().private_account_nonce_increment(&keys.nsk()),
-                ..Account::funded(balance)
-            },
+            &crate::test_utils::rotated(
+                Account {
+                    nonce: Nonce::default().private_account_nonce_increment(&keys.nsk()),
+                    ..Account::funded(balance)
+                },
+                &keys.ask,
+                1,
+            ),
         )
     };
     assert!(publications(&state).is_empty());

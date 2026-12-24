@@ -4,8 +4,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AuthorizationSecretKey, Commitment, CommitmentSetDigest, InvalidMembershipProof,
-    MembershipProof, Nullifier, NullifierPublicKey, NullifierSecretKey,
+    Commitment, CommitmentSetDigest, InvalidMembershipProof, MembershipProof, Nullifier,
+    NullifierPublicKey, NullifierSecretKey,
     account::{Account, AccountId, Actor, Balance, Fee, Nonce},
     compute_digest_for_path,
     encryption::{Ciphertext, EncryptedNote, ViewingPublicKey},
@@ -15,6 +15,7 @@ use crate::{
         Publication, Response, ValidityWindows, immutable_mirror_commitment,
     },
     recovery::{RecipientEncryption, RecoveryBinding},
+    signing_key::{SigningKeyState, private_authorization_digest},
 };
 
 /// `circuit_io` is shared by host and guest, so this can't live in the host-only `error` module.
@@ -234,6 +235,22 @@ pub struct ProvingInput {
 }
 
 impl ProvingInput {
+    /// What every signing private witness signs: see [`private_authorization_digest`].
+    #[must_use]
+    pub fn private_authorization_digest(&self) -> [u8; 32] {
+        let root = match &self.root {
+            TransactionEntry::Sync(call) => TransactionEntry::Sync(call.clone()),
+            TransactionEntry::Async(witness) => TransactionEntry::Async(witness.body.clone()),
+        };
+        let next_keys: Vec<_> = self
+            .private_witnesses
+            .iter()
+            .filter_map(|witness| witness.kind.authorization())
+            .map(|(_, auth)| auth.next)
+            .collect();
+        private_authorization_digest(&root, &next_keys)
+    }
+
     /// If a root message is public, return it.
     #[must_use]
     pub fn public_root(&self) -> Option<RootCall> {
@@ -332,9 +349,12 @@ pub enum PublicationMode {
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
 pub enum WitnessKind {
     /// Standalone private account. The `account_id` is derived as
-    /// `AccountId::for_regular_private_account(&npk, vpk)` from the key's `npk` and matched
-    /// against the addressed actor's `account_id`.
-    Regular(RegularKey),
+    /// `AccountId::for_regular_private_account(&npk, vpk, &initial_key)` from the key's `npk` and
+    /// matched against the addressed actor's `account_id`.
+    Regular {
+        initial_key: SigningKeyState,
+        key: RegularKey,
+    },
     /// A private PDA with its authority's account ID and seed, held by `nsk`.
     Pda {
         nsk: NullifierSecretKey,
@@ -345,11 +365,25 @@ pub enum WitnessKind {
 /// The key a regular private account's witness holds.
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
 pub enum RegularKey {
-    Authorized(AuthorizationSecretKey),
+    Authorized {
+        nsk: NullifierSecretKey,
+        auth: PrivateAuthorization,
+    },
     Nullifying(NullifierSecretKey),
-    /// Holds the authorization key, but authorizes only the transaction's fee entry: a fee payer
-    /// the transaction does not otherwise authorize.
-    FeeOnly(AuthorizationSecretKey),
+    /// Signs, but authorizes only the transaction's fee entry: a fee payer the transaction does not
+    /// otherwise authorize.
+    FeeOnly {
+        nsk: NullifierSecretKey,
+        auth: PrivateAuthorization,
+    },
+}
+
+/// A private signer's signature over the transaction and the key its account rotates to.
+#[derive(Clone, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(any(feature = "host", test), derive(Debug, PartialEq, Eq))]
+pub struct PrivateAuthorization {
+    pub auth_data: Vec<u8>,
+    pub next: SigningKeyState,
 }
 
 #[derive(Clone, BorshSerialize, BorshDeserialize)]
@@ -418,7 +452,7 @@ impl PrivateWitness {
     pub const fn pda_binding(&self) -> Option<(AccountId, PdaSeed)> {
         match self.kind {
             WitnessKind::Pda { binding, .. } => Some(binding),
-            WitnessKind::Regular(_) => None,
+            WitnessKind::Regular { .. } => None,
         }
     }
 
@@ -466,9 +500,9 @@ impl PrivateWitness {
 impl WitnessKind {
     /// The nullifier key holding the witnessed account.
     #[must_use]
-    pub fn nsk(&self) -> NullifierSecretKey {
+    pub const fn nsk(&self) -> NullifierSecretKey {
         match self {
-            Self::Regular(key) => key.nsk(),
+            Self::Regular { key, .. } => key.nsk(),
             Self::Pda { nsk, .. } => *nsk,
         }
     }
@@ -476,22 +510,37 @@ impl WitnessKind {
     /// Whether the witness authorizes its account's spending.
     #[must_use]
     pub const fn is_authorized(&self) -> bool {
-        matches!(self, Self::Regular(RegularKey::Authorized(_)))
-    }
-
-    /// Whether the witness holds its account's authorization key, as a fee payer must.
-    #[must_use]
-    pub const fn holds_authorization_key(&self) -> bool {
         matches!(
             self,
-            Self::Regular(RegularKey::Authorized(_) | RegularKey::FeeOnly(_))
+            Self::Regular {
+                key: RegularKey::Authorized { .. },
+                ..
+            }
         )
+    }
+
+    /// Whether the witness signs for its account, as a fee payer must.
+    #[must_use]
+    pub const fn holds_authorization_key(&self) -> bool {
+        self.authorization().is_some()
+    }
+
+    /// The witnessed account's initial key and its signer's authorization, if it signs.
+    #[must_use]
+    pub const fn authorization(&self) -> Option<(SigningKeyState, &PrivateAuthorization)> {
+        match self {
+            Self::Regular { initial_key, key } => match key.authorization() {
+                Some(auth) => Some((*initial_key, auth)),
+                None => None,
+            },
+            Self::Pda { .. } => None,
+        }
     }
 
     #[must_use]
     pub const fn account_kind(&self) -> PrivateAccountKind {
         match *self {
-            Self::Regular(_) => PrivateAccountKind::Regular,
+            Self::Regular { initial_key, .. } => PrivateAccountKind::Regular { initial_key },
             Self::Pda {
                 binding: (account_id, seed),
                 ..
@@ -501,12 +550,20 @@ impl WitnessKind {
 }
 
 impl RegularKey {
-    /// The nullifier key this key holds: derived from an authorization key.
     #[must_use]
-    pub fn nsk(&self) -> NullifierSecretKey {
+    pub const fn nsk(&self) -> NullifierSecretKey {
         match self {
-            Self::Authorized(ask) | Self::FeeOnly(ask) => NullifierSecretKey::from(ask),
-            Self::Nullifying(nsk) => *nsk,
+            Self::Authorized { nsk, .. } | Self::FeeOnly { nsk, .. } | Self::Nullifying(nsk) => {
+                *nsk
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn authorization(&self) -> Option<&PrivateAuthorization> {
+        match self {
+            Self::Authorized { auth, .. } | Self::FeeOnly { auth, .. } => Some(auth),
+            Self::Nullifying(_) => None,
         }
     }
 }
@@ -603,6 +660,7 @@ mod tests {
         encryption::{Ciphertext, EphemeralPublicKey},
         execution_state::{Authority, BoundaryStep, Delivery},
         program::{MessageBody, MessageEnvelope, Publication},
+        signing_key::TEST_INITIAL_KEY,
     };
 
     const NSK: NullifierSecretKey = [0; 32];
@@ -613,7 +671,10 @@ mod tests {
         PrivateWitness {
             vpk: ViewingPublicKey::from_seed(&[1; 32], &[2; 32]),
             random_seed: [3; 32],
-            kind: WitnessKind::Regular(RegularKey::Nullifying(NSK)),
+            kind: WitnessKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+                key: RegularKey::Nullifying(NSK),
+            },
             nullifier: NullifierWitness::Init {
                 commitment_root: [5; 32],
             },
@@ -864,11 +925,14 @@ mod tests {
         let program = AccountId::new([6; 32]);
         let seed = PdaSeed::new([7; 32]);
 
-        let regular = witness(WitnessKind::Regular(RegularKey::Nullifying(nsk)));
+        let regular = witness(WitnessKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+            key: RegularKey::Nullifying(nsk),
+        });
         assert!(!regular.is_pda());
         assert_eq!(
             regular.account_id(),
-            AccountId::for_regular_private_account(&npk, &vpk)
+            AccountId::for_regular_private_account(&npk, &vpk, &TEST_INITIAL_KEY)
         );
 
         let pda = witness(WitnessKind::Pda {
@@ -886,7 +950,19 @@ mod tests {
     fn a_private_witness_has_a_pinned_layout() {
         let account = Account::default();
         let authorized = PrivateWitness {
-            kind: WitnessKind::Regular(RegularKey::Authorized(AuthorizationSecretKey([2; 32]))),
+            kind: WitnessKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+                key: RegularKey::Authorized {
+                    nsk: [2; 32],
+                    auth: PrivateAuthorization {
+                        auth_data: vec![9; 3],
+                        next: SigningKeyState {
+                            key_type: 0,
+                            key_commitment: [10; 32],
+                        },
+                    },
+                },
+            },
             nullifier: NullifierWitness::Update {
                 account: account.clone(),
                 membership_proof: (4, vec![[11; 32]]),
@@ -907,8 +983,15 @@ mod tests {
         let expected_authorized: Vec<u8> = [
             vpk.to_bytes().as_slice(), // vpk: 1184 bytes
             &[3; 32],                  // random_seed
-            &[0, 0],                   // kind: Regular(Authorized)
+            &[0],                      // kind: Regular
+            &[0],                      // initial_key
+            &[7; 32],
+            &[0], // key: Authorized
             &[2; 32],
+            &[3, 0, 0, 0], // auth_data
+            &[9; 3],
+            &[0], // next
+            &[10; 32],
             &[1], // nullifier: Update, with no view tag
             &*borsh::to_vec(&account).unwrap(),
             &[4, 0, 0, 0, 0, 0, 0, 0], // membership_proof: leaf index
@@ -995,7 +1078,10 @@ mod tests {
     fn a_received_message_is_nullified_with_its_receiving_witnesss_key() {
         let private = Actor::new(receiver().account_id(), AccountId::new([8; 32]));
         let other = PrivateWitness {
-            kind: WitnessKind::Regular(RegularKey::Nullifying([13; 32])),
+            kind: WitnessKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+                key: RegularKey::Nullifying([13; 32]),
+            },
             address_openings: BTreeSet::new(),
             ..receiver()
         };

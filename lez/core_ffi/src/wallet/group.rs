@@ -164,7 +164,7 @@ pub unsafe extern "C" fn wallet_ffi_create_sealing_key(
 /// - `group_label`: Label of an underlying group
 /// - `derivation_id`: derivation id of an account
 /// - `out_account_id`: output pointer for account id data
-/// - `out_keys`: Output pointer for the key data (npk + vpk)
+/// - `out_keys`: Output pointer for the key data (npk, vpk and initial key)
 ///
 /// # Returns
 /// - `Success` on successful creation
@@ -225,6 +225,10 @@ pub unsafe extern "C" fn wallet_ffi_create_private_shared_account(
 
     let npk_bytes = res.npk.0;
     let vpk_ffi_vec = res.vpk.to_bytes().into();
+    let Some(initial_key) = res.initial_key else {
+        print_error("A shared regular account has an initial key");
+        return FfiOperationError::InternalError;
+    };
 
     match wallet.store_persistent_data() {
         Ok(()) => {}
@@ -238,6 +242,7 @@ pub unsafe extern "C" fn wallet_ffi_create_private_shared_account(
         *out_account_id = res.account_id.into();
         (*out_keys).nullifier_public_key.data = npk_bytes;
         (*out_keys).viewing_public_key = vpk_ffi_vec;
+        (*out_keys).initial_key = initial_key.into();
     }
 
     FfiOperationError::Success

@@ -156,8 +156,11 @@ fn restore_keys_from_seed_ffi() -> Result<()> {
     let (private_account_id_1, private_account_1_keys) = unsafe {
         let mut out_keys = FfiPrivateAccountKeys::default();
         wallet_ffi_create_private_accounts_key(wallet_ffi_handle, &raw mut out_keys).unwrap();
-        let account_id =
-            lee::AccountId::for_regular_private_account(&out_keys.npk(), &out_keys.vpk().unwrap());
+        let account_id = lee::AccountId::for_regular_private_account(
+            &out_keys.npk(),
+            &out_keys.vpk().unwrap(),
+            &out_keys.initial_key(),
+        );
         let to: FfiBytes32 = account_id.into();
         (to, out_keys)
     };
@@ -165,8 +168,11 @@ fn restore_keys_from_seed_ffi() -> Result<()> {
     let (private_account_id_2, private_account_2_keys) = unsafe {
         let mut out_keys = FfiPrivateAccountKeys::default();
         wallet_ffi_create_private_accounts_key(wallet_ffi_handle, &raw mut out_keys).unwrap();
-        let account_id =
-            lee::AccountId::for_regular_private_account(&out_keys.npk(), &out_keys.vpk().unwrap());
+        let account_id = lee::AccountId::for_regular_private_account(
+            &out_keys.npk(),
+            &out_keys.vpk().unwrap(),
+            &out_keys.initial_key(),
+        );
         let to: FfiBytes32 = account_id.into();
         (to, out_keys)
     };
@@ -451,8 +457,11 @@ fn a_pending_private_credit_survives_seed_restoration_ffi() -> Result<()> {
     let (private_account_id, private_account_keys) = unsafe {
         let mut out_keys = FfiPrivateAccountKeys::default();
         wallet_ffi_create_private_accounts_key(wallet_ffi_handle, &raw mut out_keys).unwrap();
-        let account_id =
-            lee::AccountId::for_regular_private_account(&out_keys.npk(), &out_keys.vpk().unwrap());
+        let account_id = lee::AccountId::for_regular_private_account(
+            &out_keys.npk(),
+            &out_keys.vpk().unwrap(),
+            &out_keys.initial_key(),
+        );
         (FfiBytes32::from(account_id), out_keys)
     };
     let from: FfiBytes32 = ctx.ctx().existing_private_accounts()[0].into();

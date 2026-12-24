@@ -12,7 +12,9 @@ use crate::{
         PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramEvent, ReceiveInput, SyncMessage, Transition,
         ValidityWindows,
     },
-    signing_key::SignatureRotation,
+    signing_key::{
+        SignatureMessage, SignatureRotation, private_authorization_digest, signature_program_id,
+    },
 };
 
 /// The wrapper carrying metadata of the top-level message.
@@ -292,8 +294,11 @@ pub enum ExecutionError {
     #[error("fee payer {account_id} is not a witnessed private account")]
     UnwitnessedFeePayer { account_id: AccountId },
 
-    #[error("fee payer {account_id}'s witness does not hold its authorization key")]
+    #[error("fee payer {account_id}'s witness does not sign")]
     FeePayerWithoutAuthorization { account_id: AccountId },
+
+    #[error("A private witness signs a transaction with no root")]
+    AuthorizationWithoutRoot,
 
     #[error("Predicted cross message sender {actor:?} is not a declared public actor")]
     UndeclaredCrossMessageSender { actor: Actor },
@@ -1075,6 +1080,7 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
             return Err(ExecutionError::PublicFamilyMemberDeclared { account_id });
         }
 
+        let authorizations = authorize_entries(witnesses, root.as_ref())?;
         let root = root.filter(|root| {
             M::executes_transaction_root(public_context.runs_publicly(root.destination()))
         });
@@ -1107,7 +1113,8 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         }
         // Entry order in the modes executing private roots: claims -> root -> fee transfer.
         // The fee transfer waits for the root's subtree and, for a public root, its cross messages.
-        // Signer rotations run last, after everything else the transaction does.
+        // Private signers' authorizations and signer rotations run last, after everything else the
+        // transaction does.
         let fee = fee.filter(|_| M::executes_transaction_root(false));
         if let Some(fee) = fee {
             if !executor.is_private(&fee.payer) {
@@ -1125,6 +1132,9 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
             .into_iter()
             .filter(|_| M::executes_transaction_root(false));
         executor.queue_rotations(rotations);
+        if M::executes_transaction_root(false) {
+            executor.queue_authorizations(authorizations);
+        }
         if let Some(root) = root {
             mode.start_with_transaction_root(&mut executor)?;
             // push fee work (before root)
@@ -1215,6 +1225,19 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
                 Some(actor),
                 actor,
                 rotation.message(),
+                BTreeSet::from([actor]),
+            );
+        }
+    }
+
+    // Each authorization is an `Authorize` the signer's signature actor sends itself under its own
+    // grant. Pushed in reverse, they run in witness order.
+    fn queue_authorizations(&mut self, authorizations: Vec<(Actor, SignatureMessage)>) {
+        for (actor, message) in authorizations.into_iter().rev() {
+            self.queue_entry(
+                Some(actor),
+                actor,
+                borsh::to_vec(&message).expect("a signature message serializes"),
                 BTreeSet::from([actor]),
             );
         }
@@ -1698,6 +1721,43 @@ fn private_seed_grant(
     witness
         .pda_binding()
         .filter(|&(program, seed)| Some(program) == issuer && pda_seeds.contains(&seed))
+}
+
+// One `Authorize` for each witness that signs, in witness order, over one digest of the root and
+// every signer's next key.
+fn authorize_entries(
+    witnesses: &[PrivateWitness],
+    root: Option<&TransactionEntry<MessageBody>>,
+) -> Result<Vec<(Actor, SignatureMessage)>, ExecutionError> {
+    let signers: Vec<_> = witnesses
+        .iter()
+        .filter_map(|witness| {
+            witness
+                .kind
+                .authorization()
+                .map(|(initial_key, auth)| (witness.account_id(), initial_key, auth))
+        })
+        .collect();
+    if signers.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = root.ok_or(ExecutionError::AuthorizationWithoutRoot)?;
+    let next_keys: Vec<_> = signers.iter().map(|(_, _, auth)| auth.next).collect();
+    let digest = private_authorization_digest(root, &next_keys);
+    Ok(signers
+        .into_iter()
+        .map(|(account_id, initial_key, auth)| {
+            (
+                Actor::new(account_id, signature_program_id()),
+                SignatureMessage::Authorize {
+                    digest,
+                    auth_data: auth.auth_data.clone(),
+                    initial_key,
+                    next: auth.next,
+                },
+            )
+        })
+        .collect())
 }
 
 fn bind_family(

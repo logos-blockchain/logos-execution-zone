@@ -156,6 +156,7 @@ mod tests {
         account::{AccountId, Actor},
         encryption::EphemeralSecretKey,
         program::PdaSeed,
+        signing_key::TEST_INITIAL_KEY,
     };
 
     const D: [u8; 32] = [0; 32];
@@ -165,7 +166,9 @@ mod tests {
 
     // A regular and a PDA recipient, each at its canonical address and at an alias.
     fn recipients() -> [Recipient; 4] {
-        let regular = PrivateAccountKind::Regular;
+        let regular = PrivateAccountKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+        };
         let pda = PrivateAccountKind::Pda {
             account_id: AccountId::new([5; 32]),
             seed: PdaSeed::new([6; 32]),

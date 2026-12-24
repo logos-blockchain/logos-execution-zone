@@ -118,7 +118,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::{encryption::note_key, program::PdaSeed};
+    use crate::{encryption::note_key, program::PdaSeed, signing_key::TEST_INITIAL_KEY};
 
     const D: [u8; 32] = [1; 32];
     const Z: [u8; 32] = [2; 32];
@@ -135,7 +135,9 @@ mod tests {
 
     fn kinds() -> [PrivateAccountKind; 2] {
         [
-            PrivateAccountKind::Regular,
+            PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
             PrivateAccountKind::Pda {
                 account_id: AccountId::new([5; 32]),
                 seed: PdaSeed::new([6; 32]),

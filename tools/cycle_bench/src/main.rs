@@ -629,11 +629,7 @@ fn manual_rotation_case() -> Result<Case> {
     let secret = lee::signature::PublicAccountSecret::new([7; 32]);
     let account = lee::signature::public_account_id(&secret);
     let rotation_count = lee_core::signing_key::RotationCount(1);
-    let next = lee::signature::key_state(
-        &secret,
-        lee_core::signing_key::KeyType::Schnorr,
-        rotation_count,
-    );
+    let next = lee::signature::key_state(&secret, lee::signature::KeyType::Schnorr, rotation_count);
     let root = Actor::new(AccountId::new([80; 32]), signature_program_id());
     Case::new(
         "ManualRotation (1 account)",

@@ -100,9 +100,7 @@ fn supplied_account(balance: u64) -> (AccountId, GenesisAction) {
         TestSigner::from(&PublicAccountSecret::new_os_random()).evidence(),
     );
     (
-        recipient
-            .account_id()
-            .expect("a key's evidence names its account"),
+        recipient.account_id(),
         GenesisAction::SupplyAccount { recipient, balance },
     )
 }

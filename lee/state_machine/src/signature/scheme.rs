@@ -1,10 +1,9 @@
 use lee_core::{
     account::AccountId,
-    signing_key::{KeyCommitment, KeyType, SigningKeyState},
+    signing_key::{KeyCommitment, SigningKeyState},
 };
+use signature_schemes::{AuthError, KeyType};
 use thiserror::Error;
-
-use super::{PublicKey, Schnorr, SchnorrAuthData};
 
 /// Length of the initial key state that prefixes a nonce-0 entry's authentication data.
 const INITIAL_KEY_LEN: usize = 33;
@@ -12,24 +11,6 @@ const INITIAL_KEY_LEN: usize = 33;
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 #[error("invalid signature")]
 pub struct SignatureError;
-
-#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AuthError {
-    #[error("malformed authentication data")]
-    Malformed,
-    #[error("invalid signature")]
-    InvalidSignature,
-    #[error("revealed key does not give the account id")]
-    AccountIdMismatch,
-    #[error("the next key's type may not be rotated to")]
-    DisallowedRotation,
-}
-
-impl From<SignatureError> for AuthError {
-    fn from(_err: SignatureError) -> Self {
-        Self::InvalidSignature
-    }
-}
 
 /// A signature scheme: keys, signing and verification.
 pub trait SignatureScheme {
@@ -63,29 +44,13 @@ pub trait KeyScheme: SignatureScheme {
     /// commits as a signer's next key.
     fn key_state(pk: &Self::PublicKey) -> SigningKeyState {
         SigningKeyState {
-            key_type: Self::TYPE,
+            key_type: Self::TYPE.into(),
             key_commitment: Self::commit(pk),
         }
     }
 
-    /// The witness bytes for a signature: what `precheck` needs.
+    /// The witness bytes for a signature.
     fn auth_data(pk: &Self::PublicKey, sig: &Self::Signature) -> Self::AuthData;
-
-    /// Decodes the authentication data and checks it against the commitment (cheap).
-    fn precheck(
-        key_commitment: &KeyCommitment,
-        auth_data: &Self::AuthData,
-    ) -> Result<(Self::PublicKey, Self::Signature), AuthError>;
-
-    /// `precheck`, then `SignatureScheme::verify`.
-    fn authenticate(
-        key_commitment: &KeyCommitment,
-        message_with_keys: &[u8; 32],
-        auth_data: &Self::AuthData,
-    ) -> Result<(), AuthError> {
-        let (pk, sig) = Self::precheck(key_commitment, auth_data)?;
-        Self::verify(&pk, message_with_keys, &sig).map_err(AuthError::from)
-    }
 }
 
 /// The account's current key, and the authentication data to check against it: its stored key
@@ -103,31 +68,22 @@ pub fn current_key(
         .ok_or(AuthError::Malformed)?;
     let initial: SigningKeyState =
         borsh::from_slice(prefix).map_err(|_err| AuthError::Malformed)?;
-    if AccountId::for_initial_key(&initial) != Some(account_id) {
+    if AccountId::for_initial_key(&initial) != account_id {
         return Err(AuthError::AccountIdMismatch);
     }
     Ok((initial, rest))
-}
-
-fn is_auth_data_of(key_type: KeyType, auth_data: &[u8]) -> bool {
-    match key_type {
-        KeyType::Schnorr => SchnorrAuthData::try_from(auth_data).is_ok_and(|auth| {
-            PublicKey::try_new(*auth.last_chunk().expect("auth data ends with the key")).is_ok()
-        }),
-    }
 }
 
 /// Whether `auth_data` could authenticate `account_id` on some head: as a key type's
 /// authentication data, or after an initial key giving the account id.
 #[must_use]
 pub fn is_well_formed(account_id: AccountId, auth_data: &[u8]) -> bool {
-    is_auth_data_of(KeyType::Schnorr, auth_data)
+    signature_schemes::is_auth_data(KeyType::Schnorr.into(), auth_data)
         || current_key(None, account_id, auth_data)
-            .is_ok_and(|(initial, rest)| is_auth_data_of(initial.key_type, rest))
+            .is_ok_and(|(initial, rest)| signature_schemes::is_auth_data(initial.key_type, rest))
 }
 
-/// Authenticates one signer against its current key, dispatching on `current.key_type`
-/// (one `match` arm per `KeyScheme`); returns the signer's next key.
+/// Authenticates one signer against its current key; returns the signer's next key.
 pub fn authenticate(
     current: &SigningKeyState,
     message_with_keys: &[u8; 32],
@@ -151,22 +107,20 @@ fn authenticate_with(
     next: &SigningKeyState,
     is_allowed: impl Fn(KeyType) -> bool,
 ) -> Result<SigningKeyState, AuthError> {
-    if !is_allowed(next.key_type) {
+    if !KeyType::try_from(next.key_type).is_ok_and(is_allowed) {
         return Err(AuthError::DisallowedRotation);
     }
-    match current.key_type {
-        KeyType::Schnorr => {
-            let auth = SchnorrAuthData::try_from(auth_data).map_err(|_err| AuthError::Malformed)?;
-            Schnorr::authenticate(&current.key_commitment, message_with_keys, &auth)?;
-            Ok(*next)
-        }
-    }
+    signature_schemes::verify(current, message_with_keys, auth_data)?;
+    Ok(*next)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PublicKey;
+    use crate::{
+        PublicKey,
+        signature::{Schnorr, SchnorrAuthData},
+    };
 
     fn signed(seed: u8, message: &[u8; 32]) -> (PublicKey, SchnorrAuthData) {
         let (sk, pk) = Schnorr::keygen(&[seed; 32]);
@@ -186,7 +140,7 @@ mod tests {
     #[test]
     fn current_key_returns_stored_key() {
         let stored = SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: KeyType::Schnorr.into(),
             key_commitment: [0; 32],
         };
         assert_eq!(
@@ -198,7 +152,7 @@ mod tests {
     #[test]
     fn current_key_takes_the_initial_key_giving_the_account_id_at_nonce_zero() {
         let (key, auth_data) = initial(0, &[1; 32]);
-        let account_id = AccountId::for_initial_key(&key).unwrap();
+        let account_id = AccountId::for_initial_key(&key);
         assert_eq!(
             current_key(None, account_id, &auth_data),
             Ok((key, &auth_data[INITIAL_KEY_LEN..]))
@@ -215,17 +169,27 @@ mod tests {
     }
 
     #[test]
-    fn current_key_rejects_a_missing_or_unknown_initial_key() {
+    fn current_key_rejects_a_missing_initial_key() {
         let (key, auth_data) = initial(0, &[1; 32]);
-        let account_id = AccountId::for_initial_key(&key).unwrap();
-        let mut unknown_type = auth_data.clone();
-        unknown_type[0] = 2;
-        for malformed in [&auth_data[..INITIAL_KEY_LEN - 1], &[][..], &*unknown_type] {
+        let account_id = AccountId::for_initial_key(&key);
+        for malformed in [&auth_data[..INITIAL_KEY_LEN - 1], &[][..]] {
             assert_eq!(
                 current_key(None, account_id, malformed),
                 Err(AuthError::Malformed)
             );
         }
+    }
+
+    #[test]
+    fn current_key_rejects_an_initial_key_of_another_type() {
+        let (key, auth_data) = initial(0, &[1; 32]);
+        let account_id = AccountId::for_initial_key(&key);
+        let mut other_type = auth_data;
+        other_type[0] = 2;
+        assert_eq!(
+            current_key(None, account_id, &other_type),
+            Err(AuthError::AccountIdMismatch)
+        );
     }
 
     #[test]
@@ -278,7 +242,7 @@ mod tests {
         let current = Schnorr::key_state(&pk);
         let auth = Schnorr::auth_data(&pk, &Schnorr::sign(&sk, &message));
         let next = SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: KeyType::Schnorr.into(),
             key_commitment: [9; 32],
         };
         assert_eq!(

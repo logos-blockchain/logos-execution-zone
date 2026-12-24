@@ -17,6 +17,7 @@ use lee::{
     TransactionMessage, V03State,
     privacy_preserving_transaction::circuit::Proof,
     public_transaction::{PublicExecution, WitnessEntry},
+    signature::KeyType,
 };
 use lee_core::{
     Commitment, EncryptedNote, EphemeralPublicKey, FeeFallback, Nullifier, PrivateAction,
@@ -25,7 +26,7 @@ use lee_core::{
     encryption::Ciphertext,
     execution_state::{Authority, Boundary, BoundaryStep, Delivery, PublicExecutionContext},
     program::{MessageEnvelope, PdaSeed, Publication, ValidityWindow, ValidityWindows},
-    signing_key::{KeyType, SigningKeyState},
+    signing_key::SigningKeyState,
 };
 use sequencer_storage_actor::encoding::BorshArc;
 
@@ -129,7 +130,7 @@ fn binding(seed: u8) -> RecoveryBinding {
 
 fn key_state(seed: u8) -> SigningKeyState {
     SigningKeyState {
-        key_type: KeyType::Schnorr,
+        key_type: KeyType::Schnorr.into(),
         key_commitment: [seed; 32],
     }
 }

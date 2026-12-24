@@ -10,7 +10,7 @@ use serde_with::{DeserializeFromStr, SerializeDisplay};
 use crate::{
     NullifierSecretKey,
     native_token::{InvalidBalanceEncoding, NATIVE_TOKEN_PROGRAM_ID, decode_balance},
-    signing_key::{KeyType, SigningKeyState},
+    signing_key::SigningKeyState,
 };
 
 pub mod actor_state;
@@ -253,28 +253,22 @@ impl AccountId {
     }
 
     /// The id of the account whose nonce-0 key is `key`: `Sha256(PUBLIC_ACCOUNT_ID_PREFIX ||
-    /// Sha256(PREFIX_<TYPE> || c_0))`. `None` for key types not allowed as an initial key.
+    /// key_type || c_0)`.
     #[must_use]
-    pub fn for_initial_key(key: &SigningKeyState) -> Option<Self> {
+    pub fn for_initial_key(key: &SigningKeyState) -> Self {
         const PUBLIC_ACCOUNT_ID_PREFIX: &[u8; 32] =
             b"/LEE/v0.3/AccountId/Public/\x00\x00\x00\x00\x00";
-        const PREFIX_SCHNORR: &[u8; 32] = b"/LEE/v0.3/AccountId/Public/Schn/";
 
-        let prefix = match key.key_type {
-            KeyType::Schnorr => PREFIX_SCHNORR,
-        };
-        let mut bytes = [0; 64];
-        bytes[..32].copy_from_slice(prefix);
-        bytes[32..].copy_from_slice(&key.key_commitment);
-        let key_hash = *Impl::hash_bytes(&bytes);
-        bytes[32..].copy_from_slice(key_hash.as_bytes());
+        let mut bytes = [0; 65];
         bytes[..32].copy_from_slice(PUBLIC_ACCOUNT_ID_PREFIX);
-        Some(Self::new(
+        bytes[32] = key.key_type;
+        bytes[33..].copy_from_slice(&key.key_commitment);
+        Self::new(
             Impl::hash_bytes(&bytes)
                 .as_bytes()
                 .try_into()
                 .expect("Hash output must be exactly 32 bytes long"),
-        ))
+        )
     }
 }
 
@@ -319,12 +313,24 @@ mod tests {
     #[test]
     fn an_initial_key_gives_its_account_id() {
         let key = SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: 0,
             key_commitment: [7; 32],
         };
         assert_eq!(
-            AccountId::for_initial_key(&key).map(|id| id.to_string()),
-            Some("N2k68narJVM21VGmt8V6nM5o9E38ASXxAwvLZzt7XjE".to_owned())
+            AccountId::for_initial_key(&key).to_string(),
+            "D2UzTFU5es5JNVPGdu3VN32oEuADeSJ7TyyUah7qSnGM".to_owned()
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_type_still_gives_an_id() {
+        let key = |key_type| SigningKeyState {
+            key_type,
+            key_commitment: [7; 32],
+        };
+        assert_ne!(
+            AccountId::for_initial_key(&key(0)),
+            AccountId::for_initial_key(&key(9))
         );
     }
 

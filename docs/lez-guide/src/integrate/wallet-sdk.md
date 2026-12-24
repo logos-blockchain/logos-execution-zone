@@ -69,7 +69,7 @@ An account is named by an `AccountIdentity`, with nine variants:
 | `PublicPda { .. }` | a public program-derived account |
 | `PublicKeycard { .. }` | a public account signed by a Keycard; refused in every build, because a Keycard key cannot rotate (`lez/wallet/src/keycard_support.rs`) |
 | `PrivateOwned(id)` | a private account whose keys and kind the wallet holds |
-| `PrivateForeign { .. }` | a private account known only by its public keys: a destination you can send async messages to but cannot witness |
+| `PrivateForeign { .. }` | a private account known only by its public keys and its kind, which for a regular account holds its initial signing key: a destination you can send async messages to but cannot witness |
 | `PrivateShared { .. }` | a shared regular private account with externally supplied keys, as from a group key |
 | `PrivatePdaShared { .. }` | a shared private PDA, likewise |
 

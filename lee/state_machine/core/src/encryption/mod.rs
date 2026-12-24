@@ -259,6 +259,7 @@ mod tests {
     use crate::{
         account::{Account, AccountId},
         program::PdaSeed,
+        signing_key::TEST_INITIAL_KEY,
     };
 
     #[test]
@@ -269,7 +270,9 @@ mod tests {
 
         let account_ct = EncryptionScheme::encrypt(
             &account,
-            &PrivateAccountKind::Regular,
+            &PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
             &secret,
             &commitment,
             None,
@@ -303,7 +306,9 @@ mod tests {
     fn encrypt_pads_short_plaintext_to_requested_length() {
         let secret = SharedSecretKey([0_u8; 32]);
         let commitment = Commitment([0; 32]);
-        let kind = PrivateAccountKind::Regular;
+        let kind = PrivateAccountKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+        };
 
         for data_len in [0, 10, 100, 300] {
             let account = account_with_data(data_len);
@@ -326,7 +331,9 @@ mod tests {
     fn encrypt_leaves_plaintext_longer_than_the_pad_alone() {
         let secret = SharedSecretKey([0_u8; 32]);
         let commitment = Commitment([0; 32]);
-        let kind = PrivateAccountKind::Regular;
+        let kind = PrivateAccountKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+        };
         let account = account_with_data(1000);
         let base = plaintext_len(&account);
 
@@ -384,7 +391,9 @@ mod tests {
     fn encrypt_rejects_padding_above_the_maximum() {
         let _ct = EncryptionScheme::encrypt(
             &Account::default(),
-            &PrivateAccountKind::Regular,
+            &PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
             &SharedSecretKey([0_u8; 32]),
             &Commitment([0; 32]),
             Some(MAX_CIPHERTEXT_PADDING.saturating_add(1)),
@@ -407,7 +416,9 @@ mod tests {
             AccountId::new([12; 32]),
             b"actor state record".to_vec().into(),
         );
-        let kind = PrivateAccountKind::Regular;
+        let kind = PrivateAccountKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+        };
         let commitment = Commitment([7; 32]);
 
         let ct = EncryptionScheme::encrypt(&account, &kind, &sender_ss, &commitment, None);
@@ -438,7 +449,9 @@ mod tests {
     fn spends_of_one_note_into_different_states_do_not_share_a_keystream() {
         // One shared secret: what a repeated `random_seed` gives two spends of one note.
         let secret = SharedSecretKey([5; 32]);
-        let kind = PrivateAccountKind::Regular;
+        let kind = PrivateAccountKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+        };
         let keystream = |account: &Account| {
             let commitment = Commitment::new(&AccountId::new([6; 32]), account);
             let mut plaintext = kind.to_header_bytes().to_vec();

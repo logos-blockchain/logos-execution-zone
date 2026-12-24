@@ -85,13 +85,15 @@ echo "=== Test: Shielded auth-transfer to owned private account ==="
 SHIELDED_RECV=$(wallet account new private | grep -o 'Private/[^[:space:]]*' | head -1)
 echo "Private recipient: $SHIELDED_RECV"
 SHIELDED_KEYS=$(wallet account show-keys --account-id "$SHIELDED_RECV")
-SHIELDED_NPK=$(echo "$SHIELDED_KEYS" | head -1)
-SHIELDED_VPK=$(echo "$SHIELDED_KEYS" | tail -1)
+SHIELDED_NPK=$(echo "$SHIELDED_KEYS" | sed -n 1p)
+SHIELDED_VPK=$(echo "$SHIELDED_KEYS" | sed -n 2p)
+SHIELDED_INITIAL_KEY=$(echo "$SHIELDED_KEYS" | sed -n 3p)
 
 wallet auth-transfer send --amount 2 \
   --from "m/44'/60'/0'/0/0" \
   --to-npk "$SHIELDED_NPK" \
-  --to-vpk "$SHIELDED_VPK"
+  --to-vpk "$SHIELDED_VPK" \
+  --to-initial-key "$SHIELDED_INITIAL_KEY"
 echo "Shielded auth-transfer sent"
 
 sleep 15

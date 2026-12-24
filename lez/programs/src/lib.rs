@@ -1435,9 +1435,10 @@ mod inner {
             use lee_core::{
                 account::{AccountId, Actor, ActorState},
                 program::{ReceiveInput, Transition},
-                signing_key::{KeyType, RotationCount, SignatureMessage, SigningKeyState},
+                signing_key::{RotationCount, SignatureMessage, SigningKeyState},
             };
             use signature_core::{AccountRotation, Message};
+            use signature_schemes::KeyType;
 
             use super::super::*;
 
@@ -1469,7 +1470,7 @@ mod inner {
 
             fn key(key_type: KeyType, byte: u8) -> SigningKeyState {
                 SigningKeyState {
-                    key_type,
+                    key_type: key_type.into(),
                     key_commitment: [byte; 32],
                 }
             }

@@ -8,15 +8,20 @@
 
 #[cfg(feature = "test-utils")]
 use std::collections::HashMap;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
-    NullifierSecretKey, NullifierWitness, PrivateWitness, PublicationMode, RegularKey, WitnessKind,
-    account::{ActorState, Nonce},
+    NullifierSecretKey, NullifierWitness, PrivacyPreservingCircuitOutput, PrivateAccountKind,
+    PrivateAuthorization, PrivateWitness, ProvingInput, PublicationMode, RegularKey, WitnessKind,
+    account::{ActorState, Cycles, Nonce},
     encryption::ViewingPublicKey,
+    execution_state::{Placement, PredictedCrossMessages},
     program::MessageBody,
-    signing_key::{KeyType, RotationCount, SignatureState, SigningKeyState},
+    signing_key::{RotationCount, SignatureState, SigningKeyState, signature_program_id},
 };
 
 #[cfg(feature = "test-utils")]
@@ -24,10 +29,15 @@ use crate::validated_state_diff::{StateDiff, ValidatedStateDiff};
 use crate::{
     Account, AccountId, Actor, Authority, PublicAccountEvidence,
     error::LeeError,
-    privacy_preserving_transaction::{self, circuit::Proof},
+    privacy_preserving_transaction::{
+        self,
+        circuit::{Presenter, ProgramCatalog, Proof, Simulation},
+    },
+    program::Program,
     public_transaction::{self, WitnessEntry},
     signature::{
-        INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key, key_state, public_account_id,
+        INITIAL_KEY_TYPE, KeyType, PrivateSigner, PublicAccountSecret, Signer, initial_key,
+        key_state, private_key_state, public_account_id,
     },
 };
 
@@ -37,8 +47,8 @@ pub const PINNED_SECRET: [u8; 32] = [7; 32];
 
 /// The account id [`PINNED_SECRET`] owns.
 pub const PINNED_ACCOUNT_ID: AccountId = AccountId::new([
-    163, 181, 49, 165, 102, 63, 116, 130, 91, 42, 173, 232, 19, 197, 63, 225, 192, 66, 161, 167,
-    193, 81, 46, 25, 102, 244, 189, 180, 62, 49, 170, 123,
+    21, 237, 185, 197, 118, 223, 2, 228, 12, 236, 55, 201, 161, 215, 39, 20, 24, 237, 173, 27, 40,
+    147, 207, 139, 163, 30, 78, 88, 16, 239, 221, 40,
 ]);
 
 /// A public account's signing key material, as tests sign with it: its initial key type at
@@ -159,8 +169,20 @@ impl TestPrivateKeys {
     }
 
     #[must_use]
+    pub fn initial_key(&self) -> SigningKeyState {
+        crate::signature::private_initial_key(&self.ask)
+    }
+
+    #[must_use]
+    pub fn regular_kind(&self) -> PrivateAccountKind {
+        PrivateAccountKind::Regular {
+            initial_key: self.initial_key(),
+        }
+    }
+
+    #[must_use]
     pub fn account_id(&self) -> AccountId {
-        AccountId::for_regular_private_account(&self.npk(), &self.vpk())
+        AccountId::for_regular_private_account(&self.npk(), &self.vpk(), &self.initial_key())
     }
 }
 
@@ -313,37 +335,201 @@ pub fn assert_rotations_only(
     }
 }
 
+/// An unsigned witness initializing `keys`'s account, as a recipient's is.
 #[must_use]
 pub fn init_witness(keys: &TestPrivateKeys) -> PrivateWitness {
-    PrivateWitness {
-        vpk: keys.vpk(),
-        random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
-        nullifier: NullifierWitness::Init {
+    private_witness(
+        keys,
+        RegularKey::Nullifying(keys.nsk()),
+        NullifierWitness::Init {
             commitment_root: DUMMY_COMMITMENT_HASH,
         },
-        address_openings: BTreeSet::new(),
-        signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
-    }
+    )
 }
 
+/// An authorized witness updating `account`, unsigned until [`sign_private_witnesses`].
 #[must_use]
 pub fn update_witness(
     keys: &TestPrivateKeys,
     account: Account,
     membership_proof: MembershipProof,
 ) -> PrivateWitness {
-    PrivateWitness {
-        vpk: keys.vpk(),
-        random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(keys.ask)),
-        nullifier: NullifierWitness::Update {
+    private_witness(
+        keys,
+        authorized_key(&keys.ask, &account),
+        NullifierWitness::Update {
             account,
             membership_proof,
         },
+    )
+}
+
+/// A witness for `keys`'s account holding `key`.
+#[must_use]
+pub fn private_witness(
+    keys: &TestPrivateKeys,
+    key: RegularKey,
+    nullifier: NullifierWitness,
+) -> PrivateWitness {
+    PrivateWitness {
+        vpk: keys.vpk(),
+        random_seed: [0; 32],
+        kind: WitnessKind::Regular {
+            initial_key: keys.initial_key(),
+            key,
+        },
+        nullifier,
         address_openings: BTreeSet::new(),
         signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
     }
+}
+
+/// The key of a witness that authorizes spending `predecessor`, rotating to the key at the next
+/// count; unsigned until [`sign_private_witnesses`], its `auth_data` holds `ask`.
+#[must_use]
+pub fn authorized_key(ask: &AuthorizationSecretKey, predecessor: &Account) -> RegularKey {
+    let mut next_count = SignatureState::count_of(stored_signature_state(predecessor));
+    next_count.increment();
+    RegularKey::Authorized {
+        nsk: ask.into(),
+        auth: PrivateAuthorization {
+            auth_data: ask.0.to_vec(),
+            next: private_key_state(ask, INITIAL_KEY_TYPE, next_count),
+        },
+    }
+}
+
+/// `account` once `ask`'s signer has rotated to the key at `rotation_count`.
+#[must_use]
+pub fn rotated(account: Account, ask: &AuthorizationSecretKey, rotation_count: u128) -> Account {
+    account.with_actor_state(
+        signature_program_id(),
+        SignatureState {
+            key: private_key_state(ask, INITIAL_KEY_TYPE, RotationCount(rotation_count)),
+            rotation_count: RotationCount(rotation_count),
+        }
+        .encode(),
+    )
+}
+
+fn stored_signature_state(account: &Account) -> Option<SignatureState> {
+    SignatureState::stored(account.data.actor_state(signature_program_id()))
+        .expect("a stored signature state decodes")
+}
+
+/// Signs each signing witness of `input` holding an [`authorized_key`] over the input's digest,
+/// with the key at its account's stored rotation count.
+pub fn sign_private_witnesses(input: &mut ProvingInput) {
+    let digest = input.private_authorization_digest();
+    for witness in &mut input.private_witnesses {
+        let stored = stored_signature_state(&witness.predecessor());
+        let auth = match &mut witness.kind {
+            WitnessKind::Regular {
+                key: RegularKey::Authorized { auth, .. } | RegularKey::FeeOnly { auth, .. },
+                ..
+            } => auth,
+            WitnessKind::Regular { .. } | WitnessKind::Pda { .. } => continue,
+        };
+        let Ok(ask) = <[u8; 32]>::try_from(auth.auth_data.as_slice()) else {
+            continue;
+        };
+        let current = stored.map_or(INITIAL_KEY_TYPE, |state| {
+            KeyType::try_from(state.key.key_type).expect("a test account's key type is known")
+        });
+        let next = KeyType::try_from(auth.next.key_type).expect("a test next key type is known");
+        auth.auth_data = PrivateSigner::new(
+            &AuthorizationSecretKey(ask),
+            SignatureState::count_of(stored),
+            current,
+            next,
+        )
+        .auth_data(&digest);
+    }
+}
+
+/// The signature program's guest, from the checked-in artifacts.
+#[must_use]
+pub const fn signature_program() -> Program {
+    Program::new_unchecked(
+        crate::lez_programs::SIGNATURE_ID,
+        Cow::Borrowed(crate::lez_programs::SIGNATURE_ELF),
+    )
+}
+
+/// `catalog` with the signature program, which runs each private signer's authorization, unless
+/// it plants another program at the signature address.
+#[must_use]
+pub fn with_signature_program(mut catalog: ProgramCatalog) -> ProgramCatalog {
+    if !catalog.programs.contains_key(&signature_program_id()) {
+        catalog
+            .programs
+            .extend(ProgramCatalog::from([(signature_program_id(), signature_program())]).programs);
+    }
+    catalog
+}
+
+/// [`privacy_preserving_transaction::circuit::execute_and_prove`] after
+/// [`sign_private_witnesses`], with the signature program in the catalog.
+pub fn execute_and_prove(
+    mut input: ProvingInput,
+    simulation: &Simulation,
+    programs: &ProgramCatalog,
+    present_sender: impl Presenter,
+    select_promotion: impl FnMut(Placement, &MessageBody) -> bool,
+    choose_publications: impl FnMut(&[MessageBody]) -> Result<Vec<PublicationMode>, LeeError>,
+) -> Result<(PrivacyPreservingCircuitOutput, Proof), LeeError> {
+    sign_private_witnesses(&mut input);
+    privacy_preserving_transaction::circuit::execute_and_prove(
+        input,
+        simulation,
+        &with_signature_program(programs.clone()),
+        present_sender,
+        select_promotion,
+        choose_publications,
+    )
+}
+
+/// [`privacy_preserving_transaction::circuit::execute_and_prove_with_cross_messages`] after
+/// [`sign_private_witnesses`], with the signature program in the catalog.
+pub fn execute_and_prove_with_cross_messages(
+    mut input: ProvingInput,
+    predicted_cross_messages: PredictedCrossMessages,
+    programs: &ProgramCatalog,
+    present_sender: impl Presenter,
+    select_promotion: impl FnMut(Placement, &MessageBody) -> bool,
+    choose_publications: impl FnMut(&[MessageBody]) -> Result<Vec<PublicationMode>, LeeError>,
+) -> Result<(PrivacyPreservingCircuitOutput, Proof), LeeError> {
+    sign_private_witnesses(&mut input);
+    privacy_preserving_transaction::circuit::execute_and_prove_with_cross_messages(
+        input,
+        predicted_cross_messages,
+        &with_signature_program(programs.clone()),
+        present_sender,
+        select_promotion,
+        choose_publications,
+    )
+}
+
+/// [`privacy_preserving_transaction::circuit::simulate_privacy_preserving_transaction`] after
+/// [`sign_private_witnesses`], with the signature program in the catalog.
+pub fn simulate_privacy_preserving_transaction(
+    input: &ProvingInput,
+    simulation: &Simulation,
+    programs: &ProgramCatalog,
+    signers: impl IntoIterator<Item = AccountId>,
+    present_sender: impl Presenter,
+    select_promotion: impl FnMut(Placement, &MessageBody) -> bool,
+) -> Result<Cycles, LeeError> {
+    let mut input = input.clone();
+    sign_private_witnesses(&mut input);
+    privacy_preserving_transaction::circuit::simulate_privacy_preserving_transaction(
+        &input,
+        simulation,
+        &with_signature_program(programs.clone()),
+        signers,
+        present_sender,
+        select_promotion,
+    )
 }
 
 pub fn no_seal(bodies: &[MessageBody]) -> Result<Vec<PublicationMode>, LeeError> {

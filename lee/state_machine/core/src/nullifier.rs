@@ -6,6 +6,7 @@ use crate::{
     Commitment, CommitmentPosition,
     account::{Account, AccountId},
     encryption::ViewingPublicKey,
+    signing_key::SigningKeyState,
 };
 
 const PRIVATE_ACCOUNT_ID_PREFIX: &[u8; 32] = b"/LEE/v0.3/AccountId/Private/\x00\x00\x00\x00";
@@ -28,13 +29,20 @@ pub struct NullifierPublicKey(pub [u8; 32]);
 
 impl AccountId {
     /// Derives an [`AccountId`] for a regular (non-PDA) private account from the nullifier and
-    /// viewing public keys.
+    /// viewing public keys and the account's initial signing key.
     #[must_use]
-    pub fn for_regular_private_account(npk: &NullifierPublicKey, vpk: &ViewingPublicKey) -> Self {
-        let mut bytes = [0_u8; 32 + 32 + ViewingPublicKey::LEN];
+    pub fn for_regular_private_account(
+        npk: &NullifierPublicKey,
+        vpk: &ViewingPublicKey,
+        initial_key: &SigningKeyState,
+    ) -> Self {
+        let mut bytes = [0_u8; 32 + 32 + ViewingPublicKey::LEN + 33];
+        let vpk_end = 64 + ViewingPublicKey::LEN;
         bytes[0..32].copy_from_slice(PRIVATE_ACCOUNT_ID_PREFIX);
         bytes[32..64].copy_from_slice(&npk.0);
-        bytes[64..].copy_from_slice(&vpk.to_bytes());
+        bytes[64..vpk_end].copy_from_slice(&vpk.to_bytes());
+        bytes[vpk_end] = initial_key.key_type;
+        bytes[vpk_end + 1..].copy_from_slice(&initial_key.key_commitment);
 
         Self::new(
             Impl::hash_bytes(&bytes)
@@ -42,12 +50,6 @@ impl AccountId {
                 .try_into()
                 .expect("Conversion should not fail"),
         )
-    }
-}
-
-impl From<(&NullifierPublicKey, &ViewingPublicKey)> for AccountId {
-    fn from((npk, vpk): (&NullifierPublicKey, &ViewingPublicKey)) -> Self {
-        Self::for_regular_private_account(npk, vpk)
     }
 }
 
@@ -174,7 +176,7 @@ impl Nullifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{account::Actor, program::MessageBody};
+    use crate::{account::Actor, program::MessageBody, signing_key::TEST_INITIAL_KEY};
 
     #[test]
     fn constructor_for_account_update() {
@@ -222,11 +224,11 @@ mod tests {
         let npk = NullifierPublicKey::from(&nsk);
         let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
         let expected_account_id = AccountId::new([
-            203, 97, 5, 246, 132, 104, 64, 225, 231, 194, 207, 247, 55, 126, 113, 106, 123, 83,
-            121, 172, 167, 51, 189, 170, 232, 91, 247, 94, 202, 15, 185, 98,
+            179, 80, 161, 135, 212, 8, 240, 184, 119, 242, 57, 18, 150, 150, 158, 228, 137, 159,
+            29, 238, 154, 62, 158, 201, 242, 49, 240, 50, 195, 33, 61, 124,
         ]);
 
-        let account_id = AccountId::for_regular_private_account(&npk, &vpk);
+        let account_id = AccountId::for_regular_private_account(&npk, &vpk, &TEST_INITIAL_KEY);
 
         assert_eq!(account_id, expected_account_id);
     }

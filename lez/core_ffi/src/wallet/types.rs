@@ -245,8 +245,8 @@ pub enum FfiAccountIdentityKind {
 /// An account identity used by `AccountManager`.
 ///
 /// Public PDAs and foreign and shared private PDAs require `authority` and `seed`, and
-/// `PublicForeign` requires `initial_key`; other kinds ignore them. Their account IDs are checked
-/// on import and derived on export.
+/// `PublicForeign` and `PrivateForeign` require `initial_key`; other kinds ignore them. Their
+/// account IDs are checked on import and derived on export.
 ///
 /// `PrivateOwned` and `PrivatePdaOwned` use the wallet's stored account data.
 /// Both are imported and exported as `PrivateOwned`.
@@ -459,8 +459,10 @@ impl From<AccountIdentity> for FfiAccountIdentity {
                 };
 
                 match &kind {
-                    PrivateAccountKind::Regular => Self {
+                    PrivateAccountKind::Regular { initial_key } => Self {
                         kind: FfiAccountIdentityKind::PrivateForeign,
+                        account_id: AccountId::for_private_account(&npk, &vpk, &kind).into(),
+                        initial_key: (*initial_key).into(),
                         ..identity
                     },
                     PrivateAccountKind::Pda {
@@ -591,12 +593,13 @@ impl TryFrom<&FfiAccountIdentity> for AccountIdentity {
                         seed: value.seed.into(),
                     }
                 } else {
-                    PrivateAccountKind::Regular
+                    PrivateAccountKind::Regular {
+                        initial_key: value.initial_key.into(),
+                    }
                 };
 
-                if matches!(kind, PrivateAccountKind::Pda { .. })
-                    && AccountId::from(value.account_id)
-                        != AccountId::for_private_account(&npk, &vpk, &kind)
+                if AccountId::from(value.account_id)
+                    != AccountId::for_private_account(&npk, &vpk, &kind)
                 {
                     return Err(FfiOperationError::InvalidAccountId);
                 }
@@ -724,8 +727,10 @@ mod tests {
         let vpk = ViewingPublicKey::from_seed(&[44; 32], &[54; 32]);
         let npk = (&nsk).into();
 
-        let private_reg_acc_id =
-            AccountId::for_private_account(&npk, &vpk, &PrivateAccountKind::Regular);
+        let regular = PrivateAccountKind::Regular {
+            initial_key: lee::signature::private_initial_key(&ask),
+        };
+        let private_reg_acc_id = AccountId::for_private_account(&npk, &vpk, &regular);
         let pda_authority = AccountId::new([46; 32]);
         let pda_seed = PdaSeed::new([47; 32]);
         let private_pda_acc_id = AccountId::for_private_account(
@@ -749,7 +754,7 @@ mod tests {
         let acc_identity_4 = AccountIdentity::PrivateForeign {
             npk,
             vpk: vpk.clone(),
-            kind: PrivateAccountKind::Regular,
+            kind: regular,
         };
         let acc_identity_5 = AccountIdentity::PrivateOwned(private_pda_acc_id);
         let acc_identity_6 = AccountIdentity::PrivateForeign {
@@ -846,32 +851,68 @@ mod tests {
     }
 
     #[test]
-    fn a_foreign_pda_address_is_filled_on_export_and_checked_on_import() {
-        let nsk = NullifierSecretKey::from(&AuthorizationSecretKey([43; 32]));
-        let npk: NullifierPublicKey = (&nsk).into();
+    fn a_foreign_private_address_is_filled_on_export_and_checked_on_import() {
+        let ask = AuthorizationSecretKey([43; 32]);
+        let npk: NullifierPublicKey = (&NullifierSecretKey::from(&ask)).into();
         let vpk = ViewingPublicKey::from_seed(&[44; 32], &[54; 32]);
-        let kind = PrivateAccountKind::Pda {
-            account_id: AccountId::new([46; 32]),
-            seed: PdaSeed::new([47; 32]),
-        };
-        let derived = AccountId::for_private_account(&npk, &vpk, &kind);
+        for (kind, expected_kind) in [
+            (
+                PrivateAccountKind::Regular {
+                    initial_key: lee::signature::private_initial_key(&ask),
+                },
+                FfiAccountIdentityKind::PrivateForeign,
+            ),
+            (
+                PrivateAccountKind::Pda {
+                    account_id: AccountId::new([46; 32]),
+                    seed: PdaSeed::new([47; 32]),
+                },
+                FfiAccountIdentityKind::PrivatePdaForeign,
+            ),
+        ] {
+            let derived = AccountId::for_private_account(&npk, &vpk, &kind);
+            let exported: FfiAccountIdentity = AccountIdentity::PrivateForeign {
+                npk,
+                vpk: vpk.clone(),
+                kind: kind.clone(),
+            }
+            .into();
 
-        let exported: FfiAccountIdentity = AccountIdentity::PrivateForeign {
+            assert_eq!(exported.kind, expected_kind);
+            assert_eq!(AccountId::from(exported.account_id), derived);
+
+            let mut contradictory: FfiAccountIdentity = AccountIdentity::PrivateForeign {
+                npk,
+                vpk: vpk.clone(),
+                kind,
+            }
+            .into();
+            contradictory.account_id.data[0] ^= 1;
+
+            assert_eq!(
+                AccountIdentity::try_from(&contradictory).unwrap_err(),
+                FfiOperationError::InvalidAccountId
+            );
+        }
+    }
+
+    #[test]
+    fn a_foreign_regular_account_with_another_initial_key_is_refused() {
+        let ask = AuthorizationSecretKey([43; 32]);
+        let npk: NullifierPublicKey = (&NullifierSecretKey::from(&ask)).into();
+        let vpk = ViewingPublicKey::from_seed(&[44; 32], &[54; 32]);
+        let mut mismatched: FfiAccountIdentity = AccountIdentity::PrivateForeign {
             npk,
-            vpk: vpk.clone(),
-            kind: kind.clone(),
+            vpk,
+            kind: PrivateAccountKind::Regular {
+                initial_key: lee::signature::private_initial_key(&ask),
+            },
         }
         .into();
-
-        assert_eq!(exported.kind, FfiAccountIdentityKind::PrivatePdaForeign);
-        assert_eq!(AccountId::from(exported.account_id), derived);
-
-        let mut contradictory: FfiAccountIdentity =
-            AccountIdentity::PrivateForeign { npk, vpk, kind }.into();
-        contradictory.account_id.data[0] ^= 1;
+        mismatched.initial_key.key_commitment.data[0] ^= 1;
 
         assert_eq!(
-            AccountIdentity::try_from(&contradictory).unwrap_err(),
+            AccountIdentity::try_from(&mismatched).unwrap_err(),
             FfiOperationError::InvalidAccountId
         );
     }

@@ -115,12 +115,12 @@ pub unsafe extern "C" fn wallet_ffi_create_account_private(
 
 /// Create a new private key node.
 ///
-/// Returns the nullifier public key (npk) and viewing public key (vpk) to share with
-/// senders, who address the node's account by them.
+/// Returns the nullifier public key (npk), viewing public key (vpk) and initial signing key to
+/// share with senders, who address the node's account by them.
 ///
 /// # Parameters
 /// - `handle`: Valid wallet handle
-/// - `out_keys`: Output pointer for the key data (npk + vpk)
+/// - `out_keys`: Output pointer for the key data (npk, vpk and initial key)
 ///
 /// # Returns
 /// - `Success` on successful creation
@@ -164,10 +164,12 @@ pub unsafe extern "C" fn wallet_ffi_create_private_accounts_key(
 
     let npk_bytes = key_chain.nullifier_public_key.0;
     let vpk_ffi_vec = key_chain.viewing_public_key.to_bytes().into();
+    let initial_key = key_chain.initial_signing_key();
 
     unsafe {
         (*out_keys).nullifier_public_key.data = npk_bytes;
         (*out_keys).viewing_public_key = vpk_ffi_vec;
+        (*out_keys).initial_key = initial_key.into();
     }
 
     FfiOperationError::Success

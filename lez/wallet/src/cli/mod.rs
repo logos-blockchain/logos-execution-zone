@@ -402,12 +402,15 @@ pub(crate) fn confirm(question: &str) -> Result<bool> {
 
 /// Parse a keys file exported by `wallet account show-keys`.
 ///
-/// The file format is two lines:
+/// The file format is three lines:
 /// - Line 1: npk as hex (64 chars, 32 bytes).
 /// - Line 2: vpk as hex (2368 chars, 1184 bytes).
+/// - Line 3: initial key as hex (66 chars, 33 bytes).
 ///
-/// Returns `(npk, vpk)`.
-pub fn read_keys_file(path: &str) -> Result<(NullifierPublicKey, ViewingPublicKey)> {
+/// Returns `(npk, vpk, initial_key)`.
+pub fn read_keys_file(
+    path: &str,
+) -> Result<(NullifierPublicKey, ViewingPublicKey, SigningKeyState)> {
     let content = std::fs::read_to_string(path).with_context(|| {
         format!("wallet::cli::read_keys_file: failed to read keys file: {path}")
     })?;
@@ -418,11 +421,17 @@ pub fn read_keys_file(path: &str) -> Result<(NullifierPublicKey, ViewingPublicKe
     let vpk_hex = lines.next().ok_or_else(|| {
         anyhow::anyhow!("wallet::cli::read_keys_file: keys file is missing vpk (line 2)")
     })?;
-    decode_npk_vpk(npk_hex.trim(), vpk_hex.trim())
+    let initial_key_hex = lines.next().ok_or_else(|| {
+        anyhow::anyhow!("wallet::cli::read_keys_file: keys file is missing initial key (line 3)")
+    })?;
+    let (npk, vpk) = decode_npk_vpk(npk_hex.trim(), vpk_hex.trim())?;
+    let initial_key = SigningKeyState::from_str(initial_key_hex.trim())
+        .map_err(|err| anyhow::anyhow!("initial key must be a hex key state: {err}"))?;
+    Ok((npk, vpk, initial_key))
 }
 
-// The destination a command names: an account, a private account's public keys or a keys file
-// holding them, or the initial key of a public account not used yet.
+// The destination a command names: an account, a private account's npk, vpk and initial key or a
+// keys file holding them, or the initial key alone of a public account not used yet.
 pub(crate) fn destination(
     storage: &Storage,
     account: Option<CliAccountMention>,
@@ -431,28 +440,33 @@ pub(crate) fn destination(
     keys_file: Option<String>,
     initial_key: Option<SigningKeyState>,
 ) -> Result<AccountIdentity> {
-    if let Some(initial_key) = initial_key {
-        return AccountIdentity::public_foreign(initial_key)
-            .context("The recipient's key is not an initial key: it names no account");
-    }
-    let (npk, vpk) = match (account, npk, vpk, keys_file) {
-        (Some(account), None, None, None) => return account.unsigned(storage),
-        (None, Some(npk), Some(vpk), None) => decode_npk_vpk(&npk, &vpk)?,
-        (None, None, None, Some(path)) => read_keys_file(&path)?,
-        (None, None, None, None) => {
+    let (npk, vpk, initial_key) = match (account, npk, vpk, keys_file, initial_key) {
+        (None, None, None, None, Some(initial_key)) => {
+            return AccountIdentity::public_foreign(initial_key)
+                .context("The recipient's key is not an initial key: it names no account");
+        }
+        (Some(account), None, None, None, None) => return account.unsigned(storage),
+        (None, Some(npk), Some(vpk), None, Some(initial_key)) => {
+            let (npk, vpk) = decode_npk_vpk(&npk, &vpk)?;
+            (npk, vpk, initial_key)
+        }
+        (None, None, None, Some(path), None) => read_keys_file(&path)?,
+        (None, None, None, None, None) => {
             anyhow::bail!("Provide either account account_id of receiver or their public keys")
         }
-        (_, Some(_), None, _) | (_, None, Some(_), _) => {
+        (_, Some(_), None, _, _)
+        | (_, None, Some(_), _, _)
+        | (None, Some(_), Some(_), None, None) => {
             anyhow::bail!("List of public keys is uncomplete")
         }
-        (Some(_), _, _, _) | (None, Some(_), Some(_), Some(_)) => anyhow::bail!(
+        (Some(_), _, _, _, _) | (None, _, _, Some(_), _) => anyhow::bail!(
             "Provide only one variant: either account account_id of receiver or their public keys"
         ),
     };
     Ok(AccountIdentity::PrivateForeign {
         npk,
         vpk,
-        kind: PrivateAccountKind::Regular,
+        kind: PrivateAccountKind::Regular { initial_key },
     })
 }
 
@@ -483,7 +497,7 @@ pub fn read_mnemonic_from_stdin() -> Result<Mnemonic> {
 
 #[cfg(test)]
 mod tests {
-    use lee_core::encryption::MlKem768EncapsulationKey;
+    use lee_core::{encryption::MlKem768EncapsulationKey, signing_key::TEST_INITIAL_KEY};
 
     use super::*;
 
@@ -498,11 +512,16 @@ mod tests {
         // Simulate what `wallet account show-keys` writes.
         std::fs::write(
             &path,
-            format!("{}\n{}\n", hex::encode(npk), hex::encode(vpk.clone())),
+            format!(
+                "{}\n{}\n{TEST_INITIAL_KEY}\n",
+                hex::encode(npk),
+                hex::encode(vpk.clone())
+            ),
         )
         .unwrap();
 
-        let (parsed_npk, parsed_vpk) = read_keys_file(path.to_str().unwrap()).unwrap();
+        let (parsed_npk, parsed_vpk, parsed_initial_key) =
+            read_keys_file(path.to_str().unwrap()).unwrap();
 
         assert_eq!(
             parsed_npk.0, npk,
@@ -512,6 +531,27 @@ mod tests {
             parsed_vpk.to_bytes(),
             vpk,
             "vpk must round-trip through the keys file"
+        );
+        assert_eq!(parsed_initial_key, TEST_INITIAL_KEY);
+    }
+
+    #[test]
+    fn read_keys_file_missing_initial_key_returns_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("two_lines.keys");
+        let vpk = MlKem768EncapsulationKey::from_seed(&[42; 32], &[43; 32]).to_bytes();
+        std::fs::write(
+            &path,
+            format!("{}\n{}\n", hex::encode([0xab_u8; 32]), hex::encode(vpk)),
+        )
+        .unwrap();
+
+        let result = read_keys_file(path.to_str().unwrap());
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("missing initial key")
         );
     }
 
@@ -533,7 +573,7 @@ mod tests {
     fn read_keys_file_invalid_hex_returns_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("badhex.keys");
-        std::fs::write(&path, "not-hex\nalso-not-hex\n").unwrap();
+        std::fs::write(&path, "not-hex\nalso-not-hex\nnor-this\n").unwrap();
 
         let result = read_keys_file(path.to_str().unwrap());
         assert!(result.is_err(), "invalid hex must return an error");
@@ -550,11 +590,15 @@ mod tests {
         // Extra blank lines around the data should be tolerated.
         std::fs::write(
             &path,
-            format!("\n{}\n\n{}\n\n", hex::encode(npk), hex::encode(vpk)),
+            format!(
+                "\n{}\n\n{}\n\n{TEST_INITIAL_KEY}\n\n",
+                hex::encode(npk),
+                hex::encode(vpk)
+            ),
         )
         .unwrap();
 
-        let (parsed_npk, parsed_vpk) = read_keys_file(path.to_str().unwrap()).unwrap();
+        let (parsed_npk, parsed_vpk, _) = read_keys_file(path.to_str().unwrap()).unwrap();
         assert_eq!(parsed_npk.0, npk);
         assert_eq!(parsed_vpk.to_bytes(), vpk);
     }
@@ -567,7 +611,11 @@ mod tests {
         let (npk_hex, vpk_hex) = (hex::encode(npk.0), hex::encode(vpk.to_bytes()));
         let dir = tempfile::tempdir().unwrap();
         let keys_path = dir.path().join("recipient.keys");
-        std::fs::write(&keys_path, format!("{npk_hex}\n{vpk_hex}\n")).unwrap();
+        std::fs::write(
+            &keys_path,
+            format!("{npk_hex}\n{vpk_hex}\n{TEST_INITIAL_KEY}\n"),
+        )
+        .unwrap();
         let keys_file = keys_path.to_str().unwrap().to_owned();
         let account_id = lee::AccountId::new([4; 32]);
         let initial_key =
@@ -578,16 +626,18 @@ mod tests {
         let foreign = AccountIdentity::PrivateForeign {
             npk,
             vpk,
-            kind: PrivateAccountKind::Regular,
+            kind: PrivateAccountKind::Regular {
+                initial_key: TEST_INITIAL_KEY,
+            },
         };
 
-        for (account, npk, vpk, keys, public, expected) in [
+        for (account, npk, vpk, keys, key, expected) in [
             (
                 None,
                 Some(&npk_hex),
                 Some(&vpk_hex),
                 None,
-                None,
+                Some(TEST_INITIAL_KEY),
                 foreign.clone(),
             ),
             (None, None, None, Some(&keys_file), None, foreign),
@@ -622,17 +672,26 @@ mod tests {
                 npk.cloned(),
                 vpk.cloned(),
                 keys.cloned(),
-                public,
+                key,
             );
             assert_eq!(named.unwrap(), expected);
         }
 
         // Missing, incomplete or competing material names no destination.
-        for (account, npk, vpk, keys) in [
-            (None, None, None, None),
-            (None, Some(&npk_hex), None, None),
-            (mention("Public"), Some(&npk_hex), Some(&vpk_hex), None),
-            (mention("Public"), None, None, Some(&keys_file)),
+        for (account, npk, vpk, keys, key) in [
+            (None, None, None, None, None),
+            (None, Some(&npk_hex), None, None, Some(TEST_INITIAL_KEY)),
+            (None, Some(&npk_hex), Some(&vpk_hex), None, None),
+            (None, None, None, Some(&keys_file), Some(TEST_INITIAL_KEY)),
+            (
+                mention("Public"),
+                Some(&npk_hex),
+                Some(&vpk_hex),
+                None,
+                Some(TEST_INITIAL_KEY),
+            ),
+            (mention("Public"), None, None, Some(&keys_file), None),
+            (mention("Public"), None, None, None, Some(initial_key)),
         ] {
             assert!(
                 destination(
@@ -641,7 +700,7 @@ mod tests {
                     npk.cloned(),
                     vpk.cloned(),
                     keys.cloned(),
-                    None
+                    key
                 )
                 .is_err()
             );

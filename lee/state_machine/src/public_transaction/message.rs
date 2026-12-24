@@ -102,16 +102,16 @@ mod tests {
     use hex_literal::hex;
     use lee_core::{
         account::{AccountId, Actor, Nonce},
-        signing_key::{KeyType, SigningKeyState},
+        signing_key::SigningKeyState,
     };
     use sha2::{Digest as _, Sha256};
 
     use super::{Message, PREFIX};
-    use crate::Authority;
+    use crate::{Authority, signature::KeyType};
 
     fn key(commitment: u8) -> SigningKeyState {
         SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: KeyType::Schnorr.into(),
             key_commitment: [commitment; 32],
         }
     }

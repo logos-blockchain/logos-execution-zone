@@ -58,18 +58,19 @@ pub mod tests {
         encryption::{Ciphertext, ViewingPublicKey},
         execution_state::{Boundary, PublicExecutionContext},
         program::{PdaSeed, ValidityWindows},
-        signing_key::{KeyType, SigningKeyState},
+        signing_key::SigningKeyState,
     };
     use sha2::{Digest as _, Sha256};
 
     use super::{EncryptedNote, KEYED_PREFIX, Message, PREFIX};
     use crate::{
-        Authority, PublicAccountEvidence, public_transaction, transaction_message::hash_with_keys,
+        Authority, PublicAccountEvidence, public_transaction, signature::KeyType,
+        transaction_message::hash_with_keys,
     };
 
     fn key(commitment: u8) -> SigningKeyState {
         SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: KeyType::Schnorr.into(),
             key_commitment: [commitment; 32],
         }
     }
@@ -100,10 +101,18 @@ pub mod tests {
         let nonces =
             BTreeMap::from([1, 2, 3].map(|tag| (AccountId::new([tag; 32]), Nonce(tag.into()))));
 
-        let account_id2 = lee_core::account::AccountId::for_regular_private_account(&npk2, &vpk);
+        let account_id2 = lee_core::account::AccountId::for_regular_private_account(
+            &npk2,
+            &vpk,
+            &lee_core::signing_key::TEST_INITIAL_KEY,
+        );
         let commitment = Commitment::new(&account_id2, &account2);
 
-        let account_id1 = lee_core::account::AccountId::for_regular_private_account(&npk1, &vpk);
+        let account_id1 = lee_core::account::AccountId::for_regular_private_account(
+            &npk1,
+            &vpk,
+            &lee_core::signing_key::TEST_INITIAL_KEY,
+        );
         let old_commitment = Commitment::new(&account_id1, &account1);
         let nullifier = Nullifier::for_account_update(&old_commitment, &nsk1);
 

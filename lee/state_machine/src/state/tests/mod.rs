@@ -20,6 +20,7 @@ use lee_core::{
         BlockValidityWindow, MessageEnvelope, PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramEvent,
         ProgramId, SyncMessage, TimestampValidityWindow, TransactionEvent,
     },
+    signing_key::signature_program_id,
 };
 use program_loader_core::{LoaderActorState as _, ProgramSegment};
 use test_guest_core::{ForgeField, Script};
@@ -29,7 +30,6 @@ use crate::{
     ProvingInput, PublicAccountEvidence, PublicExecutionContext, PublicTransaction,
     SenderPresentation, Simulation, V03State,
     error::{InvalidProgramBehaviorError, LeeError},
-    execute_and_prove, execute_and_prove_with_cross_messages,
     privacy_preserving_transaction::{
         PrivacyPreservingTransaction,
         circuit::{ProgramCatalog, Proof},
@@ -37,7 +37,10 @@ use crate::{
     },
     program::Program,
     public_transaction,
-    test_utils::{TestSigner, privacy_witness_for, signer_nonces, witness_for},
+    test_utils::{
+        TestSigner, execute_and_prove, execute_and_prove_with_cross_messages, privacy_witness_for,
+        signer_nonces, witness_for,
+    },
 };
 
 mod chained_calls;
@@ -50,6 +53,7 @@ mod key_rotation;
 mod native_transfer;
 mod pending_messages;
 mod privacy_preserving;
+mod private_signers;
 mod public_program_rules;
 mod publications;
 mod recovery_bindings;
@@ -69,14 +73,30 @@ impl V03State {
             crate::test_methods::flash_swap_callback(),
         ])
         .with_programs_at([(TWIN, crate::test_methods::scripted(), true)])
+        .with_signature_program()
     }
 
+    /// The state holding `account`, and the signature program its signer runs.
     #[must_use]
-    pub fn with_private_account(mut self, keys: &TestPrivateKeys, account: &Account) -> Self {
-        let account_id = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+    pub fn with_private_account(self, keys: &TestPrivateKeys, account: &Account) -> Self {
+        let mut state = self.with_signature_program();
+        let account_id = keys.account_id();
         let commitment = Commitment::new(&account_id, account);
-        self.private_state.0.extend(&[commitment]);
-        self
+        state.private_state.0.extend(&[commitment]);
+        state
+    }
+
+    /// The state with the signature program, which runs each private signer's authorization.
+    #[must_use]
+    pub fn with_signature_program(self) -> Self {
+        if self.get_program_image_id(signature_program_id()).is_some() {
+            return self;
+        }
+        self.with_programs_at([(
+            signature_program_id(),
+            crate::test_utils::signature_program(),
+            true,
+        )])
     }
 }
 
@@ -377,8 +397,7 @@ fn shielded_balance_transfer_for_tests(
 ) -> PrivacyPreservingTransaction {
     let sender_id = sender_keys.account_id();
     let sender = Actor::native_balance(sender_id);
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
 
     let proven = execute_and_prove(
         ProvingInput {
@@ -414,10 +433,9 @@ fn private_balance_transfer_for_tests(
     balance_to_move: u128,
     state: &V03State,
 ) -> PrivacyPreservingTransaction {
-    let sender_id = AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_id = sender_keys.account_id();
     let sender_commitment = Commitment::new(&sender_id, sender_private_account);
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
 
     let proven = execute_and_prove(
         ProvingInput {
@@ -454,7 +472,7 @@ fn deshielded_balance_transfer_for_tests(
     balance_to_move: u128,
     state: &V03State,
 ) -> PrivacyPreservingTransaction {
-    let sender_id = AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_id = sender_keys.account_id();
     let sender_commitment = Commitment::new(&sender_id, sender_private_account);
     let recipient = Actor::native_balance(*recipient_account_id);
 

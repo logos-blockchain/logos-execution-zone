@@ -24,12 +24,12 @@ use lee::{
     program::Program,
     public_transaction as putx,
     signature::PublicAccountSecret,
-    test_utils::{TestSigner, privacy_witness_for},
+    test_utils::{TestSigner, authorized_key, privacy_witness_for},
 };
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, MembershipProof, NullifierPublicKey,
-    NullifierSecretKey, NullifierWitness, PrivateWitness, RegularKey, RootCall, WitnessKind,
-    account::Nonce, encryption::ViewingPublicKey, execution_state::TransactionEntry,
+    NullifierSecretKey, NullifierWitness, PrivateWitness, RootCall, WitnessKind, account::Nonce,
+    encryption::ViewingPublicKey, execution_state::TransactionEntry,
 };
 use sequencer_core::config::{ChannelParams, DepositRecipient, GenesisAction};
 use test_fixtures::{
@@ -249,7 +249,11 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
     let sender_nsk = NullifierSecretKey::from(&sender_ask);
     let sender_vpk = ViewingPublicKey::from_seed(&[99_u8; 32], &[100_u8; 32]);
     let sender_npk = NullifierPublicKey::from(&sender_nsk);
-    let sender_id = AccountId::for_regular_private_account(&sender_npk, &sender_vpk);
+    let sender_id = AccountId::for_regular_private_account(
+        &sender_npk,
+        &sender_vpk,
+        &lee::signature::private_initial_key(&sender_ask),
+    );
     let sender_account = Account {
         nonce: Nonce(0xdead_beef),
         ..Account::funded(100)
@@ -258,7 +262,11 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
     let recipient_nsk = NullifierSecretKey::from(&recipient_ask);
     let recipient_vpk = ViewingPublicKey::from_seed(&[101_u8; 32], &[102_u8; 32]);
     let recipient_npk = NullifierPublicKey::from(&recipient_nsk);
-    let recipient_id = AccountId::for_regular_private_account(&recipient_npk, &recipient_vpk);
+    let recipient_id = AccountId::for_regular_private_account(
+        &recipient_npk,
+        &recipient_vpk,
+        &lee::signature::private_initial_key(&recipient_ask),
+    );
 
     let balance_to_move: u128 = 1;
     let proof: MembershipProof = (
@@ -268,7 +276,8 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
             214, 38, 194, 216, 67, 56, 251, 208, 226, 0, 117, 149, 39,
         ]],
     );
-    let (output, proof) = circuit::execute_and_prove(
+    let sender_key = authorized_key(&sender_ask, &sender_account);
+    let (output, proof) = lee::test_utils::execute_and_prove(
         ProvingInput {
             claims: Vec::new(),
             root: TransactionEntry::Sync(RootCall {
@@ -284,7 +293,10 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
                 PrivateWitness {
                     vpk: sender_vpk,
                     random_seed: [0; 32],
-                    kind: WitnessKind::Regular(RegularKey::Authorized(sender_ask)),
+                    kind: WitnessKind::Regular {
+                        initial_key: lee::signature::private_initial_key(&sender_ask),
+                        key: sender_key,
+                    },
                     nullifier: NullifierWitness::Update {
                         account: sender_account,
                         membership_proof: proof,
@@ -297,7 +309,10 @@ fn build_privacy_transaction() -> PrivacyPreservingTransaction {
                 PrivateWitness {
                     vpk: recipient_vpk,
                     random_seed: [0; 32],
-                    kind: WitnessKind::Regular(RegularKey::Authorized(recipient_ask)),
+                    kind: WitnessKind::Regular {
+                        initial_key: lee::signature::private_initial_key(&recipient_ask),
+                        key: authorized_key(&recipient_ask, &Account::default()),
+                    },
                     nullifier: NullifierWitness::Init {
                         commitment_root: DUMMY_COMMITMENT_HASH,
                     },

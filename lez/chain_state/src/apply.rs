@@ -876,8 +876,7 @@ mod tests {
         test_utils::{TestPrivateKeys, TestSigner, no_seal, update_witness, witness_for_zone},
     };
     use lee_core::{
-        EphemeralSecretKey, PrivateAccountKind, PublicationMode, Recipient, RecipientEncryption,
-        SenderPresentation,
+        EphemeralSecretKey, PublicationMode, Recipient, RecipientEncryption, SenderPresentation,
         account::Nonce,
         native_token,
         program::{ProgramEvent, Publication, Response, SYSTEM_UPGRADER_ACCOUNT_ID},
@@ -1857,7 +1856,7 @@ mod tests {
         let membership_proof = state
             .get_proof_for_commitment(&lee_core::Commitment::new(&keys.account_id(), funded))
             .expect("the sender's commitment is in state");
-        let (output, proof) = lee::execute_and_prove(
+        let (output, proof) = lee::test_utils::execute_and_prove(
             lee::ProvingInput {
                 claims: Vec::new(),
                 root: TransactionEntry::Sync(RootCall {
@@ -1881,7 +1880,7 @@ mod tests {
                         recipient: Recipient {
                             npk: keys.npk(),
                             vpk: keys.vpk(),
-                            kind: PrivateAccountKind::Regular,
+                            kind: keys.regular_kind(),
                             opening: Some(ALIAS_OPENING),
                         },
                         esk: EphemeralSecretKey([1; 32]),
@@ -1944,7 +1943,7 @@ mod tests {
         let membership_proof = state
             .get_proof_for_commitment(&lee_core::Commitment::new(&keys.account_id(), funded))
             .expect("the sender's commitment is in state");
-        let (output, proof) = lee::execute_and_prove(
+        let (output, proof) = lee::test_utils::execute_and_prove(
             lee::ProvingInput {
                 claims: Vec::new(),
                 root: TransactionEntry::Sync(RootCall {
@@ -1964,7 +1963,7 @@ mod tests {
                     recipient: Recipient {
                         npk: keys.npk(),
                         vpk: keys.vpk(),
-                        kind: PrivateAccountKind::Regular,
+                        kind: keys.regular_kind(),
                         opening: Some(ALIAS_OPENING),
                     },
                     esk: EphemeralSecretKey([1; 32]),
@@ -2090,7 +2089,7 @@ mod tests {
         let membership_proof = state
             .get_proof_for_commitment(&lee_core::Commitment::new(&keys.account_id(), funded))
             .expect("the sender's commitment is in state");
-        let (output, proof) = lee::execute_and_prove(
+        let (output, proof) = lee::test_utils::execute_and_prove(
             lee::ProvingInput {
                 root: TransactionEntry::Sync(root),
                 claims: Vec::new(),
@@ -2106,7 +2105,7 @@ mod tests {
                     recipient: Recipient {
                         npk: keys.npk(),
                         vpk: keys.vpk(),
-                        kind: PrivateAccountKind::Regular,
+                        kind: keys.regular_kind(),
                         opening: Some(ALIAS_OPENING),
                     },
                     esk: EphemeralSecretKey([1; 32]),

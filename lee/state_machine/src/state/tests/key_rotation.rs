@@ -775,6 +775,22 @@ fn privacy_a_charged_revert_falls_back_to_the_fee_but_rotates_the_signers_key_an
         account.data.actor_state(signature_program_id()),
         &key_at(&signer, 1)
     );
+    // The private payer's fallback pays the fee and keeps its rotation.
+    let payer_after = crate::test_utils::rotated(
+        Account {
+            nonce: payer_account
+                .nonce
+                .private_account_nonce_increment(&payer.nsk()),
+            ..Account::funded(100 - FEE)
+        },
+        &payer.ask,
+        1,
+    );
+    assert!(
+        state
+            .get_proof_for_commitment(&Commitment::new(&payer.account_id(), &payer_after))
+            .is_some()
+    );
     assert_eq!(
         state.get_account_by_id(recipient).data.native_balance(),
         Ok(0)

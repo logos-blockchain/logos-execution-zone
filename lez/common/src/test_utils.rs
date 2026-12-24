@@ -13,12 +13,9 @@ use lee::test_utils::{TestSigner, signer_nonces, witness_for};
 use lee::{Account, V03State, ValidatedStateDiff};
 use lee::{
     AccountId, Actor,
-    signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, public_account_id},
+    signature::{INITIAL_KEY_TYPE, KeyType, PublicAccountSecret, Signer, public_account_id},
 };
-use lee_core::{
-    account::Nonce,
-    signing_key::{KeyType, RotationCount},
-};
+use lee_core::{account::Nonce, signing_key::RotationCount};
 
 use crate::{
     HashType,

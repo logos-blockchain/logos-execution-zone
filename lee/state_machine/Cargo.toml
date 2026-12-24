@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 lee_core = { workspace = true, features = ["host"] }
+signature_schemes.workspace = true
 program_loader_core.workspace = true
 
 anyhow.workspace = true

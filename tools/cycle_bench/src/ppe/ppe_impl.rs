@@ -14,11 +14,12 @@ use lee::{
     error::LeeError,
     execute_and_prove_with_stats,
     privacy_preserving_transaction::circuit::{ProgramCatalog, Proof},
+    signature::{INITIAL_KEY_TYPE, PrivateSigner},
 };
 use lee_core::{
     AuthorizationSecretKey, DUMMY_COMMITMENT_HASH, DummyInput, DummyOutput, EncryptedNote,
     EphemeralSecretKey, FeeTransfer, MessageWitness, NullifierPublicKey, NullifierSecretKey,
-    NullifierWitness, PrivacyPreservingCircuitOutput, PrivateAccountKind, PrivateWitness,
+    NullifierWitness, PrivacyPreservingCircuitOutput, PrivateAuthorization, PrivateWitness,
     PublicationMode, Recipient, RecipientEncryption, RegularKey, RootCall, SharedSecretKey,
     WitnessKind,
     account::{Account, AccountId, Actor},
@@ -26,6 +27,7 @@ use lee_core::{
     execution_state::TransactionEntry,
     native_token::{self, NATIVE_TOKEN_PROGRAM_ID},
     program::{MessageBody, SyncMessage},
+    signing_key::{RotationCount, signature_program_id},
 };
 use rand::{RngCore as _, rngs::OsRng};
 use risc0_zkvm::SessionStats;
@@ -77,31 +79,80 @@ fn timed(
 }
 
 // A private account keyed off `tag`, as `(its id, a witness for it)`. With `account`, the witness
-// spends that pre-state under the account's credential; the membership proof is a placeholder,
-// which proving never checks against a commitment tree.
+// spends that pre-state and signs, unsigned until [`signed`]; the membership proof is a
+// placeholder, which proving never checks against a commitment tree.
 fn private_account(tag: u8, account: Option<Account>) -> (AccountId, PrivateWitness) {
     let ask = AuthorizationSecretKey([tag; 32]);
     let npk = NullifierPublicKey::from(&NullifierSecretKey::from(&ask));
     let vpk = ViewingPublicKey::from_seed(&[tag; 32], &[tag.wrapping_add(1); 32]);
-    let account_id = AccountId::for_regular_private_account(&npk, &vpk);
-    let nullifier = account.map_or(
-        NullifierWitness::Init {
-            commitment_root: DUMMY_COMMITMENT_HASH,
-        },
-        |account| NullifierWitness::Update {
-            account,
-            membership_proof: (0, Vec::new()),
+    let initial_key = lee::signature::private_initial_key(&ask);
+    let account_id = AccountId::for_regular_private_account(&npk, &vpk, &initial_key);
+    let nsk = NullifierSecretKey::from(&ask);
+    let (nullifier, key) = account.map_or(
+        (
+            NullifierWitness::Init {
+                commitment_root: DUMMY_COMMITMENT_HASH,
+            },
+            RegularKey::Nullifying(nsk),
+        ),
+        |account| {
+            (
+                NullifierWitness::Update {
+                    account,
+                    membership_proof: (0, Vec::new()),
+                },
+                RegularKey::Authorized {
+                    nsk,
+                    auth: PrivateAuthorization {
+                        auth_data: Vec::new(),
+                        next: signer(tag).next(),
+                    },
+                },
+            )
         },
     );
     let witness = PrivateWitness {
         vpk,
         random_seed: [0; 32],
-        kind: WitnessKind::Regular(RegularKey::Authorized(ask)),
+        kind: WitnessKind::Regular { initial_key, key },
         nullifier,
         address_openings: BTreeSet::new(),
         signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
     };
     (account_id, witness)
+}
+
+// The signer of `private_account(tag, ..)`'s first spend.
+fn signer(tag: u8) -> PrivateSigner {
+    PrivateSigner::new(
+        &AuthorizationSecretKey([tag; 32]),
+        RotationCount(0),
+        INITIAL_KEY_TYPE,
+        INITIAL_KEY_TYPE,
+    )
+}
+
+// Signs each signing witness of `input` as `private_account(tag, ..)`'s first spend.
+fn signed(mut input: ProvingInput, tag: u8) -> ProvingInput {
+    let digest = input.private_authorization_digest();
+    for witness in &mut input.private_witnesses {
+        if let WitnessKind::Regular {
+            key: RegularKey::Authorized { auth, .. } | RegularKey::FeeOnly { auth, .. },
+            ..
+        } = &mut witness.kind
+        {
+            auth.auth_data = signer(tag).auth_data(&digest);
+        }
+    }
+    input
+}
+
+// `catalog` with the signature program, which runs a private signer's authorization.
+fn with_signature_program(mut catalog: ProgramCatalog) -> ProgramCatalog {
+    catalog.programs.extend(
+        ProgramCatalog::from([(signature_program_id(), programs::signature_program())]).programs,
+    );
+    catalog
 }
 
 fn proving_input(
@@ -263,7 +314,7 @@ fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
         recipient: Recipient {
             npk: NullifierPublicKey::from(&nsk),
             vpk: sender_witness.vpk.clone(),
-            kind: PrivateAccountKind::Regular,
+            kind: sender_witness.kind.account_kind(),
             opening: Some(ALIAS_OPENING),
         },
         esk,
@@ -290,25 +341,28 @@ fn prove_fee_transfer(case: FeeCase) -> anyhow::Result<Proven> {
     ];
 
     Ok(execute_and_prove_with_stats(
-        ProvingInput {
-            fee,
-            recoveries,
-            ciphertext_padding: Some(CIPHERTEXT_PAD),
-            ..proving_input(
-                TransactionEntry::Sync(RootCall {
-                    to: Actor::native_balance(sender_id),
-                    message: to_vec(&native_token::Message::Transfer {
-                        to: RECIPIENT_ID,
-                        amount: AMOUNT_TO_TRANSFER,
-                    })?,
-                }),
-                public_actors,
-                HashSet::new(),
-                vec![sender_witness],
-            )
-        },
+        signed(
+            ProvingInput {
+                fee,
+                recoveries,
+                ciphertext_padding: Some(CIPHERTEXT_PAD),
+                ..proving_input(
+                    TransactionEntry::Sync(RootCall {
+                        to: Actor::native_balance(sender_id),
+                        message: to_vec(&native_token::Message::Transfer {
+                            to: RECIPIENT_ID,
+                            amount: AMOUNT_TO_TRANSFER,
+                        })?,
+                    }),
+                    public_actors,
+                    HashSet::new(),
+                    vec![sender_witness],
+                )
+            },
+            TAG,
+        ),
         &Simulation::default(),
-        &ProgramCatalog::default(),
+        &with_signature_program(ProgramCatalog::default()),
         |_| SenderPresentation::Blinded(ALIAS_OPENING),
         |_, _| false,
         no_seal,
@@ -324,11 +378,12 @@ pub fn run_scripted_transfers(depth: u32) -> PpeBenchResult {
 }
 
 fn prove_scripted_transfers(num_transfers: u32) -> anyhow::Result<Proven> {
+    const TAG: u8 = 3;
     let scripted = test_programs::scripted();
     let scripted_id = AccountId::for_test_program(scripted.id());
-    let catalog = ProgramCatalog::from([(scripted_id, scripted)]);
+    let catalog = with_signature_program(ProgramCatalog::from([(scripted_id, scripted)]));
     let (sender_id, sender_witness) = private_account(
-        3,
+        TAG,
         Some(Account::default().with_actor_state(
             NATIVE_TOKEN_PROGRAM_ID,
             native_token::encode_balance(SENDER_BALANCE),
@@ -348,14 +403,17 @@ fn prove_scripted_transfers(num_transfers: u32) -> anyhow::Result<Proven> {
         (0..num_transfers).fold(Script::default(), |script, _| script.send(transfer.clone()));
 
     Ok(execute_and_prove_with_stats(
-        proving_input(
-            TransactionEntry::Sync(RootCall {
-                to: Actor::new(sender_id, scripted_id),
-                message: to_vec(&script)?,
-            }),
-            vec![(Actor::native_balance(RECIPIENT_ID), lee::Authority::None)],
-            HashSet::new(),
-            vec![sender_witness],
+        signed(
+            proving_input(
+                TransactionEntry::Sync(RootCall {
+                    to: Actor::new(sender_id, scripted_id),
+                    message: to_vec(&script)?,
+                }),
+                vec![(Actor::native_balance(RECIPIENT_ID), lee::Authority::None)],
+                HashSet::new(),
+                vec![sender_witness],
+            ),
+            TAG,
         ),
         &Simulation::default(),
         &catalog,

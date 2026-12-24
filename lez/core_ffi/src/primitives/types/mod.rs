@@ -3,11 +3,8 @@ use core::slice;
 use common::HashType;
 use lee::{AccountId, FeeDeclaration, ProgramId, PublicKey, SharedSecretKey, Signature};
 use lee_core::{
-    NullifierPublicKey,
-    account::Nonce,
-    encryption::MlKem768EncapsulationKey,
-    program::PdaSeed,
-    signing_key::{KeyType, SigningKeyState},
+    NullifierPublicKey, account::Nonce, encryption::MlKem768EncapsulationKey, program::PdaSeed,
+    signing_key::SigningKeyState,
 };
 use sequencer_core::event_filter::Selector;
 
@@ -217,6 +214,8 @@ pub struct FfiPrivateAccountKeys {
     pub nullifier_public_key: FfiBytes32,
     /// Viewing public key (ML-KEM-768 encapsulation key, 1184 bytes).
     pub viewing_public_key: FfiVecU8,
+    /// Initial signing key of a regular account.
+    pub initial_key: FfiSigningKeyState,
 }
 
 impl Default for FfiPrivateAccountKeys {
@@ -224,6 +223,7 @@ impl Default for FfiPrivateAccountKeys {
         Self {
             nullifier_public_key: FfiBytes32 { data: [0; 32] },
             viewing_public_key: Vec::new().into(),
+            initial_key: FfiSigningKeyState::default(),
         }
     }
 }
@@ -246,6 +246,11 @@ impl FfiPrivateAccountKeys {
     #[must_use]
     pub const fn npk(&self) -> lee_core::NullifierPublicKey {
         lee_core::NullifierPublicKey(self.nullifier_public_key.data)
+    }
+
+    #[must_use]
+    pub fn initial_key(&self) -> SigningKeyState {
+        self.initial_key.into()
     }
 
     pub fn vpk(&self) -> Result<lee_core::encryption::ViewingPublicKey, PrimitiveOperationStatus> {
@@ -394,19 +399,12 @@ impl From<FfiFeeDeclaration> for FeeDeclaration {
     }
 }
 
-/// A signing key's type.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub enum FfiKeyType {
-    #[default]
-    Schnorr = 0,
-}
-
 /// A signing key's type and 32-byte commitment.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct FfiSigningKeyState {
-    pub key_type: FfiKeyType,
+    /// The key type's byte: 0 for Schnorr.
+    pub key_type: u8,
     pub key_commitment: FfiBytes32,
 }
 
@@ -418,9 +416,7 @@ impl From<SigningKeyState> for FfiSigningKeyState {
         } = value;
 
         Self {
-            key_type: match key_type {
-                KeyType::Schnorr => FfiKeyType::Schnorr,
-            },
+            key_type,
             key_commitment: key_commitment.into(),
         }
     }
@@ -434,9 +430,7 @@ impl From<FfiSigningKeyState> for SigningKeyState {
         } = value;
 
         Self {
-            key_type: match key_type {
-                FfiKeyType::Schnorr => KeyType::Schnorr,
-            },
+            key_type,
             key_commitment: key_commitment.into(),
         }
     }
@@ -457,6 +451,7 @@ pub unsafe extern "C" fn primitives_ffi_free_private_account_keys_owned(
     let FfiPrivateAccountKeys {
         nullifier_public_key: _,
         viewing_public_key,
+        initial_key: _,
     } = keys;
 
     let std_vec: Vec<_> = viewing_public_key.into();

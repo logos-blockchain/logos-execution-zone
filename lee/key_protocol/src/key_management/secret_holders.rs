@@ -1,6 +1,7 @@
 use bip39::Mnemonic;
 use lee_core::{
-    AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, encryption::ViewingPublicKey,
+    AuthorizationSecretKey, NullifierPublicKey, NullifierSecretKey, PrivateAccountKind,
+    account::AccountId, encryption::ViewingPublicKey, signing_key::SigningKeyState,
 };
 use ml_kem;
 use rand::{RngCore as _, rngs::OsRng};
@@ -168,6 +169,27 @@ impl PrivateKeyHolder {
     #[must_use]
     pub fn generate_viewing_public_key(&self) -> ViewingPublicKey {
         ViewingPublicKey::from(&self.viewing_secret_key)
+    }
+
+    #[must_use]
+    pub fn initial_signing_key(&self) -> SigningKeyState {
+        lee::signature::private_initial_key(&self.authorization_secret_key)
+    }
+
+    #[must_use]
+    pub fn regular_kind(&self) -> PrivateAccountKind {
+        PrivateAccountKind::Regular {
+            initial_key: self.initial_signing_key(),
+        }
+    }
+
+    #[must_use]
+    pub fn regular_account_id(&self) -> AccountId {
+        AccountId::for_regular_private_account(
+            &self.generate_nullifier_public_key(),
+            &self.generate_viewing_public_key(),
+            &self.initial_signing_key(),
+        )
     }
 }
 

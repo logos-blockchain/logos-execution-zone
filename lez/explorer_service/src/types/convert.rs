@@ -315,8 +315,9 @@ impl From<lee::public_transaction::WitnessEntry> for WitnessEntry {
         Self {
             auth_data,
             next: SigningKeyState {
-                key_type: match key_type {
-                    lee_core::signing_key::KeyType::Schnorr => KeyType::Schnorr,
+                key_type: match lee::signature::KeyType::try_from(key_type) {
+                    Ok(lee::signature::KeyType::Schnorr) => KeyType::Schnorr,
+                    Err(_) => KeyType::Unknown(key_type),
                 },
                 key_commitment,
             },

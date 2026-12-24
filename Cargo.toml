@@ -10,6 +10,7 @@ members = [
   "lee/state_machine",
   "lee/state_machine/core",
   "lee/program_loader",
+  "lee/signature_schemes",
   "lee/privacy_preserving_circuit",
   "lee/state_machine/test_methods",
   "lee/state_machine/test_methods/guest",
@@ -79,6 +80,7 @@ exclude = ["lez/keycard_wallet"]
 [workspace.dependencies]
 lee = { path = "lee/state_machine" }
 lee_core = { path = "lee/state_machine/core" }
+signature_schemes = { path = "lee/signature_schemes" }
 program_loader_core = { path = "lee/program_loader" }
 common = { path = "lez/common" }
 chain_state = { path = "lez/chain_state" }

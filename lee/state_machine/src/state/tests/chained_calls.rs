@@ -199,15 +199,15 @@ fn private_sent_calls(number_of_calls: u32) {
     let initial_balance = 100;
     let from_pre = Account::funded(initial_balance);
 
-    let from_account_id =
-        AccountId::for_regular_private_account(&from_keys.npk(), &from_keys.vpk());
-    let to_account_id = AccountId::for_regular_private_account(&to_keys.npk(), &to_keys.vpk());
+    let from_account_id = from_keys.account_id();
+    let to_account_id = to_keys.account_id();
     let from_commitment = Commitment::new(&from_account_id, &from_pre);
     let from_init_nullifier =
         Nullifier::for_account_initialization(&from_account_id, &from_keys.nsk());
     let mut state = V03State::new()
         .with_private_accounts([(from_commitment, from_init_nullifier)])
-        .with_programs([crate::test_methods::scripted()]);
+        .with_programs([crate::test_methods::scripted()])
+        .with_signature_program();
     let amount: u128 = 37;
     let send = SyncMessage::new(
         Actor::native_balance(from_account_id),
@@ -220,10 +220,14 @@ fn private_sent_calls(number_of_calls: u32) {
     let from_new_nonce = Nonce::default().private_account_nonce_increment(&from_keys.nsk());
     let to_new_nonce = Nonce::default().private_account_nonce_increment(&to_keys.nsk());
 
-    let from_expected_post = Account {
-        nonce: from_new_nonce,
-        ..Account::funded(initial_balance - u128::from(number_of_calls) * amount)
-    };
+    let from_expected_post = crate::test_utils::rotated(
+        Account {
+            nonce: from_new_nonce,
+            ..Account::funded(initial_balance - u128::from(number_of_calls) * amount)
+        },
+        &from_keys.ask,
+        1,
+    );
     let from_expected_commitment = Commitment::new(&from_account_id, &from_expected_post);
 
     let to_expected_post = Account {

@@ -266,7 +266,9 @@ pub unsafe extern "C" fn wallet_ffi_transfer_shielded(
         AccountIdentity::PrivateForeign {
             npk: to_npk,
             vpk: to_vpk,
-            kind: PrivateAccountKind::Regular,
+            kind: PrivateAccountKind::Regular {
+                initial_key: unsafe { (*to_keys).initial_key() },
+            },
         },
         amount,
         CreditDelivery::Automatic,
@@ -447,7 +449,9 @@ pub unsafe extern "C" fn wallet_ffi_transfer_private(
         AccountIdentity::PrivateForeign {
             npk: to_npk,
             vpk: to_vpk,
-            kind: PrivateAccountKind::Regular,
+            kind: PrivateAccountKind::Regular {
+                initial_key: unsafe { (*to_keys).initial_key() },
+            },
         },
         amount,
         CreditDelivery::Automatic,

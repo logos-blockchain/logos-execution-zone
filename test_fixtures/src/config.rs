@@ -49,7 +49,7 @@ pub const SHIELD_FEE: u128 = 5_163_400;
 pub const FIRST_SHIELD_FEE: u128 = 5_163_664;
 
 /// The public account for funding the private accounts' balances at genesis.
-pub(crate) const PRIVATE_FUNDER_INDEX: usize = 0;
+pub(crate) const PRIVATE_FUNDER_INDEX: usize = 1;
 
 /// Secret of the account holding the sequencer's genesis stake.
 pub const SEQUENCER_STAKE_KEY: [u8; 32] = [55; 32];
@@ -81,10 +81,7 @@ pub struct InitialPrivateAccountForWallet {
 impl InitialPrivateAccountForWallet {
     #[must_use]
     pub fn account_id(&self) -> AccountId {
-        AccountId::from((
-            &self.key_chain.nullifier_public_key,
-            &self.key_chain.viewing_public_key,
-        ))
+        self.key_chain.regular_account_id()
     }
 }
 
@@ -483,7 +480,7 @@ mod tests {
         let supplied = |wanted: AccountId| {
             genesis.iter().find_map(|action| match action {
                 GenesisAction::SupplyAccount { recipient, balance }
-                    if recipient.account_id() == Some(wanted) =>
+                    if recipient.account_id() == wanted =>
                 {
                     Some(*balance)
                 }

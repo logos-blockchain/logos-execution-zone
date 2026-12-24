@@ -3,8 +3,9 @@
 
 use lee_core::{
     program::{ReceiveInput, Response, Transition},
-    signing_key::{KeyType, RotationCount, SignatureMessage, SignatureState},
+    signing_key::{RotationCount, SetKeyRefusal, SignatureMessage, SignatureState},
 };
+use signature_schemes::KeyType;
 use thiserror::Error;
 
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,17 @@ pub enum SetKeyError {
         sent: RotationCount,
         stored: RotationCount,
     },
+}
+
+impl From<SetKeyRefusal> for SetKeyError {
+    fn from(refusal: SetKeyRefusal) -> Self {
+        match refusal {
+            SetKeyRefusal::InvalidState => Self::InvalidState,
+            SetKeyRefusal::StaleRotationCount { sent, stored } => {
+                Self::StaleRotationCount { sent, stored }
+            }
+        }
+    }
 }
 
 /// Handles a message to an account's signature actor.
@@ -51,23 +63,15 @@ fn handle_message_with(
     let SignatureMessage::SetKey {
         rotation_count,
         next,
-    } = borsh::from_slice(&input.message).map_err(|_err| SetKeyError::InvalidMessage)?;
-    if !is_allowed(next.key_type) {
+    } = borsh::from_slice(&input.message).map_err(|_err| SetKeyError::InvalidMessage)?
+    else {
+        // Only a private signer's signature actor, run in its guest, takes `Authorize`.
+        return Err(SetKeyError::NotARotation);
+    };
+    if !KeyType::try_from(next.key_type).is_ok_and(is_allowed) {
         return Err(SetKeyError::DisallowedRotation);
     }
-    let stored = SignatureState::count_of(
-        SignatureState::stored(&input.pre_state).map_err(|_err| SetKeyError::InvalidState)?,
-    );
-    if stored.0.checked_add(1) != Some(rotation_count.0) {
-        return Err(SetKeyError::StaleRotationCount {
-            sent: rotation_count,
-            stored,
-        });
-    }
-    let state = SignatureState {
-        key: next,
-        rotation_count,
-    };
+    let state = SignatureState::after_set_key(&input.pre_state, rotation_count, next)?;
     Ok(Response::set_state(state.encode()).into_transition(input.clone()))
 }
 
@@ -91,7 +95,7 @@ mod tests {
 
     fn key(key_type: KeyType, byte: u8) -> SigningKeyState {
         SigningKeyState {
-            key_type,
+            key_type: key_type.into(),
             key_commitment: [byte; 32],
         }
     }
@@ -267,14 +271,22 @@ mod tests {
     fn an_undecodable_message_from_the_signature_program_is_refused() {
         let mut trailing = set_key(key(KeyType::Schnorr, 3));
         trailing.push(0);
-        let mut unknown_type = set_key(key(KeyType::Schnorr, 3));
-        unknown_type[17] = 1;
-        for message in [vec![0xFF; 5], unknown_type, trailing] {
+        for message in [vec![0xFF; 5], trailing] {
             assert_eq!(
                 handle_message_call(&input(Some(signature_sender()), message)).err(),
                 Some(SetKeyError::InvalidMessage)
             );
         }
+    }
+
+    #[test]
+    fn an_unknown_next_type_is_refused() {
+        let mut unknown_type = set_key(key(KeyType::Schnorr, 3));
+        unknown_type[17] = 1;
+        assert_eq!(
+            handle_message_call(&input(Some(signature_sender()), unknown_type)).err(),
+            Some(SetKeyError::DisallowedRotation)
+        );
     }
 
     #[test]
@@ -289,5 +301,26 @@ mod tests {
             .err(),
             Some(SetKeyError::DisallowedRotation)
         );
+    }
+
+    #[test]
+    fn the_native_handler_refuses_authorize() {
+        let authorize = borsh::to_vec(&SignatureMessage::Authorize {
+            digest: [1; 32],
+            auth_data: Vec::new(),
+            initial_key: key(KeyType::Schnorr, 2),
+            next: key(KeyType::Schnorr, 3),
+        })
+        .unwrap();
+        for (from, at_root) in [(Some(signature_sender()), false), (Some(receiver()), true)] {
+            let input = ReceiveInput {
+                grants: BTreeSet::from([receiver()]),
+                ..input(from, authorize.clone())
+            };
+            assert_eq!(
+                handle_message(&input, at_root).err(),
+                Some(SetKeyError::NotARotation)
+            );
+        }
     }
 }

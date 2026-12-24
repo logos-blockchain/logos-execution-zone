@@ -24,7 +24,7 @@ struct PrivateRoot {
 impl PrivateRoot {
     fn new() -> Self {
         let keys = test_private_account_keys_1();
-        let account_id = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+        let account_id = keys.account_id();
         let pre_account = Account::funded(100);
         let state = V03State::new()
             .with_test_programs()
@@ -208,18 +208,20 @@ fn transition_from_privacy_preserving_transaction_private() {
         &state,
     );
 
-    let sender_account_id =
-        AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
-    let recipient_account_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let sender_account_id = sender_keys.account_id();
+    let recipient_account_id = recipient_keys.account_id();
     let expected_new_commitment_1 = Commitment::new(
         &sender_account_id,
-        &Account {
-            nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
-            ..Account::funded(
-                sender_private_account.data.native_balance().unwrap() - balance_to_move,
-            )
-        },
+        &crate::test_utils::rotated(
+            Account {
+                nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
+                ..Account::funded(
+                    sender_private_account.data.native_balance().unwrap() - balance_to_move,
+                )
+            },
+            &sender_keys.ask,
+            1,
+        ),
     );
 
     let sender_pre_commitment = Commitment::new(&sender_account_id, &sender_private_account);
@@ -369,8 +371,7 @@ fn a_failing_public_transition_leaves_the_state_untouched() {
     let sender = Actor::native_balance(sender_id);
     let own = Actor::new(AccountId::new([7; 32]), program_id);
     let recipient_keys = test_private_account_keys_1();
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
     let mut state = V03State::new()
         .with_programs([crate::test_methods::scripted()])
         .with_public_account_balances([(sender_id, 10)])
@@ -464,16 +465,19 @@ fn transition_from_privacy_preserving_transaction_deshielded() {
         &state,
     );
 
-    let sender_account_id =
-        AccountId::for_regular_private_account(&sender_keys.npk(), &sender_keys.vpk());
+    let sender_account_id = sender_keys.account_id();
     let expected_new_commitment = Commitment::new(
         &sender_account_id,
-        &Account {
-            nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
-            ..Account::funded(
-                sender_private_account.data.native_balance().unwrap() - balance_to_move,
-            )
-        },
+        &crate::test_utils::rotated(
+            Account {
+                nonce: sender_nonce.private_account_nonce_increment(&sender_keys.nsk()),
+                ..Account::funded(
+                    sender_private_account.data.native_balance().unwrap() - balance_to_move,
+                )
+            },
+            &sender_keys.ask,
+            1,
+        ),
     );
 
     let sender_pre_commitment = Commitment::new(&sender_account_id, &sender_private_account);
@@ -507,8 +511,7 @@ fn an_unauthorized_public_debit_proves_but_is_refused_at_settlement() {
     let sender_id = test_public_account_keys_1().account_id();
     let sender = Actor::native_balance(sender_id);
     let recipient_keys = test_private_account_keys_1();
-    let recipient_id =
-        AccountId::for_regular_private_account(&recipient_keys.npk(), &recipient_keys.vpk());
+    let recipient_id = recipient_keys.account_id();
     let mut state = V03State::new().with_public_account_balances([(sender_id, 100)]);
 
     // An honest prover would refuse the debit; this one assumes its credit without running it.
@@ -706,10 +709,7 @@ fn inner_transition() -> Script {
 
 fn nested_private() -> Actor {
     let keys = test_private_account_keys_1();
-    Actor::new(
-        AccountId::for_regular_private_account(&keys.npk(), &keys.vpk()),
-        scripted_id(),
-    )
+    Actor::new(keys.account_id(), scripted_id())
 }
 
 fn outer_transition(delivered: &Script) -> Script {
@@ -847,7 +847,7 @@ fn private_set_key_input(
     (rotation_count, next): (RotationCount, SigningKeyState),
     signers: &[AccountId],
 ) -> (ProvingInput, Simulation) {
-    let payer = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
+    let payer = keys.account_id();
     let target = Actor::new(victim.account_id(), signature_program_id());
     let script = Script::default().send_sync(
         target,
@@ -864,7 +864,14 @@ fn private_set_key_input(
             signed_by(vec![target], signers.iter().copied()),
             signers.iter().copied(),
         ),
-        private_witnesses: vec![update_witness(keys, pre_account, membership_proof)],
+        // Unsigned: the planted guest would take the payer's authorization.
+        private_witnesses: vec![PrivateWitness {
+            kind: WitnessKind::Regular {
+                initial_key: keys.initial_key(),
+                key: RegularKey::Nullifying(keys.nsk()),
+            },
+            ..update_witness(keys, pre_account, membership_proof)
+        }],
         ..proving_input(root(Actor::new(payer, signature_program_id()), &script))
     };
     let simulation = Simulation {

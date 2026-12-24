@@ -50,7 +50,8 @@ pub enum AccountSubcommand {
         /// Flag to get raw account data.
         #[arg(short, long)]
         raw: bool,
-        /// Display keys (pk for public accounts, npk/vpk for private accounts).
+        /// Display keys (initial key for public accounts, npk, vpk and initial key for private
+        /// accounts).
         #[arg(short, long)]
         keys: bool,
         /// Either 32 byte base58 account id string with privacy prefix or a label.
@@ -95,10 +96,10 @@ pub enum AccountSubcommand {
     /// Import external account.
     #[command(subcommand)]
     Import(ImportSubcommand),
-    /// Print the npk and vpk for a private account, one per line.
+    /// Print the npk, vpk and initial key for a private account, one per line.
     ///
-    /// Outputs two lines: npk (hex) then vpk (hex). Save to a file and share it
-    /// with senders so they can reference it with `--to-keys /path/to/file`.
+    /// Outputs three lines: npk (hex), vpk (hex), then the initial key (hex). Save to a file
+    /// and share it with senders so they can reference it with `--to-keys /path/to/file`.
     ///
     /// ```text
     /// wallet account show-keys --account-id Private/... > alice.keys
@@ -109,12 +110,13 @@ pub enum AccountSubcommand {
         #[arg(long)]
         account_id: CliAccountMention,
     },
-    /// Replace the keys of public accounts without signing with them, in one privacy
-    /// transaction: for a key that is exhausted or unsafe. The accounts' nonces do not change.
+    /// Replace the keys of public or private accounts without signing with them, in one privacy
+    /// transaction: for a key that is exhausted or unsafe. A public account's nonce does not
+    /// change. Public and private accounts rotate in separate transactions.
     #[command(name = "rotate-key")]
     RotateKey {
-        /// A public account this wallet holds; repeat to rotate several at once. Accounts
-        /// rotated together are linked to each other on chain.
+        /// An account this wallet holds, all public or all private; repeat to rotate several at
+        /// once. Public accounts rotated together are linked to each other on chain.
         #[arg(long = "account", required = true)]
         accounts: Vec<CliAccountMention>,
         /// A private account this wallet holds, which pays the fee and runs the rotation.
@@ -166,7 +168,8 @@ pub enum NewSubcommand {
         /// Defaults to a random value if not specified.
         derivation_id: Option<String>,
     },
-    /// Creates a key node and prints its npk and vpk, for senders who address its account by keys.
+    /// Creates a key node and prints its npk, vpk and initial key, for senders who address its
+    /// account by keys.
     PrivateAccountsKey {
         #[arg(long)]
         /// Chain index of a parent node.
@@ -238,6 +241,7 @@ impl NewSubcommand {
             "With vpk {}",
             hex::encode(key_chain.viewing_public_key.to_bytes())
         );
+        println!("With initial key {}", key_chain.initial_signing_key());
 
         wallet_core.store_persistent_data()?;
 
@@ -315,6 +319,7 @@ impl NewSubcommand {
             "With vpk {}",
             hex::encode(key_chain.viewing_public_key.to_bytes())
         );
+        println!("With initial key {}", key_chain.initial_signing_key());
 
         wallet_core.store_persistent_data()?;
 
@@ -360,15 +365,20 @@ impl AccountSubcommand {
         fee_payer: &CliAccountMention,
         wallet_core: &mut WalletCore<C>,
     ) -> Result<SubcommandReturnValue> {
-        let accounts = accounts
-            .iter()
-            .map(|mention| match mention.resolve(wallet_core.storage())? {
-                AccountIdWithPrivacy::Public(account) => Ok(account),
-                AccountIdWithPrivacy::Private(_) => {
-                    anyhow::bail!("Only a public account's key can be rotated: {mention}")
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut public = Vec::new();
+        let mut private = Vec::new();
+        for mention in accounts {
+            match mention.resolve(wallet_core.storage())? {
+                AccountIdWithPrivacy::Public(account) => public.push(account),
+                AccountIdWithPrivacy::Private(account) => private.push(account),
+            }
+        }
+        if !public.is_empty() && !private.is_empty() {
+            anyhow::bail!(
+                "Rotate public and private accounts in separate transactions: one manual rotation \
+                 takes one kind"
+            );
+        }
         let AccountIdWithPrivacy::Private(fee_payer) = fee_payer.resolve(wallet_core.storage())?
         else {
             anyhow::bail!(
@@ -376,9 +386,15 @@ impl AccountSubcommand {
                  rotated accounts"
             );
         };
-        let tx_hash = Signature(wallet_core)
-            .manual_rotation(&accounts, fee_payer)
-            .await?;
+        let tx_hash = if private.is_empty() {
+            Signature(wallet_core)
+                .manual_rotation(&public, fee_payer)
+                .await?
+        } else {
+            Signature(wallet_core)
+                .private_manual_rotation(&private, fee_payer)
+                .await?
+        };
         wallet_core.finish_transaction(tx_hash).await
     }
 
@@ -459,6 +475,7 @@ impl AccountSubcommand {
                         "vpk {}",
                         hex::encode(acc.key_chain.viewing_public_key.to_bytes())
                     );
+                    println!("initial key {}", acc.key_chain.initial_signing_key());
                 }
             }
             Ok(())
@@ -621,6 +638,7 @@ impl AccountSubcommand {
             "{}",
             hex::encode(entry.key_chain.viewing_public_key.to_bytes())
         );
+        println!("{}", entry.key_chain.initial_signing_key());
         Ok(SubcommandReturnValue::Empty)
     }
 }
@@ -729,10 +747,7 @@ impl WalletSubcommand for ImportSubcommand {
                 let key_chain: KeyChain = serde_json::from_str(&key_chain_json)
                     .map_err(|err| anyhow::anyhow!("Invalid key chain JSON: {err}"))?;
                 let account = lee::Account::from(account_state);
-                let account_id = lee::AccountId::from((
-                    &key_chain.nullifier_public_key,
-                    &key_chain.viewing_public_key,
-                ));
+                let account_id = key_chain.regular_account_id();
 
                 wallet_core
                     .storage_mut()

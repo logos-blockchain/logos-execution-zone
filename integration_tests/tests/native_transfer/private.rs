@@ -17,13 +17,19 @@ use integration_tests::{
     verify_commitment_is_in_state,
 };
 use lee::{
-    AccountId, Actor, ProvingInput, PublicExecutionContext, SenderPresentation, Simulation,
-    execute_and_prove, privacy_preserving_transaction::circuit::ProgramCatalog, program::Program,
+    Account, AccountId, Actor, ProvingInput, PublicExecutionContext, SenderPresentation,
+    Simulation,
+    privacy_preserving_transaction::circuit::ProgramCatalog,
+    program::Program,
+    test_utils::{authorized_key, execute_and_prove},
 };
 use lee_core::{
     DUMMY_COMMITMENT_HASH, Nullifier, NullifierPublicKey, NullifierWitness, PrivateWitness,
-    RegularKey, RootCall, WitnessKind, encryption::ViewingPublicKey,
-    execution_state::TransactionEntry, native_token,
+    RootCall, WitnessKind,
+    encryption::ViewingPublicKey,
+    execution_state::TransactionEntry,
+    native_token,
+    signing_key::{RotationCount, SignatureState, signature_program_id},
 };
 use sequencer_service_rpc::RpcClient as _;
 use tokio::test;
@@ -56,6 +62,31 @@ async fn private_transfer_to_owned_account() -> Result<()> {
 }
 
 #[test]
+async fn two_private_transfers_in_a_row() -> Result<()> {
+    let mut ctx = TestContext::new().await?;
+
+    let from: AccountId = ctx.existing_private_accounts()[0];
+    let to: AccountId = ctx.existing_private_accounts()[1];
+
+    for _ in 0..2 {
+        send(&mut ctx, private_mention(from), private_mention(to), 100).await?;
+        tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
+        assert_private_commitment_in_state(&ctx, from, "sender").await?;
+        assert_private_commitment_in_state(&ctx, to, "receiver").await?;
+    }
+
+    let sender = ctx
+        .wallet()
+        .get_account_private(from)
+        .context("Failed to get sender account")?;
+    let stored = SignatureState::stored(sender.data.actor_state(signature_program_id()))?
+        .context("the sender's signature state is stored")?;
+    assert_eq!(stored.rotation_count, RotationCount(2));
+
+    Ok(())
+}
+
+#[test]
 async fn private_transfer_to_foreign_account() -> Result<()> {
     let mut ctx = TestContext::new().await?;
 
@@ -70,7 +101,7 @@ async fn private_transfer_to_foreign_account() -> Result<()> {
         to_npk: Some(to_npk_string),
         to_vpk: Some(hex::encode(to_vpk.to_bytes())),
         to_keys: None,
-        to_initial_key: None,
+        to_initial_key: Some(lee_core::signing_key::TEST_INITIAL_KEY),
         amount: 100,
     });
 
@@ -293,14 +324,15 @@ async fn private_transfer_to_owned_account_over_foreign_keys() -> Result<()> {
         .private_account(to_account_id)
         .context("Failed to get private account")?;
 
-    // Send to this account over the foreign-keys path (npk and vpk instead of the account ID)
+    // Send to this account over the foreign-keys path (npk, vpk and initial key instead of the
+    // account ID)
     let command = Command::AuthTransfer(AuthTransferSubcommand::Send {
         from: private_mention(from),
         to: None,
         to_npk: Some(hex::encode(to.key_chain.nullifier_public_key.0)),
         to_vpk: Some(hex::encode(to.key_chain.viewing_public_key.to_bytes())),
         to_keys: None,
-        to_initial_key: None,
+        to_initial_key: Some(to.key_chain.initial_signing_key()),
         amount: 100,
     });
 
@@ -392,7 +424,7 @@ async fn shielded_transfer_to_foreign_account() -> Result<()> {
         to_npk: Some(to_npk_string),
         to_vpk: Some(hex::encode(to_vpk.to_bytes())),
         to_keys: None,
-        to_initial_key: None,
+        to_initial_key: Some(lee_core::signing_key::TEST_INITIAL_KEY),
         amount: 100,
     });
 
@@ -450,7 +482,7 @@ async fn private_transfer_to_owned_account_continuous_run_path() -> Result<()> {
         to_npk: Some(hex::encode(to.key_chain.nullifier_public_key.0)),
         to_vpk: Some(hex::encode(to.key_chain.viewing_public_key.to_bytes())),
         to_keys: None,
-        to_initial_key: None,
+        to_initial_key: Some(to.key_chain.initial_signing_key()),
         amount: 100,
     });
 
@@ -527,7 +559,11 @@ fn prove_init_with_commitment_root(
     let nsk = lee_core::NullifierSecretKey::from(&ask);
     let npk = NullifierPublicKey::from(&nsk);
     let vpk = ViewingPublicKey::from_bytes(&[4_u8; 1184]).unwrap();
-    let recipient_account_id = AccountId::for_regular_private_account(&npk, &vpk);
+    let recipient_account_id = AccountId::for_regular_private_account(
+        &npk,
+        &vpk,
+        &lee::signature::private_initial_key(&ask),
+    );
 
     let sender = Actor::native_balance(sender_id);
     let (output, _) = execute_and_prove(
@@ -548,7 +584,10 @@ fn prove_init_with_commitment_root(
             private_witnesses: vec![PrivateWitness {
                 vpk,
                 random_seed: [0; 32],
-                kind: WitnessKind::Regular(RegularKey::Authorized(ask)),
+                kind: WitnessKind::Regular {
+                    initial_key: lee::signature::private_initial_key(&ask),
+                    key: authorized_key(&ask, &Account::default()),
+                },
                 nullifier: NullifierWitness::Init { commitment_root },
                 address_openings: BTreeSet::new(),
                 signer_programs: BTreeSet::from([lee_core::native_token::NATIVE_TOKEN_PROGRAM_ID]),
@@ -586,7 +625,11 @@ async fn init_with_dummy_commitment_root_produces_valid_root() -> Result<()> {
     let nsk = lee_core::NullifierSecretKey::from(&ask);
     let npk = NullifierPublicKey::from(&nsk);
     let vpk = ViewingPublicKey::from_bytes(&[4_u8; 1184]).unwrap();
-    let recipient_account_id = AccountId::for_regular_private_account(&npk, &vpk);
+    let recipient_account_id = AccountId::for_regular_private_account(
+        &npk,
+        &vpk,
+        &lee::signature::private_initial_key(&ask),
+    );
 
     let output = prove_init_with_commitment_root(&ctx, expected_digest)?;
 

@@ -15,15 +15,14 @@ use lee_core::{
     program::{
         MessageBody, PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader, ReceiveInput, Response, Transition,
     },
-    signing_key::{
-        KeyType, SignatureRotation, SignatureState, SigningKeyState, signature_program_id,
-    },
+    signing_key::{SignatureRotation, SignatureState, SigningKeyState, signature_program_id},
     to_frame,
 };
 use risc0_zkvm::{
     AssumptionReceipt, ExecutorEnv, ExecutorEnvBuilder, InnerReceipt, MaybePruned, ProverOpts,
     Receipt, SessionStats, default_executor, default_prover, sha::Digestible as _,
 };
+use signature_schemes::KeyType;
 
 use crate::{
     PRIVACY_PRESERVING_CIRCUIT_ELF, PRIVACY_PRESERVING_CIRCUIT_ID, PublicTransaction,
@@ -192,8 +191,8 @@ impl Simulation {
         signers: impl IntoIterator<Item = AccountId>,
     ) -> Result<Vec<SignatureRotation>, LeeError> {
         // The next key is signed only after simulation, and nothing reads it.
-        const NEXT: SigningKeyState = SigningKeyState {
-            key_type: KeyType::Schnorr,
+        let next = SigningKeyState {
+            key_type: KeyType::Schnorr.into(),
             key_commitment: [0; 32],
         };
         signers
@@ -212,7 +211,7 @@ impl Simulation {
                 Ok(SignatureRotation {
                     signer,
                     rotation_count,
-                    next: NEXT,
+                    next,
                 })
             })
             .collect()

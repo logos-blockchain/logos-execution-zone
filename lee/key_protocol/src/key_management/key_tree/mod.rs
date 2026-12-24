@@ -310,7 +310,6 @@ mod tests {
     use std::{collections::HashSet, str::FromStr as _};
 
     use lee::AccountId;
-    use lee_core::PrivateAccountKind;
 
     use super::*;
 
@@ -340,8 +339,8 @@ mod tests {
 
         assert!(tree.key_map.contains_key(&ChainIndex::root()));
         assert!(tree.account_id_map.contains_key(&AccountId::new([
-            110, 125, 111, 198, 184, 104, 121, 139, 210, 17, 104, 106, 188, 89, 89, 91, 14, 148,
-            135, 35, 69, 250, 36, 200, 169, 24, 22, 55, 243, 101, 66, 223
+            50, 30, 138, 113, 50, 141, 246, 4, 49, 26, 14, 211, 157, 178, 30, 6, 179, 198, 210,
+            200, 227, 222, 197, 84, 39, 80, 32, 87, 155, 18, 211, 221
         ])));
     }
 
@@ -535,33 +534,29 @@ mod tests {
             .key_map
             .get_mut(&ChainIndex::from_str("/1").unwrap())
             .unwrap();
-        acc.value
-            .1
-            .insert(PrivateAccountKind::Regular, lee::Account::funded(2));
+        let kind = acc.value.0.regular_kind();
+        acc.value.1.insert(kind, lee::Account::funded(2));
 
         let acc = tree
             .key_map
             .get_mut(&ChainIndex::from_str("/2").unwrap())
             .unwrap();
-        acc.value
-            .1
-            .insert(PrivateAccountKind::Regular, lee::Account::funded(3));
+        let kind = acc.value.0.regular_kind();
+        acc.value.1.insert(kind, lee::Account::funded(3));
 
         let acc = tree
             .key_map
             .get_mut(&ChainIndex::from_str("/0/1").unwrap())
             .unwrap();
-        acc.value
-            .1
-            .insert(PrivateAccountKind::Regular, lee::Account::funded(5));
+        let kind = acc.value.0.regular_kind();
+        acc.value.1.insert(kind, lee::Account::funded(5));
 
         let acc = tree
             .key_map
             .get_mut(&ChainIndex::from_str("/1/0").unwrap())
             .unwrap();
-        acc.value
-            .1
-            .insert(PrivateAccountKind::Regular, lee::Account::funded(6));
+        let kind = acc.value.0.regular_kind();
+        acc.value.1.insert(kind, lee::Account::funded(6));
 
         // Update account_id_map for nodes that now have entries
         for chain_index_str in ["/1", "/2", "/0/1", "/1/0"] {
@@ -594,7 +589,7 @@ mod tests {
 
         let acc = &tree.key_map[&ChainIndex::from_str("/1").unwrap()];
         assert_eq!(
-            acc.value.1[&PrivateAccountKind::Regular]
+            acc.value.1[&acc.value.0.regular_kind()]
                 .data
                 .native_balance()
                 .unwrap(),
@@ -603,7 +598,7 @@ mod tests {
 
         let acc = &tree.key_map[&ChainIndex::from_str("/2").unwrap()];
         assert_eq!(
-            acc.value.1[&PrivateAccountKind::Regular]
+            acc.value.1[&acc.value.0.regular_kind()]
                 .data
                 .native_balance()
                 .unwrap(),
@@ -612,7 +607,7 @@ mod tests {
 
         let acc = &tree.key_map[&ChainIndex::from_str("/0/1").unwrap()];
         assert_eq!(
-            acc.value.1[&PrivateAccountKind::Regular]
+            acc.value.1[&acc.value.0.regular_kind()]
                 .data
                 .native_balance()
                 .unwrap(),
@@ -621,7 +616,7 @@ mod tests {
 
         let acc = &tree.key_map[&ChainIndex::from_str("/1/0").unwrap()];
         assert_eq!(
-            acc.value.1[&PrivateAccountKind::Regular]
+            acc.value.1[&acc.value.0.regular_kind()]
                 .data
                 .native_balance()
                 .unwrap(),

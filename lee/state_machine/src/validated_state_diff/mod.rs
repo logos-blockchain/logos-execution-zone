@@ -728,7 +728,7 @@ fn evidence(
         .chain(
             admission_evidence
                 .iter()
-                .filter_map(PublicAccountEvidence::account_id),
+                .map(PublicAccountEvidence::account_id),
         )
         .collect()
 }

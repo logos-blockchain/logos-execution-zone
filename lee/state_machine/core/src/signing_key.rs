@@ -1,14 +1,26 @@
 use std::{fmt, str::FromStr};
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use risc0_zkvm::sha::{Impl, Sha256 as _};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
 
 use crate::{
     account::{AccountId, Actor, ActorState},
-    program::{MessageData, SystemProgramName},
+    execution_state::TransactionEntry,
+    program::{MessageBody, MessageData, SystemProgramName},
 };
 
 pub const SIGNATURE_PROGRAM_NAME: SystemProgramName = SystemProgramName::new(b"signature");
+
+const DS_PRIVATE_AUTH: &[u8; 32] =
+    b"/LEE/v0.3/PrivateAuth/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+
+/// A fixed key state for tests that need a regular private account's initial key.
+#[cfg(any(test, feature = "test_utils"))]
+pub const TEST_INITIAL_KEY: SigningKeyState = SigningKeyState {
+    key_type: 0,
+    key_commitment: [7; 32],
+};
 
 /// How many times an account's key has been set.
 #[derive(
@@ -26,10 +38,17 @@ impl RotationCount {
 }
 
 /// Messages to an account's signature actor. Append only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SignatureMessage {
     SetKey {
         rotation_count: RotationCount,
+        next: SigningKeyState,
+    },
+    /// A private signer's authorization, which the executor sends the signer's signature actor.
+    Authorize {
+        digest: [u8; 32],
+        auth_data: Vec<u8>,
+        initial_key: SigningKeyState,
         next: SigningKeyState,
     },
 }
@@ -58,23 +77,7 @@ impl SignatureRotation {
     }
 }
 
-/// Append only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-#[borsh(use_discriminant = true)]
-#[repr(u8)]
-pub enum KeyType {
-    Schnorr = 0,
-}
-
-impl KeyType {
-    /// Whether an account may rotate to this type. Every type, until a scheme is blocked.
-    #[must_use]
-    pub const fn is_allowed_rotation_target(self) -> bool {
-        true
-    }
-}
-
-/// 32-byte commitment to a signing key; its encoding/decoding depends on the `KeyType`.
+/// 32-byte commitment to a signing key; its encoding/decoding depends on the key type.
 pub type KeyCommitment = [u8; 32];
 
 /// Serialized as the hex of its 33-byte borsh encoding.
@@ -84,13 +87,17 @@ pub type KeyCommitment = [u8; 32];
     Debug,
     PartialEq,
     Eq,
+    PartialOrd,
+    Ord,
+    Hash,
     BorshSerialize,
     BorshDeserialize,
     SerializeDisplay,
     DeserializeFromStr,
 )]
 pub struct SigningKeyState {
-    pub key_type: KeyType,
+    /// A `signature_schemes::KeyType`, opaque here.
+    pub key_type: u8,
     pub key_commitment: KeyCommitment,
 }
 
@@ -162,6 +169,58 @@ impl SignatureState {
     pub fn count_of(stored: Option<Self>) -> RotationCount {
         stored.map_or(RotationCount(0), |state| state.rotation_count)
     }
+
+    /// The state a `SetKey` at `rotation_count` writes over `pre_state`. The caller checks the
+    /// next key's type.
+    pub fn after_set_key(
+        pre_state: &ActorState,
+        rotation_count: RotationCount,
+        next: SigningKeyState,
+    ) -> Result<Self, SetKeyRefusal> {
+        let stored =
+            Self::count_of(Self::stored(pre_state).map_err(|_err| SetKeyRefusal::InvalidState)?);
+        if stored.0.checked_add(1) != Some(rotation_count.0) {
+            return Err(SetKeyRefusal::StaleRotationCount {
+                sent: rotation_count,
+                stored,
+            });
+        }
+        Ok(Self {
+            key: next,
+            rotation_count,
+        })
+    }
+}
+
+#[derive(thiserror::Error, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetKeyRefusal {
+    #[error("undecodable signature actor state")]
+    InvalidState,
+    #[error("rotation count {sent} is not one past the stored count {stored}", sent = .sent.0, stored = .stored.0)]
+    StaleRotationCount {
+        sent: RotationCount,
+        stored: RotationCount,
+    },
+}
+
+/// What every authorizing private witness signs: `SHA256(DS_PRIVATE_AUTH || SHA256(borsh(root))
+/// || next_0 || ...)`, with the next keys in witness order.
+#[must_use]
+pub fn private_authorization_digest(
+    root: &TransactionEntry<MessageBody>,
+    next_keys: &[SigningKeyState],
+) -> [u8; 32] {
+    let root = Impl::hash_bytes(&borsh::to_vec(root).expect("a transaction root serializes"));
+    let mut bytes = DS_PRIVATE_AUTH.to_vec();
+    bytes.extend_from_slice(root.as_bytes());
+    for next in next_keys {
+        bytes.push(next.key_type);
+        bytes.extend_from_slice(&next.key_commitment);
+    }
+    Impl::hash_bytes(&bytes)
+        .as_bytes()
+        .try_into()
+        .expect("a SHA-256 digest is 32 bytes")
 }
 
 /// The address of `signature_program`, the `system_upgrader` PDA for its name.
@@ -179,19 +238,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn key_type_encodes_to_its_discriminant_byte() {
-        let bytes = borsh::to_vec(&KeyType::Schnorr).unwrap();
-        assert_eq!(bytes, [0]);
-        assert_eq!(
-            borsh::from_slice::<KeyType>(&bytes).unwrap(),
-            KeyType::Schnorr
-        );
-    }
-
-    #[test]
     fn signing_key_state_encodes_to_33_bytes() {
         let state = SigningKeyState {
-            key_type: KeyType::Schnorr,
+            key_type: 0,
             key_commitment: [0; 32],
         };
         let bytes = borsh::to_vec(&state).unwrap();
@@ -200,17 +249,10 @@ mod tests {
     }
 
     #[test]
-    fn decoding_rejects_unknown_key_type() {
-        assert_eq!(
-            borsh::from_slice::<KeyType>(&[1]).unwrap_err().to_string(),
-            "Unexpected variant tag: 1"
-        );
-        assert_eq!(
-            borsh::from_slice::<SigningKeyState>(&[&[2][..], &[0; 32][..]].concat())
-                .unwrap_err()
-                .to_string(),
-            "Unexpected variant tag: 2"
-        );
+    fn any_key_type_byte_decodes() {
+        let state =
+            borsh::from_slice::<SigningKeyState>(&[&[2][..], &[0; 32][..]].concat()).unwrap();
+        assert_eq!(state.key_type, 2);
     }
 
     #[test]
@@ -234,7 +276,7 @@ mod tests {
         let message = SignatureMessage::SetKey {
             rotation_count: RotationCount(5),
             next: SigningKeyState {
-                key_type: KeyType::Schnorr,
+                key_type: 0,
                 key_commitment: [7; 32],
             },
         };
@@ -256,10 +298,110 @@ mod tests {
     }
 
     #[test]
+    fn the_private_digest_covers_the_root_and_every_next_key_in_order() {
+        let root = |to: u8| {
+            TransactionEntry::Sync(crate::RootCall {
+                to: Actor::new(AccountId::new([to; 32]), AccountId::new([9; 32])),
+                message: Vec::new(),
+            })
+        };
+        let key = |byte: u8| SigningKeyState {
+            key_type: 0,
+            key_commitment: [byte; 32],
+        };
+        let digest = private_authorization_digest(&root(1), &[key(2), key(3)]);
+
+        assert_ne!(
+            digest,
+            private_authorization_digest(&root(4), &[key(2), key(3)])
+        );
+        assert_ne!(
+            digest,
+            private_authorization_digest(&root(1), &[key(3), key(2)])
+        );
+        assert_ne!(digest, private_authorization_digest(&root(1), &[key(2)]));
+    }
+
+    #[test]
+    fn authorize_encoding_is_pinned() {
+        let message = SignatureMessage::Authorize {
+            digest: [1; 32],
+            auth_data: vec![2; 3],
+            initial_key: SigningKeyState {
+                key_type: 0,
+                key_commitment: [3; 32],
+            },
+            next: SigningKeyState {
+                key_type: 0,
+                key_commitment: [4; 32],
+            },
+        };
+        let bytes = borsh::to_vec(&message).unwrap();
+        assert_eq!(
+            bytes,
+            [
+                &[1][..],      // Authorize
+                &[1; 32],      // digest
+                &[3, 0, 0, 0], // auth_data
+                &[2; 3],
+                &[0], // initial_key
+                &[3; 32],
+                &[0], // next
+                &[4; 32],
+            ]
+            .concat()
+        );
+        assert_eq!(
+            borsh::from_slice::<SignatureMessage>(&bytes).unwrap(),
+            message
+        );
+    }
+
+    #[test]
+    fn a_set_key_applies_only_at_one_past_the_stored_count() {
+        let next = SigningKeyState {
+            key_type: 0,
+            key_commitment: [4; 32],
+        };
+        let stored = SignatureState {
+            key: TEST_INITIAL_KEY,
+            rotation_count: RotationCount(3),
+        }
+        .encode();
+        assert_eq!(
+            SignatureState::after_set_key(&stored, RotationCount(4), next),
+            Ok(SignatureState {
+                key: next,
+                rotation_count: RotationCount(4),
+            })
+        );
+        for sent in [3, 5] {
+            assert_eq!(
+                SignatureState::after_set_key(&stored, RotationCount(sent), next),
+                Err(SetKeyRefusal::StaleRotationCount {
+                    sent: RotationCount(sent),
+                    stored: RotationCount(3),
+                })
+            );
+        }
+        assert_eq!(
+            SignatureState::after_set_key(&ActorState::empty(), RotationCount(1), next),
+            Ok(SignatureState {
+                key: next,
+                rotation_count: RotationCount(1),
+            })
+        );
+        assert_eq!(
+            SignatureState::after_set_key(&ActorState::from(vec![1, 2, 3]), RotationCount(1), next),
+            Err(SetKeyRefusal::InvalidState)
+        );
+    }
+
+    #[test]
     fn a_signature_state_round_trips_through_an_actor_state() {
         let state = SignatureState {
             key: SigningKeyState {
-                key_type: KeyType::Schnorr,
+                key_type: 0,
                 key_commitment: [7; 32],
             },
             rotation_count: RotationCount(3),
@@ -285,10 +427,6 @@ mod tests {
         for (bytes, error) in [
             (vec![0; 33], "Unexpected length of input"),
             (vec![0; 50], "Not all bytes read"),
-            (
-                [&[1][..], &[7; 32][..], &[0; 16][..]].concat(),
-                "Unexpected variant tag: 1",
-            ),
         ] {
             assert_eq!(
                 SignatureState::stored(&ActorState::from(bytes))
