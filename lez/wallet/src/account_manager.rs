@@ -29,6 +29,7 @@ use rand::{RngCore as _, rngs::OsRng};
 
 use crate::{
     ExecutionFailureKind, PendingMessage, WalletCore, WalletSequencerClient, keycard_support,
+    storage::leaf_records::SignerCount,
 };
 
 /// Length every note ciphertext the wallet emits is padded up to.
@@ -865,6 +866,54 @@ impl AccountManager {
     pub fn has_private_signer(&self) -> bool {
         self.private_states()
             .any(|pre| pre.kind.authorization().is_some())
+    }
+
+    /// Sets each private WOTS+ signer to the leaf `next_leaf` gives for its account and rotation
+    /// count; returns the `(account, count)` pairs to spend once the transaction is sent.
+    pub fn choose_private_leaves<E>(
+        &mut self,
+        next_leaf: impl Fn(AccountId, RotationCount) -> Result<u8, E>,
+    ) -> Result<Vec<SignerCount>, E> {
+        let mut spent = Vec::new();
+        for state in &mut self.states {
+            let State::Private(pre) = state else {
+                continue;
+            };
+            let Some(signer) = pre.signer.take_if(|signer| signer.has_leaves()) else {
+                continue;
+            };
+            let (account, count) = (pre.pre_state.account_id, signer.rotation_count());
+            match next_leaf(account, count) {
+                Ok(leaf) => pre.signer = Some(signer.with_leaf(leaf)),
+                Err(error) => {
+                    pre.signer = Some(signer);
+                    return Err(error);
+                }
+            }
+            spent.push((account, count));
+        }
+        Ok(spent)
+    }
+
+    /// Each signing account the wallet holds a secret for, public or private, with the rotation
+    /// count of the key it signs with.
+    pub fn signer_counts(&self) -> Vec<SignerCount> {
+        self.states
+            .iter()
+            .filter_map(|state| match state {
+                State::Public {
+                    account,
+                    secret: Some(_),
+                    rotation_count,
+                    ..
+                } => Some((account.account_id, *rotation_count)),
+                State::Private(pre) => pre
+                    .signer
+                    .as_ref()
+                    .map(|signer| (pre.pre_state.account_id, signer.rotation_count())),
+                State::Public { secret: None, .. } | State::PublicKeycard { .. } => None,
+            })
+            .collect()
     }
 
     /// Signs each signing witness of `input` over the input's digest, with the key at its
@@ -1762,6 +1811,49 @@ mod tests {
                 _ => panic!("a witness signs exactly when its account has a signer"),
             }
         }
+    }
+
+    #[test]
+    fn choose_private_leaves_signs_each_wots_signer_with_its_leaf() {
+        let ask = AuthorizationSecretKey([6; 32]);
+        let stored = lee::signature::private_key_state(&ask, KeyType::Wots, RotationCount(2));
+        let account = Account::default().with_actor_state(
+            signature_program_id(),
+            SignatureState {
+                key: stored,
+                rotation_count: RotationCount(2),
+            }
+            .encode(),
+        );
+        let State::Private(mut on_wots) = private_signing_state(6, 0) else {
+            unreachable!("a signing state is private");
+        };
+        let (key, signer) = regular_key(&ask, &account, true);
+        on_wots.kind = WitnessKind::Regular {
+            initial_key: TEST_INITIAL_KEY,
+            key,
+        };
+        on_wots.pre_state.account = account;
+        on_wots.signer = signer;
+        let wots_id = on_wots.pre_state.account_id;
+        let mut manager = manager(vec![State::Private(on_wots), private_signing_state(7, 0)]);
+
+        let spent = manager
+            .choose_private_leaves(|account, count| {
+                assert_eq!((account, count), (wots_id, RotationCount(2)));
+                Ok::<_, ()>(3)
+            })
+            .unwrap();
+
+        assert_eq!(spent, vec![(wots_id, RotationCount(2))]);
+        let signer = manager
+            .private_states()
+            .next()
+            .and_then(|pre| pre.signer.as_ref())
+            .unwrap();
+        let auth_data = signer.auth_data(&[1; 32]);
+        assert_eq!(auth_data[0], 3);
+        signature_schemes::verify(&stored, &[1; 32], &auth_data).unwrap();
     }
 
     #[test]

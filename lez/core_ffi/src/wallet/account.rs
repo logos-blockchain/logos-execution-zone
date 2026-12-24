@@ -602,10 +602,17 @@ pub unsafe extern "C" fn wallet_ffi_import_public_account(
         }
     };
 
+    let account_id = lee::signature::public_account_id(&secret);
     wallet
         .storage_mut()
         .key_chain_mut()
         .add_imported_public_account(secret);
+    if let Err(e) = block_on(wallet.mark_foreign_account(account_id)) {
+        print_error(format!(
+            "Failed to save leaf records after public import: {e}"
+        ));
+        return FfiOperationError::StorageError;
+    }
 
     match wallet.store_persistent_data() {
         Ok(()) => FfiOperationError::Success,
@@ -699,11 +706,18 @@ pub unsafe extern "C" fn wallet_ffi_import_private_account(
         Some(parsed_chain_index)
     };
 
+    let account_id = key_chain.regular_account_id();
     wallet
         .storage_mut()
         .key_chain_mut()
         .add_imported_private_account(key_chain, chain_index, account);
     wallet.storage_mut().rewind_skipped_history();
+    if let Err(e) = wallet.mark_foreign_private_account(account_id) {
+        print_error(format!(
+            "Failed to save leaf records after private import: {e}"
+        ));
+        return FfiOperationError::StorageError;
+    }
 
     match wallet.store_persistent_data() {
         Ok(()) => FfiOperationError::Success,

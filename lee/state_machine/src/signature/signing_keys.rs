@@ -66,6 +66,7 @@ enum SigningSecret {
 /// One signer of a transaction: its key at its account's rotation count, and the key it rotates to.
 pub struct Signer {
     account_id: AccountId,
+    rotation_count: RotationCount,
     secret: SigningSecret,
     initial: Option<SigningKeyState>,
     next: SigningKeyState,
@@ -146,6 +147,7 @@ impl Signer {
                 || public_account_id(secret),
                 |key| AccountId::for_initial_key(&key),
             ),
+            rotation_count,
             secret: signing_secret,
             initial,
             next: key_state(secret, next, next_count),
@@ -174,6 +176,12 @@ impl Signer {
         self.account_id
     }
 
+    /// The rotation count of the key it signs with.
+    #[must_use]
+    pub const fn rotation_count(&self) -> RotationCount {
+        self.rotation_count
+    }
+
     #[must_use]
     pub const fn next(&self) -> SigningKeyState {
         self.next
@@ -194,6 +202,7 @@ impl Signer {
 /// One private signer of a transaction: its key at its account's rotation count, and the key it
 /// rotates to.
 pub struct PrivateSigner {
+    rotation_count: RotationCount,
     secret: SigningSecret,
     current: SigningKeyState,
     next: SigningKeyState,
@@ -214,6 +223,7 @@ impl PrivateSigner {
         let mut next_count = rotation_count;
         next_count.increment();
         Self {
+            rotation_count,
             secret,
             current: current_key,
             next: private_key_state(ask, next, next_count),
@@ -235,6 +245,12 @@ impl PrivateSigner {
     #[must_use]
     pub const fn has_leaves(&self) -> bool {
         self.secret.has_leaves()
+    }
+
+    /// The rotation count of the key it signs with.
+    #[must_use]
+    pub const fn rotation_count(&self) -> RotationCount {
+        self.rotation_count
     }
 
     #[must_use]

@@ -36,7 +36,7 @@ use lee::{
         circuit::{Dependency, ProgramCatalog, ProgramKind},
         message::Message,
     },
-    signature::{INITIAL_KEY_TYPE, KeyType},
+    signature::{INITIAL_KEY_TYPE, KeyType, Signer},
 };
 use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, EphemeralSecretKey, FeeTransfer,
@@ -51,7 +51,11 @@ use lee_core::{
 /// The fee quote a [`WalletSequencerClient`] returns.
 pub use sequencer_service_rpc::FeeStateQuote;
 use sequencer_service_rpc::{RpcClient, SequencerClient, SequencerClientBuilder};
-use storage::{Storage, StorageKey, spent_nullifiers::SpentNullifiers};
+use storage::{
+    Storage, StorageKey,
+    leaf_records::{LeafError, LeafRecords, SignerCount},
+    spent_nullifiers::SpentNullifiers,
+};
 use tokio::io::AsyncWriteExt as _;
 use tracing::warn;
 use url::Url;
@@ -211,6 +215,10 @@ pub enum ExecutionFailureKind {
          {0}"
     )]
     SimulatedRevert(String),
+    #[error(transparent)]
+    LeavesExhausted(#[from] LeafError),
+    #[error("Not signing again at a rotation count a transaction was already sent at")]
+    ResendDeclined,
     #[error("Sending transaction failed for each client")]
     MultiSequencerTransactionSendError,
     #[error("Failed to store wallet data")]
@@ -541,6 +549,11 @@ pub struct WalletCore<C: WalletSequencerClient> {
     swept: std::sync::Mutex<HashMap<HashType, Vec<Nullifier>>>,
     /// The fee the last send of this process declared, see [`Self::take_declared_fee`].
     declared_fee: std::sync::Mutex<Option<DeclaredFee>>,
+    /// Which WOTS+ leaf each account signs with next.
+    leaf_records: std::sync::Mutex<LeafRecords>,
+    /// Asked before signing again at a rotation count a transaction was already sent at; without
+    /// it the wallet warns and signs.
+    confirm_resend: Option<fn(&str) -> Result<bool>>,
 }
 
 impl<C: WalletSequencerClient> WalletCore<C> {
@@ -620,6 +633,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         }
 
         let spent_nullifiers = SpentNullifiers::open(storage_path.with_extension("nullifiers"))?;
+        let leaf_records = LeafRecords::open(storage_path.with_extension("leaves"))?;
 
         Ok(Self {
             config_path,
@@ -636,6 +650,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             fee_params: FeeParams::default(),
             swept: std::sync::Mutex::new(HashMap::new()),
             declared_fee: std::sync::Mutex::new(None),
+            leaf_records: std::sync::Mutex::new(leaf_records),
+            confirm_resend: None,
         })
     }
 
@@ -732,6 +748,126 @@ impl<C: WalletSequencerClient> WalletCore<C> {
     /// with [`ExecutionFailureKind::DryRun`].
     pub const fn set_dry_run(&mut self, dry_run: bool) {
         self.dry_run = dry_run;
+    }
+
+    /// Asks `confirm` before signing again at a rotation count a transaction was already sent at.
+    pub fn set_confirm_resend(&mut self, confirm: fn(&str) -> Result<bool>) {
+        self.confirm_resend = Some(confirm);
+    }
+
+    fn leaf_records(&self) -> std::sync::MutexGuard<'_, LeafRecords> {
+        self.leaf_records
+            .lock()
+            .expect("the leaf records are not poisoned")
+    }
+
+    /// Marks a public account this wallet did not create whose current key is WOTS+: another
+    /// wallet may have used leaves at its current rotation count. Without the chain, the mark
+    /// applies at whatever count the account next signs at.
+    pub async fn mark_foreign_account(&self, account_id: AccountId) -> Result<()> {
+        let count = match self.current_signing_key(account_id).await {
+            Ok((KeyType::Schnorr, _)) => return Ok(()),
+            Ok((KeyType::Wots, count)) => Some(count),
+            Err(error) => {
+                warn!("Could not read the current key of {account_id}: {error:#}");
+                None
+            }
+        };
+        self.leaf_records().mark_foreign(account_id, count)
+    }
+
+    /// Marks a private account this wallet did not create whose current key is WOTS+, at the
+    /// rotation count its known state holds, or at whatever count it next signs at.
+    pub fn mark_foreign_private_account(&self, account_id: AccountId) -> Result<()> {
+        let count = match self.private_account_state(account_id) {
+            Some(account) => {
+                let stored =
+                    SignatureState::stored(account.data.actor_state(signature_program_id()))
+                        .context("The account's signature state does not decode")?;
+                let key_type = stored.map_or(Ok(INITIAL_KEY_TYPE), |state| {
+                    KeyType::try_from(state.key.key_type)
+                });
+                match key_type {
+                    Ok(KeyType::Wots) => Some(SignatureState::count_of(stored)),
+                    Ok(KeyType::Schnorr) | Err(_) => return Ok(()),
+                }
+            }
+            None => None,
+        };
+        self.leaf_records().mark_foreign(account_id, count)
+    }
+
+    /// Asks before signing again at a rotation count one of `signers` already sent a transaction
+    /// at.
+    fn confirm_resends(
+        &self,
+        signers: impl IntoIterator<Item = SignerCount>,
+    ) -> Result<(), ExecutionFailureKind> {
+        if self.dry_run {
+            return Ok(());
+        }
+        let resent: Vec<String> = {
+            let records = self.leaf_records();
+            signers
+                .into_iter()
+                .filter(|(account, count)| records.sent_at(*account, *count))
+                .map(|(account, _)| account.to_string())
+                .collect()
+        };
+        if resent.is_empty() {
+            return Ok(());
+        }
+        let question = format!(
+            "A transaction was already sent at the current rotation count of {}; while it is \
+             pending, the sequencer refuses this one. Sign it anyway?",
+            resent.join(", ")
+        );
+        match self.confirm_resend {
+            None => {
+                warn!("{question}");
+                Ok(())
+            }
+            Some(confirm) => {
+                if confirm(&question).map_err(ExecutionFailureKind::SignError)? {
+                    Ok(())
+                } else {
+                    Err(ExecutionFailureKind::ResendDeclined)
+                }
+            }
+        }
+    }
+
+    /// Each WOTS+ signer set to its next leaf at its rotation count, and the `(account, count)`
+    /// pairs to spend once the transaction is sent.
+    fn with_next_leaves(
+        &self,
+        signers: Vec<Signer>,
+    ) -> Result<(Vec<Signer>, Vec<SignerCount>), ExecutionFailureKind> {
+        let records = self.leaf_records();
+        let mut spent = Vec::new();
+        let signers = signers
+            .into_iter()
+            .map(|signer| {
+                if !signer.has_leaves() {
+                    return Ok(signer);
+                }
+                let (account, count) = (signer.account_id(), signer.rotation_count());
+                let leaf = records.next_leaf(account, count)?;
+                spent.push((account, count));
+                Ok(signer.with_leaf(leaf))
+            })
+            .collect::<Result<Vec<_>, LeafError>>()?;
+        Ok((signers, spent))
+    }
+
+    /// Records the leaves of a transaction about to be sent as spent, and saves.
+    fn spend_leaves(&self, spent: &[SignerCount]) -> Result<(), ExecutionFailureKind> {
+        if spent.is_empty() {
+            return Ok(());
+        }
+        self.leaf_records()
+            .spend(spent)
+            .map_err(ExecutionFailureKind::StorageError)
     }
 
     /// Send a public transaction whose simulation reverts, which pays its fee for nothing,
@@ -1840,11 +1976,26 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 "Claiming pending credits before the root"
             );
         }
-        let acc_manager =
+        let mut acc_manager =
             account_manager::AccountManager::new(self, accounts, message, fee_payer, &claims)
                 .await?;
 
         tx_pre_check(&acc_manager.selected_actor_states())?;
+        self.confirm_resends(acc_manager.signer_counts())?;
+        // A private signature never leaves the wallet, but its leaf is spent once the
+        // transaction carrying its proof is sent; every attempt resends the same signature.
+        let private_leaves = std::sync::Mutex::new({
+            let records = self.leaf_records();
+            acc_manager.choose_private_leaves(|account, count| records.next_leaf(account, count))?
+        });
+        let spend_with_private = |mut leaves: Vec<SignerCount>| {
+            leaves.extend(std::mem::take(
+                &mut *private_leaves
+                    .lock()
+                    .expect("the private leaves are not poisoned"),
+            ));
+            self.spend_leaves(&leaves)
+        };
 
         // Its signature authorizes the declaration.
         if let Some(payer) = public_payer
@@ -2166,13 +2317,12 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
             let (output, proof) = run_proven(input, acc_manager.presenter(None)).await??;
             let message = declared(fee, output);
+            let (signers, leaves) = self.with_next_leaves(acc_manager.signing_keys())?;
             let witness_set = lee::privacy_preserving_transaction::witness_set::WitnessSet::sign(
-                &message,
-                proof,
-                &zone,
-                &acc_manager.signing_keys(),
+                &message, proof, &zone, &signers,
             );
             let tx = PrivacyPreservingTransaction::new(message, witness_set);
+            spend_with_private(leaves)?;
             let tx_hash = self
                 .sequencer_client
                 .send_transaction(LeeTransaction::PrivacyPreserving(tx))
@@ -2245,18 +2395,20 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             });
             priced
         };
+        // Also the leaves to spend if it is sent.
         let assemble = |output, proof| {
             let message = Message {
                 admission_evidence: acc_manager.admission_evidence(),
                 ..Message::from_circuit_output(acc_manager.public_account_nonces(), output)
             };
+            let (signers, leaves) = self.with_next_leaves(acc_manager.signing_keys())?;
             let witness_set = lee::privacy_preserving_transaction::witness_set::WitnessSet::sign(
-                &message,
-                proof,
-                &zone,
-                &acc_manager.signing_keys(),
+                &message, proof, &zone, &signers,
             );
-            Ok::<_, ExecutionFailureKind>(PrivacyPreservingTransaction::new(message, witness_set))
+            Ok::<_, ExecutionFailureKind>((
+                PrivacyPreservingTransaction::new(message, witness_set),
+                leaves,
+            ))
         };
 
         // The fee's amount is fixed-width, so an unproven run paying nothing measures the
@@ -2266,7 +2418,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             let output =
                 run_unproven(priced(0), acc_manager.presenter(Some((payer, opening)))).await??;
             let proof = lee::privacy_preserving_transaction::circuit::Proof::from_inner(Vec::new());
-            let tx = assemble(output, proof)?;
+            let (tx, _) = assemble(output, proof)?;
             let fallback = tx
                 .message()
                 .execution
@@ -2403,11 +2555,13 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     }
                 })?;
 
-            let tx = LeeTransaction::PrivacyPreserving(assemble(output, proof)?);
+            let (tx, leaves) = assemble(output, proof)?;
+            let tx = LeeTransaction::PrivacyPreserving(tx);
             debug_assert!(
                 tx.charged_bytes().is_ok_and(|bytes| bytes == wire_bytes),
                 "the proven transaction differs from its measurement"
             );
+            spend_with_private(leaves)?;
 
             match self
                 .sequencer_client
@@ -2810,6 +2964,12 @@ impl<C: WalletSequencerClient> WalletCore<C> {
 
         let mut signers = acc_manager.signing_keys();
         signers.extend(co_signer);
+        self.confirm_resends(
+            signers
+                .iter()
+                .map(|signer| (signer.account_id(), signer.rotation_count())),
+        )?;
+        let (signers, leaves) = self.with_next_leaves(signers)?;
         let witness_set =
             lee::public_transaction::WitnessSet::sign(&message, &self.zone().await?, &signers);
 
@@ -2856,6 +3016,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             return Err(ExecutionFailureKind::InsufficientFundsError);
         }
         self.gate_revert(measured.and_then(|measured| measured.revert_reason))?;
+        self.spend_leaves(&leaves)?;
         let tx_hash = self
             .sequencer_client
             .send_transaction(LeeTransaction::Public(tx))
@@ -3184,6 +3345,16 @@ impl<C: WalletSequencerClient> WalletCore<C> {
              Private tree cleaned up"
         );
 
+        let key_chain = self.storage.key_chain();
+        let public: Vec<AccountId> = key_chain.public_account_ids().map(|(id, _)| id).collect();
+        let private: Vec<AccountId> = key_chain.private_account_ids().map(|(id, _)| id).collect();
+        for account_id in public {
+            self.mark_foreign_account(account_id).await?;
+        }
+        for account_id in private {
+            self.mark_foreign_private_account(account_id)?;
+        }
+
         self.store_persistent_data()?;
 
         Ok(())
@@ -3310,6 +3481,7 @@ impl WalletCore<SequencerClient> {
 
         let sequencer_client = Self::client_from_config(&config)?;
         let spent_nullifiers = SpentNullifiers::open(storage_path.with_extension("nullifiers"))?;
+        let leaf_records = LeafRecords::open(storage_path.with_extension("leaves"))?;
 
         Ok(Self {
             config_path,
@@ -3326,6 +3498,8 @@ impl WalletCore<SequencerClient> {
             fee_params: FeeParams::default(),
             swept: std::sync::Mutex::new(HashMap::new()),
             declared_fee: std::sync::Mutex::new(None),
+            leaf_records: std::sync::Mutex::new(leaf_records),
+            confirm_resend: None,
         })
     }
 
@@ -3648,8 +3822,9 @@ mod tests {
     use test_guest_core::Script;
 
     use super::{
-        AccountIdentity, AccountMention, AsyncDelivery, ExecutionFailureKind,
-        NATIVE_TOKEN_PROGRAM_ID, PendingMessage, WalletCore, choose_publications_with,
+        AccountIdentity, AccountMention, AsyncDelivery, ExecutionFailureKind, LeafRecords,
+        NATIVE_TOKEN_PROGRAM_ID, PendingMessage, WalletCore, account_manager,
+        choose_publications_with,
     };
     use crate::{
         account::{AccountIdWithPrivacy, Label},
@@ -5667,5 +5842,191 @@ mod tests {
                 recorded
             );
         }
+    }
+
+    /// Signs as `secret`'s account at rotation count 0 with its next leaf, spending it if `send`.
+    fn signed_at_count_zero(
+        wallet: &WalletCore<SequencerClient>,
+        secret: &lee::signature::PublicAccountSecret,
+        current: KeyType,
+        send: bool,
+    ) -> Result<Vec<u8>, ExecutionFailureKind> {
+        let signer = account_manager::signer(secret, RotationCount(0), current);
+        let (signers, leaves) = wallet.with_next_leaves(vec![signer])?;
+        let auth_data = signers.first().unwrap().auth_data(&[0; 32]);
+        if send {
+            wallet.spend_leaves(&leaves)?;
+        }
+        Ok(auth_data)
+    }
+
+    fn account_at_count_zero(
+        secret: &lee::signature::PublicAccountSecret,
+        key_type: KeyType,
+    ) -> AccountId {
+        account_manager::signer(secret, RotationCount(0), key_type).account_id()
+    }
+
+    fn next_leaf(
+        wallet: &WalletCore<SequencerClient>,
+        account: AccountId,
+        count: RotationCount,
+    ) -> Result<u8, crate::storage::leaf_records::LeafError> {
+        wallet.leaf_records().next_leaf(account, count)
+    }
+
+    #[tokio::test]
+    async fn each_transaction_sent_at_a_count_takes_the_next_leaf() {
+        let (wallet, home, _sequencer) = served_wallet(RpcModule::new(())).await;
+        let secret = lee::signature::PublicAccountSecret::new([3; 32]);
+        let account = account_at_count_zero(&secret, KeyType::Wots);
+
+        let first = signed_at_count_zero(&wallet, &secret, KeyType::Wots, true).unwrap();
+        let second = signed_at_count_zero(&wallet, &secret, KeyType::Wots, true).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(next_leaf(&wallet, account, RotationCount(0)), Ok(2));
+
+        // A signature that is never sent spends no leaf.
+        signed_at_count_zero(&wallet, &secret, KeyType::Wots, false).unwrap();
+        assert_eq!(next_leaf(&wallet, account, RotationCount(0)), Ok(2));
+
+        let saved = LeafRecords::open(home.path().join("storage.leaves")).unwrap();
+        assert_eq!(saved.next_leaf(account, RotationCount(0)), Ok(2));
+    }
+
+    #[tokio::test]
+    async fn a_schnorr_signature_spends_no_leaf() {
+        let (wallet, _home, _sequencer) = served_wallet(RpcModule::new(())).await;
+        let secret = lee::signature::PublicAccountSecret::new([3; 32]);
+        let account = account_at_count_zero(&secret, KeyType::Schnorr);
+
+        signed_at_count_zero(&wallet, &secret, KeyType::Schnorr, true).unwrap();
+        assert!(!wallet.leaf_records().sent_at(account, RotationCount(0)));
+    }
+
+    #[tokio::test]
+    async fn a_second_send_at_a_count_goes_ahead_only_if_confirmed() {
+        let (mut wallet, _home, _sequencer) = served_wallet(RpcModule::new(())).await;
+        let secret = lee::signature::PublicAccountSecret::new([3; 32]);
+        let signer = (
+            account_at_count_zero(&secret, KeyType::Wots),
+            RotationCount(0),
+        );
+
+        wallet.set_confirm_resend(|_| Ok(false));
+        assert!(wallet.confirm_resends([signer]).is_ok());
+
+        signed_at_count_zero(&wallet, &secret, KeyType::Wots, true).unwrap();
+        assert!(matches!(
+            wallet.confirm_resends([signer]),
+            Err(ExecutionFailureKind::ResendDeclined)
+        ));
+
+        wallet.set_confirm_resend(|_| Ok(true));
+        assert!(wallet.confirm_resends([signer]).is_ok());
+
+        // A dry run sends nothing, so it asks nothing.
+        wallet.set_confirm_resend(|_| Ok(false));
+        wallet.set_dry_run(true);
+        assert!(wallet.confirm_resends([signer]).is_ok());
+    }
+
+    #[tokio::test]
+    async fn signing_stops_once_every_leaf_at_a_count_is_spent() {
+        let (wallet, _home, _sequencer) = served_wallet(RpcModule::new(())).await;
+        let secret = lee::signature::PublicAccountSecret::new([3; 32]);
+
+        for _ in 0..lee::signature::WOTS_LEAVES {
+            signed_at_count_zero(&wallet, &secret, KeyType::Wots, true).unwrap();
+        }
+        assert!(matches!(
+            signed_at_count_zero(&wallet, &secret, KeyType::Wots, true),
+            Err(ExecutionFailureKind::LeavesExhausted(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn only_a_foreign_account_on_a_wots_key_counts_down_and_only_at_its_current_count() {
+        let on_wots = lee::signature::PublicAccountSecret::new([3; 32]);
+        let on_schnorr = lee::signature::PublicAccountSecret::new([4; 32]);
+        let stored = |secret: &lee::signature::PublicAccountSecret, key_type| {
+            Account::default().with_actor_state(
+                lee_core::signing_key::signature_program_id(),
+                SignatureState {
+                    key: lee::signature::key_state(secret, key_type, RotationCount(3)),
+                    rotation_count: RotationCount(3),
+                }
+                .encode(),
+            )
+        };
+        let views = HashMap::from([
+            (
+                lee::signature::public_account_id(&on_wots),
+                stored(&on_wots, KeyType::Wots),
+            ),
+            (
+                lee::signature::public_account_id(&on_schnorr),
+                stored(&on_schnorr, KeyType::Schnorr),
+            ),
+        ]);
+        let mut sequencer = RpcModule::new(views);
+        sequencer
+            .register_method("getAccountView", |params, views, _| {
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Option<Finality>>()?;
+                Ok::<_, ErrorObjectOwned>(views.get(&actor.account_id).cloned())
+            })
+            .unwrap();
+        let (wallet, _home, _sequencer) = served_wallet(sequencer).await;
+
+        for secret in [&on_wots, &on_schnorr] {
+            wallet
+                .mark_foreign_account(lee::signature::public_account_id(secret))
+                .await
+                .unwrap();
+        }
+
+        let leaves = lee::signature::WOTS_LEAVES;
+        let wots_id = lee::signature::public_account_id(&on_wots);
+        assert_eq!(
+            next_leaf(&wallet, wots_id, RotationCount(3)),
+            Ok(leaves - 1)
+        );
+        assert_eq!(next_leaf(&wallet, wots_id, RotationCount(4)), Ok(0));
+        let schnorr_id = lee::signature::public_account_id(&on_schnorr);
+        assert_eq!(next_leaf(&wallet, schnorr_id, RotationCount(3)), Ok(0));
+    }
+
+    #[tokio::test]
+    async fn a_restored_private_account_counts_down_from_the_last_leaf() {
+        let (mut wallet, _home, _sequencer) = served_wallet(RpcModule::new(())).await;
+        let key_chain = key_protocol::key_management::KeyChain::new_os_random();
+        let account_id = key_chain.regular_account_id();
+        let account = Account::default().with_actor_state(
+            lee_core::signing_key::signature_program_id(),
+            SignatureState {
+                key: lee::signature::private_key_state(
+                    &lee_core::AuthorizationSecretKey([8; 32]),
+                    KeyType::Wots,
+                    RotationCount(5),
+                ),
+                rotation_count: RotationCount(5),
+            }
+            .encode(),
+        );
+        wallet
+            .storage_mut()
+            .key_chain_mut()
+            .add_imported_private_account(key_chain, None, account);
+
+        wallet.mark_foreign_private_account(account_id).unwrap();
+
+        let leaves = lee::signature::WOTS_LEAVES;
+        assert_eq!(
+            next_leaf(&wallet, account_id, RotationCount(5)),
+            Ok(leaves - 1)
+        );
+        assert_eq!(next_leaf(&wallet, account_id, RotationCount(6)), Ok(0));
     }
 }

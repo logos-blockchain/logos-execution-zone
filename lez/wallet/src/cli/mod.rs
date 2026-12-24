@@ -386,7 +386,7 @@ async fn execute_restore_keys<C: WalletSequencerClient>(
 }
 
 /// Asks on stderr; true without a terminal, so scripts never block.
-pub(crate) fn confirm(question: &str) -> Result<bool> {
+pub fn confirm(question: &str) -> Result<bool> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return Ok(true);
     }
