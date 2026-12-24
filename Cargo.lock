@@ -11170,6 +11170,7 @@ dependencies = [
  "sequencer_channel_signing_actor",
  "sequencer_core",
  "sequencer_executor_actor",
+ "sequencer_genesis",
  "sequencer_gossip_actor",
  "sequencer_rpc_server_actor",
  "sequencer_service_metrics",
