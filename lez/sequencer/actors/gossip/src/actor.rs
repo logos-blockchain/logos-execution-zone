@@ -29,7 +29,7 @@ use logos_blockchain_zone_sdk::key_management_system_service::keys::{
 };
 use sequencer_channel_signing_actor::protocol::Wire;
 use sequencer_core::{
-    StakeConfigUpdate,
+    MempoolDropped, StakeConfigUpdate,
     config::{GossipConfig, MAX_BEDROCK_TX_SIZE, MAX_PUBLISHABLE_BLOCK_SIZE},
 };
 use sequencer_slasher_actor::protocol::Approval;
@@ -1038,6 +1038,18 @@ impl Message<StakeConfigUpdate> for GossipActor {
         self.salt = Some(salt);
         self.staked_keys = Some(staked);
         self.max_block_size = max_block_size.unwrap_or(MAX_PUBLISHABLE_BLOCK_SIZE);
+    }
+}
+
+impl Message<MempoolDropped> for GossipActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        MempoolDropped(hashes): MempoolDropped,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.seen.forget(&hashes);
     }
 }
 

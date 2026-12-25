@@ -331,11 +331,18 @@ pub fn run(
 
         let stake_config_pubsub_ref = PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed));
         actor_handle::record_mailbox_capacity(&stake_config_pubsub_ref);
+        let mempool_dropped_pubsub_ref = PubSub::spawn(PubSub::new(DeliveryStrategy::BestEffort));
+        actor_handle::record_mailbox_capacity(&mempool_dropped_pubsub_ref);
         let gossip_actor_prepared_opt = if gossip_config.is_some() {
             let gossip_actor_prepared = GossipActor::prepare_with_mailbox(kameo::mailbox::bounded(
                 sequencer_gossip_actor::MAILBOX_CAPACITY,
             ));
             stake_config_pubsub_ref
+                .ask(kameo_actors::pubsub::Subscribe(
+                    gossip_actor_prepared.actor_ref().clone(),
+                ))
+                .await?;
+            mempool_dropped_pubsub_ref
                 .ask(kameo_actors::pubsub::Subscribe(
                     gossip_actor_prepared.actor_ref().clone(),
                 ))
@@ -378,6 +385,7 @@ pub fn run(
                 storage_ref: storage_ref.clone(),
                 bedrock_pool_ref: bedrock_pool_ref.clone(),
                 stake_config_pubsub_ref,
+                mempool_dropped_pubsub_ref,
                 slasher_ref: slasher_ref.clone(),
                 channel_signer_ref: channel_signer_ref.clone(),
             },

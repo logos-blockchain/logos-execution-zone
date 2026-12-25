@@ -14,7 +14,7 @@ use sequencer_bedrock_actor::{
 };
 use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_core::{
-    StakeConfigUpdate,
+    MempoolDropped, StakeConfigUpdate,
     config::SequencerConfig,
     storage::{
         ChannelViewRecord, CoreStorage, FinalSnapshotRecord, HeadStateRecord, ZoneAnchorRecord,
@@ -61,6 +61,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             storage_ref,
             bedrock_pool_ref,
             stake_config_pubsub_ref,
+            mempool_dropped_pubsub_ref,
             slasher_ref,
             channel_signer_ref,
         }: Args<S, B, Sl>,
@@ -119,6 +120,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             storage_ref,
             bedrock_pool_ref,
             stake_config_pubsub_ref,
+            mempool_dropped_pubsub_ref,
             slasher_ref,
             channel_signer_ref,
         };
@@ -347,6 +349,7 @@ struct ActorsBundle<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait>
     storage_ref: ActorRef<S>,
     bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
     stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
+    mempool_dropped_pubsub_ref: ActorRef<PubSub<MempoolDropped>>,
     slasher_ref: ActorRef<Sl>,
     channel_signer_ref: ActorRef<ChannelSigningActor>,
 }

@@ -274,6 +274,7 @@ async fn start_sequencer_bare_on(
         storage_ref,
         bedrock_pool_ref,
         PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
+        PubSub::spawn(PubSub::new(DeliveryStrategy::BestEffort)),
         slasher_ref,
         channel_signer,
     )
@@ -789,6 +790,84 @@ async fn the_builder_orders_by_tip_without_breaking_a_nonce_sequence() {
     };
     assert!(position(&bob) < position(&alice_first));
     assert!(position(&alice_first) < position(&alice_second));
+}
+
+#[tokio::test]
+async fn an_evicted_or_expired_transaction_is_dropped_from_the_gossip_seen_cache() {
+    /// Forwards every [`crate::MempoolDropped`] into a channel the test can assert on; stands in
+    /// for the gossip actor.
+    struct DroppedSink(tokio::sync::mpsc::UnboundedSender<Vec<HashType>>);
+
+    impl kameo::Actor for DroppedSink {
+        type Args = Self;
+        type Error = std::convert::Infallible;
+
+        async fn on_start(
+            args: Self::Args,
+            _actor_ref: kameo::actor::ActorRef<Self>,
+        ) -> Result<Self, Self::Error> {
+            Ok(args)
+        }
+    }
+
+    impl kameo::message::Message<crate::MempoolDropped> for DroppedSink {
+        type Reply = ();
+
+        async fn handle(
+            &mut self,
+            crate::MempoolDropped(hashes): crate::MempoolDropped,
+            _ctx: &mut kameo::message::Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            _ = self.0.send(hashes);
+        }
+    }
+
+    let config = SequencerConfig {
+        mempool_max_size: 1,
+        mempool_ttl: Duration::ZERO,
+        ..setup_sequencer_config()
+    };
+    let mut sequencer = start_sequencer(config).await;
+    let (sink_tx, mut sink_rx) = tokio::sync::mpsc::unbounded_channel();
+    sequencer
+        .mempool_dropped_pubsub_ref
+        .ask(kameo_actors::pubsub::Subscribe(DroppedSink::spawn(
+            DroppedSink(sink_tx),
+        )))
+        .await
+        .unwrap();
+
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let transfer = |from: usize, tip: u64| {
+        let (from_id, to_id) = (accounts[from].account_id, accounts[1 - from].account_id);
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
+            from_id,
+            0,
+            to_id,
+            1,
+            &TestSigner::from(&accounts[from].secret),
+            FeeDeclaration::new(from_id, 2_000_000, tip, u128::MAX >> 1),
+        )
+    };
+    let (cheap, rich) = (transfer(0, 0), transfer(1, 5));
+
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, cheap.clone())
+        .unwrap();
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, rich.clone())
+        .unwrap();
+    let mut next_drop = async || {
+        tokio::time::timeout(Duration::from_secs(5), sink_rx.recv())
+            .await
+            .expect("the pubsub should deliver the dropped hashes")
+    };
+    assert_eq!(next_drop().await, Some(vec![cheap.hash()]));
+
+    sequencer.expire_mempool();
+    assert_eq!(next_drop().await, Some(vec![rich.hash()]));
 }
 
 #[test]

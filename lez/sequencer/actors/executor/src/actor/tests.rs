@@ -394,6 +394,7 @@ pub(super) async fn executor_args<S: CoreStorage + SlasherStorage>(
         storage_ref,
         bedrock_pool_ref,
         stake_config_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
+        mempool_dropped_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::BestEffort)),
         slasher_ref,
         channel_signer_ref,
     }
@@ -472,6 +473,7 @@ pub(super) async fn initialize_state(
             storage_ref,
             bedrock_pool_ref: spawn_bedrock_pool(move |_channel_id| channel.mock()),
             stake_config_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
+            mempool_dropped_pubsub_ref: PubSub::spawn(PubSub::new(DeliveryStrategy::BestEffort)),
             slasher_ref,
             channel_signer_ref,
         },
