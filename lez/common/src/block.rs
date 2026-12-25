@@ -131,6 +131,11 @@ impl Block {
         }
         .compute_hash()
     }
+
+    /// The length of this block's JSON, without encoding it.
+    pub fn json_len(&self) -> borsh::io::Result<usize> {
+        crate::borsh_base64::json_len(self)
+    }
 }
 
 impl Serialize for Block {
@@ -210,6 +215,22 @@ impl From<Block> for HashableBlockData {
 mod tests {
     use super::TransactionReceipt;
     use crate::{HashType, block::HashableBlockData, test_utils};
+
+    #[test]
+    fn json_len_matches_the_blocks_json() {
+        let empty = test_utils::produce_dummy_block(1, None, Vec::new());
+        let with_transaction = test_utils::produce_dummy_block(
+            2,
+            Some(HashType([1; 32])),
+            vec![test_utils::produce_dummy_empty_transaction()],
+        );
+        for block in [empty, with_transaction] {
+            assert_eq!(
+                block.json_len().unwrap(),
+                serde_json::to_vec(&block).unwrap().len()
+            );
+        }
+    }
 
     #[test]
     fn encoding_roundtrip() {

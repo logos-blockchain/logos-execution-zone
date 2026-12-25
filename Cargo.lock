@@ -11137,6 +11137,7 @@ dependencies = [
  "sequencer_rpc_server_actor_metrics",
  "sequencer_service_protocol",
  "sequencer_service_rpc",
+ "serde_json",
  "system_upgrader_core",
  "thiserror 2.0.18",
  "tokio",
