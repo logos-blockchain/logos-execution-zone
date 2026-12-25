@@ -98,6 +98,11 @@ const BLOCKS_PAGE: usize = 64;
 /// A number of Bedrock slots, as opposed to a [`Slot`] position.
 type SlotCount = u64;
 
+/// Pending transactions the mempool dropped before any block took them, evicted or expired,
+/// for the gossip mesh to stop treating as seen.
+#[derive(Clone, Debug)]
+pub struct MempoolDropped(pub Vec<HashType>);
+
 /// What the gossip mesh screens messages against, fed from the `sequencer_stake`
 /// config by `refresh_committee`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -217,6 +222,7 @@ pub struct SequencerCore<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorT
     storage_ref: ActorRef<S>,
     bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
     stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
+    mempool_dropped_pubsub_ref: ActorRef<PubSub<MempoolDropped>>,
     /// Records offending inscriptions and proposes the slashes for them.
     slasher_ref: ActorRef<Sl>,
 }
@@ -253,6 +259,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         storage_ref: ActorRef<S>,
         bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
         stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
+        mempool_dropped_pubsub_ref: ActorRef<PubSub<MempoolDropped>>,
         slasher_ref: ActorRef<Sl>,
         channel_signer: ActorRef<ChannelSigningActor>,
     ) -> Result<Self> {
@@ -295,6 +302,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             storage_ref,
             bedrock_pool_ref,
             stake_config_pubsub_ref,
+            mempool_dropped_pubsub_ref,
             slasher_ref,
             channel_signer,
             config_draft: None,
@@ -564,11 +572,30 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     }
 
     fn expire_mempool(&mut self) {
+        let mut hashes = Vec::new();
         for (_, expired) in self.mempool.expire(self.sequencer_config.mempool_ttl) {
-            debug!(tx_hash = %expired.hash(), "Dropping a pending transaction past the mempool TTL");
+            let hash = expired.hash();
+            debug!(tx_hash = %hash, "Dropping a pending transaction past the mempool TTL");
             sequencer_core_metrics::increment_mempool_dropped_transactions_total(
                 sequencer_core_metrics::DropReason::Expired,
             );
+            hashes.push(hash);
+        }
+        self.forget_seen(hashes);
+    }
+
+    /// Tells the gossip mesh to forget `hashes`. Best effort: a full mailbox only leaves a
+    /// rebroadcast of them ignored.
+    fn forget_seen(&self, hashes: Vec<HashType>) {
+        if hashes.is_empty() {
+            return;
+        }
+        if let Err(err) = self
+            .mempool_dropped_pubsub_ref
+            .tell(kameo_actors::pubsub::Publish(MempoolDropped(hashes)))
+            .try_send()
+        {
+            debug!(%err, "Could not tell gossip about dropped transactions");
         }
     }
 
@@ -1899,6 +1926,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             sequencer_core_metrics::increment_mempool_dropped_transactions_total(
                 sequencer_core_metrics::DropReason::Evicted,
             );
+            self.forget_seen(vec![evicted.hash()]);
         }
         Ok(())
     }
