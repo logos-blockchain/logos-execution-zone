@@ -108,6 +108,9 @@ const MAX_SWEEP_SCAN_BLOCKS: u64 = 64;
 /// How many times a send prices its reserve again after the screen finds it below the head fee.
 const MAX_REPRICES: u32 = 2;
 
+/// How big of a tree we construct during keys restoration.
+pub const MAX_TREE_DEPTH: u32 = 20;
+
 /// Info returned when creating a shared account.
 pub struct SharedAccountInfo {
     pub account_id: AccountId,
@@ -3066,6 +3069,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
     }
 
     pub async fn restore_keys(&mut self, depth: u32) -> Result<()> {
+        if depth > MAX_TREE_DEPTH {
+            anyhow::bail!("Max tree depth exceeded, max is {MAX_TREE_DEPTH}, given {depth}");
+        }
+
         self.storage.key_chain_mut().generate_trees_for_depth(depth);
 
         println!(
