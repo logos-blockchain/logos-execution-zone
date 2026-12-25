@@ -78,6 +78,13 @@ pub struct SequencerConfig {
     /// Most pending transactions one account may have in the mempool, across its nonces.
     #[serde(default = "default_mempool_max_per_account")]
     pub mempool_max_per_account: usize,
+    /// How long a transaction may wait in the mempool, e.g. on a nonce gap that never fills.
+    #[serde(default = "default_mempool_ttl", with = "humantime_serde")]
+    pub mempool_ttl: Duration,
+    /// How far, in percent, a transaction must raise the tip per declared gas of the pending one
+    /// it evicts from a full mempool, so a dust raise cannot churn it.
+    #[serde(default = "default_mempool_eviction_bump_percent")]
+    pub mempool_eviction_bump_percent: u64,
     /// Interval in which blocks produced.
     #[serde(with = "humantime_serde")]
     pub block_create_timeout: Duration,
@@ -281,6 +288,16 @@ fn default_gossip_listen_addr() -> libp2p::Multiaddr {
 #[must_use]
 pub const fn default_mempool_max_per_account() -> usize {
     16
+}
+
+#[must_use]
+pub const fn default_mempool_ttl() -> Duration {
+    Duration::from_mins(10)
+}
+
+#[must_use]
+pub const fn default_mempool_eviction_bump_percent() -> u64 {
+    10
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "Required by serde")]

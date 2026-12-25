@@ -16,9 +16,8 @@ use logos_blockchain_zone_sdk::{
     core::proofs::channel_multi_sig_proof::IndexedSignature,
     key_management_system_service::keys::{Ed25519Key, Ed25519PublicKey},
 };
-use mempool::{MemPool, MemPoolHandle};
 use sequencer_channel_signing_actor::protocol::{Signature, Wire};
-use sequencer_core::{TransactionOrigin, config::GossipConfig};
+use sequencer_core::config::GossipConfig;
 use sequencer_slasher_actor::protocol::{Approval, Offence};
 use sequencer_stake_core::SequencerKey;
 use system_upgrader_core::SignedApproval;
@@ -41,9 +40,9 @@ struct TestNode {
     local_peer_id: libp2p::PeerId,
 }
 
-/// The mempool and the gossip receivers a started node feeds.
+/// The gossip receivers a started node feeds.
 struct NodeSinks {
-    mempool: MemPool<(TransactionOrigin, LeeTransaction)>,
+    transactions: mpsc::UnboundedReceiver<LeeTransaction>,
     approvals: mpsc::UnboundedReceiver<Approval>,
     configs: mpsc::UnboundedReceiver<Wire>,
     system_approvals: mpsc::UnboundedReceiver<SignedApproval>,
@@ -158,7 +157,6 @@ fn pubkey(secret: [u8; 32]) -> Ed25519PublicKey {
     Ed25519Key::from_bytes(&secret).public_key()
 }
 
-/// An [`IngestSubmit`] that pushes straight into `mempool` unscreened.
 /// Forwards every `system_upgrader` approval the gossip actor accepts into a channel; stands in for
 /// the executor's approval pool.
 fn channel_system_approval_submit(
@@ -170,37 +168,36 @@ fn channel_system_approval_submit(
     })
 }
 
-fn unscreened_mempool_submit(
-    mempool: MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
-) -> IngestSubmit {
+/// An [`IngestSubmit`] that forwards every transaction unscreened; stands in for the executor.
+fn unscreened_submit(sink: mpsc::UnboundedSender<LeeTransaction>) -> IngestSubmit {
     Arc::new(move |tx| {
-        let mempool = mempool.clone();
+        let sink = sink.clone();
         Box::pin(async move {
-            match mempool.try_push((TransactionOrigin::Gossip, tx)) {
+            match sink.send(tx) {
                 Ok(()) => IngestVerdict::Admitted,
-                Err(_) => IngestVerdict::Refused("mempool is full".to_owned()),
+                Err(_) => IngestVerdict::Refused("the test dropped its receiver".to_owned()),
             }
         })
     })
 }
 
 /// An [`IngestSubmit`] that reports each call on `entered`, then waits for `release` before
-/// pushing into `mempool`.
-fn held_mempool_submit(
-    mempool: MemPoolHandle<(TransactionOrigin, LeeTransaction)>,
+/// forwarding into `sink`.
+fn held_submit(
+    sink: mpsc::UnboundedSender<LeeTransaction>,
     entered: mpsc::UnboundedSender<()>,
     release: Arc<Notify>,
 ) -> IngestSubmit {
     Arc::new(move |tx| {
-        let mempool = mempool.clone();
+        let sink = sink.clone();
         let entered = entered.clone();
         let release = Arc::clone(&release);
         Box::pin(async move {
             _ = entered.send(());
             release.notified().await;
-            match mempool.try_push((TransactionOrigin::Gossip, tx)) {
+            match sink.send(tx) {
                 Ok(()) => IngestVerdict::Admitted,
-                Err(_) => IngestVerdict::Refused("mempool is full".to_owned()),
+                Err(_) => IngestVerdict::Refused("the test dropped its receiver".to_owned()),
             }
         })
     })
@@ -217,8 +214,8 @@ fn test_config() -> GossipConfig {
     }
 }
 
-fn test_mempool_handle() -> MemPoolHandle<(TransactionOrigin, LeeTransaction)> {
-    MemPool::new(1000).handle().clone()
+fn test_submit() -> IngestSubmit {
+    unscreened_submit(mpsc::unbounded_channel().0)
 }
 
 fn test_approval_sink() -> kameo::actor::Recipient<Approval> {
@@ -250,21 +247,20 @@ fn invalidly_signed_transaction() -> LeeTransaction {
 }
 
 async fn start_node(secret: [u8; 32], bootstrap: Vec<libp2p::Multiaddr>) -> (TestNode, NodeSinks) {
-    start_node_with_submit(secret, bootstrap, unscreened_mempool_submit).await
+    start_node_with_submit(secret, bootstrap, unscreened_submit).await
 }
 
-/// Starts a node whose gossiped transactions go through `submit`, built over the node's mempool.
+/// Starts a node whose gossiped transactions go through `submit`, built over the node's sink.
 async fn start_node_with_submit(
     secret: [u8; 32],
     bootstrap: Vec<libp2p::Multiaddr>,
-    submit: impl FnOnce(MemPoolHandle<(TransactionOrigin, LeeTransaction)>) -> IngestSubmit,
+    submit: impl FnOnce(mpsc::UnboundedSender<LeeTransaction>) -> IngestSubmit,
 ) -> (TestNode, NodeSinks) {
     let config = GossipConfig {
         listen_addr: "/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap(),
         bootstrap_peers: bootstrap,
     };
-    let mempool = MemPool::new(1000);
-    let mempool_handle = mempool.handle().clone();
+    let (transaction_tx, transactions) = mpsc::unbounded_channel();
     let (approval_tx, approvals) = mpsc::unbounded_channel();
     let (config_tx, configs) = mpsc::unbounded_channel();
     let (system_approval_tx, system_approvals) = mpsc::unbounded_channel();
@@ -275,7 +271,7 @@ async fn start_node_with_submit(
         CHANNEL,
         Ed25519Key::from_bytes(&secret),
         sink_ref.recipient(),
-        submit(mempool_handle),
+        submit(transaction_tx),
         config_sink_ref.recipient(),
         channel_system_approval_submit(system_approval_tx),
     )
@@ -291,7 +287,7 @@ async fn start_node_with_submit(
             local_peer_id,
         },
         NodeSinks {
-            mempool,
+            transactions,
             approvals,
             configs,
             system_approvals,
@@ -348,7 +344,7 @@ async fn new_binds_and_reports_listen_addr() {
         [1; 32],
         Ed25519Key::from_bytes(&[9; 32]),
         test_approval_sink(),
-        unscreened_mempool_submit(test_mempool_handle()),
+        test_submit(),
         test_config_sink(),
         channel_system_approval_submit(mpsc::unbounded_channel().0),
     )
@@ -367,7 +363,7 @@ async fn kill_stops_the_swarm_and_frees_the_socket() {
         [1; 32],
         Ed25519Key::from_bytes(&[9; 32]),
         test_approval_sink(),
-        unscreened_mempool_submit(test_mempool_handle()),
+        test_submit(),
         test_config_sink(),
         channel_system_approval_submit(mpsc::unbounded_channel().0),
     )
@@ -392,7 +388,7 @@ async fn kill_stops_the_swarm_and_frees_the_socket() {
         [1; 32],
         Ed25519Key::from_bytes(&[10; 32]),
         test_approval_sink(),
-        unscreened_mempool_submit(test_mempool_handle()),
+        test_submit(),
         test_config_sink(),
         channel_system_approval_submit(mpsc::unbounded_channel().0),
     )
@@ -456,9 +452,9 @@ async fn transaction_submitted_to_one_node_reaches_others() {
     assert!(
         wait_for(Duration::from_secs(30), async || {
             sinks_b
-                .mempool
-                .pop()
-                .is_some_and(|(_, received)| received.hash() == expected_hash)
+                .transactions
+                .try_recv()
+                .is_ok_and(|received| received.hash() == expected_hash)
         })
         .await,
         "B never received the gossiped transaction"
@@ -466,9 +462,9 @@ async fn transaction_submitted_to_one_node_reaches_others() {
     assert!(
         wait_for(Duration::from_secs(30), async || {
             sinks_c
-                .mempool
-                .pop()
-                .is_some_and(|(_, received)| received.hash() == expected_hash)
+                .transactions
+                .try_recv()
+                .is_ok_and(|received| received.hash() == expected_hash)
         })
         .await,
         "C never received the gossiped transaction"
@@ -507,9 +503,9 @@ async fn invalid_transaction_is_not_propagated() {
     assert!(
         wait_for(Duration::from_secs(30), async || {
             sinks_b
-                .mempool
-                .pop()
-                .is_some_and(|(_, received)| received.hash() == valid_hash)
+                .transactions
+                .try_recv()
+                .is_ok_and(|received| received.hash() == valid_hash)
         })
         .await,
         "B never received the valid transaction; gossip link not live"
@@ -519,8 +515,8 @@ async fn invalid_transaction_is_not_propagated() {
 
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(
-        sinks_b.mempool.pop().is_none(),
-        "an invalidly-signed transaction must not reach the mempool"
+        sinks_b.transactions.try_recv().is_err(),
+        "an invalidly-signed transaction must not be submitted"
     );
     drop((node_a, node_b));
 }
@@ -700,12 +696,11 @@ async fn a_transaction_awaiting_admission_does_not_hold_up_other_gossip() {
     let (node_a, _sinks_a) = start_node(secrets[0], vec![]).await;
     let (entered_tx, mut entered) = mpsc::unbounded_channel();
     let release = Arc::new(Notify::new());
-    let (node_b, mut sinks_b) = start_node_with_submit(
-        secrets[1],
-        vec![node_a.listen_addrs[0].clone()],
-        |mempool| held_mempool_submit(mempool, entered_tx, Arc::clone(&release)),
-    )
-    .await;
+    let (node_b, mut sinks_b) =
+        start_node_with_submit(secrets[1], vec![node_a.listen_addrs[0].clone()], |sink| {
+            held_submit(sink, entered_tx, Arc::clone(&release))
+        })
+        .await;
     assert!(
         wait_for(Duration::from_secs(30), async || {
             node_a.connected_peers().await.contains(&pubkey(secrets[1]))
@@ -739,7 +734,7 @@ async fn a_transaction_awaiting_admission_does_not_hold_up_other_gossip() {
         "B never received the channel-config message while an admission was pending"
     );
     assert!(
-        sinks_b.mempool.pop().is_none(),
+        sinks_b.transactions.try_recv().is_err(),
         "the transaction was admitted before its submission was released"
     );
 
@@ -747,9 +742,9 @@ async fn a_transaction_awaiting_admission_does_not_hold_up_other_gossip() {
     assert!(
         wait_for(Duration::from_secs(30), async || {
             sinks_b
-                .mempool
-                .pop()
-                .is_some_and(|(_, received)| received.hash() == expected_hash)
+                .transactions
+                .try_recv()
+                .is_ok_and(|received| received.hash() == expected_hash)
         })
         .await,
         "B never admitted the transaction once released"
