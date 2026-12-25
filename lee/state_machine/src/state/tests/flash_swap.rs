@@ -18,10 +18,10 @@ impl FlashSwap {
 
     fn with_callback(callback: Program) -> Self {
         let initiator = crate::test_methods::flash_swap_initiator();
-        let callback_id = AccountId::from_builtin_program(callback.id());
+        let callback_id = AccountId::for_test_program(callback.id());
 
         let vault_id = AccountId::for_public_pda(
-            &AccountId::from_builtin_program(initiator.id()),
+            &AccountId::for_test_program(initiator.id()),
             &PdaSeed::new([0; 32]),
         );
         let receiver_id = AccountId::for_public_pda(&callback_id, &RECEIVER_SEED);
@@ -77,7 +77,7 @@ impl FlashSwap {
     fn initiator(&self) -> Actor {
         Actor::new(
             self.vault_id,
-            AccountId::from_builtin_program(crate::test_methods::flash_swap_initiator().id()),
+            AccountId::for_test_program(crate::test_methods::flash_swap_initiator().id()),
         )
     }
 

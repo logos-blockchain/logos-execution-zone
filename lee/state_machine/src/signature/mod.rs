@@ -17,6 +17,7 @@ pub use signing_keys::{
 };
 
 mod private_key;
+pub mod program;
 mod public_key;
 mod scheme;
 mod schnorr;

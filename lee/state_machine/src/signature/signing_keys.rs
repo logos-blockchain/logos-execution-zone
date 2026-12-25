@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use lee_core::{
-    account::{AccountId, Nonce},
-    signing_key::{KeyType, SigningKeyState},
+    account::AccountId,
+    signing_key::{KeyType, RotationCount, SigningKeyState},
 };
 use rand::{Rng as _, rngs::OsRng};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
@@ -15,10 +15,10 @@ use crate::{PrivateKey, PublicKey};
 const DS_KEY_SEED: &[u8; 32] =
     b"/LEE/v0.3/KeySeed/\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 
-/// The type every public account's nonce-0 key has.
+/// The type every public account's initial key has.
 pub const INITIAL_KEY_TYPE: KeyType = KeyType::Schnorr;
 
-/// A public account's secret: the root its per-nonce signing keys are derived from.
+/// A public account's secret: the root its signing keys are derived from, one per rotation count.
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop, SerializeDisplay, DeserializeFromStr)]
 pub struct PublicAccountSecret([u8; 32]);
 
@@ -65,7 +65,7 @@ enum SigningSecret {
     Schnorr(PrivateKey),
 }
 
-/// One signer of a transaction: its key at its nonce in the message, and the key it rotates to.
+/// One signer of a transaction: its key at its account's rotation count, and the key it rotates to.
 pub struct Signer {
     account_id: AccountId,
     secret: SigningSecret,
@@ -77,11 +77,11 @@ impl SigningSecret {
     fn new(
         secret: &PublicAccountSecret,
         key_type: KeyType,
-        nonce: Nonce,
+        rotation_count: RotationCount,
     ) -> (Self, SigningKeyState) {
         match key_type {
             KeyType::Schnorr => {
-                let (sk, pk) = signing_key::<Schnorr>(secret, nonce);
+                let (sk, pk) = signing_key::<Schnorr>(secret, rotation_count);
                 (Self::Schnorr(sk), Schnorr::key_state(&pk))
             }
         }
@@ -99,26 +99,27 @@ impl SigningSecret {
 }
 
 impl Signer {
-    /// Signs with the key of type `current` at `nonce` and rotates to the key of type `next` at
-    /// the next nonce; at nonce 0 the entry also carries the initial key.
+    /// Signs with the key of type `current` at `rotation_count`, the count the account's signature
+    /// state holds, and rotates to the key of type `next` at the next count; at count 0 the entry
+    /// also carries the initial key.
     #[must_use]
     pub fn new(
         secret: &PublicAccountSecret,
-        nonce: Nonce,
+        rotation_count: RotationCount,
         current: KeyType,
         next: KeyType,
     ) -> Self {
-        let (signing_secret, current_key) = SigningSecret::new(secret, current, nonce);
-        let initial = (nonce == Nonce(0)).then_some(current_key);
-        let mut next_nonce = nonce;
-        next_nonce.public_account_nonce_increment();
+        let (signing_secret, current_key) = SigningSecret::new(secret, current, rotation_count);
+        let initial = (rotation_count == RotationCount(0)).then_some(current_key);
+        let mut next_count = rotation_count;
+        next_count.increment();
         Self {
             account_id: initial
                 .and_then(|key| AccountId::for_initial_key(&key))
                 .unwrap_or_else(|| public_account_id(secret)),
             secret: signing_secret,
             initial,
-            next: key_state(secret, next, next_nonce),
+            next: key_state(secret, next, next_count),
         }
     }
 
@@ -144,33 +145,37 @@ impl Signer {
     }
 }
 
-/// Per-nonce seed for one key type: `Sha256(DS_KEY_SEED || secret || key_type byte || nonce as
-/// 16 bytes LE)`.
-fn key_seed(secret: &PublicAccountSecret, key_type: KeyType, nonce: Nonce) -> [u8; 32] {
+/// Seed for one key type at a rotation count: `Sha256(DS_KEY_SEED || secret || key_type byte ||
+/// rotation_count as 16 bytes LE)`.
+fn key_seed(
+    secret: &PublicAccountSecret,
+    key_type: KeyType,
+    rotation_count: RotationCount,
+) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(DS_KEY_SEED);
     hasher.update(secret.value());
     hasher.update(borsh::to_vec(&key_type).expect("a key type encodes to its discriminant byte"));
-    hasher.update(nonce.0.to_le_bytes());
+    hasher.update(rotation_count.0.to_le_bytes());
     hasher.finalize().into()
 }
 
-/// The account's key pair of scheme `K` at `nonce`.
+/// The account's key pair of scheme `K` at `rotation_count`.
 #[must_use]
 pub fn signing_key<K: KeyScheme>(
     secret: &PublicAccountSecret,
-    nonce: Nonce,
+    rotation_count: RotationCount,
 ) -> (K::SecretKey, K::PublicKey) {
-    let mut seed = key_seed(secret, K::TYPE, nonce);
+    let mut seed = key_seed(secret, K::TYPE, rotation_count);
     let keys = K::keygen(&seed);
     seed.zeroize();
     keys
 }
 
-/// The account's nonce-0 key state.
+/// The account's key state at rotation count 0.
 #[must_use]
 pub fn initial_key(secret: &PublicAccountSecret) -> SigningKeyState {
-    key_state(secret, INITIAL_KEY_TYPE, Nonce(0))
+    key_state(secret, INITIAL_KEY_TYPE, RotationCount(0))
 }
 
 /// The id of the public account `secret` holds.
@@ -179,10 +184,14 @@ pub fn public_account_id(secret: &PublicAccountSecret) -> AccountId {
     AccountId::for_initial_key(&initial_key(secret)).expect("the initial key type gives an id")
 }
 
-/// The account's key state of type `key_type` at `nonce`.
+/// The account's key state of type `key_type` at `rotation_count`.
 #[must_use]
-pub fn key_state(secret: &PublicAccountSecret, key_type: KeyType, nonce: Nonce) -> SigningKeyState {
-    SigningSecret::new(secret, key_type, nonce).1
+pub fn key_state(
+    secret: &PublicAccountSecret,
+    key_type: KeyType,
+    rotation_count: RotationCount,
+) -> SigningKeyState {
+    SigningSecret::new(secret, key_type, rotation_count).1
 }
 
 #[cfg(test)]
@@ -190,22 +199,22 @@ mod tests {
     use hex_literal::hex;
 
     use super::*;
-    use crate::signature::Schnorr;
+    use crate::signature::{Schnorr, authenticate, current_key};
 
     #[test]
     fn signing_key_is_deterministic() {
         let secret = PublicAccountSecret::new([7; 32]);
         assert_eq!(
-            signing_key::<Schnorr>(&secret, Nonce(0)),
-            signing_key::<Schnorr>(&secret, Nonce(0))
+            signing_key::<Schnorr>(&secret, RotationCount(0)),
+            signing_key::<Schnorr>(&secret, RotationCount(0))
         );
     }
 
     #[test]
-    fn signing_keys_differ_per_nonce() {
+    fn signing_keys_differ_per_rotation_count() {
         let secret = PublicAccountSecret::new([7; 32]);
-        let (sk_0, pk_0) = signing_key::<Schnorr>(&secret, Nonce(0));
-        let (sk_1, pk_1) = signing_key::<Schnorr>(&secret, Nonce(1));
+        let (sk_0, pk_0) = signing_key::<Schnorr>(&secret, RotationCount(0));
+        let (sk_1, pk_1) = signing_key::<Schnorr>(&secret, RotationCount(1));
         assert_ne!(sk_0, sk_1);
         assert_ne!(pk_0, pk_1);
     }
@@ -214,11 +223,11 @@ mod tests {
     fn key_seed_known_answers() {
         let secret = PublicAccountSecret::new([7; 32]);
         assert_eq!(
-            key_seed(&secret, KeyType::Schnorr, Nonce(0)),
+            key_seed(&secret, KeyType::Schnorr, RotationCount(0)),
             hex!("68256777fe99e612069c47cf884d5d3ca225b6caa113df93d847859c99cf5ab1")
         );
         assert_eq!(
-            key_seed(&secret, KeyType::Schnorr, Nonce(1)),
+            key_seed(&secret, KeyType::Schnorr, RotationCount(1)),
             hex!("5994302e299bf9e059ce56b00574b1224032a9aa669243a8e1a8ba100eca0c43")
         );
     }
@@ -226,24 +235,24 @@ mod tests {
     #[test]
     fn signing_key_known_answers() {
         let secret = PublicAccountSecret::new([7; 32]);
-        for (nonce, expected_pk) in [
+        for (rotation_count, expected_pk) in [
             (
-                Nonce(0),
+                RotationCount(0),
                 hex!("c633dbb2522dd340094b469d8a4b2acb067731140e2e4880978269116aa05d8c"),
             ),
             (
-                Nonce(1),
+                RotationCount(1),
                 hex!("c0ed4b72427094127108dc89df6134b26db2ff3646308e57e064de64d24db8aa"),
             ),
         ] {
-            let (_sk, pk) = signing_key::<Schnorr>(&secret, nonce);
+            let (_sk, pk) = signing_key::<Schnorr>(&secret, rotation_count);
             assert_eq!(pk.value(), &expected_pk);
         }
     }
 
     #[test]
     fn derived_key_authenticates_against_its_key_state() {
-        let (sk, pk) = signing_key::<Schnorr>(&PublicAccountSecret::new([7; 32]), Nonce(0));
+        let (sk, pk) = signing_key::<Schnorr>(&PublicAccountSecret::new([7; 32]), RotationCount(0));
         let state = Schnorr::key_state(&pk);
         let message = [1; 32];
         let auth = Schnorr::auth_data(&pk, &Schnorr::sign(&sk, &message));
@@ -255,6 +264,40 @@ mod tests {
         assert_eq!(
             Schnorr::authenticate(&state.key_commitment, &message, &auth),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn a_signer_past_count_zero_authenticates_against_the_stored_key() {
+        let secret = PublicAccountSecret::new([7; 32]);
+        let message = [1; 32];
+        let signer = Signer::new(
+            &secret,
+            RotationCount(4),
+            KeyType::Schnorr,
+            KeyType::Schnorr,
+        );
+        let stored = key_state(&secret, KeyType::Schnorr, RotationCount(4));
+        let auth_data = signer.auth_data(&message);
+
+        let (current, rest) = current_key(Some(stored), signer.account_id(), &auth_data).unwrap();
+        assert_eq!(current, stored);
+        assert_eq!(
+            authenticate(&current, &message, rest, &signer.next()),
+            Ok(signer.next())
+        );
+        assert_eq!(
+            signer.next(),
+            key_state(&secret, KeyType::Schnorr, RotationCount(5))
+        );
+        assert_eq!(signer.account_id(), public_account_id(&secret));
+    }
+
+    #[test]
+    fn public_account_id_known_answer() {
+        assert_eq!(
+            public_account_id(&PublicAccountSecret::new(crate::test_utils::PINNED_SECRET)),
+            crate::test_utils::PINNED_ACCOUNT_ID
         );
     }
 }

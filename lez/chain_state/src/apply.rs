@@ -1743,7 +1743,7 @@ mod tests {
         let accounts = initial_pub_accounts_private_keys();
         let from = accounts[0].account_id;
         let signer = TestSigner::from(&accounts[0].secret);
-        let emitter_id = AccountId::from_builtin_program(event_emitter().id());
+        let emitter_id = AccountId::for_test_program(event_emitter().id());
 
         let emitter = Actor::new(from, emitter_id);
         let message = public_transaction::Message::try_new_with_fees(
@@ -2016,7 +2016,7 @@ mod tests {
         let (state, mut senders) = private_sender_state(&[seed]);
         let scripted = Actor::new(
             initial_pub_accounts_private_keys()[0].account_id,
-            AccountId::from_builtin_program(event_emitter().id()),
+            AccountId::for_test_program(event_emitter().id()),
         );
         (
             state.with_programs(vec![event_emitter()]),
@@ -2108,7 +2108,7 @@ mod tests {
             },
             &ProgramCatalog {
                 programs: HashMap::from([(
-                    AccountId::from_builtin_program(event_emitter().id()),
+                    AccountId::for_test_program(event_emitter().id()),
                     Dependency {
                         program: event_emitter(),
                         kind: ProgramKind::Disclosed,
@@ -2439,7 +2439,7 @@ mod tests {
         let alias = sender.0.account_id().blinded(&ALIAS_OPENING);
         let scripted = Actor::new(
             initial_pub_accounts_private_keys()[0].account_id,
-            AccountId::from_builtin_program(event_emitter().id()),
+            AccountId::for_test_program(event_emitter().id()),
         );
         // The block has `budget` execution gas left after the proof's verification: the
         // scripted public root runs out of it, which settlement charges in full.
@@ -2532,7 +2532,7 @@ mod tests {
         let sender = &senders[0];
         let scripted = Actor::new(
             initial_pub_accounts_private_keys()[0].account_id,
-            AccountId::from_builtin_program(event_emitter().id()),
+            AccountId::for_test_program(event_emitter().id()),
         );
         // The block is empty, but the reserve pays for only `budget` cycles past the tip, which
         // the scripted public root runs out of: a charged revert, not a fee above the reserve.

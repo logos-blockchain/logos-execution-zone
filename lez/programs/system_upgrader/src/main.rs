@@ -9,7 +9,10 @@
 //! `Install` carry the sequencer committee's approvals, which `sequencer_stake` verifies. Every
 //! message is handled at the registry's actor.
 
-use lee_core::program::{PdaSeed, ReceiveInput, Response, SyncMessage};
+use lee_core::{
+    program::{PdaSeed, ReceiveInput, Response, SyncMessage},
+    signing_key::SIGNATURE_PROGRAM_NAME,
+};
 use program_loader_core::Message as LoaderMessage;
 use sequencer_stake_core::Message as StakeMessage;
 use system_upgrader_core::{
@@ -135,6 +138,10 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             immutable,
             ..
         } => {
+            assert!(
+                name != SIGNATURE_PROGRAM_NAME,
+                "the signature program cannot be installed"
+            );
             assert!(
                 registry.programs.insert(name, None).is_none(),
                 "system program is already registered"

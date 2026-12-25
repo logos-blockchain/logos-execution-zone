@@ -249,7 +249,7 @@ fn metered_nonzero_exit_is_charged_its_metered_cycles() {
     // Unlike a panic, `env::exit(n)` keeps the session, so the revert pays what
     // it actually ran rather than the whole budget.
     let (from_key, from) = signer();
-    let program_id = AccountId::from_builtin_program(crate::test_methods::exits_nonzero().id());
+    let program_id = AccountId::for_test_program(crate::test_methods::exits_nonzero().id());
     let state = V03State::new()
         .with_public_account_balances([(from, 100)])
         .with_programs_at(std::iter::once((
@@ -280,7 +280,7 @@ fn a_sent_transitions_nonzero_exit_adds_its_cycles_to_its_senders() {
     // The accumulation branch only matters once the sender has burned cycles: a sent transition's
     // non-zero exit must charge sender + receiver, not just the receiver.
     let (from_key, from) = signer();
-    let exits_id = AccountId::from_builtin_program(crate::test_methods::exits_nonzero().id());
+    let exits_id = AccountId::for_test_program(crate::test_methods::exits_nonzero().id());
     let state = V03State::new()
         .with_public_account_balances([(from, 1_000)])
         .with_programs([
@@ -362,10 +362,9 @@ fn metered_revert_reports_cycles_and_yields_a_nonce_only_diff() {
         .expect("the validated diff applies");
     assert_eq!(
         state.get_account_by_id(from).data,
-        from_before.data.with_actor_state(
-            signature_program_id(),
-            from_key.key_state(Nonce(1)).encode()
-        ),
+        from_before
+            .data
+            .with_actor_state(signature_program_id(), from_key.signature_state(Nonce(1))),
         "the write was reverted"
     );
     assert_eq!(state.get_account_by_id(from).nonce.0, 1);
@@ -663,7 +662,7 @@ fn a_simulated_guest_panic_pays_the_whole_budget_as_settled() {
 #[test]
 fn a_simulated_nonzero_exit_pays_what_it_ran_as_settled() {
     let (from_key, from) = signer();
-    let exits = AccountId::from_builtin_program(crate::test_methods::exits_nonzero().id());
+    let exits = AccountId::for_test_program(crate::test_methods::exits_nonzero().id());
     let state = V03State::new()
         .with_public_account_balances([(from, 100)])
         .with_programs([crate::test_methods::exits_nonzero()]);
