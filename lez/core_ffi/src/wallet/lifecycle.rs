@@ -24,6 +24,9 @@ use crate::{
     wallet::{block_on, c_str_to_string, client::WalletClient, types::WalletHandle},
 };
 
+// Redefintion of wallet::MAX_TREE_DEPTH constant to make visible in header.
+pub const MAX_TREE_DEPTH: u32 = 20;
+
 /// Internal wrapper around `WalletCore` with mutex for thread safety.
 pub(crate) struct WalletWrapper {
     pub core: Mutex<WalletCore<WalletClient>>,
@@ -427,7 +430,7 @@ pub unsafe extern "C" fn wallet_ffi_save(handle: *mut WalletHandle) -> FfiOperat
 /// # Parameters
 /// - `handle`: Valid wallet handle
 /// - `mnemonic`: Valid pointer to instance of `* char`, provided by `wallet_ffi_create_new`
-/// - `depth`: Depth of a reconstructed tree
+/// - `depth`: Depth of a reconstructed tree, capped at `MAX_TREE_DEPTH`
 ///
 /// # Returns
 /// - `Success` on successful restoration
@@ -444,6 +447,13 @@ pub unsafe extern "C" fn wallet_ffi_restore_data(
     mnemonic: *const c_char,
     depth: u32,
 ) -> FfiOperationError {
+    if depth > MAX_TREE_DEPTH {
+        print_error(format!(
+            "Max tree depth exceeded, max is {MAX_TREE_DEPTH}, given {depth}"
+        ));
+        return FfiOperationError::InvalidArgument;
+    }
+
     let wrapper = match get_wallet(handle) {
         Ok(w) => w,
         Err(e) => return e,
@@ -514,5 +524,13 @@ pub unsafe extern "C" fn wallet_ffi_get_sequencer_addr(handle: *mut WalletHandle
             print_error(format!("Invalid sequencer address: {e}"));
             ptr::null_mut()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn constant_validity() {
+        assert_eq!(super::MAX_TREE_DEPTH, wallet::MAX_TREE_DEPTH);
     }
 }

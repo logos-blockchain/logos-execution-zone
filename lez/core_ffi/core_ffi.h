@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#define MAX_TREE_DEPTH 20
+
 typedef enum FfiPublicAccountEvidenceKind {
   FfiPublicAccountEvidenceKind_Key = 0,
   FfiPublicAccountEvidenceKind_Pda,
@@ -2839,7 +2841,7 @@ enum FfiOperationError wallet_ffi_save(struct WalletHandle *handle);
  * # Parameters
  * - `handle`: Valid wallet handle
  * - `mnemonic`: Valid pointer to instance of `* char`, provided by `wallet_ffi_create_new`
- * - `depth`: Depth of a reconstructed tree
+ * - `depth`: Depth of a reconstructed tree, capped at `MAX_TREE_DEPTH`
  *
  * # Returns
  * - `Success` on successful restoration
