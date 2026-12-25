@@ -10,7 +10,6 @@ workspace = true
 [features]
 # Adds actor implementation.
 actor = [
-  "dep:sequencer_core",
   "dep:sequencer_channel_signing_actor",
   "dep:sequencer_genesis",
   "dep:sequencer_executor_actor_metrics",
@@ -48,7 +47,7 @@ sharding_pool_actor = { workspace = true, features = [
   "actor",
 ], optional = true }
 lee.workspace = true
-sequencer_core = { workspace = true, optional = true }
+sequencer_core.workspace = true
 sequencer_channel_signing_actor = { workspace = true, optional = true }
 sequencer_genesis = { workspace = true, optional = true }
 # TODO: Don't import that

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use common::{
     Finality,
+    event_filter::EventRecord,
     transaction::{LeeTransaction, SubmittedTransaction},
 };
 use jsonrpsee::{
@@ -12,14 +13,18 @@ use kameo::{
     actor::{ActorRef, Recipient},
     error::{Infallible, SendError},
 };
-use sequencer_executor_actor::ExecutorActorTrait;
+use sequencer_executor_actor::{
+    ExecutorActorTrait,
+    protocol::{GetEventsAtBlock, GetEventsRange},
+};
 use sequencer_gossip_actor::protocol::Publish;
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
     Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    FeeStateQuote, HashType, HexBytes, MembershipProof, Nonce, PageLimit, ProgramId,
-    PublicationsPage, SequencerPublicKey, SequencerStatus, SystemProposal, SystemProposalApproval,
-    SystemProposalReport, TransactionReceipt, ZoneId,
+    EventFilterKinds, EventFilterPlan, FeeStateQuote, GetEventsFilter, HashType, HexBytes,
+    MembershipProof, Nonce, PageLimit, PlanError, ProgramId, PublicationsPage, SequencerPublicKey,
+    SequencerStatus, SystemProposal, SystemProposalApproval, SystemProposalReport,
+    TransactionReceipt, ZoneId,
 };
 use tracing::debug;
 
@@ -489,6 +494,90 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
         }
         Ok(())
     }
+
+    // For now, storage is only archival, we store all of the events,
+    // and custom event filter is a breaking change, considering that
+    // both `Archival` and empty event filters are unfit for default
+    // event filtration and require consideration from user side.
+    // TODO: update method after configuring event filtration on storage side.
+    async fn get_events(
+        &self,
+        filter: GetEventsFilter,
+    ) -> Result<Vec<EventRecord>, ErrorObjectOwned> {
+        let tip = self.get_last_final_block_id().await?.ok_or_else(|| {
+            ErrorObjectOwned::owned(
+                ErrorCode::InternalError.code(),
+                "final block not found".to_owned(),
+                None::<()>,
+            )
+        })?;
+
+        let EventFilterPlan {
+            event_filter_kind,
+            program_account_id,
+            selector,
+        } = filter.into_plan(tip).map_err(|err| map_plan_error(&err))?;
+
+        let events = match event_filter_kind {
+            EventFilterKinds::TxHash(tx_hash) => {
+                let (_, tx_block_id) = self.get_transaction(tx_hash).await?.ok_or_else(|| {
+                    ErrorObjectOwned::owned(
+                        ErrorCode::InvalidParams.code(),
+                        format!("transaction at hash {tx_hash} not found"),
+                        None::<()>,
+                    )
+                })?;
+
+                if tx_block_id > tip {
+                    return Err(ErrorObjectOwned::owned(
+                        ErrorCode::InvalidParams.code(),
+                        "transaction not finalized yet".to_owned(),
+                        None::<()>,
+                    ));
+                }
+
+                // Should return all of the events in transaction, regardless of a limit.
+                // It is the responsibility of a protocol to control amount of events in one
+                // transaction.
+                self.executor_ref
+                    .ask(GetEventsAtBlock {
+                        block_id: tx_block_id,
+                        program_account_id,
+                        selector,
+                    })
+                    .await
+                    .map_err(map_executor_error)?
+                    .into_iter()
+                    .filter(|ev_rec| ev_rec.tx_hash == tx_hash)
+                    .collect()
+            }
+            EventFilterKinds::BlockRange {
+                from_block,
+                to_block,
+            } => {
+                let range = (from_block..=to_block).try_into().map_err(|err| {
+                    ErrorObjectOwned::owned(
+                        ErrorCode::InvalidParams.code(),
+                        format!("Invalid block range: {err:#}"),
+                        None::<()>,
+                    )
+                })?;
+
+                self.executor_ref
+                    .ask(GetEventsRange {
+                        range,
+                        program_account_id,
+                        selector,
+                    })
+                    .await
+                    .map_err(map_executor_error)?
+                    .into_iter()
+                    .collect()
+            }
+        };
+
+        Ok(events)
+    }
 }
 
 #[expect(clippy::needless_pass_by_value, reason = "More convenient mapping")]
@@ -540,6 +629,18 @@ fn map_executor_error<M>(
                 let message = std::error::Error::source(&invalid).map_or_else(
                     || invalid.to_string(),
                     |cause| format!("{invalid}: {cause:#}"),
+                );
+                ErrorObjectOwned::owned(ErrorCode::InvalidParams.code(), message, None::<()>)
+            }
+            exceeded @ sequencer_executor_actor::error::Error::MaxEventQuotaExceeded {
+                allowed: _,
+                spent: _,
+                stopped_at: _,
+            } => {
+                // With its cause, which the sender is shown.
+                let message = std::error::Error::source(&exceeded).map_or_else(
+                    || exceeded.to_string(),
+                    |cause| format!("{exceeded}: {cause:#}"),
                 );
                 ErrorObjectOwned::owned(ErrorCode::InvalidParams.code(), message, None::<()>)
             }
@@ -602,6 +703,14 @@ fn map_infallible_error<M>(err: SendError<M, Infallible>) -> ErrorObjectOwned {
 
 fn internal_error(err: impl std::fmt::Display) -> ErrorObjectOwned {
     ErrorObjectOwned::owned(ErrorCode::InternalError.code(), err.to_string(), None::<()>)
+}
+
+fn map_plan_error(err: &PlanError) -> ErrorObjectOwned {
+    ErrorObjectOwned::owned(
+        ErrorCode::InvalidParams.code(),
+        format!("{err:#}"),
+        None::<()>,
+    )
 }
 
 #[cfg(test)]
@@ -729,5 +838,33 @@ mod tests {
             sequencer_service_rpc::PRIVATE_FEE_BELOW_HEAD_ERROR_CODE
         );
         assert!(below.message().contains("below the 2 required"));
+    }
+
+    #[tokio::test]
+    async fn get_events_fails_on_non_finalized_transaction_if_final_finality_is_requested() {
+        let mut executor = MockExecutorActor::new();
+        executor
+            .expect_handle_get_last_finalized_block_id()
+            .returning(|_, _| Ok(Some(10)));
+        executor.expect_handle_get_transaction().returning(|_, _| {
+            Ok(Some((
+                common::test_utils::produce_dummy_empty_transaction(),
+                12,
+            )))
+        });
+        let service = Service::new(MockExecutorActor::spawn(executor), None);
+
+        let event_records_vec = service
+            .get_events(GetEventsFilter {
+                from_block: None,
+                to_block: None,
+                tx_hash: Some(HashType([42; 32])),
+                program_account_id: None,
+                selector: None,
+            })
+            .await;
+        let ev_records_error = event_records_vec.expect_err("Must error");
+        assert_eq!(ev_records_error.code(), ErrorCode::InvalidParams.code());
+        assert_eq!(ev_records_error.message(), "transaction not finalized yet");
     }
 }

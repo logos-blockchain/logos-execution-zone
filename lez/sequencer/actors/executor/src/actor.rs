@@ -3,6 +3,7 @@ use std::ops::ControlFlow;
 use common::{
     PageLimit,
     block::{Block, TransactionReceipt},
+    event_filter::{EventRecord, MAX_EVENT_QUERY_RESPONSE_BYTES, record_charge},
     transaction::LeeTransaction,
 };
 use fee_core::validity::FeeError;
@@ -30,13 +31,14 @@ use sequencer_core::{
     config::SequencerConfig,
     storage::{
         CoreStorage,
-        blocks::{BlockIdByHashRecord, BlockRecord},
+        blocks::{BlockEventsRecord, BlockIdByHashRecord, BlockRecord},
     },
 };
 use sequencer_slasher_actor::SlasherActorTrait;
 use sequencer_storage_actor::{
     encoding::BigEndian,
     protocol::{Get, GetRange},
+    utils::Pages,
 };
 use sharding_pool_actor::{
     ShardingPoolActor,
@@ -46,15 +48,15 @@ use tracing::{Instrument as _, debug, warn};
 
 use crate::{
     ExecutorActorTrait, Result,
-    actor::state::State,
+    actor::state::{STORED_EVENTS_PAGE, State},
     error::Error,
     protocol::{
         AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
         GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
-        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
-        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetEventsAtBlock,
+        GetEventsRange, GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath,
+        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
+        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
         GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
     },
 };
@@ -935,6 +937,100 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
     ) -> Self::Reply {
         queries::account_transactions(&self.storage_ref, account_id, cursor, limit, newest_first)
             .await
+    }
+}
+
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetEventsAtBlock>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = Result<Vec<EventRecord>>;
+
+    async fn handle(
+        &mut self,
+        GetEventsAtBlock {
+            block_id,
+            program_account_id,
+            selector,
+        }: GetEventsAtBlock,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self
+            .storage_ref
+            .ask(Get::<BlockEventsRecord>::new(BigEndian::new(&block_id)))
+            .await?
+            .ok_or_else(|| {
+                Error::StorageInconsistency(format!("Index points to the absent block {block_id}"))
+            })?
+            .events
+            .into_iter()
+            .flat_map(|tx_events| EventRecord::from_tx_events(block_id, tx_events))
+            .filter(|ev_record| ev_record.matches_fields(program_account_id, selector))
+            .collect())
+    }
+}
+
+impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetEventsRange>
+    for ExecutorActor<S, B, Sl>
+{
+    type Reply = DelegatedReply<Result<Vec<EventRecord>>>;
+
+    async fn handle(
+        &mut self,
+        GetEventsRange {
+            range,
+            program_account_id,
+            selector,
+        }: GetEventsRange,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let storage_ref = self.storage_ref.clone();
+        // Not inside the handler's span, which would stay open, and timed,
+        // until the read ends.
+        let read = tracing::info_span!(parent: None, "event_range_read");
+        read.follows_from(tracing::Span::current());
+
+        let ids = range.into_inner();
+        ctx.spawn(async move {
+            let mut pages = Pages::<_, BlockEventsRecord>::new(
+                &storage_ref,
+                Some(BigEndian::new(ids.start())),
+                Some(BigEndian::new(ids.end())),
+                STORED_EVENTS_PAGE,
+            );
+
+            let mut record_range = vec![];
+            let mut spent = 0_usize;
+
+            while let Some(records) = pages.next().instrument(read.clone()).await? {
+                records
+                    .into_iter()
+                    .flat_map(|(block_id_bytes, record)| {
+                        let block_id = block_id_bytes.decode();
+
+                        record.events.into_iter().map(move |el| (block_id, el))
+                    })
+                    .flat_map(|(block_id, tx_events)| {
+                        EventRecord::from_tx_events(block_id, tx_events)
+                    })
+                    .filter(|ev_record| ev_record.matches_fields(program_account_id, selector))
+                    .try_for_each(|ev_record| {
+                        spent = spent.saturating_add(record_charge(&ev_record));
+
+                        if spent > MAX_EVENT_QUERY_RESPONSE_BYTES {
+                            return Err(Error::MaxEventQuotaExceeded {
+                                allowed: MAX_EVENT_QUERY_RESPONSE_BYTES,
+                                spent,
+                                stopped_at: ev_record.block_id,
+                            });
+                        }
+
+                        record_range.push(ev_record);
+                        Ok(())
+                    })?;
+            }
+
+            Ok(record_range)
+        })
     }
 }
 

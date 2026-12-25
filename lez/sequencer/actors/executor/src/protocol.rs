@@ -1,6 +1,10 @@
 use std::{collections::BTreeMap, ops::RangeInclusive};
 
-use common::{Finality, HashType, PageLimit, transaction::LeeTransaction};
+use common::{
+    Finality, HashType, PageLimit,
+    event_filter::{MAX_EVENT_QUERY_BLOCK_SPAN, Selector},
+    transaction::LeeTransaction,
+};
 use kameo::Reply;
 use lee::PublicationsPage;
 use lee_core::{
@@ -256,4 +260,16 @@ pub struct AccountTransactionsPage {
     pub transactions: Vec<LeeTransaction>,
     /// [`None`] once the page reached the end of the account's transactions.
     pub next_cursor: Option<AccountTransactionsCursor>,
+}
+
+pub struct GetEventsAtBlock {
+    pub block_id: BlockId,
+    pub program_account_id: Option<AccountId>,
+    pub selector: Option<Selector>,
+}
+
+pub struct GetEventsRange {
+    pub range: BoundedRangeInclusive<{ MAX_EVENT_QUERY_BLOCK_SPAN }, BlockId>,
+    pub program_account_id: Option<AccountId>,
+    pub selector: Option<Selector>,
 }

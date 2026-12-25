@@ -8,6 +8,7 @@ pub mod block;
 mod borsh_base64;
 pub mod bounded_vec_deque;
 pub mod config;
+pub mod event_filter;
 pub mod system_upgrades;
 pub mod transaction;
 
@@ -95,7 +96,16 @@ impl From<HashType> for Vec<u8> {
 }
 
 #[derive(
-    Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, BorshSerialize, BorshDeserialize,
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
 )]
 pub enum Finality {
     Head,

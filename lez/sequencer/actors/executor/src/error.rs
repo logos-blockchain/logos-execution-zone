@@ -124,6 +124,16 @@ pub enum Error {
         "Privacy-preserving fee reserve {reserve} is below the {required} required at the head"
     )]
     PrivateFeeBelowHead { required: u128, reserve: u128 },
+
+    /// Queried more events than quota alloves.
+    #[error(
+        "Max event query quota exceeded, allowed: {allowed}, spent: {spent}, stopping quereing at {stopped_at}"
+    )]
+    MaxEventQuotaExceeded {
+        allowed: usize,
+        spent: usize,
+        stopped_at: u64,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]

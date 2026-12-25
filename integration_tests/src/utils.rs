@@ -75,6 +75,22 @@ pub async fn wait_for_inclusion(ctx: &TestContext, tx_hash: HashType) -> Result<
     .await
 }
 
+/// Waits until the sequencer reports `tx_hash` in a finalized block.
+pub async fn wait_for_finalization(ctx: &TestContext, tx_hash: HashType) -> Result<()> {
+    wait_until(
+        &format!("transaction {tx_hash} to be finalized"),
+        || async {
+            let last_final_opt = ctx.sequencer_client().get_last_final_block_id().await?;
+            let tx_opt = ctx.sequencer_client().get_transaction(tx_hash).await?;
+
+            Ok(last_final_opt.is_some_and(|last_final| {
+                tx_opt.is_some_and(|(_, tx_inclusion_block_id)| last_final >= tx_inclusion_block_id)
+            }))
+        },
+    )
+    .await
+}
+
 /// The channel's accredited keys, sorted, plus whose turn the tip was written on.
 pub async fn committee(
     observer: &ActorRef<StandaloneBedrockActor>,

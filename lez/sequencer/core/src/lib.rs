@@ -69,7 +69,6 @@ use crate::{
 
 pub mod committee_discovery;
 pub mod config;
-pub mod event_filter;
 pub mod faults;
 pub mod fees;
 pub mod logging;
