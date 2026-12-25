@@ -104,9 +104,13 @@ fn clear_credit(state: &V03State) -> PrivacyPreservingTransaction {
     private_tx(proven, vec![], &[])
 }
 
-// A proof whose public root runs `script` on the sender's account, its fee paid to `INBOX` from
-// the funded note `state` holds for Alice.
-fn fee_paying_public_root(state: &V03State, script: &Script) -> PrivacyPreservingTransaction {
+// A proof whose public root runs `script` on the sender's account binding `recoveries`, its fee
+// paid to `INBOX` from the funded note `state` holds for Alice.
+fn fee_paying_public_root(
+    state: &V03State,
+    script: &Script,
+    recoveries: Vec<RecipientEncryption>,
+) -> PrivacyPreservingTransaction {
     let funded = Account::funded(FUNDS);
     let proven = execute_and_prove(
         ProvingInput {
@@ -128,6 +132,7 @@ fn fee_paying_public_root(state: &V03State, script: &Script) -> PrivacyPreservin
                 refund_to: None,
                 tip: 0,
             }),
+            recoveries,
             ..proving_input(root(sender(), script))
         },
         &Simulation::default(),
@@ -505,6 +510,7 @@ fn a_proofs_public_root_publishing_to_an_unbound_address_is_charged_the_cycles_i
     let tx = fee_paying_public_root(
         &unbound,
         &Script::write(vec![1]).send_async(payout(), &credit(1)),
+        vec![],
     );
     let settled = |state: &V03State| {
         ValidatedStateDiff::from_privacy_preserving_transaction_metered(&tx, state, 1, 0, budget)
@@ -528,5 +534,42 @@ fn a_proofs_public_root_publishing_to_an_unbound_address_is_charged_the_cycles_i
     assert_eq!(
         unbound.get_account_by_id(INBOX).data.native_balance(),
         Ok(FEE)
+    );
+}
+
+#[test]
+fn a_sender_binding_an_address_already_bound_publishes_under_the_stored_note() {
+    let mut state = funded_state()
+        .with_test_programs()
+        .with_empty_public_accounts([sender().account_id]);
+    let first = binding(&Script::default(), vec![recovery(5)]);
+    state
+        .transition_from_privacy_preserving_transaction(&first, 1, 0)
+        .unwrap();
+    let stored = state
+        .recovery_binding(payout().account_id)
+        .cloned()
+        .unwrap();
+    let tx = fee_paying_public_root(
+        &state,
+        &Script::default().send_async(payout(), &credit(7)),
+        vec![recovery(6)],
+    );
+    assert_ne!(tx.message.execution.recovery_bindings[0].note, stored);
+
+    state
+        .transition_from_privacy_preserving_transaction(&tx, 2, 0)
+        .unwrap();
+
+    let keys = test_private_account_keys_1();
+    let page = state.publications_page(0, usize::MAX);
+    assert_eq!(page.publications.len(), 1);
+    assert_eq!(
+        page.recovery_bindings,
+        BTreeMap::from([(payout().account_id, stored.clone())])
+    );
+    assert_eq!(
+        Recipient::recover(payout().account_id, &stored, &keys.d, &keys.z),
+        Some(bob())
     );
 }

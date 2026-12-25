@@ -286,7 +286,19 @@ impl V03State {
             spent.iter().collect::<BTreeSet<_>>().len() == spent.len(),
             LeeError::InvalidInput("Duplicate nullifiers found in state diff".into())
         );
-        self.check_recovery_bindings_are_new(&recovery_bindings)?;
+        ensure!(
+            recovery_bindings
+                .iter()
+                .map(|binding| binding.address)
+                .collect::<BTreeSet<_>>()
+                .len()
+                == recovery_bindings.len(),
+            LeeError::InvalidInput("Duplicate recovery bindings found in state diff".into())
+        );
+        self.check_recovery_bindings_bind_new(
+            &recovery_bindings,
+            !new_nullifiers.is_empty() || !signers.is_empty(),
+        )?;
         for publication in &published {
             if let Publication::Clear(body) = publication {
                 let address = body.to.account_id;
@@ -340,8 +352,10 @@ impl V03State {
             self.publications.insert_mut(position, publication);
         }
         for binding in recovery_bindings {
-            self.recovery_bindings
-                .insert_mut(binding.address, binding.note);
+            if !self.recovery_bindings.contains_key(&binding.address) {
+                self.recovery_bindings
+                    .insert_mut(binding.address, binding.note);
+            }
         }
         Ok(events)
     }
@@ -583,37 +597,21 @@ impl V03State {
         self.private_state.0.root_history.contains(digest)
     }
 
-    pub(crate) fn check_recovery_bindings_are_unbound(
+    /// Refuses non-empty `bindings` that bind no new address unless `marked_new`. A bound address
+    /// keeps its note: every note the circuit binds to it opens to the same recipient.
+    pub(crate) fn check_recovery_bindings_bind_new(
         &self,
         bindings: &[RecoveryBinding],
+        marked_new: bool,
     ) -> Result<(), LeeError> {
-        for binding in bindings {
-            ensure!(
-                !self.recovery_bindings.contains_key(&binding.address),
-                LeeError::InvalidInput(format!(
-                    "A recovery binding for {} already exists",
-                    binding.address
-                ))
-            );
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_recovery_bindings_are_new(
-        &self,
-        bindings: &[RecoveryBinding],
-    ) -> Result<(), LeeError> {
-        let mut addresses = BTreeSet::new();
-        for binding in bindings {
-            ensure!(
-                addresses.insert(binding.address)
-                    && !self.recovery_bindings.contains_key(&binding.address),
-                LeeError::InvalidInput(format!(
-                    "A recovery binding for {} already exists",
-                    binding.address
-                ))
-            );
-        }
+        ensure!(
+            marked_new
+                || bindings.is_empty()
+                || bindings
+                    .iter()
+                    .any(|binding| !self.recovery_bindings.contains_key(&binding.address)),
+            LeeError::InvalidInput("The recovery bindings bind no new address".into())
+        );
         Ok(())
     }
 }
