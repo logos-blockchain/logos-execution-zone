@@ -89,18 +89,20 @@ A native Transfer wrapped in the privacy circuit, swept over the dummy-input cou
 
 | Case | user_cycles | total_cycles | segments | prove_ms | prove_s | proof_bytes |
 |---|---:|---:|---:|---:|---:|---:|
-| native Transfer in PPE, 0 dummy inputs | 583,941 | 1,048,576 | 1 | 77,762 | 77.8 | 223,047 |
-| native Transfer in PPE, 2 dummy inputs | 607,776 | 1,048,576 | 1 | 77,904 | 77.9 | 223,047 |
-| native Transfer in PPE, 3 dummy inputs | 620,135 | 1,048,576 | 1 | 77,640 | 77.6 | 223,047 |
-| native Transfer in PPE, 6 dummy inputs | 656,564 | 1,048,576 | 1 | 77,531 | 77.5 | 223,047 |
-| scripted to native Transfer depth=1 | 623,735 | 1,048,576 | 1 | 89,841 | 89.8 | 223,047 |
-| scripted to native Transfer depth=3 | 692,303 | 1,048,576 | 1 | 89,945 | 89.9 | 223,047 |
-| scripted to native Transfer depth=5 | 764,310 | 1,048,576 | 1 | 93,692 | 93.7 | 223,047 |
-| scripted to native Transfer depth=9 | 905,531 | 1,310,720 | 2 | 114,809 | 114.8 | 223,047 |
+| native Transfer in PPE, 0 dummy inputs | 538,084 | 1,048,576 | 1 | 77,762 | 77.8 | 223,047 |
+| native Transfer in PPE, 2 dummy inputs | 561,875 | 1,048,576 | 1 | 77,904 | 77.9 | 223,047 |
+| native Transfer in PPE, 3 dummy inputs | 574,118 | 1,048,576 | 1 | 77,640 | 77.6 | 223,047 |
+| native Transfer in PPE, 6 dummy inputs | 611,700 | 1,048,576 | 1 | 77,531 | 77.5 | 223,047 |
+| scripted to native Transfer depth=1 | 566,960 | 1,048,576 | 1 | 89,841 | 89.8 | 223,047 |
+| scripted to native Transfer depth=3 | 635,509 | 1,048,576 | 1 | 89,945 | 89.9 | 223,047 |
+| scripted to native Transfer depth=5 | 707,497 | 1,048,576 | 1 | 93,692 | 93.7 | 223,047 |
+| scripted to native Transfer depth=9 | 848,683 | 1,179,648 | 2 | – | – | 223,047 |
 
 `AccountManager::PADDED_PRIVATE_ACTIONS` pads every privacy-preserving transaction to 7 private actions, so a real wallet transfer carries 6 dummies and pays that row, not the unpadded one. A dummy costs about 12k user cycles. With the zkVM-optimised ML-KEM arithmetic, the circuit stays in one 2^20-cycle segment at six dummies, so all four rows cost the same. Each action also adds about 1,705 bytes to the message (a 1,088-byte ML-KEM epk plus the 512-byte padded ciphertext), which storage gas meters.
 
 The sweep's callee is the native token program, which has no guest to prove, so each additional send adds only the circuit's own bookkeeping, about 35k user cycles. Cost again steps with the segment count: depths 1 to 5 fit in one segment and prove in 90 to 94 s, and depth 9 takes a second one.
+
+A `–` marks a row whose segment layout differs from the last proving run; its proving time has not been re-measured. The other rows keep the same po2 buckets, which set proving time.
 
 `proof_bytes` is constant across every case: a succinct receipt proves RISC Zero's fixed recursion circuit, and the pruned claim drops the copy of the journal the message already carries.
 
@@ -110,12 +112,12 @@ A deshielding transfer from one private account, which also pays the fee inside 
 
 | N | Case | user_cycles | total_cycles | segments | prove_ms | prove_s | proof_bytes |
 |---:|---|---:|---:|---:|---:|---:|---:|
-| 0 | deshield, no fee | 607,713 | 1,048,576 | 1 | 78,775 | 78.8 | 223,047 |
-| 1 | deshield, fee, recovery under its own key | 1,164,791 | 1,572,864 | 2 | 111,424 | 111.4 | 223,047 |
-| 2 | deshield, fee, recovery under the note key | 904,118 | 1,179,648 | 2 | 93,658 | 93.7 | 223,047 |
-| 3 | deshield, fee, public refund target | 697,879 | 1,048,576 | 1 | 78,706 | 78.7 | 223,047 |
+| 0 | deshield, no fee | 550,939 | 1,048,576 | 1 | 78,775 | 78.8 | 223,047 |
+| 1 | deshield, fee, recovery under its own key | 1,068,681 | 1,572,864 | 2 | 111,424 | 111.4 | 223,047 |
+| 2 | deshield, fee, recovery under the note key | 645,334 | 1,048,576 | 1 | – | – | 223,047 |
+| 3 | deshield, fee, public refund target | 611,119 | 1,048,576 | 1 | 78,706 | 78.7 | 223,047 |
 
-One ML-KEM encapsulation costs about 260k user cycles (case 1 against case 2), and a private payer's fee needs none beyond its note's: the fee fallback shares the note's encapsulation, and so does the refund's recovery binding when it is bound under the note's ephemeral key, as the wallet does (case 2). A binding under a key of its own pays for a second encapsulation (case 1). A refund to a public target needs no binding (case 3). Case 2 still costs about 206k user cycles more than case 3, enough for a second segment; most of that is likely the recovery's viewing key, which the circuit parses and validates on input even when the encapsulation is shared.
+One ML-KEM encapsulation, with the parse of the key it encapsulates to, costs about 420k user cycles (case 1 against case 2), and a private payer's fee needs none beyond its note's: the fee fallback shares the note's encapsulation, and so does the refund's recovery binding when it is bound under the note's ephemeral key, as the wallet does (case 2). A binding under a key of its own pays for a second encapsulation (case 1). A refund to a public target needs no binding (case 3). The circuit parses a viewing key only to encapsulate to it, so a shared binding costs only its symmetric encryption: case 2 costs about 34k user cycles more than case 3 and stays in one segment, with the wallet's six dummies too.
 
 ## Verifier (criterion bench)
 
