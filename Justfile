@@ -5,6 +5,8 @@ default:
 
 # ---- Configuration ----
 ARTIFACTS := "artifacts"
+# Upstream Rust whose std source checked guests are built from; follows the risc0 toolchain.
+CHECKED_STD_TOOLCHAIN := "1.97.1"
 # Funded key of the local Bedrock node, `funding_pk` in bedrock/node-config.yaml.
 BEDROCK_FUNDING_PUBLIC_KEY := "2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26"
 
@@ -33,6 +35,39 @@ build-artifact methods_path features="":
     fi
     @mkdir -p "{{ARTIFACTS}}/{{methods_path}}"
     @cp target/{{methods_path}}/riscv32im-risc0-zkvm-elf/docker/*.bin "{{ARTIFACTS}}/{{methods_path}}"
+
+# Build a guest binary for the checked-programs target and rewrite it into `out`; pass `--pad` to
+# put a nop before every instruction. Needs the std source of the risc0 toolchain's Rust version:
+# `rustup component add rust-src --toolchain <CHECKED_STD_TOOLCHAIN>`, or point RISC0_RUST_SRC at a
+# `library` directory.
+build-checked-guest package bin out pad="" features="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    features="{{features}}"
+    target=target/checked/riscv32im-lez-checked-elf.json
+    mkdir -p target/checked
+    # risc0's own target with s7, s8 and s10 reserved.
+    rustc +risc0 -Z unstable-options --print target-spec-json --target riscv32im-risc0-zkvm-elf \
+        | sed 's/"features": "+m"/"features": "+m,+reserve-x23,+reserve-x24,+reserve-x26"/' > "$target"
+    grep -q reserve-x26 "$target"
+    # risc0-build's guest flags, plus the two link arguments the build tool needs.
+    flags=(-C passes=lower-atomic -C link-arg=-Ttext=0x00200800 -C link-arg=--fatal-warnings
+        -C panic=abort --cfg 'getrandom_backend="custom"'
+        -C link-arg=--emit-relocs -C link-arg=--no-relax)
+    __CARGO_TESTS_ONLY_SRC_ROOT="${RISC0_RUST_SRC:-$(rustc +{{CHECKED_STD_TOOLCHAIN}} --print sysroot)/lib/rustlib/src/rust/library}" \
+    CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")" \
+    CARGO_TARGET_DIR=target/checked \
+        cargo +risc0 build --release -p {{package}} --bin {{bin}} --target "$target" -Z json-target-spec \
+        -Z build-std=alloc,core,proc_macro,panic_abort,std -Z build-std-features=compiler-builtins-mem \
+        ${features:+--no-default-features --features "$features"}
+    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}} {{out}} {{pad}}
+
+# Replace the system program artifacts with rewritten checked-target builds, to run the existing
+# tests against the rewriter. Local builds: do not commit the result.
+build-checked-artifacts pad="":
+    @for bin in bridge clock fee sequencer_stake system_upgrader; do \
+        just build-checked-guest programs $bin {{ARTIFACTS}}/lez/programs/$bin.bin "{{pad}}" programs; \
+    done
 
 # Format codebase.
 fmt:
