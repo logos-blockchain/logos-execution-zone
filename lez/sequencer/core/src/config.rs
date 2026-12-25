@@ -26,10 +26,10 @@ pub const BLOCK_OVERHEAD: u64 = 2_048;
 
 /// The largest usable `max_block_size`, 7/8 of 2 MiB.
 ///
-/// An L2 block is published to Bedrock as a single inscription, which an era
-/// caps at its `max_op_data_size`. Bedrock sets its limits per era, so this is
-/// the smallest one in the era schedule of the `logos-blockchain-node` default
-/// deployment.
+/// An L2 block is published to Bedrock as a single inscription, which a Bedrock
+/// era caps at its `max_op_data_size`. Bedrock sets its limits per Bedrock era,
+/// so this is the smallest one in the Bedrock era schedule of the
+/// `logos-blockchain-node` default deployment.
 pub const MAX_PUBLISHABLE_BLOCK_SIZE: u64 = 0x001C_0000;
 
 const _: () = assert!(
@@ -39,9 +39,9 @@ const _: () = assert!(
 
 /// The largest Bedrock transaction, 2 MiB.
 ///
-/// An era caps a block's transactions at its `max_transactions_size` bytes; this
-/// is the smallest one in the era schedule of the `logos-blockchain-node`
-/// default deployment.
+/// A Bedrock era caps a block's transactions at its `max_transactions_size`
+/// bytes; this is the smallest one in the Bedrock era schedule of the
+/// `logos-blockchain-node` default deployment.
 pub const MAX_BEDROCK_TX_SIZE: u64 = 0x0020_0000;
 
 /// Smallest nonzero `stale_refund_slots`, since a shorter window orphans blocks before L1 can
@@ -108,6 +108,10 @@ pub struct SequencerConfig {
     /// This is a "per-node" setting, and should not be read from a shared config.
     #[serde(skip)]
     pub wait_for_channel: bool,
+    /// Holds the libraries of past eras, `None` for where the build put them.
+    /// This is a "per-node" setting, and should not be read from a shared config.
+    #[serde(skip)]
+    pub eras_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

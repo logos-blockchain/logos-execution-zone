@@ -310,7 +310,7 @@ async fn submit_bedrock_deposit(
     }
     let note_id = note_id.context("The Bedrock wallet never held a note of the deposit amount")?;
 
-    // Bounded per era now; a recipient is far under any era's limit.
+    // Bounded per Bedrock era now; a recipient is far under any Bedrock era's limit.
     let metadata =
         logos_blockchain_zone_sdk::core::mantle::ops::channel::deposit::Metadata::new_unchecked(
             borsh::to_vec(&DepositMetadata {

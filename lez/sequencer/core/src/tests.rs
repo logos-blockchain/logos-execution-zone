@@ -8,7 +8,7 @@ use std::{
 };
 
 use bridge_core::{DepositMetadata, DepositRecipient};
-use chain_state::{ChainState, ChannelEntry};
+use chain_state::{ChainState, ChannelEntry, EraBlock, Eras};
 use common::{
     HashType,
     block::{BedrockStatus, Block, BlockMeta, HashableBlockData},
@@ -229,15 +229,13 @@ async fn start_sequencer_bare_on(
         .unwrap()
         .map_or_else(
             || {
-                (
-                    sequencer_genesis::build_initial_state(
-                        *config.bedrock_config.channel_id.as_ref(),
-                    ),
-                    None,
-                )
+                let state = sequencer_genesis::build_initial_state(
+                    *config.bedrock_config.channel_id.as_ref(),
+                );
+                (state.into(), None)
             },
             |snapshot| {
-                let (state, meta) = snapshot.into_parts();
+                let (state, meta) = snapshot.into_parts(&Eras::default()).unwrap();
                 (state, Some(chain_state::Tip::from(meta)))
             },
         );
@@ -311,7 +309,7 @@ fn entry_of(block: &Block, parent: MsgId) -> ChannelEntry {
     ChannelEntry {
         msg: mock_msg_of(block),
         parent,
-        block: Some(block.clone()),
+        block: Some(block.clone().into()),
         finally_absent_keys: BTreeSet::new(),
         final_slot: None,
         final_index: None,
@@ -330,7 +328,7 @@ async fn finalized_as_held(chain: &Mutex<ChainState>, block: &Block) -> ChannelE
             entry
                 .block
                 .as_ref()
-                .is_some_and(|held| held.header.hash == block.header.hash)
+                .is_some_and(|held| held.hash() == block.header.hash)
         })
         .cloned()
         .unwrap_or_else(|| entry_of(block, chain.pin()))
@@ -404,6 +402,7 @@ fn setup_sequencer_config() -> SequencerConfig {
         channel_signing_key_file: None,
         funding_public_key: None,
         wait_for_channel: false,
+        eras_dir: None,
     }
 }
 
@@ -438,6 +437,7 @@ async fn an_unsalted_genesis_records_the_salt_its_home_holds() {
     let salt = sequencer
         .with_state(crate::committee_discovery::read_config, None)
         .await
+        .unwrap()
         .expect("genesis records the committee")
         .salt;
     assert_eq!(
@@ -552,7 +552,10 @@ fn create_signing_key_for_account2() -> TestSigner {
 async fn head_zone(
     sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
 ) -> [u8; 32] {
-    sequencer.with_state(lee::V03State::zone, None).await
+    sequencer
+        .with_state(lee::V03State::zone, None)
+        .await
+        .unwrap()
 }
 
 async fn common_setup() -> (
@@ -673,7 +676,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     let zone = head_zone(&sequencer).await;
     let forged = create_charged_bridge_deposit(&zone, op_id, recipient_id, 1, 0, &payer_key);
 
-    let mut state = sequencer.with_state(Clone::clone, None).await;
+    let mut state = sequencer.with_state(Clone::clone, None).await.unwrap();
     let opening = chain_state::apply::opening_fee_state(&state);
     let (_, receipt) = chain_state::apply::settle_transaction(
         &forged,
@@ -713,7 +716,8 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
     assert!(
         !sequencer
             .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
-            .await,
+            .await
+            .unwrap(),
         "a dropped deposit must not mint the receipt PDA",
     );
 }
@@ -804,7 +808,8 @@ async fn an_exempt_public_bridge_deposit_is_dropped_by_the_builder_bridge_guard(
     assert!(
         !sequencer
             .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
-            .await,
+            .await
+            .unwrap(),
         "a dropped deposit must not mint the receipt PDA",
     );
 }
@@ -1151,13 +1156,15 @@ async fn transaction_execute_native_transfer() {
             |s| s.get_account_by_id(acc1).data.native_balance().unwrap(),
             None,
         )
-        .await;
+        .await
+        .unwrap();
     let bal_to = sequencer
         .with_state(
             |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
             None,
         )
-        .await;
+        .await
+        .unwrap();
 
     // execute_check_on_state applies the raw diff (no fee settlement), so the
     // balances move by exactly the transferred amount.
@@ -1231,7 +1238,7 @@ async fn a_stake_only_moves_the_committee_once_it_has_finalized() {
 
     assert!(
         config_target(
-            chain.lock().await.final_state(),
+            chain.lock().await.final_state().unwrap(),
             &live_channel(Vec::new()),
             finalized
         )
@@ -1255,7 +1262,7 @@ async fn a_stake_only_moves_the_committee_once_it_has_finalized() {
         })
         .await;
 
-    let final_state = chain.lock().await.final_state().clone();
+    let final_state = chain.lock().await.final_state().unwrap().clone();
     let wanted = config_target(&final_state, &live_channel(Vec::new()), finalized)
         .expect("the stake is irreversible now, so the committee should follow it");
     assert!(
@@ -1421,7 +1428,8 @@ async fn restart_from_storage() {
             },
             None,
         )
-        .await;
+        .await
+        .unwrap();
     let balance_acc_2 = sequencer
         .with_state(
             |s| {
@@ -1432,7 +1440,8 @@ async fn restart_from_storage() {
             },
             None,
         )
-        .await;
+        .await
+        .unwrap();
 
     // Balances should be consistent with the stored block: the recipient
     // gained exactly the transfer; the sender also paid a real fee.
@@ -1692,7 +1701,8 @@ async fn block_production_aborts_when_clock_account_data_is_corrupted() {
     let clock_account_id = system_accounts::clock_account_id();
     let mut corrupted = sequencer
         .with_state(|s| s.get_account_by_id(clock_account_id), None)
-        .await;
+        .await
+        .unwrap();
     corrupted
         .data
         .set_actor_state(clock_program_id, vec![0xff; 3].into());
@@ -3033,6 +3043,7 @@ async fn native_balance(
             None,
         )
         .await
+        .unwrap()
 }
 
 /// Reorgs the channel back to genesis: the view keeps only genesis, and
@@ -3090,7 +3101,7 @@ async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
         ([0x63; 32], fee_core::fee_escrow_seed()),
     ] {
         let (mut sequencer, _mempool_handle) = start_sequencer(setup_sequencer_config()).await;
-        let mut state = sequencer.with_state(Clone::clone, None).await;
+        let mut state = sequencer.with_state(Clone::clone, None).await.unwrap();
         let recipient = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
             program: programs::fee_account_id(),
             seed,
@@ -3132,7 +3143,8 @@ async fn a_final_deposit_mints_in_the_next_block_and_not_again() {
     assert!(
         sequencer
             .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
-            .await,
+            .await
+            .unwrap(),
         "the receipt marks the deposit minted in head state"
     );
     let second = sequencer.run_production_turn().await.unwrap();
@@ -3273,7 +3285,8 @@ async fn an_orphaned_final_deposit_mint_is_minted_again_once() {
     assert!(
         !sequencer
             .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
-            .await,
+            .await
+            .unwrap(),
         "the receipt reverts with the orphaned block"
     );
     let replacement = sequencer.run_production_turn().await.unwrap();
@@ -3313,7 +3326,8 @@ async fn an_orphaned_pinned_deposit_is_minted_again_pinned_on_its_notes() {
     assert!(
         !sequencer
             .with_state(|state| deposit_already_minted(state, HashType(op_id)), None)
-            .await,
+            .await
+            .unwrap(),
         "the receipt reverts with the orphaned block"
     );
     let replacement = sequencer.run_production_turn().await.unwrap();
@@ -3480,7 +3494,7 @@ async fn follow_adopted_peer_block_applies_and_persists() {
         &create_signing_key_for_account1(),
     );
     let peer_block = settled_peer_block(
-        &sequencer.with_state(Clone::clone, None).await,
+        &sequencer.with_state(Clone::clone, None).await.unwrap(),
         2,
         genesis_meta.hash,
         vec![tx],
@@ -3506,7 +3520,8 @@ async fn follow_adopted_peer_block_applies_and_persists() {
                 |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
                 None
             )
-            .await,
+            .await
+            .unwrap(),
         initial_public_user_accounts()[1].balance + 10
     );
 }
@@ -3559,7 +3574,8 @@ async fn an_extension_repeating_our_own_entry_is_deduped() {
                 |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
                 None
             )
-            .await,
+            .await
+            .unwrap(),
         initial_public_user_accounts()[1].balance + 10,
         "the transfer must not be double-applied"
     );
@@ -3605,7 +3621,8 @@ async fn a_conflict_dropping_our_block_reverts_it_and_requeues_its_user_txs() {
                 |s| s.get_account_by_id(acc1).data.native_balance().unwrap(),
                 None
             )
-            .await,
+            .await
+            .unwrap(),
         initial_public_user_accounts()[0].balance,
         "the dropped transfer must be reverted from the head"
     );
@@ -3674,7 +3691,8 @@ async fn a_conflict_after_finalization_requeues_nothing() {
                 |s| s.get_account_by_id(acc2).data.native_balance().unwrap(),
                 None
             )
-            .await,
+            .await
+            .unwrap(),
         initial_public_user_accounts()[1].balance + 10,
         "the finalized transfer stands"
     );
@@ -3821,7 +3839,8 @@ async fn restart_restores_the_view_and_recovers_from_a_conflict() {
                 |s| s.get_account_by_id(acc1).data.native_balance().unwrap(),
                 None
             )
-            .await,
+            .await
+            .unwrap(),
         initial_public_user_accounts()[0].balance,
         "the dropped transfer must be reverted"
     );
@@ -3927,15 +3946,16 @@ async fn restart_reanchors_on_the_persisted_final_snapshot() {
     assert_eq!(chain.head_tip().expect("head tip set").block_id, 2);
     // The restored state keeps the zone genesis entered, not the channel id it started in.
     assert_ne!(zone, *config.bedrock_config.channel_id.as_ref());
-    assert_eq!(chain.head_state().zone(), zone);
+    assert_eq!(chain.head_state().unwrap().zone(), zone);
     let (snapshot, _) = sequencer
         .storage_ref
         .ask(Get::<FinalSnapshotRecord>::default())
         .await
         .unwrap()
         .expect("the final snapshot is persisted")
-        .into_parts();
-    assert_eq!(snapshot.zone(), zone);
+        .into_parts(&Eras::default())
+        .unwrap();
+    assert_eq!(snapshot.as_current().unwrap().zone(), zone);
 }
 
 #[tokio::test]
@@ -4033,13 +4053,13 @@ async fn follow_update_persists_blocks_meta_and_state_atomically() {
         &create_signing_key_for_account1(),
     );
     let block2 = settled_peer_block(
-        &sequencer.with_state(Clone::clone, None).await,
+        &sequencer.with_state(Clone::clone, None).await.unwrap(),
         2,
         genesis_meta.hash,
         vec![tx],
         bootstrap_stake_account_id(&config),
     );
-    let mut state_after_2 = sequencer.with_state(Clone::clone, None).await;
+    let mut state_after_2 = sequencer.with_state(Clone::clone, None).await.unwrap();
     chain_state::apply::apply_block_to_state(&block2, &mut state_after_2).expect("block2 applies");
     let block3 = settled_peer_block(
         &state_after_2,
@@ -4187,9 +4207,8 @@ async fn a_finalized_competitor_requeues_the_user_txs_of_our_block() {
         .unwrap();
     sequencer.run_production_turn().await.unwrap();
     let genesis = sequencer.chain().lock().await.view()[0].clone();
-    let genesis_block = genesis.block.clone().unwrap();
-    let peer_block =
-        common::test_utils::produce_dummy_block(2, Some(genesis_block.header.hash), vec![]);
+    let genesis_hash = genesis.block.as_ref().unwrap().hash();
+    let peer_block = common::test_utils::produce_dummy_block(2, Some(genesis_hash), vec![]);
 
     sequencer
         .on_channel_update(&ChannelUpdate {
@@ -4238,7 +4257,7 @@ async fn a_block_back_on_the_head_is_stored_again() {
     let stored = block_at(&sequencer, 2)
         .await
         .expect("the block is back in the store");
-    assert_eq!(stored.header.hash, block2.header.hash);
+    assert_eq!(stored.header.hash, block2.hash());
     assert!(matches!(stored.bedrock_status, BedrockStatus::Pending));
 }
 
@@ -4258,7 +4277,12 @@ async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
         let (mut sequencer, _mempool_handle) = start_sequencer(config.clone()).await;
         sequencer.run_production_turn().await.unwrap();
         let view = sequencer.chain().lock().await.view().to_vec();
-        let block = view[1].block.clone().unwrap();
+        let block = view[1]
+            .block
+            .as_ref()
+            .and_then(EraBlock::as_current)
+            .unwrap()
+            .clone();
         let writes = UnreadableViewWrites {
             view: Store::from_value(ChannelViewRecord { bytes: vec![0xff] }),
             block: Store::new(
@@ -4266,7 +4290,7 @@ async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
                 BlockRecord { block },
             ),
             head_state: Store::from_value(HeadStateRecord {
-                state: BorshArc(sequencer.chain().lock().await.share_head_state()),
+                state: BorshArc(sequencer.chain().lock().await.share_head_state().unwrap()),
             }),
         };
         sequencer.storage_ref.ask(WriteBatch(writes)).await.unwrap();
@@ -6283,7 +6307,7 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
     let (ownership_id, ownership_key) = committee_ownership(0x46);
     let funding_key = TestSigner::new(41);
     let funding_id = funding_key.account_id();
-    let mut state = sequencer.chain().lock().await.head_state().clone();
+    let mut state = sequencer.chain().lock().await.head_state().unwrap().clone();
     state.force_insert_account(funding_id, Account::funded(funded));
 
     let fee_less = stake_transaction(
@@ -6335,7 +6359,7 @@ async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
 
     let (sequencer, _mempool_handle) =
         sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
-    let state = sequencer.chain().lock().await.head_state().clone();
+    let state = sequencer.chain().lock().await.head_state().unwrap().clone();
     let (ownership_id, _) = committee_ownership(0x46);
     let release =
         build_finalize_unstake_tx(&state, ownership_id, test_sequencer_key(0x46), ownership_id)
@@ -6378,7 +6402,7 @@ async fn a_block_releasing_a_stake_before_its_removal_is_final_is_invalid() {
     let (mut sequencer, _mempool_handle) =
         sequencer_with_a_full_exit(CannedChannel::empty(), 0x46).await;
     let built = sequencer.build_block_from_mempool().await.unwrap();
-    let mut state = sequencer.chain().lock().await.head_state().clone();
+    let mut state = sequencer.chain().lock().await.head_state().unwrap().clone();
 
     let err = chain_state::apply_judged_block_to_state(
         &built.block,
@@ -7129,7 +7153,7 @@ async fn a_turn_on_a_view_with_a_hole_is_skipped() {
         .map(|(_block_id, record)| BlockMeta::from(&record.block))
         .expect("genesis meta is set");
     let producer = bootstrap_stake_account_id(&config);
-    let mut state = sequencer.with_state(Clone::clone, None).await;
+    let mut state = sequencer.with_state(Clone::clone, None).await.unwrap();
     let block2 = settled_peer_block(&state, 2, genesis_meta.hash, vec![], producer);
     chain_state::apply_block_to_state(&block2, &mut state).unwrap();
     let block3 = settled_peer_block(&state, 3, block2.header.hash, vec![], producer);
@@ -7360,6 +7384,7 @@ async fn an_approved_change_has_room_in_a_full_block() {
     let (channel_id, salt) = sequencer
         .with_state(crate::committee_discovery::read_config, None)
         .await
+        .unwrap()
         .and_then(|committee| Some((committee.channel_id?, committee.salt)))
         .expect("genesis sets the channel id");
     assert_eq!(salt, [7; 32], "genesis records the configured salt");
@@ -7440,7 +7465,8 @@ async fn an_approved_change_has_room_in_a_full_block() {
                 |state| common::system_upgrades::scheduled_upgrade(state, &programs::CLOCK_NAME),
                 None
             )
-            .await,
+            .await
+            .unwrap(),
         Ok(None)
     );
 }

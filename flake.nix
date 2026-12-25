@@ -113,9 +113,8 @@
             exec /usr/bin/xcrun "''${orig[@]}"
           '';
 
-          commonArgs = {
-            inherit src;
-            buildInputs = [ pkgs.openssl pkgs.pcsclite ];
+          # What building risc0 needs.
+          risc0Args = {
             nativeBuildInputs = [
               pkgs.pkg-config
               pkgs.clang
@@ -124,9 +123,6 @@
               pkgs.python3  # Required for correct builds now, as python is sandboxed in nix builds
             ];
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-            # Logos blockchain related env vars
-            LBC_ROOT_DIR = logos-blockchain-circuits.packages.${system}.default;
-            RAPIDSNARK_LIB_DIR = rust-rapidsnark.packages.${system}.rapidsnark;
             # Provide a writable HOME so risc0-build-kernel can use its cache directory
             # (needed on macOS for Metal kernel compilation cache).
             # On macOS, put the metalStub xcrun wrapper first so `xcrun metal` /
@@ -138,6 +134,57 @@
             '' + pkgs.lib.optionalString pkgs.stdenv.isDarwin ''
               export PATH="${metalStub}/bin:$PATH:/usr/bin"
             '';
+          };
+
+          # What `era_builder --list` prints: Nix can't run it, as it needs the commits before it
+          # builds anything.
+          pastEras = builtins.fromJSON (builtins.readFile ./lez/eras/past_eras.json);
+
+          # The library of a past era, built from its own commit, lockfile and toolchain like
+          # `era_builder` does. A build script can't do it here, as builds have no network.
+          mkEraLibrary =
+            { id, commit, ... }:
+            let
+              eraSrc = builtins.fetchGit {
+                url = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.repository;
+                rev = commit;
+                shallow = true;
+              };
+              eraToolchain = pkgs.rust-bin.fromRustupToolchainFile "${eraSrc}/rust-toolchain.toml";
+              prefix = pkgs.lib.optionalString (!pkgs.stdenv.hostPlatform.isWindows) "lib";
+              suffix = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
+            in
+            ((crane.mkLib pkgs).overrideToolchain eraToolchain).buildPackage (
+              risc0Args
+              // {
+                src = eraSrc;
+                pname = "logos-execution-zone-era-${toString id}";
+                version = builtins.substring 0 9 commit;
+                cargoExtraArgs = "--locked -p era_lib --features prove";
+                doCheck = false;
+                doNotPostBuildInstallCargoBinaries = true;
+                # The name `era_core` gives the library.
+                installPhaseCommand = ''
+                  install -D "target/''${CARGO_BUILD_TARGET:-}/release/${prefix}era_lib${suffix}" \
+                    "$out/${prefix}era_${toString id}-${commit}${suffix}"
+                '';
+              }
+            );
+
+          pastErasPackage = pkgs.symlinkJoin {
+            name = "logos-execution-zone-past-eras";
+            paths = map mkEraLibrary pastEras;
+          };
+
+          commonArgs = risc0Args // {
+            inherit src;
+            buildInputs = [ pkgs.openssl pkgs.pcsclite ];
+            # Logos blockchain related env vars
+            LBC_ROOT_DIR = logos-blockchain-circuits.packages.${system}.default;
+            RAPIDSNARK_LIB_DIR = rust-rapidsnark.packages.${system}.rapidsnark;
+            # Where the build script finds the libraries of past eras, and the default place the
+            # sequencer loads them from.
+            LEZ_ERAS_DIR = pastErasPackage;
           };
 
           mkCoreFfi = extra: craneLib.buildPackage (
@@ -165,6 +212,9 @@
           core = coreFfiPackage;
           core-module-backend = coreFfiModuleBackendPackage;
           default = coreFfiPackage;
+          # For packages that copy `core` out of the Nix store: they ship these libraries too, and
+          # give their directory as the `eras_dir` start option.
+          past-eras = pastErasPackage;
         }
       );
       devShells = forAll (

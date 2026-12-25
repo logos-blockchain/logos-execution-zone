@@ -1,0 +1,15 @@
+[package]
+name = "era_core"
+version = "0.1.0"
+edition = "2024"
+license = { workspace = true }
+
+[lints]
+workspace = true
+
+[dependencies]
+borsh = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+hex.workspace = true
+insta.workspace = true

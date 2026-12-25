@@ -17,11 +17,11 @@ use kameo::{
     message::{Context, Message},
 };
 use sequencer_bedrock_actor::{
-    BedrockActor,
+    BasicAuthCredentials, BedrockActor, PastEras,
     protocol::{
-        ChannelEntry, ChannelEvent, ChannelEventKind, ChannelId, CheckIsOurTurn, FollowChannel,
-        GetChannelTipMessageId, InitializeChannelPublisher, MsgId, PublishRawInscription,
-        ViewChange,
+        ChannelEntry, ChannelEvent, ChannelEventFailed, ChannelEventKind, ChannelId,
+        CheckIsOurTurn, FollowChannel, GetChannelTipMessageId, InitializeChannelPublisher, MsgId,
+        PublishRawInscription, ViewChange,
     },
 };
 use sequencer_storage_actor::mock::MockStorageActor;
@@ -53,7 +53,7 @@ struct BlockWatcherActor {
 }
 
 impl Message<ChannelEvent> for BlockWatcherActor {
-    type Reply = Result<(), sequencer_bedrock_actor::protocol::ChannelEventFailed>;
+    type Reply = Result<(), ChannelEventFailed>;
 
     async fn handle(
         &mut self,
@@ -94,9 +94,11 @@ fn highest<'block>(blocks: impl Iterator<Item = &'block Block>) -> Option<Block>
     blocks.max_by_key(|block| block.header.block_id).cloned()
 }
 
-/// The blocks `entries` carry.
+/// The blocks of the current era `entries` carry.
 fn blocks_of(entries: &[ChannelEntry]) -> impl Iterator<Item = &Block> {
-    entries.iter().filter_map(|entry| entry.block.as_ref())
+    entries
+        .iter()
+        .filter_map(|entry| entry.block.as_ref()?.as_current())
 }
 
 /// A block at `block_id` on `parent`, signed with a fresh block key.
@@ -164,10 +166,14 @@ async fn main() -> Result<()> {
 
     let bedrock_ref = BedrockActor::spawn(sequencer_bedrock_actor::actor::Args {
         node_url: config.bedrock_config.node_url,
-        basic_auth: config.bedrock_config.auth.map(Into::into),
+        basic_auth: config
+            .bedrock_config
+            .auth
+            .map(|auth| BasicAuthCredentials::new(auth.username, auth.password)),
         channel_id,
         storage_ref,
         backfill_batch_slots: config.bedrock_config.backfill_batch_slots,
+        past_eras: PastEras::default(),
     });
     bedrock_ref
         .ask(FollowChannel {

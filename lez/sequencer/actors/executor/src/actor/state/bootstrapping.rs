@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 
-use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState};
+use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState, EraBlock};
 use common::{HashType, block::Block, transaction::TxEvents};
 use lee_core::BlockId;
 use sequencer_bedrock_actor::{
@@ -31,7 +31,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     Result,
-    actor::state::{ActorsBundle, State, online},
+    actor::state::{ActorsBundle, State, online, pre_genesis_state},
     error::Error,
 };
 
@@ -107,7 +107,11 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
     }
 
     /// Goes online once the finalized history is read up to the node's LIB and the chain holds a
-    /// block, finalized or not.
+    /// block, finalized or not. The final state must be in this node's era, so that no reorg takes
+    /// the head of an online node back to a past one, which it can't build on.
+    ///
+    /// TODO: once era switches are scheduled, go online before the era's first block is final: a
+    /// node must write that block, and the others must not wait for its finality.
     async fn go_online_if_caught_up(self) -> Result<State<S, B, Sl>> {
         if !self.ready {
             return Ok(State::Bootstrapping(self));
@@ -115,6 +119,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         let Some(head_tip) = self.chain.head_tip() else {
             return Ok(State::Bootstrapping(self));
         };
+        if self.chain.final_state().is_none() {
+            info!(
+                head_tip = head_tip.block_id,
+                final_tip = self.chain.final_tip().map(|tip| tip.block_id),
+                "Past eras are replayed, going online once a block of this era is final"
+            );
+            return Ok(State::Bootstrapping(self));
+        }
         info!(
             head_tip = head_tip.block_id,
             final_tip = self.chain.final_tip().map(|tip| tip.block_id),
@@ -139,6 +151,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             finalized_signers,
         } = update;
 
+        self.start_in_first_era(finalized, view)?;
         let stored = StoredChain::of(&self.chain);
 
         sequencer_core::record_l1_deposits(&mut self.chain, deposits, pending_deposits);
@@ -179,7 +192,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             &self.actors.bedrock_pool_ref,
             self.config.bedrock_config.channel_id,
             &mut view,
-            release_finality::finality_depth(self.chain.final_state()),
+            self.chain.finality_depth(),
         )
         .await;
         match view {
@@ -231,6 +244,35 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         Ok(())
     }
 
+    /// Puts a chain that holds no final block in the era of the channel's first one, which is among
+    /// `finalized`, the held view or `view`.
+    fn start_in_first_era(&mut self, finalized: &[ChannelEntry], view: &ViewChange) -> Result<()> {
+        if self.chain.final_tip().is_some() {
+            return Ok(());
+        }
+        let (held, reported) = match view {
+            ViewChange::Extension(adopted) => (self.chain.view(), adopted),
+            ViewChange::Conflict { canonical, .. } => (&[][..], canonical),
+        };
+        let Some(first) = finalized
+            .iter()
+            .chain(held)
+            .chain(reported)
+            .find_map(|entry| entry.block.as_ref())
+        else {
+            return Ok(());
+        };
+        if self.chain.final_state_is_in_era_of(first) {
+            return Ok(());
+        }
+
+        let channel_id = self.config.bedrock_config.channel_id;
+        let state = pre_genesis_state(self.chain.eras(), channel_id.as_ref(), first)?;
+        info!(era = %first.era(), "Replaying the channel from the era of its first block");
+        self.chain.set_pre_genesis_state(state);
+        Ok(())
+    }
+
     /// Hands the slasher an offence the replay proves.
     async fn report_offence(&self, offence: ReportedOffence) -> Result<()> {
         self.actors
@@ -245,7 +287,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
     /// Applies one finalized channel entry, signed as `signed` says, adding what it changes to
     /// `replayed`. A block the store already holds only settles its deposits, a block that
     /// does not apply is skipped, like the online state does. Advances the persisted anchor to a
-    /// block the store holds after this, and reports the offence the entry proves before that.
+    /// block the store holds after this, and reports the offence the entry proves before that,
+    /// unless it was committed in a past era.
     async fn apply_finalized_entry(
         &mut self,
         entry: &ChannelEntry,
@@ -269,7 +312,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             );
         }
         if let Some(check) = &mut self.consistency_check
-            && let Some(ChainConsistency::Inconsistent(mismatch)) = check.observe(entry_block, slot)
+            && let Some(ChainConsistency::Inconsistent(mismatch)) =
+                check.observe(entry_block.map(EraBlock::tip), slot)
         {
             return Err(Error::StoreAndChannelDivergence(mismatch.clone()));
         }
@@ -281,13 +325,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     self.config.bedrock_config.channel_id,
                     L1Position::FinalSlot(slot.into_inner()),
                     block,
-                    release_finality::finality_depth(self.chain.final_state()),
+                    self.chain.finality_depth(),
                 )
                 .await
             }
             None => BTreeSet::new(),
         };
         let storage_ref = &self.actors.storage_ref;
+        let was_in_past_era = self.chain.final_state().is_none();
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
         let judgeable = !was_empty && self.chain.final_msg() != MsgId::root();
@@ -307,7 +352,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                 &outcome
         {
             return Err(Error::BlockReconstructionFailed {
-                block_id: block.header.block_id,
+                block_id: block.block_id(),
                 source: err.clone(),
             });
         }
@@ -320,7 +365,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             }
             (Some(Signed::Block(_)) | None, _) => None,
         };
-        if let Some(offence) = offence {
+        if let Some(offence) = offence
+            && !was_in_past_era
+        {
             self.report_offence(offence).await?;
         }
 
@@ -332,17 +379,18 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         replayed.settled_deposits.extend(
             newly_final
                 .iter()
-                .flat_map(|block| block.body.transactions.iter())
-                .filter_map(sequencer_core::extract_bridge_deposit_id),
+                .flat_map(sequencer_core::minted_deposit_ids),
         );
-        replayed.finalized.extend(newly_final);
+        replayed
+            .finalized
+            .extend(newly_final.iter().filter_map(EraBlock::as_current).cloned());
 
         if let Some(block) = entry_block {
-            let block_id = block.header.block_id;
+            let block_id = block.block_id();
             let record = ZoneAnchorRecord {
                 slot: slot.into_inner(),
                 block_id,
-                hash: block.header.hash,
+                hash: block.hash(),
             };
             let held_final = if self
                 .chain
@@ -353,7 +401,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     .ask(Get::<BlockRecord>::new(BigEndian::new(&block_id)))
                     .await?
                     .map(|stored| stored.block)
-                    .filter(|stored| stored.header.hash == block.header.hash)
+                    .filter(|stored| stored.header.hash == block.hash())
             } else {
                 None
             };
@@ -377,6 +425,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
                     );
                     replayed.anchor = Some(record);
                     replayed.finalized.push(stored);
+                }
+                // The final tip again. The store holds no past-era block to tell an earlier one by.
+                Some(AcceptOutcome::AlreadyApplied) if block.as_current().is_none() => {
+                    replayed
+                        .settled_deposits
+                        .extend(sequencer_core::minted_deposit_ids(block));
+                    replayed.anchor = Some(record);
                 }
                 Some(AcceptOutcome::AlreadyApplied) | None => {}
                 Some(AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err)) => {

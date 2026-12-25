@@ -1,6 +1,8 @@
 use std::{collections::HashSet, fmt::Display, future::Future, time::Duration};
 
-use chain_state::{Anchor, AnchorConsistencyCheck, ChainConsistency, ChainState, Tip};
+use chain_state::{
+    Anchor, AnchorConsistencyCheck, ChainConsistency, ChainState, EraBlock, EraState, Eras, Tip,
+};
 use common::{
     HashType,
     block::{BedrockStatus, Block},
@@ -57,6 +59,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
     pub async fn initialize(
         Args {
             mut config,
+            eras,
             channel_signing_key,
             storage_ref,
             bedrock_pool_ref,
@@ -75,7 +78,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             check_startup_channel_params(&genesis.channel_params, &config)?;
         }
 
-        let chain = Self::restore_chain_state(&storage_ref, *channel_id.as_ref()).await?;
+        let chain = Self::restore_chain_state(&storage_ref, eras, *channel_id.as_ref()).await?;
         let get_channel_tip_slot = || async {
             bedrock_pool_ref
                 .ask(sequencer_bedrock_actor::protocol::GetChannelTipSlot { channel_id })
@@ -109,11 +112,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
 
         let local_tip = storage_ref.ask(GetLast::<BlockRecord>::new()).await?;
         let anchor = storage_ref.ask(Get::<ZoneAnchorRecord>::default()).await?;
-        let consistency_check = Self::validate(
-            channel_tip_slot,
-            Self::holds_finalized_block(&storage_ref).await?,
-            anchor,
-        )?;
+        // Past-era blocks are only ever read from the channel.
+        let committed =
+            chain.final_state().is_none() || Self::holds_finalized_block(&storage_ref).await?;
+        let consistency_check = Self::validate(channel_tip_slot, committed, anchor)?;
 
         let actors = ActorsBundle {
             storage_ref,
@@ -143,7 +145,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
             )))
         } else if channel_tip_slot.is_some() {
             // Creation would configure the channel anew, which an existing one rejects.
-            if local_tip.is_none() {
+            if local_tip.is_none() || chain.final_state().is_none() {
                 return Err(Error::ChannelWithoutBlocks(channel_id));
             }
             info!("Channel holds nothing to bootstrap from; resuming on the stored chain");
@@ -223,23 +225,29 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
     }
 
     /// Rebuilds the two-tier [`ChainState`]: the final tier from the persisted
-    /// final snapshot (pre-genesis state when absent), the head by folding the
-    /// persisted channel view over it.
+    /// final snapshot (when absent, the pre-genesis state of the era of the
+    /// first block in the view), the head by folding the persisted channel view
+    /// over it.
     async fn restore_chain_state(
         storage_ref: &ActorRef<S>,
+        eras: Eras,
         channel_id: [u8; 32],
     ) -> Result<ChainState> {
         let final_snapshot = storage_ref
             .ask(Get::<FinalSnapshotRecord>::default())
             .await?
-            .map(FinalSnapshotRecord::into_parts);
+            .map(|snapshot| snapshot.into_parts(&eras))
+            .transpose()?;
         let (final_state, final_tip) = match final_snapshot {
             Some((state, meta)) => (state, Some(Tip::from(meta))),
             // Nothing finalized yet: replay the whole stored chain.
-            None => (sequencer_genesis::build_initial_state(channel_id), None),
+            None => (
+                sequencer_genesis::build_initial_state(channel_id).into(),
+                None,
+            ),
         };
 
-        let mut chain = ChainState::from_final(final_state, final_tip);
+        let mut chain = ChainState::from_final(final_state, final_tip).with_eras(eras);
         let restored = match storage_ref.ask(Get::<ChannelViewRecord>::default()).await? {
             // Nothing the channel reported yet: the view fills from the
             // channel, or from our bootstrap publishes.
@@ -259,6 +267,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
                 }
             },
         };
+        let first_held = chain.view().iter().find_map(|entry| entry.block.as_ref());
+        if chain.final_tip().is_none()
+            && let Some(first) = first_held
+            && !chain.final_state_is_in_era_of(first)
+        {
+            let state = pre_genesis_state(chain.eras(), &channel_id, first)?;
+            chain.set_pre_genesis_state(state);
+        }
         let stored_deposits = pending_deposits(storage_ref).await?;
         sequencer_core::record_stored_l1_deposits(&mut chain, &stored_deposits);
         if !restored {
@@ -275,7 +291,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> State<S, B, Sl
         // nothing is anchored yet: no final tip and no folded block.
         if chain.head_tip().is_some()
             && let Some(state) = &stored_head_state
-            && chain.head_state() != state
+            && chain.head_state() != Some(state)
         {
             return Err(Error::StorageInconsistency(
                 "Persisted state does not match the replayed chain; \
@@ -349,6 +365,14 @@ struct ActorsBundle<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait>
     stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
     slasher_ref: ActorRef<Sl>,
     channel_signer_ref: ActorRef<ChannelSigningActor>,
+}
+
+/// The state before genesis on the channel `channel_id`, in the era of `first`, its first block.
+fn pre_genesis_state(eras: &Eras, channel_id: &[u8; 32], first: &EraBlock) -> Result<EraState> {
+    Ok(match first {
+        EraBlock::Current(_) => sequencer_genesis::build_initial_state(*channel_id).into(),
+        EraBlock::Past(block) => eras.open_pre_genesis(block.era(), channel_id)?,
+    })
 }
 
 /// Refuses a `max_block_size` no block can use, and warns when this node's blocks are too slow

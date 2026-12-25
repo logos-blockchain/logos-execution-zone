@@ -47,6 +47,9 @@ pub struct StartArgs {
     #[clap(long, env = "SEQUENCER_WAIT_FOR_CHANNEL", value_parser = BoolishValueParser::new())]
     #[serde(default)]
     pub wait_for_channel: bool,
+    /// Holds the libraries that replay past eras. Defaults to where this program's build put them.
+    #[clap(long, env = "SEQUENCER_ERAS_DIR")]
+    pub eras_dir: Option<PathBuf>,
     /// Defaults to `<home>/channel_signing_key`.
     #[clap(long, env = "SEQUENCER_CHANNEL_SIGNING_KEY_FILE")]
     pub channel_signing_key_file: Option<PathBuf>,
@@ -128,6 +131,7 @@ impl StartArgs {
 
         config.home.clone_from(&args.home);
         config.wait_for_channel = args.wait_for_channel;
+        config.eras_dir.clone_from(&args.eras_dir);
         config
             .channel_signing_key_file
             .clone_from(&args.channel_signing_key_file);

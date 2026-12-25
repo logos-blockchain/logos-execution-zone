@@ -1,0 +1,21 @@
+name: Download past eras
+description: >
+  Puts the libraries of past eras, built once by the eras workflow, where the
+  era_host build script and the binaries it goes into look for them. Without it,
+  every job would build them itself.
+
+runs:
+  using: "composite"
+  steps:
+    # A pattern may match nothing, unlike a name: there may be no past eras.
+    - name: Download era libraries
+      uses: actions/download-artifact@v5
+      with:
+        pattern: eras
+        merge-multiple: true
+        path: .eras
+
+    # `$PWD`, as `github.workspace` is the host's path in container jobs.
+    - name: Point builds at them
+      shell: bash
+      run: echo "LEZ_ERAS_DIR=$PWD/.eras" >> "$GITHUB_ENV"

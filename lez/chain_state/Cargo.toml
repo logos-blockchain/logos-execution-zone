@@ -8,43 +8,36 @@ license = { workspace = true }
 workspace = true
 
 [dependencies]
+block_execution.workspace = true
 common.workspace = true
-fee_core.workspace = true
+era_core.workspace = true
+era_host.workspace = true
 lee.workspace = true
 lee_core = { workspace = true, features = ["host"] }
-programs.workspace = true
+sequencer_bridge.workspace = true
 sequencer_stake_core.workspace = true
-system_accounts.workspace = true
-logos-blockchain-zone-sdk.workspace = true
 
-anyhow.workspace = true
+logos-blockchain-zone-sdk.workspace = true
 async-trait.workspace = true
 borsh.workspace = true
 futures.workspace = true
-hex.workspace = true
-tracing.workspace = true
 serde.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
 
 [features]
 default = []
 # In-process guest execution with a memoized memory image, via `lee`.
-prove = ["lee/prove"]
-# Mutable access to the head state, for other crates' tests.
-test-utils = []
+prove = ["lee/prove", "block_execution/prove"]
+# Mutable access to the head state and a chosen migration, for other crates' tests.
+test-utils = ["era_host/test-utils"]
 
 [dev-dependencies]
 bridge_core.workspace = true
-clock_core.workspace = true
-program_loader_core.workspace = true
-sequencer_bridge.workspace = true
-system_upgrader_core.workspace = true
 common = { workspace = true, features = ["test-utils"] }
+era_host = { workspace = true, features = ["test-utils"] }
 lee = { workspace = true, features = ["test-utils"] }
+sequencer_genesis = { workspace = true, features = ["test-utils"] }
+system_accounts.workspace = true
 testnet_initial_state.workspace = true
-serde_json.workspace = true
-test_methods.workspace = true
-test_guest_core.workspace = true
-async-trait.workspace = true

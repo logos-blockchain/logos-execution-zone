@@ -1,4 +1,7 @@
+use std::io::{ErrorKind, Read, Write};
+
 use borsh::{BorshDeserialize, BorshSerialize};
+use era_core::{CURRENT_ERA, EraId, EraKind, era_kind};
 use lee_core::BlockId;
 pub use lee_core::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -110,14 +113,82 @@ pub enum BedrockStatus {
     Finalized,
 }
 
-#[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
+/// A block of [`CURRENT_ERA`].
+///
+/// Encoded as the era id (4 bytes, little endian), then the fields. Every era's block encoding
+/// starts the same way, so any node reads the era first and leaves a block of another era to
+/// that era's code.
+#[derive(Debug, Clone)]
 pub struct Block {
     pub header: BlockHeader,
     pub body: BlockBody,
     pub bedrock_status: BedrockStatus,
 }
 
+/// Bytes that are not a block of [`CURRENT_ERA`].
+#[derive(Debug, thiserror::Error)]
+pub enum BlockDecodeError {
+    #[error("block of past era {era}")]
+    PastEra { era: EraId },
+    #[error("block of era {era}, newer than this node's era {CURRENT_ERA}: upgrade the node")]
+    NewerEra { era: EraId },
+    #[error("block of era {era}, which this node does not know")]
+    UnknownEra { era: EraId },
+    #[error("malformed block")]
+    Malformed(#[source] std::io::Error),
+}
+
+/// Decoding a block of an era other than [`CURRENT_ERA`].
+#[derive(Debug, thiserror::Error)]
+#[error("block of era {era}, not of era {CURRENT_ERA}")]
+pub struct ForeignEra {
+    pub era: EraId,
+}
+
+impl BorshSerialize for Block {
+    fn serialize<W: Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        writer.write_all(&CURRENT_ERA.to_le_bytes())?;
+        self.header.serialize(writer)?;
+        self.body.serialize(writer)?;
+        self.bedrock_status.serialize(writer)
+    }
+}
+
+impl BorshDeserialize for Block {
+    fn deserialize_reader<R: Read>(reader: &mut R) -> std::io::Result<Self> {
+        let mut era = [0_u8; EraId::ENCODED_LEN];
+        reader.read_exact(&mut era)?;
+        let era = EraId::from_le_bytes(era);
+        if era != CURRENT_ERA {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidData,
+                ForeignEra { era },
+            ));
+        }
+        Ok(Self {
+            header: BlockHeader::deserialize_reader(reader)?,
+            body: BlockBody::deserialize_reader(reader)?,
+            bedrock_status: BedrockStatus::deserialize_reader(reader)?,
+        })
+    }
+}
+
 impl Block {
+    /// The block an inscription carries, or why it carries none of [`CURRENT_ERA`].
+    ///
+    /// Allows to get a more structured error rather then using [`borsh::from_slice`] directly.
+    pub fn from_inscription(bytes: &[u8]) -> Result<Self, BlockDecodeError> {
+        let Some(era) = EraId::of_encoded_block(bytes) else {
+            return Err(BlockDecodeError::Malformed(ErrorKind::UnexpectedEof.into()));
+        };
+        match era_kind(era) {
+            EraKind::Current => borsh::from_slice(bytes).map_err(BlockDecodeError::Malformed),
+            EraKind::Past(_) => Err(BlockDecodeError::PastEra { era }),
+            EraKind::Newer => Err(BlockDecodeError::NewerEra { era }),
+            EraKind::Unknown => Err(BlockDecodeError::UnknownEra { era }),
+        }
+    }
+
     /// Recomputes the hash from this block's contents, for integrity verification
     /// against the value stored in `header.hash`.
     #[must_use]
@@ -208,8 +279,71 @@ impl From<Block> for HashableBlockData {
 
 #[cfg(test)]
 mod tests {
-    use super::TransactionReceipt;
+    use era_core::{CURRENT_ERA, EraId};
+
+    use super::{Block, BlockDecodeError, ForeignEra, TransactionReceipt};
     use crate::{HashType, block::HashableBlockData, test_utils};
+
+    fn encoded_block() -> Vec<u8> {
+        let transactions = vec![test_utils::produce_dummy_empty_transaction()];
+        let block = test_utils::produce_dummy_block(1, Some(HashType([1; 32])), transactions);
+        borsh::to_vec(&block).unwrap()
+    }
+
+    fn with_era(mut bytes: Vec<u8>, era: EraId) -> Vec<u8> {
+        bytes[..EraId::ENCODED_LEN].copy_from_slice(&era.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_block_is_encoded_after_its_era() {
+        let bytes = encoded_block();
+        assert_eq!(EraId::of_encoded_block(&bytes), Some(CURRENT_ERA));
+
+        let block = Block::from_inscription(&bytes).unwrap();
+        assert_eq!(borsh::to_vec(&block).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_block_of_another_era_does_not_decode() {
+        let newer = EraId(CURRENT_ERA.0 + 1);
+        let bytes = with_era(encoded_block(), newer);
+
+        let err = borsh::from_slice::<Block>(&bytes).unwrap_err();
+        let foreign = err
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<ForeignEra>())
+            .unwrap();
+        assert_eq!(foreign.era, newer);
+    }
+
+    #[test]
+    fn an_inscription_of_a_newer_era_asks_for_an_upgrade() {
+        let newer = EraId(CURRENT_ERA.0 + 1);
+        let bytes = with_era(encoded_block(), newer);
+        assert!(matches!(
+            Block::from_inscription(&bytes),
+            Err(BlockDecodeError::NewerEra { era }) if era == newer
+        ));
+    }
+
+    #[test]
+    fn an_inscription_too_short_for_an_era_is_malformed() {
+        assert!(matches!(
+            Block::from_inscription(&[0, 0]),
+            Err(BlockDecodeError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn a_truncated_inscription_of_the_current_era_is_malformed() {
+        let mut bytes = encoded_block();
+        bytes.truncate(bytes.len() - 1);
+        assert!(matches!(
+            Block::from_inscription(&bytes),
+            Err(BlockDecodeError::Malformed(_))
+        ));
+    }
 
     #[test]
     fn encoding_roundtrip() {

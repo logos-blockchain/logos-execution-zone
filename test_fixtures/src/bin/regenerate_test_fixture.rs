@@ -10,7 +10,9 @@ use common::block::{BedrockStatus, BlockMeta};
 use kameo::actor::Spawn as _;
 use logos_blockchain_zone_sdk::key_management_system_service::keys::UnsecuredEd25519Key;
 use sequencer_bedrock_actor::storage::ZoneCheckpoint;
-use sequencer_core::storage::{FinalSnapshotRecord, HeadStateRecord, blocks::BlockRecord};
+use sequencer_core::storage::{
+    FinalSnapshotRecord, FinalState, HeadStateRecord, blocks::BlockRecord,
+};
 use sequencer_service::storage::{MIGRATIONS, SCHEMA};
 use sequencer_storage_actor::{
     StorageActor,
@@ -134,7 +136,7 @@ async fn generate_prebuilt_fixture(dest: &Path) -> Result<()> {
     // Blocks must stay Pending for the re-publish; only the snapshot moves.
     storage_ref
         .ask(Store::from_value(FinalSnapshotRecord {
-            state: head_state.state,
+            state: FinalState::Current(head_state.state),
             meta: tip,
         }))
         .await

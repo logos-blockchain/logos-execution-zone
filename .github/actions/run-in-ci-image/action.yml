@@ -48,9 +48,11 @@ runs:
         # to mean the same thing inside and outside the container.
         #
         # Recipes branch on GITHUB_ACTIONS, which the runner sets but `docker
-        # run` does not inherit. Valueless `--env` forwards it from the host.
+        # run` does not inherit, and `download-eras` sets LEZ_ERAS_DIR.
+        # Valueless `--env` forwards them from the host.
         docker run --rm \
           --env GITHUB_ACTIONS \
+          --env LEZ_ERAS_DIR \
           --network host \
           --volume /var/run/docker.sock:/var/run/docker.sock \
           --volume "$PWD:$PWD" \

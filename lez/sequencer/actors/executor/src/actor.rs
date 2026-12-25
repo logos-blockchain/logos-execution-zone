@@ -1,12 +1,12 @@
 use std::ops::ControlFlow;
 
+use chain_state::Eras;
 use common::{
     PageLimit,
     block::{Block, TransactionReceipt},
     transaction::LeeTransaction,
 };
 use fee_core::validity::FeeError;
-use futures::FutureExt as _;
 use kameo::{
     actor::{ActorId, ActorRef, WeakActorRef},
     error::ActorStopReason,
@@ -22,7 +22,7 @@ use lee_core::{
 use sequencer_actors_common::{Reply, SendErrorExt};
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
-    protocol::{ChannelEvent, ChannelEventKind, Ed25519Key},
+    protocol::{ChannelEvent, ChannelEventFailed, ChannelEventKind, Ed25519Key},
 };
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{
@@ -70,6 +70,8 @@ const MAX_PUBLICATIONS_PER_REQUEST: PageLimit = 256;
 /// What [`ExecutorActor`] starts from, on every start.
 pub struct Args<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
     pub config: SequencerConfig,
+    /// The eras the channel's history runs through.
+    pub eras: Eras,
     pub channel_signing_key: Ed25519Key,
     pub storage_ref: ActorRef<S>,
     pub bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
@@ -82,6 +84,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Clone for Args
     fn clone(&self) -> Self {
         Self {
             config: self.config.clone(),
+            eras: self.eras.clone(),
             channel_signing_key: self.channel_signing_key.clone(),
             storage_ref: self.storage_ref.clone(),
             bedrock_pool_ref: self.bedrock_pool_ref.clone(),
@@ -325,7 +328,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Transa
         if let Some(max) = online
             .sequencer()
             .with_state(sequencer_core::max_transaction_size, None)
-            .await
+            .await?
             && size > max
         {
             return Err(Error::TransactionTooLarge { size, max });
@@ -473,7 +476,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -492,8 +495,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetFee
             .online()?
             .sequencer()
             .with_state(sequencer_core::fees::fee_quote, None)
-            .map(Into::into)
-            .await)
+            .await?
+            .into())
     }
 }
 
@@ -565,7 +568,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -605,7 +608,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPro
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -630,7 +633,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 |state| state.get_account_by_id_ref(account_id).cloned(),
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -663,7 +666,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -703,7 +706,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
                 },
                 finality,
             )
-            .await)
+            .await?)
     }
 }
 
@@ -732,7 +735,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetPub
                     |state| state.publications_page(from_position, limit),
                     finality,
                 )
-                .await,
+                .await?,
         })
     }
 }
@@ -752,7 +755,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetMes
             .online()?
             .sequencer()
             .with_state(|state| state.get_proof_for_position(position), finality)
-            .await)
+            .await?)
     }
 }
 
@@ -771,7 +774,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetRec
             .online()?
             .sequencer()
             .with_state(|state| state.recovery_binding(address).cloned(), finality)
-            .await)
+            .await?)
     }
 }
 
@@ -804,7 +807,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetZon
             .online()?
             .sequencer()
             .with_state(lee::V03State::zone, None)
-            .await)
+            .await?)
     }
 }
 
@@ -927,7 +930,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<Channe
     for ExecutorActor<S, B, Sl>
 {
     /// An `Err` stops the Bedrock actor, and so this one, as they are linked.
-    type Reply = std::result::Result<(), sequencer_bedrock_actor::protocol::ChannelEventFailed>;
+    type Reply = std::result::Result<(), ChannelEventFailed>;
 
     async fn handle(
         &mut self,
@@ -1006,6 +1009,7 @@ fn admission_error(err: sequencer_core::AdmissionError) -> Error {
         }
         sequencer_core::AdmissionError::Pending(refusal) => Error::PendingSlot(refusal.into()),
         sequencer_core::AdmissionError::AlreadySeen(err) => Error::AlreadySeen(err),
+        sequencer_core::AdmissionError::PastEra(err) => Error::StateInPastEra(err),
         sequencer_core::AdmissionError::InvalidProof => {
             Error::InvalidTransaction(lee::error::LeeError::InvalidPrivacyPreservingProof)
         }

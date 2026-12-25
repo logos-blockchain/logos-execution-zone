@@ -15,8 +15,10 @@ use self::{
     bridge::{DepositWrites, PendingDepositEventRecord, PendingWithdrawalRecord, WithdrawalWrites},
 };
 pub use self::{
-    channel_view::ChannelViewRecord, final_snapshot::FinalSnapshotRecord,
-    head_state::HeadStateRecord, system_approvals::SystemApprovalsRecord,
+    channel_view::ChannelViewRecord,
+    final_snapshot::{FinalSnapshotRecord, FinalState},
+    head_state::HeadStateRecord,
+    system_approvals::SystemApprovalsRecord,
     zone_anchor::ZoneAnchorRecord,
 };
 

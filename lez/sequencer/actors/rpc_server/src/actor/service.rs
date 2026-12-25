@@ -552,6 +552,13 @@ fn map_executor_error<M>(
                 "Sequencer is not online yet, try again later".to_owned(),
                 None::<()>,
             ),
+            past_era @ sequencer_executor_actor::error::Error::StateInPastEra(_) => {
+                ErrorObjectOwned::owned(
+                    sequencer_service_rpc::SEQUENCER_IS_NOT_ONLINE_ERROR_CODE,
+                    format!("{past_era}, try again later"),
+                    None::<()>,
+                )
+            }
             handle_err @ (sequencer_executor_actor::error::Error::StorageRequestFailed(_)
             | sequencer_executor_actor::error::Error::BedrockActorStartFailed
             | sequencer_executor_actor::error::Error::BedrockRequestFailed(_)
@@ -566,6 +573,7 @@ fn map_executor_error<M>(
             | sequencer_executor_actor::error::Error::ChannelWithoutBlocks(_)
             | sequencer_executor_actor::error::Error::UnsupportedChannelParams(_)
             | sequencer_executor_actor::error::Error::FundingKeyUnavailable(_)
+            | sequencer_executor_actor::error::Error::PastState(_)
             | sequencer_executor_actor::error::Error::BlockReconstructionFailed {
                 ..
             }

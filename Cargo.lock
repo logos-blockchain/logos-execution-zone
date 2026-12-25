@@ -1050,6 +1050,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "block_execution"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "borsh",
+ "bridge_core",
+ "clock_core",
+ "common",
+ "era_core",
+ "fee_core",
+ "hex",
+ "lee",
+ "lee_core",
+ "program_loader_core",
+ "programs",
+ "sequencer_stake_core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "system_accounts",
+ "system_upgrader_core",
+ "test_guest_core",
+ "test_methods",
+ "testnet_initial_state",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "blockchain-test-logos"
 version = "0.4.0"
 source = "git+https://github.com/logos-blockchain/logos-blockchain.git?rev=445493b010c45601f4f38fb99e4b124f0668aa1c#445493b010c45601f4f38fb99e4b124f0668aa1c"
@@ -1472,29 +1500,22 @@ dependencies = [
 name = "chain_state"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "async-trait",
+ "block_execution",
  "borsh",
  "bridge_core",
- "clock_core",
  "common",
- "fee_core",
+ "era_core",
+ "era_host",
  "futures",
- "hex",
  "lee",
  "lee_core",
  "logos-blockchain-zone-sdk",
- "program_loader_core",
- "programs",
  "sequencer_bridge",
+ "sequencer_genesis",
  "sequencer_stake_core",
  "serde",
- "serde_json",
- "sha2 0.10.9",
  "system_accounts",
- "system_upgrader_core",
- "test_guest_core",
- "test_methods",
  "testnet_initial_state",
  "thiserror 2.0.18",
  "tokio",
@@ -1602,7 +1623,7 @@ checksum = "0b023947811758c97c59bf9d1c188fd619ad4718dcaa767947df1cadb14f39f4"
 dependencies = [
  "glob",
  "libc",
- "libloading",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -1742,11 +1763,11 @@ dependencies = [
  "borsh",
  "bridge_core",
  "clock_core",
+ "era_core",
  "fee_core",
  "hex",
  "lee",
  "lee_core",
- "logos-blockchain-zone-sdk",
  "programs",
  "sequencer_stake_core",
  "serde",
@@ -2951,6 +2972,59 @@ name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+
+[[package]]
+name = "era_builder"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "era_core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "era_core"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "hex",
+ "insta",
+]
+
+[[package]]
+name = "era_host"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "common",
+ "era_builder",
+ "era_core",
+ "libloading 0.9.1",
+ "sequencer_genesis",
+ "sequencer_stake_core",
+ "system_accounts",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "era_lib"
+version = "0.1.0"
+dependencies = [
+ "block_execution",
+ "borsh",
+ "bridge_core",
+ "common",
+ "era_core",
+ "lee",
+ "programs",
+ "sequencer_bridge",
+ "sequencer_genesis",
+ "sequencer_stake_core",
+ "system_accounts",
+ "testnet_initial_state",
+]
 
 [[package]]
 name = "erased"
@@ -5656,6 +5730,16 @@ name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "libloading"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link 0.2.1",
@@ -10916,6 +11000,8 @@ dependencies = [
  "borsh",
  "chain_state",
  "common",
+ "era_core",
+ "era_host",
  "futures",
  "kameo",
  "logos-blockchain-zone-sdk",
@@ -10967,6 +11053,7 @@ dependencies = [
  "chrono",
  "clock_core",
  "common",
+ "era_core",
  "fee_core",
  "futures",
  "hex",
@@ -11026,8 +11113,8 @@ dependencies = [
  "bytesize",
  "chain_state",
  "common",
+ "era_host",
  "fee_core",
- "futures",
  "kameo",
  "kameo_actors",
  "lee",
@@ -11070,9 +11157,9 @@ dependencies = [
 name = "sequencer_genesis"
 version = "0.1.0"
 dependencies = [
+ "block_execution",
  "borsh",
  "bridge_core",
- "chain_state",
  "common",
  "fee_core",
  "hex",
@@ -11157,8 +11244,11 @@ dependencies = [
  "anyhow",
  "axum 0.8.9",
  "borsh",
+ "chain_state",
  "clap",
  "common",
+ "era_core",
+ "era_host",
  "futures",
  "hex",
  "kameo",

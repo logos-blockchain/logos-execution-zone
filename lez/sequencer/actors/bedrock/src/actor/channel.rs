@@ -7,6 +7,8 @@ use std::{
 use anyhow::{Context as _, anyhow};
 use chain_state::{L1Order, note_key, timeout_node::TimeoutNode};
 use common::block::Block;
+use era_core::{EraId, EraKind, era_kind};
+use era_host::PastEras;
 use logos_blockchain_zone_sdk::{
     adapter::Node as _,
     core::{
@@ -38,6 +40,7 @@ use crate::{
     actor::{
         block_from_inscription,
         delivery::Deliveries,
+        era_block_from_inscription,
         finality::{self, ConfigIndex},
         node::NodeBackend,
         released_notes, verified_keys,
@@ -72,6 +75,7 @@ pub struct FollowedChannel {
     sequencer: ZoneSequencer<TimeoutNode<NodeBackend>>,
     channel_id: ChannelId,
     backfill_batch_slots: NonZero<u64>,
+    past_eras: PastEras,
     /// Checkpoint of the last event zone-sdk reported, which [`Self::into_publishing`] restarts
     /// zone-sdk from.
     last_checkpoint: Option<SequencerCheckpoint>,
@@ -110,6 +114,7 @@ impl FollowedChannel {
         channel_id: ChannelId,
         node: TimeoutNode<NodeBackend>,
         backfill_batch_slots: NonZero<u64>,
+        past_eras: PastEras,
         initial_checkpoint: Option<SequencerCheckpoint>,
     ) -> Result<Self> {
         if let Some(checkpoint) = &initial_checkpoint
@@ -142,6 +147,7 @@ impl FollowedChannel {
             sequencer,
             channel_id,
             backfill_batch_slots,
+            past_eras,
             last_checkpoint: initial_checkpoint,
         })
     }
@@ -218,7 +224,7 @@ impl FollowedChannel {
                     finalized,
                     pending_deposits,
                     deliveries,
-                );
+                )?;
                 self.send_live_config(deliveries)
             }
             Event::TurnNotification { notification } => {
@@ -243,6 +249,9 @@ impl FollowedChannel {
     }
 
     /// Queues the channel update one processed L1 block carries.
+    ///
+    /// Fails on a finalized block of an era newer than this node's, which only a newer version of
+    /// the node can follow.
     fn on_blocks_processed(
         &self,
         checkpoint: SequencerCheckpoint,
@@ -250,17 +259,18 @@ impl FollowedChannel {
         finalized: Vec<FinalizedTx>,
         pending_deposits: Vec<DepositInfo>,
         deliveries: &mut Deliveries,
-    ) {
+    ) -> Result<()> {
         // An L1 block that carries nothing about this channel: it only advances the checkpoint.
         if matches!(&channel_update, SdkChannelUpdate::Extension { adopted } if adopted.is_empty())
             && finalized.is_empty()
             && pending_deposits.is_empty()
         {
-            return;
+            return Ok(());
         }
         let channel_id = self.channel_id;
         let entries = |txs: &mut dyn Iterator<Item = &ChannelUpdateTx>| {
-            txs.flat_map(|tx| channel_entries(tx, channel_id)).collect()
+            txs.flat_map(|tx| channel_entries(tx, channel_id, &self.past_eras))
+                .collect()
         };
         let view = match &channel_update {
             SdkChannelUpdate::Extension { adopted } => {
@@ -292,7 +302,21 @@ impl FollowedChannel {
             last = Some(at);
             match op {
                 FinalizedOp::Inscription(inscription) => {
-                    let entry = channel_entry(&inscription, Some(at), BTreeSet::new());
+                    // TODO: Once era switches are scheduled, judge an unscheduled era as not a
+                    // block: until then any staked sequencer can stop its peers this way.
+                    if let Some(era) = EraId::of_encoded_block(&inscription.payload) {
+                        match era_kind(era) {
+                            EraKind::Newer => {
+                                return Err(Error::NewerEraBlock {
+                                    era,
+                                    msg: inscription.this_msg,
+                                });
+                            }
+                            EraKind::Current | EraKind::Past(_) | EraKind::Unknown => {}
+                        }
+                    }
+                    let entry =
+                        channel_entry(&inscription, Some(at), BTreeSet::new(), &self.past_eras);
                     let signed = inscription
                         .signer
                         .and_then(|signer| Ed25519PublicKey::try_from(signer).ok())
@@ -333,6 +357,7 @@ impl FollowedChannel {
             },
             checkpoint,
         );
+        Ok(())
     }
 
     /// Queues the channel config zone-sdk last read from the node.
@@ -827,9 +852,9 @@ const fn funding_config(funding_pk: ZkPublicKey, priority_fee_percent: u64) -> F
     }
 }
 
-/// `data` as an inscription, if it fits what an operation may carry in the era
-/// of the node's current slot, or the default deployment's smallest limit for a
-/// node that reports none.
+/// `data` as an inscription, if it fits what an operation may carry in the
+/// Bedrock era of the node's current slot, or the default deployment's smallest
+/// limit for a node that reports none.
 async fn checked_inscription(
     node: &TimeoutNode<NodeBackend>,
     data: Vec<u8>,
@@ -921,11 +946,12 @@ fn channel_entry(
     inscription: &InscriptionInfo,
     final_at: Option<L1Order>,
     pinned_notes: BTreeSet<[u8; 32]>,
+    past_eras: &PastEras,
 ) -> ChannelEntry {
     let block = if <Inscription as AsRef<[u8]>>::as_ref(&inscription.payload).is_empty() {
         None
     } else {
-        block_from_inscription(inscription)
+        era_block_from_inscription(inscription, past_eras)
     };
     ChannelEntry {
         msg: inscription.this_msg,
@@ -939,31 +965,45 @@ fn channel_entry(
 }
 
 /// The entry of a pin bundle, which spends `consumed_notes` in the same L1 tx.
-pub(super) fn pin_entry(inscription: &InscriptionInfo, consumed_notes: &Inputs) -> ChannelEntry {
+pub(super) fn pin_entry(
+    inscription: &InscriptionInfo,
+    consumed_notes: &Inputs,
+    past_eras: &PastEras,
+) -> ChannelEntry {
     channel_entry(
         inscription,
         None,
         consumed_notes.iter().map(note_key).collect(),
+        past_eras,
     )
 }
 
 /// Every message-lineage entry a channel tx carries, in op order.
 ///
 /// A config op is on the config lineage, not this one, so it is skipped.
-pub(super) fn channel_entries(tx: &ChannelUpdateTx, channel_id: ChannelId) -> Vec<ChannelEntry> {
+pub(super) fn channel_entries(
+    tx: &ChannelUpdateTx,
+    channel_id: ChannelId,
+    past_eras: &PastEras,
+) -> Vec<ChannelEntry> {
+    let unpinned = |info| channel_entry(info, None, BTreeSet::new(), past_eras);
     match tx {
-        ChannelUpdateTx::Inscription(info) => vec![channel_entry(info, None, BTreeSet::new())],
+        ChannelUpdateTx::Inscription(info) => vec![unpinned(info)],
         ChannelUpdateTx::AtomicWithdraw(bundle) => {
-            vec![channel_entry(&bundle.inscription, None, BTreeSet::new())]
+            vec![unpinned(&bundle.inscription)]
         }
         ChannelUpdateTx::PinDeposit(bundle) => {
-            vec![pin_entry(&bundle.inscription, &bundle.consumed_notes)]
+            vec![pin_entry(
+                &bundle.inscription,
+                &bundle.consumed_notes,
+                past_eras,
+            )]
         }
         ChannelUpdateTx::Config(_) => Vec::new(),
         ChannelUpdateTx::Custom(signed_tx) => {
             logos_blockchain_zone_sdk::sequencer::channel_inscriptions(signed_tx, channel_id)
                 .iter()
-                .map(|info| channel_entry(info, None, BTreeSet::new()))
+                .map(unpinned)
                 .collect()
         }
     }

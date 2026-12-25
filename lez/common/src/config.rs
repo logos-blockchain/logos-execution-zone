@@ -2,7 +2,6 @@
 
 use std::str::FromStr;
 
-use logos_blockchain_zone_sdk::common_http_client::BasicAuthCredentials;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,12 +44,6 @@ impl FromStr for BasicAuth {
             username: username.to_owned(),
             password: password.map(str::to_owned),
         })
-    }
-}
-
-impl From<BasicAuth> for BasicAuthCredentials {
-    fn from(value: BasicAuth) -> Self {
-        Self::new(value.username, value.password)
     }
 }
 

@@ -1,5 +1,6 @@
 [workspace.package]
 license = "MIT or Apache-2.0"
+repository = "https://github.com/logos-blockchain/logos-execution-zone"
 
 [workspace]
 resolver = "3"
@@ -16,6 +17,11 @@ members = [
 
   "lez",
   "lez/system_accounts",
+  "lez/block_execution",
+  "lez/eras/builder",
+  "lez/eras/core",
+  "lez/eras/host",
+  "lez/eras/lib",
   "lez/chain_state",
   "lez/sequencer/core",
   "lez/sequencer/core/metrics",
@@ -81,6 +87,10 @@ lee = { path = "lee/state_machine" }
 lee_core = { path = "lee/state_machine/core" }
 program_loader_core = { path = "lee/program_loader" }
 common = { path = "lez/common" }
+block_execution = { path = "lez/block_execution" }
+era_builder = { path = "lez/eras/builder" }
+era_core = { path = "lez/eras/core" }
+era_host = { path = "lez/eras/host" }
 chain_state = { path = "lez/chain_state" }
 mempool = { path = "lez/mempool" }
 logging = { path = "lez/logging" }
@@ -202,6 +212,7 @@ argon2 = { version = "0.5.3", default-features = false, features = [
 toml = "0.9.8"
 bincode = "1.3.3"
 tempfile = "3.14.0"
+libloading = "0.9.1"
 insta = "1.49.0"
 light-poseidon = "0.3.0"
 ark-bn254 = "0.5.0"

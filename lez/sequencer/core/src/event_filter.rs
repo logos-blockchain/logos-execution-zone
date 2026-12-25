@@ -441,7 +441,7 @@ mod tests {
             Some(PROGRAM_B),
             None
         ));
-        // Program A is covered by both eras.
+        // Program A is covered by both segments.
         assert!(covered_over_range(
             &segments,
             50,
@@ -449,7 +449,7 @@ mod tests {
             Some(PROGRAM_A),
             None
         ));
-        // The whole-domain query needs archival coverage in every era.
+        // The whole-domain query needs archival coverage in every segment.
         assert!(!covered_over_range(&segments, 100, 200, None, None));
     }
 

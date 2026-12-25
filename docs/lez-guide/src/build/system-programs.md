@@ -2,7 +2,7 @@
 
 ## The block
 
-A block is a list of transactions. The sequencer adds two of its own at the end: the fee distribution, then the clock tick. The clock transaction must be exactly the one expected for the block's id and timestamp, or the block is invalid (`lez/chain_state/src/apply.rs`).
+A block is a list of transactions. The sequencer adds two of its own at the end: the fee distribution, then the clock tick. The clock transaction must be exactly the one expected for the block's id and timestamp, or the block is invalid (`lez/block_execution/src/apply.rs`).
 
 User transactions cannot modify the clock account or the three fee accounts (state, escrow, inbox), with one exception: a private transaction's in-proof fee credit to the fee inbox. A transaction that pays a declared fee and would change one of them is reverted and still pays that fee; any other such transaction makes the block that carries it invalid.
 
@@ -104,7 +104,7 @@ The fee program holds the fee market's state ([How fees are priced](transactions
 
 ## Bridge
 
-The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per L1 deposit, once the deposit is final on L1, or earlier in a pinned block: a zone block inscribed in the same L1 transaction as a transfer that re-creates the deposit's notes unchanged, so the block lands on L1 only where the deposit does. Other sequencers rebuild each injected deposit from their own view of L1 and refuse a block whose deposit they cannot rebuild byte for byte (`check_injected_deposits`, `lez/chain_state/src/apply.rs`).
+The bridge pays out deposits made on L1 from its custody PDA (`lez/programs/bridge/src/main.rs`). The sequencer injects one transaction per L1 deposit, once the deposit is final on L1, or earlier in a pinned block: a zone block inscribed in the same L1 transaction as a transfer that re-creates the deposit's notes unchanged, so the block lands on L1 only where the deposit does. Other sequencers rebuild each injected deposit from their own view of L1 and refuse a block whose deposit they cannot rebuild byte for byte (`check_injected_deposits`, `lez/block_execution/src/apply.rs`).
 
 Withdrawals are not available: `wallet bridge withdraw` exists, but the program refuses it with `Withdraws are disabled in the current version of LEZ`, so value moves onto a zone but not yet back off it.
 

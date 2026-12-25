@@ -1,0 +1,35 @@
+[package]
+name = "era_lib"
+version = "0.1.0"
+edition = "2024"
+license = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+block_execution.workspace = true
+common.workspace = true
+era_core.workspace = true
+lee.workspace = true
+sequencer_bridge.workspace = true
+sequencer_genesis.workspace = true
+sequencer_stake_core.workspace = true
+
+borsh.workspace = true
+
+[features]
+default = []
+# In-process guest execution, as a node runs its own era.
+prove = ["block_execution/prove"]
+
+[dev-dependencies]
+bridge_core = { workspace = true, features = ["host"] }
+common = { workspace = true, features = ["test-utils"] }
+lee = { workspace = true, features = ["test-utils"] }
+programs.workspace = true
+system_accounts.workspace = true
+testnet_initial_state.workspace = true

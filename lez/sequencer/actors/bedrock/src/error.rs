@@ -64,6 +64,13 @@ pub enum Error {
     #[error("Creating the channel requires our own key first; creation gives the turn to index 0")]
     ChannelCreationRequiresOurKey,
 
+    #[error(
+        "Finalized inscription {msg:?} holds a block of era {era}, newer than this node's era \
+         {current}: upgrade the node",
+        current = era_core::CURRENT_ERA
+    )]
+    NewerEraBlock { era: era_core::EraId, msg: MsgId },
+
     #[error("Block encoding failed")]
     BlockEncodingFailed(#[source] std::io::Error),
 

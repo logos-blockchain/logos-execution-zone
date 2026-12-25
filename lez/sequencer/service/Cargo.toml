@@ -18,6 +18,9 @@ sequencer_slasher_actor.workspace = true
 sequencer_storage_actor = { workspace = true, features = ["actor"] }
 sequencer_bedrock_actor = { workspace = true, features = ["actor"] }
 sharding_pool_actor = { workspace = true, features = ["actor"] }
+chain_state.workspace = true
+era_core.workspace = true
+era_host.workspace = true
 lee.workspace = true
 lee_core = { workspace = true, optional = true }
 common.workspace = true

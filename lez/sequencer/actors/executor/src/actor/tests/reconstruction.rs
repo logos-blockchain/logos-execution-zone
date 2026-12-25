@@ -152,7 +152,7 @@ fn deposit_tx(
 }
 
 /// Whether the slasher has stored a record, so it found an offence.
-fn slash_recorded(store: &SharedStore) -> bool {
+pub(super) fn slash_recorded(store: &SharedStore) -> bool {
     store
         .values()
         .get::<SlashRecord>(&SingletonKey)
@@ -297,7 +297,7 @@ fn final_through(block2: &Block, final_msg: Option<MsgId>, held: &[Block]) -> Sh
         chain.apply_extension(vec![ChannelEntry {
             msg: mock_msg_of(block),
             parent,
-            block: Some(block.clone()),
+            block: Some(block.clone().into()),
             finally_absent_keys: BTreeSet::new(),
             final_slot: None,
             final_index: None,

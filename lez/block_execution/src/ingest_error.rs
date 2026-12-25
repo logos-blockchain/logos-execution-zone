@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Why an L2 block from the channel could not be applied.
 ///
-/// Persisted in `RocksDB` (as part of [`crate::StallReason`]), so every variant
+/// Persisted in `RocksDB` (as part of `chain_state::StallReason`), so every variant
 /// must be `Clone + Serialize + Deserialize`.
 #[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
 pub enum BlockIngestError {
@@ -105,6 +105,17 @@ pub enum BlockIngestError {
     },
     #[error("system_upgrader's registry in this node's state does not decode")]
     UndecodableSystemRegistry,
+    #[error("A block from era {block_era} cannot follow a state from era {state_era}")]
+    EraOutOfOrder { state_era: u32, block_era: u32 },
+    #[error("The library of era {era} refused the block: {reason}")]
+    RefusedByPastEra {
+        era: u32,
+        reason: String,
+        /// Whether the library reports the failure as one that may be transient.
+        is_retryable: bool,
+    },
+    #[error("The state from era {from_era} does not migrate to the next era: {reason}")]
+    EraMigration { from_era: u32, reason: String },
 }
 
 impl From<common::system_upgrades::UndecodableRegistry> for BlockIngestError {
@@ -121,13 +132,27 @@ impl BlockIngestError {
     /// carries a structured cause, narrow this so only host failures retry.
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
-        matches!(self, Self::StateTransition { .. })
+        matches!(
+            self,
+            Self::StateTransition { .. }
+                | Self::RefusedByPastEra {
+                    is_retryable: true,
+                    ..
+                }
+        )
     }
 
-    /// Whether the failure is the block's producer's doing, rather than this node's own state.
+    /// Whether the failure is the block's producer's doing, rather than this node's own state. No
+    /// failure around a past era is held against a producer.
     #[must_use]
     pub const fn blames_producer(&self) -> bool {
-        !matches!(self, Self::UndecodableSystemRegistry)
+        !matches!(
+            self,
+            Self::UndecodableSystemRegistry
+                | Self::EraOutOfOrder { .. }
+                | Self::RefusedByPastEra { .. }
+                | Self::EraMigration { .. }
+        )
     }
 
     /// Whether the block is invalid in itself, rather than out of place on the tip.
@@ -136,7 +161,9 @@ impl BlockIngestError {
         match self {
             Self::UnexpectedBlockId { .. }
             | Self::BrokenChainLink { .. }
-            | Self::UndecodableSystemRegistry => false,
+            | Self::UndecodableSystemRegistry
+            | Self::EraOutOfOrder { .. }
+            | Self::EraMigration { .. } => false,
             Self::Deserialize(_)
             | Self::HashMismatch { .. }
             | Self::EmptyBlock
@@ -153,7 +180,8 @@ impl BlockIngestError {
             | Self::ReceiptMismatch { .. }
             | Self::UnfinalizedRelease { .. }
             | Self::UnbackedDeposit { .. }
-            | Self::StateTransition { .. } => true,
+            | Self::StateTransition { .. }
+            | Self::RefusedByPastEra { .. } => true,
         }
     }
 }

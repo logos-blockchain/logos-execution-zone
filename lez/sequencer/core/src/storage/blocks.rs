@@ -12,7 +12,7 @@ use lee::AccountId;
 use lee_core::BlockId;
 use sequencer_storage_actor::{
     Writes,
-    encoding::{BigEndian, BorshArc},
+    encoding::{BigEndian, BorshArc, SingletonKey},
     protocol::{Delete, Store},
 };
 
@@ -23,7 +23,7 @@ pub use self::{
     block_id_by_hash::BlockIdByHashRecord,
     block_id_by_transaction::BlockIdByTransactionRecord,
 };
-use super::{ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord};
+use super::{ChannelViewRecord, FinalSnapshotRecord, FinalState, HeadStateRecord};
 
 pub mod account_block;
 pub mod block;
@@ -36,6 +36,7 @@ pub mod block_id_by_transaction;
 pub struct StoredChain {
     /// The stored blocks above the final tier, lowest first.
     head_blocks: Vec<Block>,
+    head_tip: Option<Tip>,
     final_tip: Option<Tip>,
 }
 
@@ -43,23 +44,11 @@ impl StoredChain {
     /// The chain `chain` holds, when the store holds the same.
     #[must_use]
     pub fn of(chain: &ChainState) -> Self {
-        Self::new(chain.head_blocks().cloned().collect(), chain.final_tip())
-    }
-
-    /// The chain of `head_blocks`, lowest first, over the final tier at `final_tip`.
-    #[must_use]
-    pub const fn new(head_blocks: Vec<Block>, final_tip: Option<Tip>) -> Self {
         Self {
-            head_blocks,
-            final_tip,
+            head_blocks: chain.head_blocks().cloned().collect(),
+            head_tip: chain.head_tip(),
+            final_tip: chain.final_tip(),
         }
-    }
-
-    fn head_tip(&self) -> Option<Tip> {
-        self.head_blocks
-            .last()
-            .map(Tip::from)
-            .or_else(|| self.final_tip.clone())
     }
 }
 
@@ -90,7 +79,7 @@ pub struct ChainWrites {
     deletes: BlockDeletes,
     stores: BlockStores,
     events: Vec<Store<BlockEventsRecord>>,
-    head_state: Option<Store<HeadStateRecord>>,
+    head_state: Option<HeadStateWrites>,
     final_snapshot: Option<Store<FinalSnapshotRecord>>,
     view: Store<ChannelViewRecord>,
 }
@@ -98,8 +87,15 @@ pub struct ChainWrites {
 /// Writes of the head state and the view of a chain.
 #[derive(Writes)]
 pub struct HeadWrites {
-    head_state: Store<HeadStateRecord>,
+    head_state: HeadStateWrites,
     view: Store<ChannelViewRecord>,
+}
+
+/// Stores the head state, or deletes the stored one when the head is in a past era.
+#[derive(Writes)]
+struct HeadStateWrites {
+    store: Option<Store<HeadStateRecord>>,
+    delete: Option<Delete<HeadStateRecord>>,
 }
 
 /// Writes moving the store from `before` to `chain`.
@@ -109,6 +105,9 @@ pub struct HeadWrites {
 /// finalized, or found finalized again. `events` are the events of the blocks the update applied.
 ///
 /// The head state is written only when the chain moved or the final tier advanced, as it is large.
+///
+/// A past-era block is stored only in the view: the indexes and queries read blocks of this node's
+/// era.
 #[must_use]
 pub fn chain_writes(
     before: &StoredChain,
@@ -165,11 +164,11 @@ pub fn chain_writes(
     let final_tip = chain.final_tip();
     let final_advanced = final_tip != before.final_tip;
     let chain_moved =
-        chain.head_tip() != before.head_tip() || !removed.is_empty() || !added.is_empty();
+        chain.head_tip() != before.head_tip || !removed.is_empty() || !added.is_empty();
     let head_state = (chain_moved || final_advanced).then(|| head_state(chain));
     let final_snapshot = final_tip.filter(|_| final_advanced).map(|tip| {
         Store::from_value(FinalSnapshotRecord {
-            state: BorshArc(chain.share_final_state()),
+            state: FinalState::from(chain.final_era_state()),
             meta: BlockMeta::from(&tip),
         })
     });
@@ -203,10 +202,12 @@ pub fn head_writes(chain: &ChainState) -> HeadWrites {
     }
 }
 
-fn head_state(chain: &ChainState) -> Store<HeadStateRecord> {
-    Store::from_value(HeadStateRecord {
-        state: BorshArc(chain.share_head_state()),
-    })
+fn head_state(chain: &ChainState) -> HeadStateWrites {
+    let state = chain.share_head_state().map(BorshArc);
+    HeadStateWrites {
+        delete: state.is_none().then(|| Delete::new(SingletonKey)),
+        store: state.map(|state| Store::from_value(HeadStateRecord { state })),
+    }
 }
 
 fn view(chain: &ChainState) -> Store<ChannelViewRecord> {
@@ -351,7 +352,7 @@ mod tests {
                 let entry = ChannelEntry {
                     msg: mock_msg_of(block),
                     parent,
-                    block: Some(block.clone()),
+                    block: Some(block.clone().into()),
                     finally_absent_keys: BTreeSet::new(),
                     final_slot: None,
                     final_index: None,
@@ -513,8 +514,7 @@ mod tests {
             genesis.block.as_ref(),
             &BTreeSet::new(),
         );
-        let newly_final = chain.take_newly_final();
-        write(&values, &stored, &chain, &newly_final);
+        write(&values, &stored, &chain, &blocks[..1]);
 
         assert!(matches!(
             stored_block(&values, 1)
@@ -528,11 +528,10 @@ mod tests {
                 .bedrock_status,
             BedrockStatus::Pending
         ));
-        let (_, meta) = values
-            .get::<FinalSnapshotRecord>(&SingletonKey)
+        let FinalSnapshotRecord { meta, .. } = values
+            .get(&SingletonKey)
             .expect("Failed to read the final snapshot")
-            .expect("The final snapshot is stored")
-            .into_parts();
+            .expect("The final snapshot is stored");
         assert_eq!(meta.id, 1);
         assert_eq!(meta.hash, blocks[0].header.hash);
     }

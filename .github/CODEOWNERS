@@ -105,10 +105,14 @@
 /lez/sequencer/actors/slasher/                @schouhy
 
 ## Chain state
+/lez/block_execution/                         @erhant @schouhy
 /lez/chain_state/                             @erhant @schouhy
 /lez/common/                                  @erhant @agureev @arjentix
 /lez/system_accounts/                         @arjentix @schouhy @erhant
 /lez/testnet_initial_state/                   @agureev @Pravdyvy
+
+## Eras
+/lez/eras/                                    @arjentix
 
 ## Explorer
 /lez/explorer_service/                        @arjentix @schouhy @agureev

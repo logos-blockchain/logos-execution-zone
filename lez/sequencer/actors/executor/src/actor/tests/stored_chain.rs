@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use chain_state::{ChainState, ChannelEntry, Tip};
+use chain_state::{ChainState, ChannelEntry, Eras, Tip};
 use common::{
     HashType,
     block::{Block, BlockMeta, HashableBlockData},
@@ -12,8 +12,8 @@ use common::{
 use lee::V03State;
 use sequencer_bedrock_actor::{mock::mock_msg_of, protocol::MsgId};
 use sequencer_core::storage::{
-    ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord, ZoneAnchorRecord, blocks::BlockRecord,
-    bridge::PendingDepositEventRecord,
+    ChannelViewRecord, FinalSnapshotRecord, FinalState, HeadStateRecord, ZoneAnchorRecord,
+    blocks::BlockRecord, bridge::PendingDepositEventRecord,
 };
 use sequencer_storage_actor::{
     encoding::{BigEndian, BorshArc, SingletonKey},
@@ -59,10 +59,19 @@ pub(in crate::actor) fn with_finalized(store: CannedStore, block: Block) -> Cann
 /// Records the blocks of `store` above its final tier as the channel view, each chained on the
 /// one before, as publishing them leaves it.
 pub(in crate::actor) fn with_view(store: CannedStore) -> CannedStore {
-    let (final_state, final_tip) = stored_final_snapshot(&store.values).map_or_else(
-        || (testnet_initial_state::initial_state(), None),
-        |(state, meta)| (state, Some(Tip::from(meta))),
-    );
+    let (final_state, final_tip) = store
+        .values
+        .get::<FinalSnapshotRecord>(&SingletonKey)
+        .expect("Failed to read the final snapshot")
+        .map_or_else(
+            || (testnet_initial_state::initial_state().into(), None),
+            |snapshot| {
+                let (state, meta) = snapshot
+                    .into_parts(&Eras::default())
+                    .expect("The final state is of this era");
+                (state, Some(Tip::from(meta)))
+            },
+        );
     let boundary = final_tip.as_ref().map_or(0, |tip| tip.block_id);
     let mut chain = ChainState::from_final(final_state, final_tip);
     let mut parent = MsgId::root();
@@ -73,7 +82,7 @@ pub(in crate::actor) fn with_view(store: CannedStore) -> CannedStore {
             let entry = ChannelEntry {
                 msg: mock_msg_of(&block),
                 parent,
-                block: Some(block),
+                block: Some(block.into()),
                 finally_absent_keys: BTreeSet::new(),
                 final_slot: None,
                 final_index: None,
@@ -202,7 +211,7 @@ pub(in crate::actor) fn store_final_snapshot(
         .store(
             &SingletonKey,
             &FinalSnapshotRecord {
-                state: BorshArc(Arc::new(state)),
+                state: FinalState::Current(BorshArc(Arc::new(state))),
                 meta,
             },
         )
@@ -211,11 +220,11 @@ pub(in crate::actor) fn store_final_snapshot(
 
 pub(in crate::actor) fn stored_final_snapshot(
     values: &StoredValues,
-) -> Option<(V03State, BlockMeta)> {
+) -> Option<(FinalState, BlockMeta)> {
     values
         .get::<FinalSnapshotRecord>(&SingletonKey)
         .expect("Failed to read the final snapshot")
-        .map(FinalSnapshotRecord::into_parts)
+        .map(|FinalSnapshotRecord { state, meta }| (state, meta))
 }
 
 /// Genesis finalized with `state` after it.
