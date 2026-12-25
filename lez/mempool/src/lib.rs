@@ -294,14 +294,22 @@ impl<T, K: Ord + Clone, G: Hash + Eq + Clone, N: Ord + Clone> MemPool<T, K, G, N
         }
     }
 
-    /// Puts a popped item back where it stood, keeping its arrival and age, so it still pops by
-    /// its bid, can be evicted and expires. It does not pop until [`Self::unpark`]. Returns it if
-    /// its slots were taken since.
+    /// Puts a popped item back where it stood, keeping its age, so it still pops by its bid, can be
+    /// evicted and expires. A given back one loses its precedence: having missed a block, it
+    /// competes like any other. It does not pop until [`Self::unpark`]. Returns it if its slots
+    /// were taken since.
     pub fn defer(&mut self, item: T, Ticket { arrival, born }: Ticket) -> Result<(), T> {
         let slots = (self.slots_of)(&item);
         if self.items.contains_key(&arrival) || !self.holders(&slots).is_empty() {
             return Err(item);
         }
+        let arrival = if arrival < 0 {
+            let fresh = self.next_arrival;
+            self.next_arrival = fresh.saturating_add(1);
+            fresh
+        } else {
+            arrival
+        };
         self.add(arrival, item, slots, Some(Parked::Deferred), born);
         self.parked.push(arrival);
         Ok(())
@@ -502,6 +510,34 @@ mod tests {
         std::iter::from_fn(|| pool.pop())
             .map(|(_, _, tag)| tag)
             .collect()
+    }
+
+    #[test]
+    fn a_deferred_given_back_item_pops_by_its_bid() {
+        let mut pool = laned_pool(3);
+
+        pool.give_back((1, vec![('A', 0)], "orphan")).unwrap();
+        pool.unpark();
+        let (orphan, ticket) = pool.pop_unless(|_| false).unwrap();
+        pool.insert((5, vec![('B', 0)], "b0")).unwrap();
+        pool.defer(orphan, ticket).unwrap();
+        pool.unpark();
+        assert_eq!(drain(&mut pool), vec!["b0", "orphan"]);
+    }
+
+    #[test]
+    fn a_deferred_given_back_item_can_be_evicted() {
+        let mut pool = laned_pool(2);
+
+        pool.give_back((1, vec![('A', 0)], "orphan")).unwrap();
+        pool.unpark();
+        let (orphan, ticket) = pool.pop_unless(|_| false).unwrap();
+        pool.insert((5, vec![('B', 0)], "b0")).unwrap();
+        pool.defer(orphan, ticket).unwrap();
+        assert_eq!(
+            pool.insert((9, vec![('C', 0)], "c0")),
+            Ok(Some((1, vec![('A', 0)], "orphan")))
+        );
     }
 
     #[test]
