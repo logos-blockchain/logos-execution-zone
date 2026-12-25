@@ -11,7 +11,8 @@ use key_protocol::key_management::{
     KeyChain,
     group_key_holder::GroupKeyHolder,
     key_tree::{KeyTreePrivate, KeyTreePublic, chain_index::ChainIndex, traits::KeyTreeNode as _},
-    secret_holders::{PrivateKeyHolder, SeedHolder, ViewingSecretKey},
+    secret_holders::{SecretSpendingKey, SeedHolder},
+    viewing::ViewingSecretKey,
 };
 use lee::{
     Account, AccountId, EncryptedNote, Recipient,
@@ -20,8 +21,8 @@ use lee::{
 };
 use lee_core::{
     BlockId, Commitment, Nullifier, NullifierPublicKey, NullifierSecretKey, PrivateAccountKind,
-    PrivateAction, SealedMessage, SharedSecretKey, encryption::ViewingPublicKey,
-    program::MessageBody, signing_key::SigningKeyState,
+    PrivateAction, SealedMessage, SharedSecretKey, program::MessageBody,
+    signing_key::SigningKeyState,
 };
 use serde::{Deserialize, Serialize};
 use testnet_initial_state::{PrivateAccountPrivateInitialData, PublicAccountPrivateInitialData};
@@ -61,8 +62,7 @@ pub struct FoundPrivateAccount<'acc> {
 pub struct ManagedPrivateAccount<'acc> {
     pub account: &'acc Account,
     pub kind: &'acc PrivateAccountKind,
-    pub keys: Cow<'acc, PrivateKeyHolder>,
-    pub vpk: ViewingPublicKey,
+    pub keys: Cow<'acc, KeyChain>,
 }
 
 /// Metadata for a shared account (GMS-derived), stored alongside the cached plaintext state.
@@ -253,7 +253,7 @@ impl UserKeyChain {
             .first_key_value()
             .expect("Newly created key chain node must have at least one account");
         let account_id =
-            AccountId::for_private_account(&npk, &node.value.0.viewing_public_key, kind);
+            AccountId::for_private_account(&npk, &node.value.0.viewing.public_key, kind);
         (account_id, chain_index)
     }
 
@@ -279,7 +279,7 @@ impl UserKeyChain {
         self.private_accounts().find_map(|found| {
             let expected_id = AccountId::for_private_account(
                 &found.key_chain.nullifier_public_key,
-                &found.key_chain.viewing_public_key,
+                &found.key_chain.viewing.public_key,
                 found.kind,
             );
             (expected_id == account_id).then_some(found)
@@ -339,7 +339,7 @@ impl UserKeyChain {
                 data.accounts.keys().map(|kind| {
                     let account_id = AccountId::for_private_account(
                         &key.key_chain.nullifier_public_key,
-                        &key.key_chain.viewing_public_key,
+                        &key.key_chain.viewing.public_key,
                         kind,
                     );
                     (account_id, &key.key_chain, key.chain_index.as_ref())
@@ -406,34 +406,63 @@ impl UserKeyChain {
             .map(|key_chain| {
                 (
                     key_chain.nullifier_public_key,
-                    key_chain.private_key_holder.viewing_secret_key.clone(),
+                    key_chain.viewing.secret_key.clone(),
                     key_chain.private_key_holder.nullifier_secret_key(),
                 )
             })
             .chain(self.shared_private_accounts.values().filter_map(|entry| {
-                let keys = self.derive_shared_account_keys(entry)?;
-                let nsk = keys.nullifier_secret_key();
+                let ssk = self.shared_account_secret_spending_key(entry)?;
+                let private_key_holder = ssk.produce_private_key_holder(None);
                 Some((
-                    NullifierPublicKey::from(&nsk),
-                    keys.viewing_secret_key.clone(),
-                    nsk,
+                    private_key_holder.generate_nullifier_public_key(),
+                    ViewingSecretKey::derive(&ssk, None),
+                    private_key_holder.nullifier_secret_key(),
                 ))
             }))
     }
 
-    /// Re-derives the [`PrivateKeyHolder`] for a shared account `entry`, dispatching on PDA vs
-    /// regular. `None` if the group key holder is absent.
+    /// Re-derives the [`KeyChain`] for a shared account `entry`. `None` if the group key holder
+    /// is absent.
     #[must_use]
-    pub fn derive_shared_account_keys(
+    pub fn derive_shared_account_keys(&self, entry: &SharedAccountEntry) -> Option<KeyChain> {
+        self.shared_account_secret_spending_key(entry)
+            .map(|ssk| KeyChain::from_ssk(ssk, None))
+    }
+
+    /// The viewing secret key and nullifier secret key of an owned or shared account, without
+    /// deriving its viewing public key.
+    fn viewing_and_nullifier_secret_keys(
+        &self,
+        account_id: AccountId,
+    ) -> Option<(ViewingSecretKey, NullifierSecretKey)> {
+        if let Some(found) = self.private_account(account_id) {
+            return Some((
+                found.key_chain.viewing.secret_key.clone(),
+                found.key_chain.private_key_holder.nullifier_secret_key(),
+            ));
+        }
+        let entry = self.shared_private_account(account_id)?;
+        let ssk = self.shared_account_secret_spending_key(entry)?;
+        Some((
+            ViewingSecretKey::derive(&ssk, None),
+            ssk.produce_private_key_holder(None).nullifier_secret_key(),
+        ))
+    }
+
+    /// The [`SecretSpendingKey`] of a shared account `entry`, dispatching on PDA vs regular,
+    /// for callers that need no viewing public key. `None` if the group key holder is absent.
+    fn shared_account_secret_spending_key(
         &self,
         entry: &SharedAccountEntry,
-    ) -> Option<PrivateKeyHolder> {
+    ) -> Option<SecretSpendingKey> {
         let holder = self.group_key_holder(&entry.group_label)?;
         Some(match &entry.derivation {
             SharedAccountDerivation::Regular { derivation_id } => {
-                holder.derive_regular_shared_account_keys(derivation_id)
+                holder.regular_shared_account_secret_spending_key(derivation_id)
             }
-            SharedAccountDerivation::Pda { seed, actor } => holder.derive_keys_for_pda(actor, seed),
+            SharedAccountDerivation::Pda { seed, actor } => {
+                holder.secret_spending_key_for_pda(actor, seed)
+            }
         })
     }
 
@@ -446,8 +475,7 @@ impl UserKeyChain {
             return Some(ManagedPrivateAccount {
                 account: found.account,
                 kind: found.kind,
-                keys: Cow::Borrowed(&found.key_chain.private_key_holder),
-                vpk: found.key_chain.viewing_public_key.clone(),
+                keys: Cow::Borrowed(found.key_chain),
             });
         }
         let entry = self.shared_private_account(account_id)?;
@@ -455,7 +483,6 @@ impl UserKeyChain {
         Some(ManagedPrivateAccount {
             account: &entry.account,
             kind: &entry.kind,
-            vpk: keys.generate_viewing_public_key(),
             keys: Cow::Owned(keys),
         })
     }
@@ -471,7 +498,7 @@ impl UserKeyChain {
         for found in self.private_accounts() {
             let account_id = AccountId::for_private_account(
                 &found.key_chain.nullifier_public_key,
-                &found.key_chain.viewing_public_key,
+                &found.key_chain.viewing.public_key,
                 found.kind,
             );
             let nsk = found.key_chain.private_key_holder.nullifier_secret_key();
@@ -480,10 +507,10 @@ impl UserKeyChain {
 
         // Same for the shared accounts.
         for (&account_id, entry) in self.shared_private_accounts_iter() {
-            let Some(keys) = self.derive_shared_account_keys(entry) else {
+            let Some(ssk) = self.shared_account_secret_spending_key(entry) else {
                 continue;
             };
-            let nsk = keys.nullifier_secret_key();
+            let nsk = ssk.produce_private_key_holder(None).nullifier_secret_key();
             index.track(account_id, &entry.account, &nsk);
         }
 
@@ -582,12 +609,13 @@ impl UserKeyChain {
                 let action = &message.execution.private_actions[slot];
                 self.owned_key_chains().filter_map(move |key_chain| {
                     let secret = key_chain
-                        .calculate_shared_secret_receiver(&action.encrypted_post_state.epk)?;
+                        .viewing
+                        .decapsulate(&action.encrypted_post_state.epk)?;
                     commitments.iter().find_map(|commitment| {
                         let (kind, account) = crate::decrypt_note(action, &secret, commitment)?;
                         let account_id = AccountId::for_private_account(
                             &key_chain.nullifier_public_key,
-                            &key_chain.viewing_public_key,
+                            &key_chain.viewing.public_key,
                             &kind,
                         );
                         (Commitment::new(&account_id, &account) == *commitment).then(|| {
@@ -617,8 +645,12 @@ impl UserKeyChain {
             .shared_private_accounts
             .values()
             .find(|entry| {
-                self.derive_shared_account_keys(entry)
-                    .is_some_and(|keys| keys.generate_nullifier_public_key() == recipient.npk)
+                self.shared_account_secret_spending_key(entry)
+                    .is_some_and(|ssk| {
+                        ssk.produce_private_key_holder(None)
+                            .generate_nullifier_public_key()
+                            == recipient.npk
+                    })
             })
             .cloned()
         else {
@@ -714,13 +746,9 @@ impl UserKeyChain {
             &Commitment,
         ) -> Option<(PrivateAccountKind, Account)>,
     ) -> Option<Nullifier> {
-        let keys = self.managed_private_account(account_id)?.keys;
-        let secret = SharedSecretKey::decapsulate(
-            &action.encrypted_post_state.epk,
-            &keys.viewing_secret_key.d,
-            &keys.viewing_secret_key.z,
-        )?;
-        let nsk = keys.nullifier_secret_key();
+        let (vsk, nsk) = self.viewing_and_nullifier_secret_keys(account_id)?;
+        let secret =
+            SharedSecretKey::decapsulate(&action.encrypted_post_state.epk, &vsk.d, &vsk.z)?;
 
         // Commitments are shuffled apart from their notes: try each, keeping the state it commits.
         let (kind, new_account) = committed.iter().find_map(|commitment| {
@@ -797,7 +825,7 @@ impl UserKeyChain {
         for (key, data) in &mut self.imported_private_accounts {
             let expected_id = AccountId::for_private_account(
                 &key.key_chain.nullifier_public_key,
-                &key.key_chain.viewing_public_key,
+                &key.key_chain.viewing.public_key,
                 &kind,
             );
             if expected_id == account_id {
@@ -837,7 +865,7 @@ impl UserKeyChain {
         for (ci, node) in &mut self.private_key_tree.key_map {
             let expected_id = lee::AccountId::for_private_account(
                 &node.value.0.nullifier_public_key,
-                &node.value.0.viewing_public_key,
+                &node.value.0.viewing.public_key,
                 &kind,
             );
             if expected_id == account_id {
@@ -891,7 +919,7 @@ impl UserKeyChain {
                 data.accounts.keys().map(|kind| {
                     let account_id = AccountId::for_private_account(
                         &key.key_chain.nullifier_public_key,
-                        &key.key_chain.viewing_public_key,
+                        &key.key_chain.viewing.public_key,
                         kind,
                     );
                     (account_id, key.chain_index.as_ref())
@@ -1230,7 +1258,7 @@ pub(crate) mod tests {
         let key_chain = kc.private_key_tree.key_map[&chain_index].value.0.clone();
         let recipient = Recipient {
             npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing_public_key,
+            vpk: key_chain.viewing.public_key,
             kind: PrivateAccountKind::Regular,
             opening: Some([4; 32]),
         };
@@ -1265,7 +1293,7 @@ pub(crate) mod tests {
         let key_chain = kc.private_key_tree.key_map[&chain_index].value.0.clone();
         let recipient = Recipient {
             npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing_public_key,
+            vpk: key_chain.viewing.public_key,
             kind: PrivateAccountKind::Regular,
             opening: Some([4; 32]),
         };
@@ -1307,7 +1335,7 @@ pub(crate) mod tests {
         let nsk = key_chain.private_key_holder.nullifier_secret_key();
         let account_id = AccountId::for_private_account(
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
             &PrivateAccountKind::Regular,
         );
         kc.add_imported_private_account(key_chain.clone(), None, Account::default());
@@ -1319,7 +1347,7 @@ pub(crate) mod tests {
             &transition_message(
                 account_id,
                 &PrivateAccountKind::Regular,
-                &key_chain.viewing_public_key,
+                &key_chain.viewing.public_key,
                 spent,
                 &new_account,
             ),
@@ -1343,9 +1371,9 @@ pub(crate) mod tests {
         let holder = GroupKeyHolder::new();
         let derivation_id = [0; 32];
         let keys = holder.derive_regular_shared_account_keys(&derivation_id);
-        let vpk = keys.generate_viewing_public_key();
-        let nsk = keys.nullifier_secret_key();
-        let account_id = AccountId::from((&keys.generate_nullifier_public_key(), &vpk));
+        let vpk = keys.viewing.public_key.clone();
+        let nsk = keys.private_key_holder.nullifier_secret_key();
+        let account_id = AccountId::from((&keys.nullifier_public_key, &vpk));
         kc.insert_group_key_holder(label.clone(), holder, false);
         kc.insert_shared_private_account(
             account_id,
@@ -1409,7 +1437,7 @@ pub(crate) mod tests {
                 &transition_message(
                     account_id,
                     &PrivateAccountKind::Regular,
-                    &key_chain.viewing_public_key,
+                    &key_chain.viewing.public_key,
                     spent,
                     next,
                 ),
@@ -1441,7 +1469,7 @@ pub(crate) mod tests {
                 transition_message(
                     *account_id,
                     &PrivateAccountKind::Regular,
-                    &key_chain.viewing_public_key,
+                    &key_chain.viewing.public_key,
                     Nullifier::for_account_initialization(
                         account_id,
                         &key_chain.private_key_holder.nullifier_secret_key(),
@@ -1480,7 +1508,7 @@ pub(crate) mod tests {
             .clone();
         let recipient = Recipient {
             npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing_public_key,
+            vpk: key_chain.viewing.public_key,
             kind: PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
@@ -1529,7 +1557,7 @@ pub(crate) mod tests {
         let committed = transition_message(
             account_id,
             &PrivateAccountKind::Regular,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
             Nullifier::for_account_initialization(
                 &account_id,
                 &key_chain.private_key_holder.nullifier_secret_key(),
@@ -1571,7 +1599,7 @@ pub(crate) mod tests {
         };
         let pda_id = AccountId::for_private_account(
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
             &kind,
         );
         let mut index = kc.build_latest_nullifier_index();
@@ -1583,7 +1611,7 @@ pub(crate) mod tests {
         let funding = transition_message(
             pda_id,
             &kind,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
             Nullifier::for_account_initialization(&pda_id, &nsk),
             &initialized,
         );
@@ -1600,7 +1628,7 @@ pub(crate) mod tests {
             &transition_message(
                 pda_id,
                 &kind,
-                &key_chain.viewing_public_key,
+                &key_chain.viewing.public_key,
                 Nullifier::for_account_update(&Commitment::new(&pda_id, &initialized), &nsk),
                 &updated,
             ),
@@ -1620,7 +1648,7 @@ pub(crate) mod tests {
         let nsk = key_chain.private_key_holder.nullifier_secret_key();
         let recipient = Recipient {
             npk: key_chain.nullifier_public_key,
-            vpk: key_chain.viewing_public_key,
+            vpk: key_chain.viewing.public_key,
             kind: PrivateAccountKind::Pda {
                 account_id: AccountId::new([4; 32]),
                 seed: PdaSeed::new([5; 32]),
@@ -1678,10 +1706,7 @@ pub(crate) mod tests {
             account: Account::default(),
         };
         let keys = kc.derive_shared_account_keys(&regular).unwrap();
-        let (npk, vpk) = (
-            keys.generate_nullifier_public_key(),
-            keys.generate_viewing_public_key(),
-        );
+        let (npk, vpk) = (keys.nullifier_public_key, keys.viewing.public_key);
         kc.insert_shared_private_account(AccountId::from((&npk, &vpk)), regular.clone());
         let recipient = Recipient {
             npk,
@@ -1719,7 +1744,7 @@ pub(crate) mod tests {
         };
         let pda_id = AccountId::for_private_account(
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
             &kind,
         );
         let recorded = Account::funded(70);
@@ -1748,7 +1773,7 @@ pub(crate) mod tests {
         let key_chain = KeyChain::new_os_random();
         let account_id = AccountId::for_private_account(
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
             &PrivateAccountKind::Regular,
         );
         let account = Account::default();
@@ -1813,7 +1838,7 @@ pub(crate) mod tests {
         let key_chain = KeyChain::new_os_random();
         let account_id = AccountId::from((
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
         ));
         let account = lee_core::account::Account::default();
 
@@ -1831,7 +1856,7 @@ pub(crate) mod tests {
         let key_chain = KeyChain::new_os_random();
         let account_id = AccountId::from((
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
         ));
         let account = lee_core::account::Account::default();
 
@@ -1866,7 +1891,7 @@ pub(crate) mod tests {
         let account_ids = kinds.clone().map(|kind| {
             AccountId::for_private_account(
                 &key_chain.nullifier_public_key,
-                &key_chain.viewing_public_key,
+                &key_chain.viewing.public_key,
                 &kind,
             )
         });
@@ -1929,7 +1954,7 @@ pub(crate) mod tests {
         let key_chain = KeyChain::new_os_random();
         let account_id = AccountId::from((
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
         ));
 
         let new_account = lee_core::account::Account::funded(100);
@@ -1947,7 +1972,7 @@ pub(crate) mod tests {
         let key_chain = KeyChain::new_os_random();
         let account_id1 = AccountId::from((
             &key_chain.nullifier_public_key,
-            &key_chain.viewing_public_key,
+            &key_chain.viewing.public_key,
         ));
         let account = lee_core::account::Account::default();
         user_data.add_imported_private_account(key_chain, None, account);
@@ -2026,10 +2051,7 @@ pub(crate) mod tests {
                     account: Account::default(),
                 })
                 .expect("the group is held");
-            AccountId::from((
-                &keys.generate_nullifier_public_key(),
-                &keys.generate_viewing_public_key(),
-            ))
+            AccountId::from((&keys.nullifier_public_key, &keys.viewing.public_key.clone()))
         };
 
         assert_eq!(account_id([1; 32]), account_id([1; 32]));
@@ -2084,25 +2106,19 @@ pub(crate) mod tests {
         let tag = [1_u8; 32];
         let keys_a = holder.derive_keys_for_shared_account(&tag);
         let keys_b = holder.derive_keys_for_shared_account(&tag);
-        assert_eq!(
-            keys_a.generate_nullifier_public_key(),
-            keys_b.generate_nullifier_public_key(),
-        );
+        assert_eq!(keys_a.nullifier_public_key, keys_b.nullifier_public_key,);
 
         // PDA shared account: derive via seed
         let seed = PdaSeed::new([2_u8; 32]);
         let pda_keys_a = holder.derive_keys_for_pda(&AccountId::new([9; 32]), &seed);
         let pda_keys_b = holder.derive_keys_for_pda(&AccountId::new([9; 32]), &seed);
         assert_eq!(
-            pda_keys_a.generate_nullifier_public_key(),
-            pda_keys_b.generate_nullifier_public_key(),
+            pda_keys_a.nullifier_public_key,
+            pda_keys_b.nullifier_public_key,
         );
 
         // PDA and shared derivations don't collide
-        assert_ne!(
-            keys_a.generate_nullifier_public_key(),
-            pda_keys_a.generate_nullifier_public_key(),
-        );
+        assert_ne!(keys_a.nullifier_public_key, pda_keys_a.nullifier_public_key,);
     }
 
     #[test]

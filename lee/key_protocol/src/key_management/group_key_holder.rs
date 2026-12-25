@@ -9,7 +9,7 @@ use rand::{RngCore as _, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, digest::FixedOutput as _};
 
-use super::secret_holders::{PrivateKeyHolder, SecretSpendingKey, ViewingSecretKey};
+use super::{KeyChain, secret_holders::SecretSpendingKey, viewing::ViewingSecretKey};
 
 /// Public key used to seal a `GroupKeyHolder` for distribution to a recipient.
 ///
@@ -123,7 +123,8 @@ impl GroupKeyHolder {
     /// Each distinct `(actor, pda_seed)` pair produces a distinct SSK in the full 256-bit
     /// space, so adversarial seed-grinding cannot collide two PDAs' derived keys under the same
     /// group. Uses the codebase's 32-byte protocol-versioned domain-separation convention.
-    fn secret_spending_key_for_pda(
+    #[must_use]
+    pub fn secret_spending_key_for_pda(
         &self,
         actor: &AccountId,
         pda_seed: &PdaSeed,
@@ -142,9 +143,8 @@ impl GroupKeyHolder {
     /// All controllers holding the same GMS independently derive the same keys for the
     /// same `(actor, seed)` because the derivation is deterministic.
     #[must_use]
-    pub fn derive_keys_for_pda(&self, actor: &AccountId, pda_seed: &PdaSeed) -> PrivateKeyHolder {
-        self.secret_spending_key_for_pda(actor, pda_seed)
-            .produce_private_key_holder(None)
+    pub fn derive_keys_for_pda(&self, actor: &AccountId, pda_seed: &PdaSeed) -> KeyChain {
+        KeyChain::from_ssk(self.secret_spending_key_for_pda(actor, pda_seed), None)
     }
 
     /// Derive keys for a shared regular (non-PDA) private account.
@@ -153,13 +153,25 @@ impl GroupKeyHolder {
     /// key collisions. The `derivation_seed` should be a stable, unique 32-byte value
     /// (e.g. derived deterministically from the account's derivation id).
     #[must_use]
-    pub fn derive_keys_for_shared_account(&self, derivation_seed: &[u8; 32]) -> PrivateKeyHolder {
+    pub fn derive_keys_for_shared_account(&self, derivation_seed: &[u8; 32]) -> KeyChain {
+        KeyChain::from_ssk(
+            self.secret_spending_key_for_shared_account(derivation_seed),
+            None,
+        )
+    }
+
+    /// The [`SecretSpendingKey`] behind [`Self::derive_keys_for_shared_account`].
+    #[must_use]
+    pub fn secret_spending_key_for_shared_account(
+        &self,
+        derivation_seed: &[u8; 32],
+    ) -> SecretSpendingKey {
         const PREFIX: &[u8; 32] = b"/LEE/v0.3/GroupKeyDerivation/SHA";
         let mut hasher = sha2::Sha256::new();
         hasher.update(PREFIX);
         hasher.update(self.gms);
         hasher.update(derivation_seed);
-        SecretSpendingKey(hasher.finalize_fixed().into()).produce_private_key_holder(None)
+        SecretSpendingKey(hasher.finalize_fixed().into())
     }
 
     /// Derive keys for a shared regular account from its wallet-local `derivation_id`.
@@ -167,13 +179,25 @@ impl GroupKeyHolder {
     /// Computes the derivation seed via the `SharedAccountTag` domain separator, then delegates
     /// to [`Self::derive_keys_for_shared_account`].
     #[must_use]
-    pub fn derive_regular_shared_account_keys(&self, derivation_id: &[u8; 32]) -> PrivateKeyHolder {
+    pub fn derive_regular_shared_account_keys(&self, derivation_id: &[u8; 32]) -> KeyChain {
+        KeyChain::from_ssk(
+            self.regular_shared_account_secret_spending_key(derivation_id),
+            None,
+        )
+    }
+
+    /// The [`SecretSpendingKey`] behind [`Self::derive_regular_shared_account_keys`].
+    #[must_use]
+    pub fn regular_shared_account_secret_spending_key(
+        &self,
+        derivation_id: &[u8; 32],
+    ) -> SecretSpendingKey {
         const PREFIX: &[u8; 32] = b"/LEE/v0.3/SharedAccountTag/\x00\x00\x00\x00\x00";
         let mut hasher = sha2::Sha256::new();
         hasher.update(PREFIX);
         hasher.update(derivation_id);
         let derivation_seed: [u8; 32] = hasher.finalize().into();
-        self.derive_keys_for_shared_account(&derivation_seed)
+        self.secret_spending_key_for_shared_account(&derivation_seed)
     }
 
     /// Encrypts this holder's GMS under the recipient's [`SealingPublicKey`].
@@ -275,6 +299,7 @@ mod tests {
     use lee_core::NullifierPublicKey;
 
     use super::*;
+    use crate::key_management::viewing::ViewingKeyPair;
 
     const TEST_ACTOR: AccountId = AccountId::new([9; 32]);
 
@@ -290,8 +315,8 @@ mod tests {
         let keys_b = holder_b.derive_keys_for_pda(&TEST_ACTOR, &seed);
 
         assert_eq!(
-            keys_a.generate_nullifier_public_key().to_byte_array(),
-            keys_b.generate_nullifier_public_key().to_byte_array(),
+            keys_a.nullifier_public_key.to_byte_array(),
+            keys_b.nullifier_public_key.to_byte_array(),
         );
     }
 
@@ -304,10 +329,10 @@ mod tests {
 
         let npk_a = holder
             .derive_keys_for_pda(&TEST_ACTOR, &seed_a)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let npk_b = holder
             .derive_keys_for_pda(&TEST_ACTOR, &seed_b)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_ne!(npk_a.to_byte_array(), npk_b.to_byte_array());
     }
@@ -321,10 +346,10 @@ mod tests {
 
         let npk_a = holder_a
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let npk_b = holder_b
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_ne!(npk_a.to_byte_array(), npk_b.to_byte_array());
     }
@@ -338,10 +363,10 @@ mod tests {
 
         let npk_original = original
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let npk_restored = restored
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_eq!(npk_original.to_byte_array(), npk_restored.to_byte_array());
     }
@@ -353,13 +378,13 @@ mod tests {
         let seed = PdaSeed::new([1; 32]);
         let npk = holder
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_ne!(npk, NullifierPublicKey([0; 32]));
     }
 
     /// Pins the end-to-end derivation for a fixed (GMS, actor, `PdaSeed`). Any change
-    /// to `secret_spending_key_for_pda`, the `PrivateKeyHolder` ask/nsk/npk chain, or the
+    /// to `secret_spending_key_for_pda`, the ask/nsk/npk chain, the ssk/vsk/vpk chain, or the
     /// `AccountId::for_private_pda` formula breaks this test. Mirrors the pinned-value
     /// pattern from `for_private_pda_matches_pinned_value` in `lee_core`.
     #[test]
@@ -369,8 +394,8 @@ mod tests {
 
         let holder = GroupKeyHolder::from_gms(gms);
         let keys = holder.derive_keys_for_pda(&TEST_ACTOR, &seed);
-        let npk = keys.generate_nullifier_public_key();
-        let vpk = keys.generate_viewing_public_key();
+        let npk = keys.nullifier_public_key;
+        let vpk = keys.viewing.public_key;
         let account_id = AccountId::for_private_pda(&TEST_ACTOR, &seed, &npk, &vpk);
 
         let expected_npk = NullifierPublicKey([
@@ -390,7 +415,7 @@ mod tests {
     fn pinned_derivation_for_regular_shared_account() {
         let npk = GroupKeyHolder::from_gms([0; 32])
             .derive_regular_shared_account_keys(&[1; 32])
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_eq!(
             npk,
@@ -414,10 +439,10 @@ mod tests {
         let seed = PdaSeed::new([1; 32]);
         let npk_original = original
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let npk_restored = restored
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_eq!(npk_original, npk_restored);
         assert_eq!(original.dangerous_raw_gms(), restored.dangerous_raw_gms());
@@ -435,7 +460,7 @@ mod tests {
 
         let group_npk = GroupKeyHolder::from_gms(shared_bytes)
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         let personal_npk = SecretSpendingKey(shared_bytes)
             .produce_private_key_holder(None)
@@ -450,9 +475,9 @@ mod tests {
         let holder = GroupKeyHolder::from_gms([42_u8; 32]);
 
         let recipient_ssk = SecretSpendingKey([7_u8; 32]);
-        let recipient_keys = recipient_ssk.produce_private_key_holder(None);
-        let recipient_vpk = recipient_keys.generate_viewing_public_key();
-        let recipient_vsk = &recipient_keys.viewing_secret_key;
+        let recipient_keys = ViewingKeyPair::derive(&recipient_ssk, None);
+        let recipient_vpk = recipient_keys.public_key.clone();
+        let recipient_vsk = &recipient_keys.secret_key;
 
         let sealed = holder
             .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
@@ -465,10 +490,10 @@ mod tests {
         assert_eq!(
             holder
                 .derive_keys_for_pda(&TEST_ACTOR, &seed)
-                .generate_nullifier_public_key(),
+                .nullifier_public_key,
             restored
                 .derive_keys_for_pda(&TEST_ACTOR, &seed)
-                .generate_nullifier_public_key(),
+                .nullifier_public_key,
         );
     }
 
@@ -478,12 +503,10 @@ mod tests {
         let holder = GroupKeyHolder::from_gms([42_u8; 32]);
 
         let recipient_ssk = SecretSpendingKey([7_u8; 32]);
-        let recipient_vpk = recipient_ssk
-            .produce_private_key_holder(None)
-            .generate_viewing_public_key();
+        let recipient_vpk = ViewingKeyPair::derive(&recipient_ssk, None).public_key;
 
-        let wrong_keys = SecretSpendingKey([99_u8; 32]).produce_private_key_holder(None);
-        let wrong_vsk = &wrong_keys.viewing_secret_key;
+        let wrong_keys = ViewingKeyPair::derive(&SecretSpendingKey([99_u8; 32]), None);
+        let wrong_vsk = &wrong_keys.secret_key;
 
         let sealed = holder
             .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
@@ -498,9 +521,9 @@ mod tests {
         let holder = GroupKeyHolder::from_gms([42_u8; 32]);
 
         let recipient_ssk = SecretSpendingKey([7_u8; 32]);
-        let recipient_keys = recipient_ssk.produce_private_key_holder(None);
-        let recipient_vpk = recipient_keys.generate_viewing_public_key();
-        let recipient_vsk = &recipient_keys.viewing_secret_key;
+        let recipient_keys = ViewingKeyPair::derive(&recipient_ssk, None);
+        let recipient_vpk = recipient_keys.public_key.clone();
+        let recipient_vsk = &recipient_keys.secret_key;
 
         let mut sealed = holder
             .seal_for(&SealingPublicKey::from_bytes(recipient_vpk.to_bytes()))
@@ -519,9 +542,7 @@ mod tests {
         let holder = GroupKeyHolder::from_gms([42_u8; 32]);
 
         let recipient_ssk = SecretSpendingKey([7_u8; 32]);
-        let recipient_vpk = recipient_ssk
-            .produce_private_key_holder(None)
-            .generate_viewing_public_key();
+        let recipient_vpk = ViewingKeyPair::derive(&recipient_ssk, None).public_key;
 
         let sealing_key = SealingPublicKey::from_bytes(recipient_vpk.to_bytes());
         let sealed_a = holder.seal_for(&sealing_key).expect("Valid keys must seal");
@@ -555,7 +576,7 @@ mod tests {
             .map(|gms| {
                 GroupKeyHolder::from_gms(*gms)
                     .derive_keys_for_pda(&TEST_ACTOR, &seed)
-                    .generate_nullifier_public_key()
+                    .nullifier_public_key
             })
             .collect();
 
@@ -576,12 +597,12 @@ mod tests {
         let pda_seed = PdaSeed::new([42_u8; 32]);
 
         let alice_keys = alice_holder.derive_keys_for_pda(&TEST_ACTOR, &pda_seed);
-        let alice_npk = alice_keys.generate_nullifier_public_key();
+        let alice_npk = alice_keys.nullifier_public_key;
 
         let bob_ssk = SecretSpendingKey([77_u8; 32]);
-        let bob_keys = bob_ssk.produce_private_key_holder(None);
-        let bob_vpk = bob_keys.generate_viewing_public_key();
-        let bob_vsk = &bob_keys.viewing_secret_key;
+        let bob_keys = ViewingKeyPair::derive(&bob_ssk, None);
+        let bob_vpk = bob_keys.public_key.clone();
+        let bob_vsk = &bob_keys.secret_key;
 
         let sealed = alice_holder
             .seal_for(&SealingPublicKey::from_bytes(bob_vpk.to_bytes()))
@@ -590,11 +611,11 @@ mod tests {
             GroupKeyHolder::unseal(&sealed, bob_vsk).expect("Bob should unseal the GMS");
 
         let bob_group_keys = bob_holder.derive_keys_for_pda(&TEST_ACTOR, &pda_seed);
-        let bob_npk = bob_group_keys.generate_nullifier_public_key();
+        let bob_npk = bob_group_keys.nullifier_public_key;
         assert_eq!(alice_npk, bob_npk);
 
-        let alice_vpk = alice_keys.generate_viewing_public_key();
-        let bob_group_vpk = bob_group_keys.generate_viewing_public_key();
+        let alice_vpk = alice_keys.viewing.public_key;
+        let bob_group_vpk = bob_group_keys.viewing.public_key;
         let alice_account_id =
             AccountId::for_private_pda(&TEST_ACTOR, &pda_seed, &alice_npk, &alice_vpk);
         let bob_account_id =
@@ -612,10 +633,10 @@ mod tests {
 
         let npk_a = holder_a
             .derive_keys_for_shared_account(&derivation_seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let npk_b = holder_b
             .derive_keys_for_shared_account(&derivation_seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_eq!(npk_a, npk_b);
     }
@@ -626,10 +647,10 @@ mod tests {
         let holder = GroupKeyHolder::from_gms([42_u8; 32]);
         let npk_a = holder
             .derive_keys_for_shared_account(&[1_u8; 32])
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let npk_b = holder
             .derive_keys_for_shared_account(&[2_u8; 32])
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_ne!(npk_a, npk_b);
     }
@@ -642,10 +663,10 @@ mod tests {
 
         let npk_a = holder
             .derive_keys_for_pda(&TEST_ACTOR, &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let npk_b = holder
             .derive_keys_for_pda(&AccountId::new([10; 32]), &seed)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_ne!(npk_a, npk_b);
     }
@@ -658,10 +679,10 @@ mod tests {
 
         let pda_npk = holder
             .derive_keys_for_pda(&TEST_ACTOR, &PdaSeed::new(bytes))
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
         let shared_npk = holder
             .derive_keys_for_shared_account(&bytes)
-            .generate_nullifier_public_key();
+            .nullifier_public_key;
 
         assert_ne!(pda_npk, shared_npk);
     }
