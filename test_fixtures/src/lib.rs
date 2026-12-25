@@ -13,7 +13,7 @@ use logos_blockchain_zone_sdk::key_management_system_service::keys::UnsecuredEd2
 use sequencer_bedrock_actor::protocol::ChannelId;
 use sequencer_core::config::GenesisAction;
 use sequencer_service::{GossipConfig, SequencerHandle};
-use sequencer_service_rpc::{RpcClient as _, SequencerClient};
+use sequencer_service_rpc::{RpcClient as _, SequencerClient, SequencerWsClient};
 use sequencer_storage_actor::mock::MockStorageActor;
 use serde::Serialize;
 use tempfile::TempDir;
@@ -60,6 +60,7 @@ pub struct SequencerComponents {
     pub sequencer_handle: SequencerHandle,
     pub temp_sequencer_dir: TempDir,
     pub sequencer_client: SequencerClient,
+    pub sequencer_ws_client: SequencerWsClient,
 }
 
 pub struct WalletComponents {
@@ -238,6 +239,14 @@ impl TestContext {
         &self.default_sequencer_component().sequencer_client
     }
 
+    /// Get reference to the sequencer WS client in default case (1 zone, 1 sequencer).
+    ///
+    /// Panics in case if there is more than one zone.
+    #[must_use]
+    pub fn sequencer_ws_client(&self) -> &SequencerWsClient {
+        &self.default_sequencer_component().sequencer_ws_client
+    }
+
     /// Get reference to the sequencer client by node zone `channel_id` and its `id`.
     #[must_use]
     pub fn sequencer_client_by_node_ids(
@@ -247,6 +256,17 @@ impl TestContext {
     ) -> Option<&SequencerClient> {
         let val = self.zones.get(&channel_id)?;
         val.sequencers.get(id).map(|vall| &vall.sequencer_client)
+    }
+
+    /// Get reference to the sequencer WS client by node zone `channel_id` and its `id`.
+    #[must_use]
+    pub fn sequencer_ws_client_by_node_ids(
+        &self,
+        channel_id: ChannelId,
+        id: usize,
+    ) -> Option<&SequencerWsClient> {
+        let val = self.zones.get(&channel_id)?;
+        val.sequencers.get(id).map(|vall| &vall.sequencer_ws_client)
     }
 
     /// Get the Bedrock Node address.
@@ -357,6 +377,7 @@ impl Drop for TestContext {
                 sequencer_handle,
                 temp_sequencer_dir: _,
                 sequencer_client: _,
+                sequencer_ws_client: _,
             } in sequencers.iter_mut()
             {
                 if !sequencer_handle.is_healthy() {
@@ -1060,12 +1081,17 @@ async fn build_sequencer_components(
     let sequencer_client = setup::sequencer_client(sequencer_handle.addr())
         .context("Failed to create sequencer client")?;
 
+    let sequencer_ws_client = setup::sequencer_ws_client(sequencer_handle.addr())
+        .await
+        .context("Failed to create WS sequencer client")?;
+
     Ok((
         sequencer_handle.addr(),
         SequencerComponents {
             sequencer_handle,
             temp_sequencer_dir,
             sequencer_client,
+            sequencer_ws_client,
         },
     ))
 }

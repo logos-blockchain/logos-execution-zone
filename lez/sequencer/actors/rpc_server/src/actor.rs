@@ -18,10 +18,23 @@ use crate::{Result, error::Error};
 
 mod service;
 mod spans;
+mod subscription;
 
 /// Room for the base64 of the largest transaction any block can carry, about 2.4 MB, and the JSON
 /// around it.
 const REQUEST_BODY_MAX_SIZE: ByteSize = ByteSize::mib(3);
+/// Limit of concurrent connections. With streaming support, connections can become quite costly.
+const CONNECTION_LIMIT: u32 = 16;
+/// Limit of subscriptions per connections.
+/// We support 3 different streams now, but just in case, if there is a need for 2 streams of eack
+/// kind with different filters.
+const SUBSCRIPTION_PER_CONNECTION_LIMIT: u32 = 8;
+/// Limit of messages, that is allowed to buffer for each connection.
+///
+/// TODO: This should be sink-based, therefore actor-controlled. It would be nice to have
+/// different limits for blocks, transactions and events, considering that they happen with
+/// different rates.
+const MESSAGE_BUFFER_CAPACITY: u32 = 1024;
 
 pub struct RpcServerActor {
     server_handle: Option<ServerHandle>,
@@ -33,6 +46,7 @@ impl RpcServerActor {
         listen_addr: SocketAddr,
         executor_ref: ActorRef<E>,
         gossip: Option<Recipient<Publish>>,
+        poll_interval: std::time::Duration,
     ) -> Result<Self> {
         let server = jsonrpsee::server::ServerBuilder::with_config(
             jsonrpsee::server::ServerConfigBuilder::new()
@@ -40,6 +54,9 @@ impl RpcServerActor {
                     u32::try_from(REQUEST_BODY_MAX_SIZE.as_u64())
                         .expect("REQUEST_BODY_MAX_SIZE should be less than u32::MAX"),
                 )
+                .max_connections(CONNECTION_LIMIT)
+                .max_subscriptions_per_connection(SUBSCRIPTION_PER_CONNECTION_LIMIT)
+                .set_message_buffer_capacity(MESSAGE_BUFFER_CAPACITY)
                 .build(),
         )
         .set_rpc_middleware(RpcServiceBuilder::new().layer_fn(spans::RpcSpans))
@@ -53,7 +70,7 @@ impl RpcServerActor {
 
         info!(%addr, "Starting RPC server");
 
-        let service = service::Service::new(executor_ref, gossip);
+        let service = service::Service::new(executor_ref, gossip, poll_interval);
         let server_handle = server.start(service.into_rpc());
 
         Ok(Self {

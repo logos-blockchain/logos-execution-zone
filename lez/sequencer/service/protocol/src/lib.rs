@@ -315,3 +315,21 @@ pub struct SystemProposalApproval {
     pub signer: SequencerPublicKey,
     pub valid_until: u64,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockFinalitySubscriptionFilter {
+    pub after: Option<BlockId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransactionSubscriptionFilter {
+    pub tx_hash: Option<HashType>,
+    pub affects_account: Option<AccountId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventSubscriptionFilter {
+    pub tx_hash: Option<HashType>,
+    pub program_account_id: Option<AccountId>,
+    pub selector: Option<Selector>,
+}

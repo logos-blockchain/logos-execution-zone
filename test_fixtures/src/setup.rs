@@ -13,7 +13,10 @@ use logos_blockchain_zone_sdk::key_management_system_service::keys::UnsecuredEd2
 use sequencer_bedrock_actor::protocol::ChannelId;
 use sequencer_service::{GenesisAction, SequencerConfig, SequencerHandle};
 use sequencer_service_protocol::SequencerStatus;
-use sequencer_service_rpc::{ClientError, RpcClient as _, SequencerClient, SequencerClientBuilder};
+use sequencer_service_rpc::{
+    ClientError, PingConfig, RpcClient as _, SequencerClient, SequencerClientBuilder,
+    SequencerWsClient, SequencerWsClientBuilder,
+};
 use sequencer_storage_actor::{StorageActor, protocol::DbDump};
 use tempfile::TempDir;
 use testcontainers::compose::DockerCompose;
@@ -36,6 +39,10 @@ use crate::{
 /// observed to blow through on the first read: tests bound their own waiting,
 /// and one slow answer should not be the thing that fails them.
 const RPC_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
+const WS_CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
+const WS_BUFFER_CAPACITY_PER_SUBSCRIPTION: usize = 1024;
+const WS_PING_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub struct SequencerSetup {
@@ -296,6 +303,20 @@ pub fn sequencer_client(addr: SocketAddr) -> Result<SequencerClient> {
         .request_timeout(RPC_REQUEST_TIMEOUT)
         .build(url)
         .context("Failed to build sequencer client")
+}
+
+pub async fn sequencer_ws_client(addr: SocketAddr) -> Result<SequencerWsClient> {
+    let url = config::addr_to_url(config::UrlProtocol::Ws, addr)
+        .context("Failed to build sequencer WS URL")?;
+
+    SequencerWsClientBuilder::default()
+        .request_timeout(RPC_REQUEST_TIMEOUT)
+        .connection_timeout(WS_CONNECTION_TIMEOUT)
+        .max_buffer_capacity_per_subscription(WS_BUFFER_CAPACITY_PER_SUBSCRIPTION)
+        .enable_ws_ping(PingConfig::new().ping_interval(WS_PING_INTERVAL))
+        .build(url)
+        .await
+        .context("Failed to build sequencer WS client")
 }
 
 fn locked_logos_bedrock_node_revision() -> Result<String> {

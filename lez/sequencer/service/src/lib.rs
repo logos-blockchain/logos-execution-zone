@@ -415,8 +415,13 @@ pub fn run(
         .unzip();
 
         #[cfg(feature = "rpc")]
-        let rpc_server =
-            setup_rpc_server(listen_addr, executor_ref.clone(), gossip_publisher).await?;
+        let rpc_server = setup_rpc_server(
+            listen_addr,
+            executor_ref.clone(),
+            gossip_publisher,
+            block_timeout,
+        )
+        .await?;
         // Nothing binds the address in this build, and with no RPC server there
         // is nobody left to publish the transactions it would have accepted.
         #[cfg(not(feature = "rpc"))]
@@ -657,10 +662,12 @@ async fn setup_rpc_server(
     listen_addr: SocketAddr,
     executor_ref: ActorRef<ExecutorActor>,
     gossip_publisher: Option<Recipient<Publish>>,
+    poll_interval: std::time::Duration,
 ) -> Result<RpcServer> {
-    let rpc_server = RpcServerActor::new(listen_addr, executor_ref, gossip_publisher)
-        .await
-        .context("Failed to initialize RPC Server Actor")?;
+    let rpc_server =
+        RpcServerActor::new(listen_addr, executor_ref, gossip_publisher, poll_interval)
+            .await
+            .context("Failed to initialize RPC Server Actor")?;
     let addr = rpc_server.addr();
     let rpc_server_ref = RpcServerActor::spawn(rpc_server);
     info!("RPC Server Actor spawned");
