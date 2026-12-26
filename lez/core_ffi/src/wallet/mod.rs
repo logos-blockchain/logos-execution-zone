@@ -52,6 +52,7 @@ pub mod label;
 pub mod lifecycle;
 pub mod pda;
 pub mod pending;
+pub mod receive_code;
 pub mod program_deployment;
 pub mod sync;
 pub mod transfer;

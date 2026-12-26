@@ -16,6 +16,7 @@ sequencer_service_rpc.workspace = true
 common.workspace = true
 programs.workspace = true
 wallet.workspace = true
+receive_codec.workspace = true
 key_protocol.workspace = true
 
 tokio = { features = ["rt-multi-thread"], workspace = true }
