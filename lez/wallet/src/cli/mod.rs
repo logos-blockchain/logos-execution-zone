@@ -40,9 +40,9 @@ pub mod group;
 #[cfg(keycard)]
 pub mod keycard;
 pub mod network;
-pub mod receive_code;
 pub mod pending;
 pub mod programs;
+pub mod receive_code;
 
 pub(crate) trait WalletSubcommand {
     async fn handle_subcommand<C: WalletSequencerClient>(
@@ -55,7 +55,7 @@ pub(crate) trait WalletSubcommand {
 #[derive(Subcommand, Debug, Clone)]
 #[clap(about)]
 pub enum Command {
-    /// Encode or inspect an experimental public receive identifier.
+    /// Encode or inspect an experimental public or private receive identifier.
     #[command(subcommand)]
     ReceiveCode(receive_code::ReceiveCodeCommand),
     /// Authenticated transfer subcommand.

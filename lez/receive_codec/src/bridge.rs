@@ -1,11 +1,15 @@
 //! Conversion between receive codes and legacy bridge metadata.
 
-use base58::{FromBase58, ToBase58};
+use base58::{FromBase58 as _, ToBase58 as _};
 use bridge_core::{DepositMetadata, DepositRecipient};
 use lee::PublicAccountEvidence;
 
 use crate::{CodecError, Network, ReceiveCode};
 
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "Optional bridge methods remain feature-gated in their own module"
+)]
 impl ReceiveCode {
     pub fn to_bridge_metadata(&self) -> Result<String, CodecError> {
         self.account_id()?;
@@ -14,7 +18,7 @@ impl ReceiveCode {
             recipient: DepositRecipient::Identified(PublicAccountEvidence::Key(self.initial_key)),
         };
 
-        let bytes = borsh::to_vec(&metadata).map_err(|_| CodecError::InvalidEncoding)?;
+        let bytes = borsh::to_vec(&metadata).map_err(|_error| CodecError::InvalidEncoding)?;
 
         Ok(bytes.to_base58())
     }
@@ -26,10 +30,10 @@ impl ReceiveCode {
 
         let bytes = input
             .from_base58()
-            .map_err(|_| CodecError::InvalidEncoding)?;
+            .map_err(|_error| CodecError::InvalidEncoding)?;
 
         let metadata: DepositMetadata =
-            borsh::from_slice(&bytes).map_err(|_| CodecError::InvalidEncoding)?;
+            borsh::from_slice(&bytes).map_err(|_error| CodecError::InvalidEncoding)?;
 
         let PublicAccountEvidence::Key(initial_key) = metadata.recipient.evidence() else {
             return Err(CodecError::UnsupportedKeyType);

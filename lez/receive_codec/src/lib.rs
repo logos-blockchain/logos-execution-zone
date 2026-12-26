@@ -1,4 +1,4 @@
-//! Experimental LEZ public receive identifier.
+//! Experimental LEZ receive identifiers.
 //! Version zero binds the network, but not an execution zone.
 //! Not yet an agreed ecosystem standard.
 
@@ -7,6 +7,10 @@ use lee_core::{
     account::AccountId,
     signing_key::{KeyType, SigningKeyState},
 };
+
+#[cfg(feature = "bridge")]
+pub mod bridge;
+pub mod private;
 
 const VERSION: u8 = 0;
 const SCHNORR: u8 = 0;
@@ -19,7 +23,7 @@ pub enum Network {
 }
 
 impl Network {
-    fn hrp(self) -> &'static str {
+    const fn hrp(self) -> &'static str {
         match self {
             Self::Mainnet => "lez",
             Self::Testnet => "tlez",
@@ -71,9 +75,9 @@ impl ReceiveCode {
 
         payload[2..].copy_from_slice(&self.initial_key.key_commitment);
 
-        let hrp = Hrp::parse(self.network.hrp()).map_err(|_| CodecError::InvalidEncoding)?;
+        let hrp = Hrp::parse(self.network.hrp()).map_err(|_error| CodecError::InvalidEncoding)?;
 
-        bech32::encode::<Bech32m>(hrp, &payload).map_err(|_| CodecError::InvalidEncoding)
+        bech32::encode::<Bech32m>(hrp, &payload).map_err(|_error| CodecError::InvalidEncoding)
     }
 
     pub fn decode(input: &str, expected_network: Network) -> Result<Self, CodecError> {
@@ -81,10 +85,11 @@ impl ReceiveCode {
             return Err(CodecError::InvalidEncoding);
         }
 
-        let checked =
-            CheckedHrpstring::new::<Bech32m>(input).map_err(|_| CodecError::InvalidEncoding)?;
+        let checked = CheckedHrpstring::new::<Bech32m>(input)
+            .map_err(|_error| CodecError::InvalidEncoding)?;
 
-        let hrp = Hrp::parse(expected_network.hrp()).map_err(|_| CodecError::InvalidEncoding)?;
+        let hrp =
+            Hrp::parse(expected_network.hrp()).map_err(|_error| CodecError::InvalidEncoding)?;
 
         if checked.hrp() != hrp {
             return Err(CodecError::NetworkMismatch);
@@ -122,9 +127,6 @@ impl ReceiveCode {
         Ok(code)
     }
 }
-
-#[cfg(feature = "bridge")]
-pub mod bridge;
 
 #[cfg(test)]
 mod tests {

@@ -1318,6 +1318,18 @@ typedef struct FfiAsyncDelivery {
   bool listed_only;
 } FfiAsyncDelivery;
 
+/**
+ * Fixed-size output of the experimental regular private receive decoder.
+ * Contains public receive data only; no secret keys or dynamic allocation.
+ */
+typedef struct FfiPrivateReceiveCode {
+  struct FfiBytes32 zone;
+  struct FfiBytes32 account_id;
+  struct FfiBytes32 nullifier_public_key;
+  uint8_t viewing_public_key[1184];
+  uint8_t fingerprint[16];
+} FfiPrivateReceiveCode;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -2903,6 +2915,41 @@ enum FfiOperationError wallet_ffi_decode_receive_code(uint8_t network,
                                                       uintptr_t len,
                                                       struct FfiSigningKeyState *out_initial_key,
                                                       struct FfiBytes32 *out_account_id);
+
+/**
+ * Encode the public receive keys of an existing regular private account.
+ * The caller supplies the trusted post-genesis zone and independently known
+ * account ID; this checks the derived identity, not key ownership.
+ * The returned string must be freed with primitives_ffi_free_cstring.
+ * No wallet or network access is performed.
+ *
+ * # Safety
+ * All input pointers must be valid for their stated lengths, aligned and
+ * non-overlapping with the output. out_code must point to writable pointer
+ * storage; it is set to NULL on failure if non-null.
+ */
+enum FfiOperationError wallet_ffi_encode_private_receive_code(const struct FfiBytes32 *zone,
+                                                              const struct FfiBytes32 *account_id,
+                                                              const struct FfiBytes32 *nullifier_public_key,
+                                                              const uint8_t *viewing_public_key,
+                                                              uintptr_t viewing_public_key_len,
+                                                              char **out_code);
+
+/**
+ * Inspect a private receive code against an explicitly trusted zone.
+ * Output is written only on success; it contains public data only.
+ * The caller must independently verify the expected zone is current.
+ * No network access, key ownership verification, or signing is performed.
+ *
+ * # Safety
+ * expected_zone must reference a readable FfiBytes32; code must point to
+ * len readable bytes. out must be valid, aligned, writable storage and must
+ * not overlap the input regions.
+ */
+enum FfiOperationError wallet_ffi_decode_private_receive_code(const struct FfiBytes32 *expected_zone,
+                                                              const uint8_t *code,
+                                                              uintptr_t len,
+                                                              struct FfiPrivateReceiveCode *out);
 
 /**
  * Writes one `program_loader` bytecode segment.

@@ -9974,11 +9974,14 @@ name = "receive_codec"
 version = "0.1.0"
 dependencies = [
  "base58",
+ "base64 0.22.1",
  "bech32",
  "borsh",
  "bridge_core",
  "lee",
  "lee_core",
+ "ml-kem",
+ "sha2 0.10.9",
  "thiserror 2.0.18",
 ]
 

@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result};
 use clap::{CommandFactory as _, Parser as _};
 use wallet::{
     ExecutionFailureKind, FeeParams, WalletCore,
-    cli::{Args, execute_continuous_run, execute_subcommand},
+    cli::{Args, Command, execute_continuous_run, execute_subcommand},
     utils::{
         fetch_config_path, fetch_persistent_storage_path, read_new_password, read_password, warn,
     },
@@ -32,6 +32,10 @@ async fn main() -> Result<()> {
         refund_to,
         command,
     } = Args::parse();
+    // Receive-code inspection is pure: do not initialize, open, or sync a wallet.
+    if let Some(Command::ReceiveCode(receive_code)) = command {
+        return receive_code.handle();
+    }
     let fee_params = FeeParams {
         gas_limit,
         max_fee,
