@@ -12,6 +12,7 @@ use crate::{
         PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramEvent, ReceiveInput, SyncMessage, Transition,
         ValidityWindows,
     },
+    signing_key::SignatureRotation,
 };
 
 /// The wrapper carrying metadata of the top-level message.
@@ -561,6 +562,7 @@ impl<'witnesses> WholeExecution<'witnesses> {
         root: TransactionEntry<MessageBody>,
         claims: Vec<MessageBody>,
         fee: Option<FeeTransfer>,
+        rotations: Vec<SignatureRotation>,
         witnesses: &'witnesses [PrivateWitness],
     ) -> Result<Self, ExecutionError> {
         let mut mode = WholeMode::default();
@@ -570,6 +572,25 @@ impl<'witnesses> WholeExecution<'witnesses> {
             Some(root),
             claims,
             fee,
+            rotations,
+            &mut mode,
+        )?;
+        Ok(Self { executor, mode })
+    }
+
+    /// Runs the rotations alone, as a reverted transaction keeps them.
+    pub fn rotations_only(
+        public_context: PublicExecutionContext,
+        rotations: Vec<SignatureRotation>,
+    ) -> Result<Self, ExecutionError> {
+        let mut mode = WholeMode::default();
+        let executor = Executor::start(
+            public_context,
+            &[],
+            None,
+            Vec::new(),
+            None,
+            rotations,
             &mut mode,
         )?;
         Ok(Self { executor, mode })
@@ -603,6 +624,7 @@ impl<'witnesses> PrivatePart<'witnesses> {
             Some(root),
             claims,
             fee,
+            Vec::new(),
             &mut mode,
         )?;
         Ok(Self { executor, mode })
@@ -621,6 +643,7 @@ impl PublicPart {
         public_context: PublicExecutionContext,
         root: Option<RootCall>,
         boundary: Boundary,
+        rotations: Vec<SignatureRotation>,
     ) -> Result<Self, ExecutionError> {
         let mut mode = PublicMode {
             boundary,
@@ -632,6 +655,7 @@ impl PublicPart {
             root.map(TransactionEntry::Sync),
             Vec::new(),
             None,
+            rotations,
             &mut mode,
         )?;
         Ok(Self { executor, mode })
@@ -980,11 +1004,12 @@ impl Mode for PublicMode {
 
 impl<'witnesses, M: Mode> Executor<'witnesses, M> {
     fn start(
-        public_context: PublicExecutionContext,
+        mut public_context: PublicExecutionContext,
         witnesses: &'witnesses [PrivateWitness],
         root: Option<TransactionEntry<MessageBody>>,
         claims: Vec<MessageBody>,
         fee: Option<FeeTransfer>,
+        rotations: Vec<SignatureRotation>,
         mode: &mut M,
     ) -> Result<Self, ExecutionError> {
         let mut witness_index = HashMap::with_capacity(witnesses.len());
@@ -1006,6 +1031,13 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
             }
         }
 
+        // A signer's signature actor runs publicly whether or not the transaction declares it.
+        for rotation in &rotations {
+            public_context
+                .actors
+                .entry(rotation.actor())
+                .or_insert(Authority::None);
+        }
         let mut accounts: HashMap<AccountId, AccountEntry> = witness_index
             .iter()
             .map(|(&account_id, &index)| {
@@ -1075,6 +1107,7 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         }
         // Entry order in the modes executing private roots: claims -> root -> fee transfer.
         // The fee transfer waits for the root's subtree and, for a public root, its cross messages.
+        // Signer rotations run last, after everything else the transaction does.
         let fee = fee.filter(|_| M::executes_transaction_root(false));
         if let Some(fee) = fee {
             if !executor.is_private(&fee.payer) {
@@ -1091,6 +1124,7 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         let claims = claims
             .into_iter()
             .filter(|_| M::executes_transaction_root(false));
+        executor.queue_rotations(rotations);
         if let Some(root) = root {
             mode.start_with_transaction_root(&mut executor)?;
             // push fee work (before root)
@@ -1170,6 +1204,20 @@ impl<'witnesses, M: Mode> Executor<'witnesses, M> {
         });
         delivery.grants = grants;
         self.work_stack.push(WorkItem::Deliver(Box::new(delivery)));
+    }
+
+    // Each rotation is a `SetKey` the signature actor sends itself under its own grant. Pushed in
+    // reverse, they run in signer order.
+    fn queue_rotations(&mut self, rotations: Vec<SignatureRotation>) {
+        for rotation in rotations.into_iter().rev() {
+            let actor = rotation.actor();
+            self.queue_entry(
+                Some(actor),
+                actor,
+                rotation.message(),
+                BTreeSet::from([actor]),
+            );
+        }
     }
 
     fn queue_fee(&mut self, fee: Option<FeeTransfer>) {

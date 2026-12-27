@@ -18,7 +18,7 @@ Because the id commits to the first key and nothing else, rotation changes what 
 
 ## Where the current key lives
 
-In an actor state. The `signature` system program holds each account's current key type and a commitment to its signing key, written at settlement (`lee/state_machine/core/src/signing_key.rs`, applied in `lee/state_machine/src/state/mod.rs`). There is no guest code behind that program: it exists to own that state.
+In an actor state. The `signature` system program holds each account's current key type, a commitment to its signing key, and a rotation count: the number of times the key has been set (`lee/state_machine/core/src/signing_key.rs`). Every signed transaction and every `SetKey` adds one, so the count equals the nonce until a manual rotation. Only that program writes the record, and only on a `SetKey` message. Publicly its handler is native, run by the state machine rather than a guest (`lee/state_machine/src/signature/program.rs`).
 
 So "what key does this account use now" is a state read, not something you can compute from the id.
 
@@ -30,7 +30,7 @@ So "what key does this account use now" is a state read, not something you can c
 $ wallet account get --scope all --account-id Public/7VDm7YRP...
 Balance 9999944009032, nonce 9
 Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
-00e927d53f9453e95c048342959d29e116b739e9d263f686a9aecbb9f3bfe00d5d
+00e927d53f9453e95c048342959d29e116b739e9d263f686a9aecbb9f3bfe00d5d09000000000000000000000000000000
 ```
 
 Send one transaction from it:
@@ -47,10 +47,10 @@ Then read it again:
 $ wallet account get --scope all --account-id Public/7VDm7YRP...
 Balance 9999944004599, nonce 10
 Record of program 4bfm5whUyngutaHD2uj1kwa6PWtKK6U7URfwq3vHypry
-005cf79f6021860f8401a84798f0398260c28b4e71647b3dd38a64a24727427a0d
+005cf79f6021860f8401a84798f0398260c28b4e71647b3dd38a64a24727427a0d0a000000000000000000000000000000
 ```
 
-The nonce went from 9 to 10 and the key changed from `00e927d5…` to `005cf79f…`, while the account id did not move. The next signature is checked against that record, held by the signature program `4bfm5whU…`, so rotation needs no announcement: it is a state transition like any other. It happens even when a transaction reverts after its fee is charged: the effects are dropped, but every signer's key rotates and its nonce advances.
+The nonce went from 9 to 10, the key changed from `00e927d5…` to `005cf79f…` and the rotation count, the record's last 16 bytes, from 9 to 10, while the account id did not move. The next signature is checked against that record, held by the signature program `4bfm5whU…`, so rotation needs no announcement: it is a message like any other. Each signer's signature actor sends itself a `SetKey` for the key the transaction committed to, and that message runs last, after everything else the transaction does, so nothing within the transaction sees the new key. It happens even when a transaction reverts after its fee is charged: the effects are dropped, but every signer's key rotates and its nonce advances.
 
 ## What a transaction carries
 

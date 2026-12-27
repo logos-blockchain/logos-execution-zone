@@ -323,24 +323,24 @@ fn set_key(next: SigningKeyState) -> SignatureMessage {
     }
 }
 
-/// Refused as a foreign sender, charged and reverted: the signer's nonce advances and its own
+/// Refused as not a rotation, charged and reverted: the signer's nonce advances and its own
 /// witness rotation still applies.
-fn assert_charged_as_a_foreign_sender(
+fn assert_charged_as_not_a_rotation(
     mut state: V03State,
     tx: &PublicTransaction,
     signer: &TestSigner,
 ) -> V03State {
     let error = ValidatedStateDiff::from_public_transaction(tx, &state, 1, 0)
         .err()
-        .expect("a message to the signature program from a foreign sender must fail");
+        .expect("a message to the signature program that is not a rotation must fail");
     assert!(
         matches!(
             error,
             LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::SetKeyFailed(
-                SetKeyError::ForeignSender
+                SetKeyError::NotARotation
             ))
         ),
-        "expected a foreign sender, got {error:?}"
+        "expected not a rotation, got {error:?}"
     );
 
     let (charge, result) = ValidatedStateDiff::from_public_transaction_metered(
@@ -377,7 +377,7 @@ fn a_root_call_to_the_signature_program_is_charged_and_reverted() {
         &[&key],
     );
 
-    assert_charged_as_a_foreign_sender(planted_signature_program(), &tx, &key);
+    assert_charged_as_not_a_rotation(planted_signature_program(), &tx, &key);
 }
 
 #[test]
@@ -393,7 +393,7 @@ fn a_chained_call_to_the_signature_program_is_charged_and_reverted() {
         &[&key],
     );
 
-    assert_charged_as_a_foreign_sender(planted_signature_program(), &tx, &key);
+    assert_charged_as_not_a_rotation(planted_signature_program(), &tx, &key);
 }
 
 #[test]
@@ -409,7 +409,25 @@ fn an_async_message_to_the_signature_program_is_charged_and_reverted() {
         &[&key],
     );
 
-    assert_charged_as_a_foreign_sender(planted_signature_program(), &tx, &key);
+    assert_charged_as_not_a_rotation(planted_signature_program(), &tx, &key);
+}
+
+// The signer's rotation declares its signature actor, so an async message there is delivered
+// within the transaction and refused, not published.
+#[test]
+fn an_async_message_to_a_signers_undeclared_signature_actor_is_charged_and_reverted() {
+    let key = TestSigner::new(1);
+    let sender = Actor::new(key.account_id(), scripted_id());
+    let signature = Actor::new(key.account_id(), signature_program_id());
+    let tx = public_tx(
+        sender,
+        vec![sender],
+        vec![Nonce(0)],
+        Script::write(vec![7; 4]).send_async(signature, &Script::default()),
+        &[&key],
+    );
+
+    assert_charged_as_not_a_rotation(planted_signature_program(), &tx, &key);
 }
 
 #[test]
@@ -435,7 +453,7 @@ fn a_public_program_cannot_send_set_key() {
         &[&key],
     );
 
-    let state = assert_charged_as_a_foreign_sender(state, &tx, &key);
+    let state = assert_charged_as_not_a_rotation(state, &tx, &key);
     assert_eq!(
         state
             .get_account_by_id(victim.account_id())
@@ -459,5 +477,5 @@ fn an_account_cannot_set_its_own_key_by_message() {
         &[&key],
     );
 
-    assert_charged_as_a_foreign_sender(planted_signature_program(), &tx, &key);
+    assert_charged_as_not_a_rotation(planted_signature_program(), &tx, &key);
 }

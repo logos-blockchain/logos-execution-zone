@@ -786,12 +786,15 @@ fn settle_charged_transaction(
             }
         })?;
 
-    // A reverted action's diff is nonce-only; a successful one is held to the user-state guard.
-    // One that breaks it reverts the same way and still pays, so it cannot be resent for free.
+    // A reverted action's diff is its signers' alone; a successful one is held to the user-state
+    // guard. One that breaks it reverts the same way and still pays, so it cannot be resent for
+    // free.
     let guard_reverted =
         validate_user_state_modification(transaction, state, &action_diff).is_err();
     let action_diff = if guard_reverted {
-        action_diff.into_signers_only()
+        action_diff
+            .into_reverted(state, block_id, timestamp)
+            .map_err(|err| fee_validity(format!("fee action failed: {err}")))?
     } else {
         action_diff
     };
@@ -1503,7 +1506,15 @@ mod tests {
             state.get_account_by_id(system_accounts::clock_account_id()),
             clock_before
         );
-        assert_eq!(state.get_account_by_id(payer).nonce.0, payer_nonce.0 + 1);
+        let payer_after = state.get_account_by_id(payer);
+        assert_eq!(payer_after.nonce.0, payer_nonce.0 + 1);
+        // The guard revert still rotates the signer, through the signature program.
+        assert_eq!(
+            payer_after
+                .data
+                .actor_state(lee_core::signing_key::signature_program_id()),
+            &payer_key.signature_state(payer_after.nonce)
+        );
     }
 
     #[test]

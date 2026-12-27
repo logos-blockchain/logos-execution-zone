@@ -12,7 +12,7 @@ use crate::{
     V03State,
     error::{InvalidProgramBehaviorError, LeeError},
     state::tests::{public_tx, scripted_id, transfer},
-    test_utils::TestSigner,
+    test_utils::{TestSigner, assert_rotations_only},
     validated_state_diff::ValidatedStateDiff,
 };
 
@@ -269,10 +269,7 @@ fn metered_nonzero_exit_is_charged_its_metered_cycles() {
         charge.cycles
     );
     let diff = result.expect("a charged revert still yields an applicable diff");
-    assert!(
-        diff.public_diff().is_empty(),
-        "a reverted action moves no balances"
-    );
+    assert_rotations_only(&diff, &state, &[from]);
 }
 
 #[test]
@@ -328,14 +325,11 @@ fn a_sent_transitions_nonzero_exit_adds_its_cycles_to_its_senders() {
         receiver_alone.cycles
     );
     let diff = result.expect("a charged revert still yields an applicable diff");
-    assert!(
-        diff.public_diff().is_empty(),
-        "a reverted action moves no balances"
-    );
+    assert_rotations_only(&diff, &state, &[from]);
 }
 
 #[test]
-fn metered_revert_reports_cycles_and_yields_a_nonce_only_diff() {
+fn metered_revert_reports_cycles_and_yields_a_signers_only_diff() {
     let (mut state, tx) = metering_write_fixture();
     let (from_key, from) = signer();
     let to = TestSigner::new(2).account_id();
@@ -353,10 +347,7 @@ fn metered_revert_reports_cycles_and_yields_a_nonce_only_diff() {
     // only the signers' nonce advances and key rotations, so the charged tx cannot
     // be replayed.
     let diff = result.expect("a reverted action still yields an applicable diff");
-    assert!(
-        diff.public_diff().is_empty(),
-        "a reverted action writes no actor state"
-    );
+    assert_rotations_only(&diff, &state, &[from, to]);
     state
         .apply_state_diff(diff)
         .expect("the validated diff applies");
@@ -443,7 +434,7 @@ fn a_send_to_an_undeclared_actor_from_a_later_transition_is_charged() {
         crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
     );
     let diff = result.expect("a charged failure still yields an applicable diff");
-    assert!(diff.public_diff().is_empty());
+    assert_rotations_only(&diff, &state, &[from]);
 }
 
 /// A signed `WriteSegment` linking to a `next_len`-byte segment, and that segment's stored size.

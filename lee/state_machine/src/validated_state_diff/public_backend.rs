@@ -69,7 +69,7 @@ impl ExecutionEnvironment for PublicBackend<'_> {
         let program_account_id = input.receiver.program_account_id;
         debug!(program = ?program_account_id, ?input, "Program input");
         let transition = if program_account_id == signature_program_id() {
-            signature::program::handle_message(input)
+            signature::program::handle_message(input, view.at_root())
                 .map_err(InvalidProgramBehaviorError::SetKeyFailed)?
         } else if program_account_id == PROGRAM_LOADER_ACCOUNT_ID {
             const ABSENT: &ActorState = &ActorState::empty();

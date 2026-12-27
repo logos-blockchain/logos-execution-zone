@@ -7,7 +7,10 @@ use lee_core::{
 };
 
 use super::*;
-use crate::signature::program::SetKeyError;
+use crate::{
+    FeeDeclaration, ValidatedStateDiff, signature::program::SetKeyError,
+    simulate_privacy_preserving_transaction, test_utils::assert_rotations_only,
+};
 
 // One funded private account, rooted at its scripted actor, whose native balance it may also
 // address.
@@ -833,16 +836,17 @@ fn set_key_setup(victim: &TestSigner) -> (V03State, TestPrivateKeys, Account) {
     (state, keys, pre_account)
 }
 
-/// A privacy transaction whose planted guest sends `SetKey { rotation_count, next }` to the
-/// victim's signature actor, proven against `state`, with `signers` as its public signers.
-fn private_set_key(
+/// The input and simulation of a privacy transaction whose planted guest sends
+/// `SetKey { rotation_count, next }` to the victim's signature actor, with `signers` as its
+/// public signers.
+fn private_set_key_input(
     state: &V03State,
     keys: &TestPrivateKeys,
     pre_account: Account,
     victim: &TestSigner,
     (rotation_count, next): (RotationCount, SigningKeyState),
-    signers: &[(&TestSigner, Nonce)],
-) -> PrivacyPreservingTransaction {
+    signers: &[AccountId],
+) -> (ProvingInput, Simulation) {
     let payer = AccountId::for_regular_private_account(&keys.npk(), &keys.vpk());
     let target = Actor::new(victim.account_id(), signature_program_id());
     let script = Script::default().send_sync(
@@ -855,30 +859,52 @@ fn private_set_key(
     let membership_proof = state
         .get_proof_for_commitment(&Commitment::new(&payer, &pre_account))
         .expect("the payer's commitment must be in state");
+    let input = ProvingInput {
+        public_context: PublicExecutionContext::new(
+            signed_by(vec![target], signers.iter().copied()),
+            signers.iter().copied(),
+        ),
+        private_witnesses: vec![update_witness(keys, pre_account, membership_proof)],
+        ..proving_input(root(Actor::new(payer, signature_program_id()), &script))
+    };
+    let simulation = Simulation {
+        public_actor_states: HashMap::from([(
+            target,
+            state
+                .get_account_by_id(victim.account_id())
+                .data
+                .actor_state(signature_program_id())
+                .clone(),
+        )]),
+        ..Simulation::default()
+    };
+    (input, simulation)
+}
+
+fn set_key_catalog() -> ProgramCatalog {
+    ProgramCatalog::from([(signature_program_id(), crate::test_methods::scripted())])
+}
+
+/// A privacy transaction whose planted guest sends `SetKey { rotation_count, next }` to the
+/// victim's signature actor, proven against `state`, with `signers` as its public signers.
+fn private_set_key(
+    state: &V03State,
+    keys: &TestPrivateKeys,
+    pre_account: Account,
+    victim: &TestSigner,
+    set_key: (RotationCount, SigningKeyState),
+    signers: &[(&TestSigner, Nonce)],
+) -> PrivacyPreservingTransaction {
+    let signer_ids: Vec<AccountId> = signers
+        .iter()
+        .map(|(signer, _)| signer.account_id())
+        .collect();
+    let (input, simulation) =
+        private_set_key_input(state, keys, pre_account, victim, set_key, &signer_ids);
     let proven = execute_and_prove(
-        ProvingInput {
-            public_context: PublicExecutionContext::new(
-                signed_by(
-                    vec![target],
-                    signers.iter().map(|(signer, _)| signer.account_id()),
-                ),
-                signers.iter().map(|(signer, _)| signer.account_id()),
-            ),
-            private_witnesses: vec![update_witness(keys, pre_account, membership_proof)],
-            ..proving_input(root(Actor::new(payer, signature_program_id()), &script))
-        },
-        &Simulation {
-            public_actor_states: HashMap::from([(
-                target,
-                state
-                    .get_account_by_id(victim.account_id())
-                    .data
-                    .actor_state(signature_program_id())
-                    .clone(),
-            )]),
-            ..Simulation::default()
-        },
-        &ProgramCatalog::from([(signature_program_id(), crate::test_methods::scripted())]),
+        input,
+        &simulation,
+        &set_key_catalog(),
         |_| SenderPresentation::Canonical,
         |_, _| false,
         no_seal,
@@ -886,6 +912,46 @@ fn private_set_key(
     .unwrap();
     let (signers, nonces): (Vec<&TestSigner>, Vec<Nonce>) = signers.iter().copied().unzip();
     private_tx(proven, nonces, &signers)
+}
+
+/// `tx` re-signed with a fee its first signer declares, so a chargeable failure reverts to the
+/// signers' rotations instead of failing.
+fn with_declared_fee(
+    tx: PrivacyPreservingTransaction,
+    signers: &[&TestSigner],
+) -> PrivacyPreservingTransaction {
+    let mut message = tx.message;
+    message.fee = Some(FeeDeclaration::new(
+        signers[0].account_id(),
+        1_000,
+        0,
+        1_000,
+    ));
+    let witness_set = privacy_witness_for(&message, tx.witness_set.proof, signers);
+    PrivacyPreservingTransaction::new(message, witness_set)
+}
+
+fn settled_with_revert(
+    tx: &PrivacyPreservingTransaction,
+    state: &V03State,
+    error: SetKeyError,
+) -> ValidatedStateDiff {
+    let (diff, charge) = ValidatedStateDiff::from_privacy_preserving_transaction_metered(
+        tx,
+        state,
+        1,
+        0,
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+    )
+    .expect("a declared fee turns a chargeable failure into a revert");
+    assert_eq!(
+        charge.revert,
+        Some(
+            LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::SetKeyFailed(error))
+                .to_string()
+        )
+    );
+    diff
 }
 
 #[test]
@@ -980,19 +1046,152 @@ fn a_set_key_to_a_signer_of_the_same_transaction_is_refused() {
         &[(&victim, Nonce(3))],
     );
 
+    // The message moves the count first, so the signer's own rotation finds it stale.
     let error = state
         .transition_from_privacy_preserving_transaction(&tx, 1, 0)
         .expect_err("a SetKey to one of the transaction's signers must be refused");
     assert!(
         matches!(
             error,
-            LeeError::InvalidProgramBehavior(
-                InvalidProgramBehaviorError::SignerKeySetByMessage { account_id }
-            ) if account_id == victim.account_id()
+            LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::SetKeyFailed(
+                SetKeyError::StaleRotationCount {
+                    sent: RotationCount(4),
+                    stored: RotationCount(4)
+                }
+            ))
         ),
-        "expected the victim's key set by a message, got {error:?}"
+        "expected the signer's rotation to find its count stale, got {error:?}"
     );
     assert_eq!(state.get_account_by_id(victim.account_id()), before);
+}
+
+#[test]
+fn a_simulated_set_key_to_its_own_signer_fails_as_settlement_does() {
+    let victim = TestSigner::new(2);
+    let (state, keys, pre_account) = set_key_setup(&victim);
+    let signers = [victim.account_id()];
+    let (input, simulation) = private_set_key_input(
+        &state,
+        &keys,
+        pre_account,
+        &victim,
+        (RotationCount(4), victim.key_state(Nonce(4))),
+        &signers,
+    );
+    let simulate = |signers: &[AccountId]| {
+        simulate_privacy_preserving_transaction(
+            &input,
+            &simulation,
+            &set_key_catalog(),
+            signers.iter().copied(),
+            |_| SenderPresentation::Canonical,
+            |_, _| false,
+        )
+    };
+
+    simulate(&[]).expect("the SetKey alone runs");
+    let error = simulate(&signers).expect_err("the signer's rotation must find its count stale");
+    assert!(
+        matches!(
+            error,
+            LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::SetKeyFailed(
+                SetKeyError::StaleRotationCount {
+                    sent: RotationCount(4),
+                    stored: RotationCount(4)
+                }
+            ))
+        ),
+        "expected the signer's rotation to find its count stale, got {error:?}"
+    );
+}
+
+// The message's key is dropped with the revert; the signer's own rotation is rerun from the
+// count before the transaction.
+#[test]
+fn a_set_key_to_its_own_signer_under_a_declared_fee_reverts_and_still_rotates_the_signer() {
+    let victim = TestSigner::new(2);
+    let (mut state, keys, pre_account) = set_key_setup(&victim);
+    let tx = with_declared_fee(
+        private_set_key(
+            &state,
+            &keys,
+            pre_account,
+            &victim,
+            (RotationCount(4), TestSigner::new(9).key_state(Nonce(4))),
+            &[(&victim, Nonce(3))],
+        ),
+        &[&victim],
+    );
+
+    let diff = settled_with_revert(
+        &tx,
+        &state,
+        SetKeyError::StaleRotationCount {
+            sent: RotationCount(4),
+            stored: RotationCount(4),
+        },
+    );
+    assert_rotations_only(&diff, &state, &[victim.account_id()]);
+    state.apply_state_diff(diff).unwrap();
+
+    let account = state.get_account_by_id(victim.account_id());
+    assert_eq!(account.nonce, Nonce(4));
+    assert_eq!(
+        account.data.actor_state(signature_program_id()),
+        &victim.signature_state(Nonce(4))
+    );
+}
+
+#[test]
+fn a_manual_rotation_gone_stale_under_a_declared_fee_keeps_its_target_and_rotates_the_signer() {
+    let victim = TestSigner::new(2);
+    let signer = TestSigner::new(5);
+    let (mut state, keys, pre_account) = set_key_setup(&victim);
+    let tx = with_declared_fee(
+        private_set_key(
+            &state,
+            &keys,
+            pre_account,
+            &victim,
+            (RotationCount(4), victim.key_state(Nonce(4))),
+            &[(&signer, Nonce(0))],
+        ),
+        &[&signer],
+    );
+    let own = Actor::new(victim.account_id(), scripted_id());
+    state
+        .transition_from_public_transaction(
+            &public_tx(
+                own,
+                vec![own],
+                vec![Nonce(3)],
+                Script::default(),
+                &[&victim],
+            ),
+            1,
+            0,
+        )
+        .expect("the victim's own transaction lands first");
+    let landed = state.get_account_by_id(victim.account_id());
+
+    let diff = settled_with_revert(
+        &tx,
+        &state,
+        SetKeyError::StaleRotationCount {
+            sent: RotationCount(4),
+            stored: RotationCount(4),
+        },
+    );
+    assert_rotations_only(&diff, &state, &[signer.account_id()]);
+    state.apply_state_diff(diff).unwrap();
+
+    assert_eq!(state.get_account_by_id(victim.account_id()), landed);
+    let account = state.get_account_by_id(signer.account_id());
+    assert_eq!(account.nonce, Nonce(1));
+    assert_eq!(
+        account.data.actor_state(signature_program_id()),
+        &signer.signature_state(Nonce(1))
+    );
 }
 
 #[test]

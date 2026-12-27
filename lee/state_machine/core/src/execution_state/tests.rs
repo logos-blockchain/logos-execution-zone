@@ -8,6 +8,7 @@ use crate::{
     encryption::ViewingPublicKey,
     native_token,
     program::{AsyncMessage, BlockValidityWindow, Response, SyncMessage},
+    signing_key::{KeyType, RotationCount, SigningKeyState, signature_program_id},
 };
 
 const ENTRY: Actor = Actor::new(AccountId::new([1; 32]), AccountId::new([9; 32]));
@@ -174,6 +175,7 @@ struct Script {
     handlers: HashMap<Actor, Handler>,
     actor_states: HashMap<Actor, ActorState>,
     log: Vec<ReceiveInput>,
+    at_root: Vec<bool>,
     sender_presentations: Option<std::collections::VecDeque<SenderPresentation>>,
     public_promotions: BTreeSet<u64>,
     private_promotions: BTreeSet<u64>,
@@ -227,9 +229,10 @@ impl ExecutionEnvironment for Script {
     fn handle_message(
         &mut self,
         input: &ReceiveInput,
-        _view: &TransitionView<'_>,
+        view: &TransitionView<'_>,
     ) -> Result<Transition, ExecutionError> {
         self.log.push(input.clone());
+        self.at_root.push(view.at_root());
         let handler = self
             .handlers
             .get_mut(&input.receiver)
@@ -379,7 +382,15 @@ fn whole(
     entry: TransactionEntry<MessageBody>,
     script: &mut Script,
 ) -> Result<WholeExecutionOutcome, ExecutionError> {
-    WholeExecution::new(public_context, entry, Vec::new(), None, witnesses)?.execute(script)
+    WholeExecution::new(
+        public_context,
+        entry,
+        Vec::new(),
+        None,
+        Vec::new(),
+        witnesses,
+    )?
+    .execute(script)
 }
 
 fn public_transaction(
@@ -414,7 +425,7 @@ fn public_part(
     boundary: Boundary,
     script: &mut Script,
 ) -> Result<PublicOutcome, ExecutionError> {
-    PublicPart::new(public_context, Some(root), boundary)?.execute(script)
+    PublicPart::new(public_context, Some(root), boundary, Vec::new())?.execute(script)
 }
 
 fn pipeline(
@@ -1719,6 +1730,7 @@ fn initialization_rejects_inconsistent_declarations() {
             root(public_actor),
             Vec::new(),
             None,
+            Vec::new(),
             witnesses,
         )
         .err()
@@ -2289,6 +2301,7 @@ fn claims_run_before_the_root_and_only_privately() {
         root(ENTRY),
         vec![claim.clone()],
         None,
+        Vec::new(),
         &witnesses,
     )
     .unwrap()
@@ -2366,6 +2379,7 @@ fn a_fee_transfer_runs_after_the_root_in_every_mode() {
         root(ENTRY),
         Vec::new(),
         Some(fee),
+        Vec::new(),
         &witnesses,
     )
     .unwrap()
@@ -2419,10 +2433,234 @@ fn a_fee_transfer_runs_after_the_root_in_every_mode() {
             root(ENTRY),
             Vec::new(),
             Some(unwitnessed),
+            Vec::new(),
             &witnesses
         ),
         Err(ExecutionError::UnwitnessedFeePayer { account_id }) if account_id == id(6)
     ));
+}
+
+fn rotation(signer: u8) -> SignatureRotation {
+    SignatureRotation {
+        signer: id(signer),
+        rotation_count: RotationCount(1),
+        next: SigningKeyState {
+            key_type: KeyType::Schnorr,
+            key_commitment: [signer; 32],
+        },
+    }
+}
+
+fn writing_its_message(input: &ReceiveInput) -> Transition {
+    echo(input, Response::set_state(input.message.clone()))
+}
+
+fn rotation_deliveries(script: &Script) -> Vec<(Actor, Option<Actor>, bool, bool)> {
+    script
+        .log
+        .iter()
+        .zip(&script.at_root)
+        .filter(|(input, _)| input.receiver.program_account_id == signature_program_id())
+        .map(|(input, &at_root)| (input.receiver, input.from, input.is_authorized(), at_root))
+        .collect()
+}
+
+// Each rotation is a root entry its signature actor sends itself under its own grant, after the
+// root's whole subtree, in signer order.
+#[test]
+fn signer_rotations_run_last_as_self_sent_granted_root_entries() {
+    let (first, second) = (rotation(20), rotation(21));
+    let (first_actor, second_actor) = (first.actor(), second.actor());
+    let mut script = Script::default()
+        .on(ENTRY, sending(vec![send_to(CALLEE), send_to(first_actor)]))
+        .on(CALLEE, sending(Vec::new()))
+        .actor_state(first_actor, b"stored")
+        .on(first_actor, writing_its_message)
+        .on(second_actor, writing_its_message);
+    // The rotation itself declares the signature actors; only the one the root calls is declared.
+    let outcome = WholeExecution::new(
+        public_context(vec![ENTRY, CALLEE, first_actor]),
+        root(ENTRY),
+        Vec::new(),
+        None,
+        vec![first, second],
+        &[],
+    )
+    .unwrap()
+    .execute(&mut script)
+    .unwrap();
+
+    assert_eq!(
+        order(&script),
+        vec![
+            (ENTRY, None),
+            (CALLEE, Some(ENTRY)),
+            (first_actor, Some(ENTRY)),
+            (first_actor, Some(first_actor)),
+            (second_actor, Some(second_actor)),
+        ]
+    );
+    // The root's call still sees the stored state.
+    assert_eq!(script.log[2].pre_state, data(b"stored"));
+    assert_eq!(
+        rotation_deliveries(&script)[1..],
+        [
+            (first_actor, Some(first_actor), true, true),
+            (second_actor, Some(second_actor), true, true),
+        ]
+    );
+    for rotation in [first, second] {
+        assert_eq!(
+            outcome.public.accounts[&rotation.signer].actor_state(signature_program_id()),
+            &ActorState::from(rotation.message())
+        );
+    }
+}
+
+#[test]
+fn a_rotation_keeps_a_declared_signature_actors_authority() {
+    let signer = rotation(20);
+    let signature = signer.actor();
+    let mut script = Script::default()
+        .on(ENTRY, sending(Vec::new()))
+        .on(signature, writing_its_message);
+    let public_context = PublicExecutionContext::new(
+        [(ENTRY, Authority::None), (signature, Authority::Signer)],
+        [signer.signer],
+    );
+
+    WholeExecution::new(
+        public_context,
+        root(ENTRY),
+        Vec::new(),
+        None,
+        vec![signer],
+        &[],
+    )
+    .unwrap()
+    .execute(&mut script)
+    .unwrap();
+
+    assert!(script.log[0].grants.contains(&signature));
+}
+
+#[test]
+fn rotations_only_delivers_the_rotations_alone() {
+    let (first, second) = (rotation(20), rotation(21));
+    let mut script = Script::default()
+        .on(first.actor(), writing_its_message)
+        .on(second.actor(), writing_its_message);
+
+    WholeExecution::rotations_only(PublicExecutionContext::default(), vec![first, second])
+        .unwrap()
+        .execute(&mut script)
+        .unwrap();
+
+    assert_eq!(
+        rotation_deliveries(&script),
+        vec![
+            (first.actor(), Some(first.actor()), true, true),
+            (second.actor(), Some(second.actor()), true, true),
+        ]
+    );
+}
+
+// A rotation follows the fee transfer and, in a public part, the replayed proven calls, leaving the
+// boundary consumed.
+#[test]
+fn a_rotation_runs_after_the_fee_transfer_and_the_replayed_calls() {
+    let keys = Keys::new(1);
+    let payer = Actor::native_balance(keys.regular_id());
+    let inbox = Actor::native_balance(id(5));
+    let signer = rotation(20);
+    let signature = signer.actor();
+    let fee = FeeTransfer {
+        payer: keys.regular_id(),
+        recipient: inbox.account_id,
+        amount: 0,
+        refund_to: None,
+        tip: 0,
+    };
+    let native = |input: &ReceiveInput| {
+        native_token::handle_message(input).unwrap_or_else(|error| panic!("{error}"))
+    };
+    let scripted = || {
+        Script::default()
+            .on(ENTRY, |input| echo(input, Response::keep_state()))
+            .on(payer, native)
+            .on(inbox, native)
+            .on(signature, writing_its_message)
+    };
+    let actors = vec![ENTRY, inbox];
+    let witnesses = [keys.regular(true)];
+
+    // A public transaction's whole execution runs the rotation after the fee transfer.
+    let mut whole_script = scripted();
+    WholeExecution::new(
+        public_context(actors.clone()),
+        root(ENTRY),
+        Vec::new(),
+        Some(fee),
+        vec![signer],
+        &witnesses,
+    )
+    .unwrap()
+    .execute(&mut whole_script)
+    .unwrap();
+    assert_eq!(
+        order(&whole_script),
+        vec![
+            (ENTRY, None),
+            (payer, None),
+            (inbox, Some(payer)),
+            (signature, Some(signature)),
+        ]
+    );
+
+    // The prover predicts without rotations; settlement's public part runs them last.
+    let predicted = WholeExecution::new(
+        public_context(actors.clone()),
+        root(ENTRY),
+        Vec::new(),
+        Some(fee),
+        Vec::new(),
+        &witnesses,
+    )
+    .unwrap()
+    .execute(&mut scripted())
+    .unwrap()
+    .predicted_cross_messages;
+    let boundary = PrivatePart::new(
+        public_context(actors.clone()),
+        root(ENTRY),
+        Vec::new(),
+        Some(fee),
+        &witnesses,
+        predicted,
+    )
+    .unwrap()
+    .execute(&mut scripted())
+    .unwrap()
+    .boundary;
+
+    let mut public_script = scripted();
+    PublicPart::new(
+        public_context(actors),
+        Some(root_call(ENTRY)),
+        boundary,
+        vec![signer],
+    )
+    .unwrap()
+    .execute(&mut public_script)
+    .unwrap();
+    assert_eq!(
+        order(&public_script),
+        vec![
+            (ENTRY, None),
+            (inbox, Some(payer)),
+            (signature, Some(signature)),
+        ]
+    );
 }
 
 #[test]
@@ -2444,6 +2682,7 @@ fn a_fee_only_payer_authorizes_the_fee_entry_alone() {
             root(payer),
             Vec::new(),
             Some(fee),
+            Vec::new(),
             &[PrivateWitness {
                 signer_programs: BTreeSet::from([native_token::NATIVE_TOKEN_PROGRAM_ID]),
                 ..keys.witness(WitnessKind::Regular(kind))
