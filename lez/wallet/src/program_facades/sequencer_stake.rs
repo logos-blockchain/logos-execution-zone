@@ -4,7 +4,9 @@ use lee::{
     program::Program,
 };
 use lee_core::SharedSecretKey;
-use sequencer_stake_core::{ChannelParams, Message, SequencerKey, StakeRecord, stake_funds_seed};
+use sequencer_stake_core::{
+    Admission, ChannelParams, Message, SequencerKey, StakeRecord, stake_funds_seed,
+};
 
 use crate::{
     AccountIdentity, AccountMention, AsyncDelivery, ExecutionFailureKind, WalletCore,
@@ -23,6 +25,7 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
         funding: AccountIdentity,
         sequencer_key: SequencerKey,
         amount: Balance,
+        admission: Option<Admission>,
     ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
         let program = programs::sequencer_stake_account_id();
         let has_record = !super::actor_state(self.0, &ownership, program)
@@ -46,6 +49,7 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
             amount,
             has_record,
             funding: funding_address,
+            admission,
         })
         .expect("Message should serialize");
         // A private owner's fee payouts are published under its recovery binding.
@@ -73,15 +77,15 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
             .await
     }
 
-    /// Requests the release of `amount` to `destination`. `payer` covers the fee, `ownership` if
-    /// `None`.
-    pub async fn send_unstake_request(
-        &self,
-        ownership: AccountId,
-        amount: Balance,
-        destination: AccountId,
-        payer: Option<AccountId>,
-    ) -> Result<HashType, ExecutionFailureKind> {
+    /// Refuses a destination `FinalizeUnstake` could never pay.
+    async fn check_payable(&self, destination: AccountId) -> Result<(), ExecutionFailureKind> {
+        if system_accounts::restricted_account_ids().contains(&destination) {
+            return Err(ExecutionFailureKind::TransactionBuildError(
+                LeeError::InvalidInput(format!(
+                    "FinalizeUnstake cannot pay {destination}: it is a restricted system account"
+                )),
+            ));
+        }
         let payable = self
             .0
             .get_account_public(destination)
@@ -102,6 +106,47 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
                 )),
             ));
         }
+        Ok(())
+    }
+
+    /// Sends the pending unstake of the key `ownership` backs to `destination` instead. `payer`
+    /// covers the fee, `ownership` if `None`.
+    pub async fn send_replace_unstake_destination(
+        &self,
+        ownership: AccountId,
+        destination: AccountId,
+        payer: Option<AccountId>,
+    ) -> Result<HashType, ExecutionFailureKind> {
+        self.check_payable(destination).await?;
+        let program = programs::sequencer_stake_account_id();
+        let owner = AccountIdentity::Public(ownership);
+        let record = StakeRecord::from_bytes(&super::actor_state(self.0, &owner, program).await?)
+            .ok_or(ExecutionFailureKind::AccountDataError(ownership))?;
+        let message = Program::serialize_message(Message::ReplaceUnstakeDestination {
+            sequencer_key: record.sequencer_key,
+            destination,
+        })
+        .expect("Message should serialize");
+        let accounts = vec![
+            owner.select_program_actor_state(program),
+            AccountIdentity::PublicNoSign(system_accounts::sequencer_stake_config_account_id())
+                .select_program_actor_state(program),
+        ];
+        self.0
+            .send_pub_tx_paid_by(accounts, 0, message, payer)
+            .await
+    }
+
+    /// Requests the release of `amount` to `destination`. `payer` covers the fee, `ownership` if
+    /// `None`.
+    pub async fn send_unstake_request(
+        &self,
+        ownership: AccountId,
+        amount: Balance,
+        destination: AccountId,
+        payer: Option<AccountId>,
+    ) -> Result<HashType, ExecutionFailureKind> {
+        self.check_payable(destination).await?;
         let program = programs::sequencer_stake_account_id();
         let owner = AccountIdentity::Public(ownership);
         let record = StakeRecord::from_bytes(&super::actor_state(self.0, &owner, program).await?)

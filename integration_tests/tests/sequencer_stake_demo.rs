@@ -69,12 +69,17 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
 
     let mut ctx = MultiZoneTestContextBuilder::default()
         .with_zone(
-            ZoneTestContextBuilder::new(MultiNodeTestContextConfig::default())
-                .with_sequencer_partial_config(fast_blocks())
-                .with_genesis(vec![GenesisAction::SupplyAccount {
-                    recipient: DepositRecipient::Identified(funding_signer.evidence()),
-                    balance: supplied,
-                }]),
+            ZoneTestContextBuilder::new(MultiNodeTestContextConfig {
+                num_nodes: 3,
+                ..MultiNodeTestContextConfig::default()
+            })
+            .with_sequencer_partial_config(fast_blocks())
+            // A founder co-signs the channel config that accredits the joiner.
+            .with_gossip()
+            .with_genesis(vec![GenesisAction::SupplyAccount {
+                recipient: DepositRecipient::Identified(funding_signer.evidence()),
+                balance: supplied,
+            }]),
         )
         .build()
         .await
@@ -107,12 +112,20 @@ async fn stake_transaction_joins_the_bedrock_committee() -> Result<()> {
         sequencer_key = %hex::encode(demo_sequencer_key.to_bytes()),
         "Submitting Stake transaction"
     );
+    let admission = integration_tests::admission(
+        ctx.sequencer_client(),
+        &JOINER_SIGNING_KEY,
+        ownership_id,
+        &[0, 1],
+    )
+    .await?;
     SequencerStake(ctx.wallet())
         .send_stake(
             AccountIdentity::Public(ownership_id),
             AccountIdentity::Public(funding_id),
             demo_stake_key,
             u128::from(funding_balance),
+            Some(admission),
         )
         .await
         .map_err(|err| anyhow::anyhow!("Failed to submit Stake transaction: {err:?}"))?;

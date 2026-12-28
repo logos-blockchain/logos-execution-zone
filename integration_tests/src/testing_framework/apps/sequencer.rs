@@ -9,6 +9,7 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use lee::signature::PublicAccountSecret;
 use logos_blockchain_zone_sdk::{
+    key_management_system_service::keys::UnsecuredEd25519Key,
     testing_framework_app::{AppDeployment, AppHostEnv, DeployContext},
     testing_framework_core::scenario::DynError,
 };
@@ -28,6 +29,9 @@ struct SequencerInstance {
     private_accounts: Vec<InitialPrivateAccountForWallet>,
     service: Mutex<Option<SequencerHandle>>,
     _state_dir: Option<TempDir>,
+    /// The other founding sequencers.
+    followers: Mutex<Vec<SequencerHandle>>,
+    _follower_dirs: Vec<Option<TempDir>>,
 }
 
 /// Client and lifetime handle for a deployed LEZ sequencer.
@@ -46,6 +50,27 @@ impl LezSequencerClient {
         service: SequencerHandle,
         state_dir: Option<TempDir>,
     ) -> Self {
+        Self::with_followers(
+            client,
+            addr,
+            public_accounts,
+            private_accounts,
+            service,
+            state_dir,
+            Vec::new(),
+        )
+    }
+
+    fn with_followers(
+        client: SequencerClient,
+        addr: SocketAddr,
+        public_accounts: Vec<(PublicAccountSecret, u128)>,
+        private_accounts: Vec<InitialPrivateAccountForWallet>,
+        service: SequencerHandle,
+        state_dir: Option<TempDir>,
+        followers: Vec<(SequencerHandle, Option<TempDir>)>,
+    ) -> Self {
+        let (followers, follower_dirs) = followers.into_iter().unzip();
         Self(Arc::new(SequencerInstance {
             client,
             addr,
@@ -53,6 +78,8 @@ impl LezSequencerClient {
             private_accounts,
             service: Mutex::new(Some(service)),
             _state_dir: state_dir,
+            followers: Mutex::new(followers),
+            _follower_dirs: follower_dirs,
         }))
     }
 
@@ -81,6 +108,13 @@ impl LezSequencerClient {
         if let Some(service) = service {
             service.shutdown().await;
         }
+        let followers =
+            std::mem::take(&mut *self.0.followers.lock().map_err(|error| {
+                anyhow::anyhow!("LEZ follower shutdown lock poisoned: {error}")
+            })?);
+        for follower in followers {
+            follower.shutdown().await;
+        }
 
         Ok(())
     }
@@ -100,6 +134,7 @@ pub struct SequencerApp {
     config: SequencerPartialConfig,
     bedrock_addr: SocketAddr,
     state_dir: Option<PathBuf>,
+    founders: u32,
 }
 
 impl SequencerApp {
@@ -110,7 +145,15 @@ impl SequencerApp {
             config,
             bedrock_addr,
             state_dir: None,
+            founders: 1,
         }
+    }
+
+    /// Stakes `founders` sequencers at genesis, with the fixture's node keys, and runs them all.
+    #[must_use]
+    pub const fn with_founders(mut self, founders: u32) -> Self {
+        self.founders = founders;
+        self
     }
 
     /// Places sequencer state and logs below the supplied scenario artifact
@@ -131,13 +174,36 @@ impl SequencerApp {
         async move {
             let public_accounts = config::default_public_accounts_for_wallet();
             let private_accounts = config::default_private_accounts_for_wallet();
-            let genesis = config::genesis_from_accounts(
+            let mut genesis = config::genesis_from_accounts(
                 &public_accounts,
                 config::private_funding_cost(&private_accounts),
             );
+            let founder_keys: Vec<_> = (0..self.founders)
+                .map(|node| UnsecuredEd25519Key::from_bytes(&crate::founding_signing_key(node)))
+                .collect();
+            if self.founders > 1 {
+                let mut stakes = config::genesis_sequencer_stakes(
+                    &founder_keys,
+                    config::bedrock_channel_id(),
+                    self.config.channel_params,
+                )?;
+                stakes.extend(genesis);
+                genesis = stakes;
+            }
             // If the sequencer moves to a separate process, create a `LocalProcessApp`
             // with its `LaunchSpec` here so TF owns the process lifecycle.
-            let setup = SequencerSetup::new(self.config, self.bedrock_addr).with_genesis(genesis);
+            let setup =
+                SequencerSetup::new(self.config, self.bedrock_addr).with_genesis(genesis.clone());
+            let setup = if self.founders > 1 {
+                setup.with_channel_signing_key(founder_keys[0].clone())
+            } else {
+                setup
+            };
+            // Followers sit next to the leader's home, as `sequencer-<node>`.
+            let follower_homes = self
+                .state_dir
+                .as_ref()
+                .and_then(|home| home.parent().map(std::path::Path::to_path_buf));
             let (service, state_dir);
             if let Some(home) = self.state_dir {
                 std::fs::create_dir_all(&home)
@@ -159,13 +225,46 @@ impl SequencerApp {
             let url = config::addr_to_url(UrlProtocol::Http, addr)?;
             let client = SequencerClientBuilder::default().build(url)?;
 
-            Ok(LezSequencerClient::new(
+            let mut followers = Vec::new();
+            if founder_keys.len() > 1 {
+                // Followers must not start before the channel exists, or they race to create it.
+                test_fixtures::wait_until_genesis(&client).await?;
+                test_fixtures::wait_until_channel_exists(
+                    self.bedrock_addr,
+                    config::bedrock_channel_id(),
+                )
+                .await?;
+            }
+            for (node, key) in founder_keys.into_iter().enumerate().skip(1) {
+                let follower = SequencerSetup::new(self.config, self.bedrock_addr)
+                    .with_genesis(genesis.clone())
+                    .with_channel_signing_key(key);
+                followers.push(if let Some(root) = &follower_homes {
+                    let home = root.join(format!("sequencer-{node}"));
+                    std::fs::create_dir_all(&home)
+                        .context("failed to create a founding LEZ sequencer's state directory")?;
+                    let handle = follower
+                        .setup_at(&home)
+                        .await
+                        .context("failed to set up a founding LEZ sequencer")?;
+                    (handle, None)
+                } else {
+                    let (handle, dir) = follower
+                        .setup()
+                        .await
+                        .context("failed to set up a founding LEZ sequencer")?;
+                    (handle, Some(dir))
+                });
+            }
+
+            Ok(LezSequencerClient::with_followers(
                 client,
                 addr,
                 public_accounts,
                 private_accounts,
                 service,
                 state_dir,
+                followers,
             ))
         }
     }

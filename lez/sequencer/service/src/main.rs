@@ -40,22 +40,70 @@ enum Command {
     },
     /// Runs the sequencer out of a home, following the channel.
     Start(StartArgs),
-    /// Stakes a channel signing key, through the wallet's sequencer.
+    /// Stakes a home's channel signing key, through the wallet's sequencer. Without `--approval`
+    /// it only prepares the ownership account and names what the committee must approve.
     Stake {
-        /// Channel signing public key to stake, in hex; `setup` prints it.
-        #[clap(long, value_parser = operator::parse_sequencer_key)]
-        sequencer_key: SequencerKey,
+        /// Sequencer home whose channel signing key is staked.
+        #[clap(long)]
+        home: PathBuf,
+        /// The channel signing key, when it is not in the home.
+        #[clap(long, env = "SEQUENCER_CHANNEL_SIGNING_KEY_FILE")]
+        channel_signing_key_file: Option<PathBuf>,
         /// Wallet account paying the stake, as `Public/<id>` or a label.
         #[clap(long)]
         from: CliAccountMention,
         /// Defaults to the minimum stake.
         #[clap(long)]
         amount: Option<Balance>,
+        /// The ownership account the approvals name, as `Public/<id>` or a label.
+        #[clap(long)]
+        ownership: Option<CliAccountMention>,
+        /// A committee member's approval, from `approve-admission`; repeat for each.
+        #[clap(long = "approval")]
+        approvals: Vec<String>,
         /// Defaults to `$LEE_WALLET_HOME_DIR`, else `~/.lee/wallet`.
         #[clap(long)]
         wallet_home: Option<PathBuf>,
     },
-    /// Requests the release of a channel signing key's stake, through the wallet's sequencer.
+    /// Prints, as a founder, the genesis stake of a home's channel signing key, for the
+    /// network config's `genesis.actions`. The printed entry holds no secret.
+    GenesisStake {
+        /// Founder's sequencer home, whose channel signing key is staked.
+        #[clap(long)]
+        home: PathBuf,
+        /// The network config the genesis is built from.
+        #[clap(long)]
+        config: PathBuf,
+        /// This founder's position among the genesis stakes, from 0, as the founders agree it.
+        #[clap(long)]
+        index: usize,
+        /// The channel signing key, when it is not in the home.
+        #[clap(long, env = "SEQUENCER_CHANNEL_SIGNING_KEY_FILE")]
+        channel_signing_key_file: Option<PathBuf>,
+    },
+    /// Signs, as a committee member, the admission of a new key staked from an ownership account.
+    ApproveAdmission {
+        /// This member's sequencer home, whose channel signing key signs.
+        #[clap(long)]
+        home: PathBuf,
+        /// The channel signing key, when it is not in the home.
+        #[clap(long, env = "SEQUENCER_CHANNEL_SIGNING_KEY_FILE")]
+        channel_signing_key_file: Option<PathBuf>,
+        /// The new channel signing public key, in hex.
+        #[clap(long, value_parser = operator::parse_sequencer_key)]
+        sequencer_key: SequencerKey,
+        /// The ownership account the new key stakes from.
+        #[clap(long)]
+        ownership: lee::AccountId,
+        /// The last block the approval may be used in. Defaults to 1000 blocks past the tip.
+        #[clap(long)]
+        valid_until: Option<lee_core::BlockId>,
+        /// Defaults to `$LEE_WALLET_HOME_DIR`, else `~/.lee/wallet`.
+        #[clap(long)]
+        wallet_home: Option<PathBuf>,
+    },
+    /// Requests the release of a channel signing key's stake, or with `--redirect` sends the
+    /// pending one elsewhere, through the wallet's sequencer.
     Unstake {
         /// Channel signing public key whose stake to release, in hex.
         #[clap(long, value_parser = operator::parse_sequencer_key)]
@@ -64,8 +112,11 @@ enum Command {
         #[clap(long)]
         destination: CliAccountMention,
         /// Defaults to the whole stake.
-        #[clap(long)]
+        #[clap(long, conflicts_with = "redirect")]
         amount: Option<Balance>,
+        /// Sends the release already pending to `destination` instead of requesting one.
+        #[clap(long)]
+        redirect: bool,
         /// Account paying the fee, as `Public/<id>` or a label. Defaults to the stake's ownership
         /// account, which must then hold a balance.
         #[clap(long)]
@@ -127,18 +178,74 @@ async fn main() -> Result<()> {
         Command::Setup { home, args } => operator::setup(&home, &args),
         Command::Start(args) => start(args, traces.as_ref()).await,
         Command::Stake {
-            sequencer_key,
+            home,
+            channel_signing_key_file,
             from,
             amount,
+            ownership,
+            approvals,
             wallet_home,
-        } => operator::stake(wallet_home, sequencer_key, from, amount).await,
+        } => {
+            operator::stake(
+                wallet_home,
+                operator::StakeRequest {
+                    home,
+                    channel_signing_key_file,
+                    from,
+                    amount,
+                    ownership,
+                    approvals,
+                },
+            )
+            .await
+        }
+        Command::GenesisStake {
+            home,
+            config,
+            index,
+            channel_signing_key_file,
+        } => operator::print_genesis_stake(
+            &home,
+            &config,
+            index,
+            channel_signing_key_file.as_deref(),
+        ),
+        Command::ApproveAdmission {
+            home,
+            channel_signing_key_file,
+            sequencer_key,
+            ownership,
+            valid_until,
+            wallet_home,
+        } => {
+            operator::approve_admission(
+                wallet_home,
+                &home,
+                channel_signing_key_file.as_deref(),
+                sequencer_key,
+                ownership,
+                valid_until,
+            )
+            .await
+        }
         Command::Unstake {
             sequencer_key,
             destination,
             amount,
+            redirect,
             fee_payer,
             wallet_home,
-        } => operator::unstake(wallet_home, sequencer_key, destination, amount, fee_payer).await,
+        } => {
+            operator::unstake(
+                wallet_home,
+                sequencer_key,
+                destination,
+                amount,
+                redirect,
+                fee_payer,
+            )
+            .await
+        }
         Command::VoteParams {
             sequencer_key,
             changes,

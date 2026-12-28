@@ -86,6 +86,8 @@ const STOR_GAS_WEIGHT: u64 =
 /// File in a sequencer home holding the Ed25519 key the node signs its channel inscriptions with,
 /// which is the key its stake accredits.
 pub const CHANNEL_SIGNING_KEY_FILE: &str = "channel_signing_key";
+/// The secret of the account owning a home's founding stake.
+pub const STAKE_SIGNING_KEY_FILE: &str = "sequencer_stake_signing_key";
 /// File in a sequencer home holding the salt of the genesis it creates, when its config sets none.
 pub const GENESIS_SALT_FILE: &str = "genesis_salt";
 /// File in a sequencer home holding the public key of the Bedrock wallet key that pays its
@@ -1996,9 +1998,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     pub async fn system_proposals(&self) -> Result<system_approvals::SystemProposals> {
         let committee = committee_discovery::read_config(self.chain.lock().await.head_state())
             .context("the head state has no committee config")?;
-        let threshold = sequencer_stake_core::slash_approval_threshold(
-            committee.accredited_committee_members_count(),
-        );
+        let members = committee.accredited_committee_members_count();
+        let threshold = sequencer_stake_core::Quorum::TwoThirds.threshold(members);
+        let cancel_threshold = sequencer_stake_core::Quorum::Minority.threshold(members);
         let proposals = self
             .system_approvals
             .proposals()
@@ -2009,6 +2011,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .collect();
         Ok(system_approvals::SystemProposals {
             threshold,
+            cancel_threshold,
             proposals,
         })
     }
@@ -2883,16 +2886,20 @@ pub fn load_funding_public_key(home: &Path) -> Result<ZkPublicKey> {
     parse_funding_public_key(&hex_key).with_context(|| format!("Invalid key in {}", path.display()))
 }
 
+/// Load existing key bytes; fails rather than creating them.
+pub fn load_key_bytes(path: &Path) -> Result<[u8; ED25519_SECRET_KEY_SIZE]> {
+    std::fs::read(path)
+        .with_context(|| format!("Failed to read the key at {}", path.display()))?
+        .try_into()
+        .map_err(|_bytes| anyhow!("Found key with incorrect length"))
+}
+
 /// Load key bytes from file or generate a new set if it doesn't exist.
 fn load_or_create_key_bytes(path: &Path) -> Result<[u8; ED25519_SECRET_KEY_SIZE]> {
     use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
 
     if path.exists() {
-        let key_bytes = std::fs::read(path)?;
-
-        key_bytes
-            .try_into()
-            .map_err(|_bytes| anyhow!("Found key with incorrect length"))
+        load_key_bytes(path)
     } else {
         let mut key_bytes = [0_u8; ED25519_SECRET_KEY_SIZE];
         rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut key_bytes);
@@ -2913,11 +2920,7 @@ fn load_or_create_key_bytes(path: &Path) -> Result<[u8; ED25519_SECRET_KEY_SIZE]
 
 /// Load an existing signing key; fails rather than creating one.
 pub fn load_signing_key(path: &Path) -> Result<Ed25519Key> {
-    let bytes: [u8; ED25519_SECRET_KEY_SIZE] = std::fs::read(path)
-        .with_context(|| format!("Failed to read the signing key at {}", path.display()))?
-        .try_into()
-        .map_err(|_bytes| anyhow!("Found key with incorrect length"))?;
-    Ok(Ed25519Key::from_bytes(&bytes))
+    Ok(Ed25519Key::from_bytes(&load_key_bytes(path)?))
 }
 
 /// Load signing key from file or generate a new one if it doesn't exist.
@@ -2930,10 +2933,7 @@ pub fn load_or_create_genesis_salt(path: &Path) -> Result<[u8; 32]> {
     load_or_create_key_bytes(path)
 }
 
-/// Load the secret owning this sequencer's genesis stake, or generate one.
-///
-/// Only read when a solo sequencer creates the channel: a configured founding
-/// set carries a signed witness entry instead, so the secret never reaches the node.
+/// Load the secret owning this home's founding stake, or generate one.
 pub fn load_or_create_stake_secret(path: &Path) -> Result<lee::signature::PublicAccountSecret> {
     Ok(lee::signature::PublicAccountSecret::new(
         load_or_create_key_bytes(path)?,
