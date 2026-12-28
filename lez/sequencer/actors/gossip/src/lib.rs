@@ -7,7 +7,7 @@
 
 #[cfg(feature = "actor")]
 pub use actor::{
-    BOOTSTRAP_RETRY_INTERVAL, GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY,
+    GossipActor, IngestSubmit, IngestVerdict, MAILBOX_CAPACITY, PEER_CHECK_INTERVAL,
     SystemApprovalSubmit, WatchdogGuard, spawn_gossip_outage_watchdog,
 };
 #[cfg(feature = "actor")]

@@ -17,7 +17,7 @@ pub enum Publish {
 #[cfg(feature = "actor")]
 pub struct PublishConfig(pub sequencer_channel_signing_actor::protocol::Wire);
 
-/// Rediscover peers if none shares this node's channel, and refresh the peer metrics; sent
+/// Warn and rediscover peers if none shares this node's channel, and refresh the peer metrics; sent
 /// periodically by the scheduler.
 #[derive(Copy, Clone)]
-pub struct RetryBootstrap;
+pub struct CheckPeers;

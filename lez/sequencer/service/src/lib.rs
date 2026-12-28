@@ -450,7 +450,7 @@ pub fn run(
 }
 
 /// Starts the gossip actor together with its outage watchdog and its
-/// scheduled bootstrap retries, returning its service handle and the
+/// scheduled peer checks, returning its service handle and the
 /// recipient the RPC server publishes admitted transactions to.
 #[expect(
     clippy::too_many_arguments,
@@ -590,16 +590,15 @@ pub async fn setup_gossip(
         }
     });
 
-    // Startup already dialed the bootstrap peers, so the first retry waits
-    // a full interval.
+    // Startup already looked for peers, so the first check waits a full interval.
     scheduler_ref
         .tell(
             SetInterval::new(
                 gossip_ref.downgrade(),
-                sequencer_gossip_actor::BOOTSTRAP_RETRY_INTERVAL,
-                sequencer_gossip_actor::protocol::RetryBootstrap,
+                sequencer_gossip_actor::PEER_CHECK_INTERVAL,
+                sequencer_gossip_actor::protocol::CheckPeers,
             )
-            .start_delay(sequencer_gossip_actor::BOOTSTRAP_RETRY_INTERVAL),
+            .start_delay(sequencer_gossip_actor::PEER_CHECK_INTERVAL),
         )
         .await?;
 

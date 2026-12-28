@@ -43,7 +43,7 @@ use self::{
     listener::Listener,
     seen_cache::SeenCache,
 };
-use crate::protocol::{GetConnectedPeers, Publish, PublishConfig, RetryBootstrap};
+use crate::protocol::{CheckPeers, GetConnectedPeers, Publish, PublishConfig};
 
 mod addresses;
 mod bootstrap;
@@ -66,7 +66,8 @@ pub const MAILBOX_CAPACITY: usize = 1024;
 /// source, seqno, topic) so a maximum-size one still fits the transmit limit
 /// instead of being dropped at the transport before validation.
 const GOSSIP_FRAME_MARGIN: u64 = 4096;
-pub const BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_secs(30);
+/// How often to check for a peer on this channel.
+pub const PEER_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// Local transactions whose publish failed (e.g. `InsufficientPeers` while
 /// the mesh is still forming), kept for republish once a peer subscribes.
 const PENDING_PUBLISH_CAPACITY: usize = 256;
@@ -1060,7 +1061,8 @@ impl GossipActor {
         }
     }
 
-    /// `ListenerClosed` binds it again.
+    /// `ListenerClosed` binds it again. A bootstrap peer that is just down looks the same, so its
+    /// outage also closes the port briefly.
     fn replace_silent_listener(&mut self) {
         if !self.connected.is_empty() || !self.bootstrap.is_unanswered() {
             return;
@@ -1217,12 +1219,12 @@ impl Message<Publish> for GossipActor {
     }
 }
 
-impl Message<RetryBootstrap> for GossipActor {
+impl Message<CheckPeers> for GossipActor {
     type Reply = ();
 
     async fn handle(
         &mut self,
-        RetryBootstrap: RetryBootstrap,
+        CheckPeers: CheckPeers,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.warn_if_isolated(Instant::now());
