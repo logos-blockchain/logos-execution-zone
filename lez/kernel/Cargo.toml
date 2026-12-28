@@ -7,6 +7,10 @@ edition = "2021"
 license.workspace = true
 publish = false
 
+# Makes risc0's Docker build link the crate at the kernel's address.
+[package.metadata.risc0]
+kernel = true
+
 [dependencies]
 include_bytes_aligned.workspace = true
 no_std_strings.workspace = true

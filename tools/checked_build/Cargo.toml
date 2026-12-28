@@ -14,5 +14,5 @@ elf.workspace = true
 risc0-binfmt.workspace = true
 
 [dev-dependencies]
-lez_kernel = { path = "../../lez/kernel" }
+lez_kernel.workspace = true
 rv32_asm.workspace = true

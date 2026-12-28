@@ -5378,6 +5378,7 @@ dependencies = [
  "hex-literal 1.1.0",
  "k256",
  "lee_core",
+ "lez_kernel",
  "program_loader_core",
  "rand 0.8.6",
  "risc0-binfmt",

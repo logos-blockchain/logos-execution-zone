@@ -8,7 +8,7 @@ use test_guest_core::Script;
 
 use crate::{
     error::LeeError,
-    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program},
+    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program, checked_outcome},
 };
 
 fn receive_input(program: &Program, message: Vec<u8>) -> ReceiveInput {
@@ -110,6 +110,57 @@ fn tiny_budget_is_out_of_gas() {
     let (program, input, _) = write_fixture();
     let result = program.handle_message(&input, 1_024);
     assert!(matches!(result, Err(LeeError::OutOfGas { budget: 1_024 })));
+}
+
+/// A run under our kernel always halts with 0: its outcome and its charge are in the trailer.
+#[test]
+fn checked_outcome_reads_the_trailer() {
+    let journal = |status, exit_code| {
+        let trailer = lez_kernel::Trailer {
+            version: lez_kernel::TRAILER_VERSION,
+            status,
+            exit_code,
+            gas_limit: 100,
+            gas_used: 42,
+            input_hash: [0; 32],
+        };
+        [&b"output"[..], &trailer.encode()].concat()
+    };
+
+    assert_eq!(
+        checked_outcome(&journal(lez_kernel::OK, 0), 100).unwrap(),
+        (b"output".to_vec(), 42)
+    );
+    assert!(matches!(
+        checked_outcome(&journal(lez_kernel::EXIT, 3), 100),
+        Err(LeeError::ProgramExitedWithCode {
+            code: 3,
+            cycles: 42
+        })
+    ));
+    assert!(matches!(
+        checked_outcome(&journal(lez_kernel::OUT_OF_GAS, 0), 100),
+        Err(LeeError::OutOfGas { budget: 100 })
+    ));
+    assert!(matches!(
+        checked_outcome(&journal(lez_kernel::BAD_JUMP, 0), 100),
+        Err(LeeError::ProgramExecutionFailed(_))
+    ));
+    assert!(checked_outcome(b"short", 100).is_err());
+}
+
+/// The kernel follows the program: ours for code where rules v1 loads it, risc0's otherwise.
+#[test]
+fn attach_kernel_picks_the_kernel_by_the_entry_point() {
+    let kernel_of = |entry: u32| {
+        let mut user_elf = vec![0; 52];
+        user_elf[24..28].copy_from_slice(&entry.to_le_bytes());
+        let attached = crate::program::attach_kernel(&user_elf);
+        let binary = risc0_binfmt::ProgramBinary::decode(&attached).unwrap();
+        binary.kernel_elf.to_vec()
+    };
+    assert_eq!(kernel_of(0x2000_0000), crate::program::LEZ_KERNEL_ELF);
+    assert_eq!(kernel_of(0x0020_0800), risc0_zkos_v1compat::V1COMPAT_ELF);
 }
 
 /// There is no capability probe in this model: a guest handed an input it cannot decode must

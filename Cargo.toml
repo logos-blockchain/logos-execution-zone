@@ -81,6 +81,7 @@ rv32_asm = { path = "tools/rv32_asm" }
 lee = { path = "lee/state_machine" }
 lee_core = { path = "lee/state_machine/core" }
 program_loader_core = { path = "lee/program_loader" }
+lez_kernel = { path = "lez/kernel" }
 common = { path = "lez/common" }
 chain_state = { path = "lez/chain_state" }
 mempool = { path = "lez/mempool" }
