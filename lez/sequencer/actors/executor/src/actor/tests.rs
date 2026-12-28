@@ -92,6 +92,9 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
         max_num_tx_in_block: 10,
         mempool_max_size: 10,
         mempool_max_per_account: sequencer_core::config::default_mempool_max_per_account(),
+        mempool_ttl: sequencer_core::config::default_mempool_ttl(),
+        mempool_eviction_bump_percent:
+            sequencer_core::config::default_mempool_eviction_bump_percent(),
         block_create_timeout: std::time::Duration::from_secs(5),
         retry_pending_blocks_timeout: std::time::Duration::from_secs(5),
         bedrock_config: BedrockConfig {
@@ -1037,6 +1040,86 @@ async fn handle_transaction_rejects_a_transaction_too_large_for_any_block() -> R
         ),
         "an oversized transaction was admitted"
     );
+
+    Ok(())
+}
+
+#[test]
+async fn handle_transaction_rejects_a_system_injection() -> Result<()> {
+    let _res = logging::try_init();
+
+    let (config, _home, sequencer_key) = staked_sequencer_config();
+    let storage_ref = MockStorageActor::spawn(prepare_mock_storage_with_empty_genesis());
+    let executor = spawn_on_genesis(
+        config,
+        storage_ref,
+        spawn_bedrock_pool(prepare_mock_bedrock_on_genesis),
+    )
+    .await?;
+
+    let recipient_id = testnet_initial_state::initial_public_user_accounts()[0].account_id;
+    let receipt = Actor::new(recipient_id, programs::bridge_account_id());
+    let message = Message::try_new(
+        receipt,
+        lee::test_utils::signed_by(vec![receipt], []),
+        BTreeMap::new(),
+        bridge_core::Message::Deposit {
+            l1_deposit_op_id: [7; 32],
+            recipient_id,
+            amount: 1,
+        },
+    )?;
+    let deposit: LeeTransaction =
+        PublicTransaction::new(message, WitnessSet::from_raw_parts(Vec::new())).into();
+    let upgrader = Actor::new(
+        recipient_id,
+        system_upgrader_core::SYSTEM_UPGRADER_ACCOUNT_ID,
+    );
+    let upgrade: LeeTransaction = PublicTransaction::new(
+        Message::try_new(upgrader, [], BTreeMap::new(), ())?,
+        WitnessSet::from_raw_parts(Vec::new()),
+    )
+    .into();
+    let stake_config = Actor::new(
+        system_accounts::sequencer_stake_config_account_id(),
+        programs::sequencer_stake_account_id(),
+    );
+    let slash: LeeTransaction = PublicTransaction::new(
+        Message::try_new(
+            stake_config,
+            [],
+            BTreeMap::new(),
+            sequencer_stake_core::Message::Slash {
+                sequencer_key,
+                inscription: [0; 32],
+                approvals: Vec::new(),
+            },
+        )?,
+        WitnessSet::from_raw_parts(Vec::new()),
+    )
+    .into();
+
+    for (tx, what) in [
+        (deposit, "a bridge deposit"),
+        (upgrade, "a system upgrade"),
+        (slash, "a slash"),
+    ] {
+        let res = executor
+            .ask(protocol::Transaction {
+                transaction: tx,
+                origin: TransactionOrigin::Gossip,
+            })
+            .await;
+        let Err(Some(err)) = res.map_err(SendError::err) else {
+            panic!("{what} was admitted");
+        };
+        assert!(matches!(
+            err,
+            crate::error::Error::SystemInjectionNotSequencer
+        ));
+        // so gossip rejects it rather than forwarding it
+        assert!(err.is_definitive(), "{what} must be refused definitively");
+    }
 
     Ok(())
 }

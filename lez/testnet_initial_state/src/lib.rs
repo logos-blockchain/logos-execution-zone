@@ -125,12 +125,18 @@ fn initial_public_accounts() -> HashMap<AccountId, Account> {
 }
 
 /// System programs changed only by a protocol upgrade, seeded immutable: `system_upgrader`, the
-/// root of system program upgrades.
+/// root of system program upgrades, and the signature program.
 fn protocol_upgradable_programs() -> Vec<(AccountId, Program)> {
-    vec![(
-        programs::system_upgrader_account_id(),
-        programs::system_upgrader(),
-    )]
+    vec![
+        (
+            programs::system_upgrader_account_id(),
+            programs::system_upgrader(),
+        ),
+        (
+            programs::signature_program_id(),
+            programs::signature_program(),
+        ),
+    ]
 }
 
 /// `system_upgrader`'s registry: the upgradable system programs, none with an upgrade pending.
@@ -347,5 +353,38 @@ mod tests {
             .unwrap();
             assert!(!header.immutable);
         }
+    }
+
+    #[test]
+    fn genesis_seeds_the_signature_program_immutable_and_unregistered() {
+        let state = initial_state();
+        let signature = lee_core::signing_key::signature_program_id();
+        assert_eq!(
+            state.get_program_image_id(signature),
+            Some(programs::signature_program().id())
+        );
+        let header = lee_core::program::ProgramHeader::from_loader_actor_state(
+            state
+                .get_account_by_id(signature)
+                .data
+                .actor_state(lee_core::program::PROGRAM_LOADER_ACCOUNT_ID),
+        )
+        .unwrap();
+        assert!(header.immutable);
+        let mirror = lee_core::program::immutable_mirror_commitment(signature, &header);
+        assert!(state.get_proof_for_commitment(&mirror).is_some());
+        let registry = system_upgrader_core::Registry::from_bytes(
+            state
+                .get_account_by_id(system_upgrader_core::registry_account_id())
+                .data
+                .actor_state(system_upgrader_core::SYSTEM_UPGRADER_ACCOUNT_ID),
+        )
+        .unwrap();
+        assert_eq!(
+            registry
+                .programs
+                .get(&lee_core::signing_key::SIGNATURE_PROGRAM_NAME),
+            None
+        );
     }
 }

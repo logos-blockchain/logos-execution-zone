@@ -33,6 +33,7 @@ pub use logos_blockchain_zone_sdk::{
     key_management_system_service::keys::Ed25519PublicKey,
 };
 use mempool::MemPool;
+pub use mempool::Rejected;
 use num_bigint::BigUint;
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
@@ -76,6 +77,11 @@ pub mod pending;
 pub mod release_finality;
 pub mod storage;
 pub mod system_approvals;
+
+/// How many execution gas units one storage gas unit counts for in priority: the ratio of the
+/// per-block caps, rounded up, so each budget weighs by how scarce it is.
+const STOR_GAS_WEIGHT: u64 =
+    fee_core::market::MAX_GAS_EXEC.div_ceil(fee_core::market::MAX_GAS_STOR);
 
 /// File in a sequencer home holding the Ed25519 key the node signs its channel inscriptions with,
 /// which is the key its stake accredits.
@@ -145,7 +151,7 @@ impl DeclaredGasBudget {
 }
 
 /// The origin of a transaction.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum TransactionOrigin {
     /// Basic transactions submitted by users via RPC.
     User,
@@ -187,9 +193,8 @@ pub struct SequencerCore<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorT
     /// Two-tier chain state: production builds on its head; the publisher's
     /// `on_follow` sink feeds adopted/orphaned/finalized peer blocks into it.
     chain: Arc<Mutex<ChainState>>,
-    mempool: MemPool<(TransactionOrigin, LeeTransaction)>,
-    /// Which transaction holds each pending `(account, nonce)` slot.
-    pending: Box<pending::PendingIndex>,
+    /// Ordered by tip per declared gas, one lane per signer's nonce sequence.
+    mempool: SequencerMemPool,
     sequencer_config: SequencerConfig,
     /// Signs this node's approval of a slash.
     channel_signing_key: Ed25519Key,
@@ -241,7 +246,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     )]
     pub async fn new(
         config: SequencerConfig,
-        mempool: MemPool<(TransactionOrigin, LeeTransaction)>,
+        mempool: SequencerMemPool,
         chain: ChainState,
         finalized_config: MsgId,
         channel_signing_key: Ed25519Key,
@@ -286,7 +291,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             channel_id,
             chain: Arc::new(Mutex::new(chain)),
             mempool,
-            pending: Box::new(pending::PendingIndex::new(config.mempool_max_per_account)),
             stake_config: StakeConfigUpdate::default(),
             storage_ref,
             bedrock_pool_ref,
@@ -522,6 +526,10 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         log_unmatched_withdrawals(&unmatched_withdrawals);
 
         self.resubmit_orphaned(resubmit_txs);
+        if moved_head {
+            self.prune_mempool().await;
+            self.expire_mempool();
+        }
 
         self.finalized_config = *finalized_config;
         self.forget_dropped_deposits().await;
@@ -533,30 +541,43 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         }
     }
 
-    /// Returns orphaned user txs to the mempool so the next on-turn production
-    /// re-includes them on the new head.
-    ///
-    /// TODO: a full mempool still drops the transaction; a durable resubmit
-    /// queue is a follow-up.
+    /// Drops pending txs a nonce of which the head already used: one a peer's block included, or
+    /// another at its nonce. Orphaned ones are given back first, so a reorg loses none.
+    async fn prune_mempool(&mut self) {
+        let chain = self.chain.lock().await;
+        let state = chain.head_state();
+        let stale = self.mempool.prune(|lane| match lane {
+            Lane::Account(account_id) => state
+                .get_account_by_id_ref(*account_id)
+                .map_or(0, |account| account.nonce.0),
+            Lane::Nullifier(nullifier) => u128::from(state.is_spent(nullifier)),
+        });
+        self.mempool
+            .recheck_waiting(|(_, tx)| awaits_nonces(state, tx));
+        drop(chain);
+        for (_, tx) in stale {
+            debug!(tx_hash = %tx.hash(), "Dropping a pending transaction the head already used a nonce or nullifier of");
+            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                sequencer_core_metrics::DropReason::Stale,
+            );
+        }
+    }
+
+    fn expire_mempool(&mut self) {
+        for (_, expired) in self.mempool.expire(self.sequencer_config.mempool_ttl) {
+            debug!(tx_hash = %expired.hash(), "Dropping a pending transaction past the mempool TTL");
+            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                sequencer_core_metrics::DropReason::Expired,
+            );
+        }
+    }
+
+    /// Gives orphaned user txs back to the mempool, replacing any pending tx at their nonces, so
+    /// the next on-turn production re-includes them on the new head. They were included once,
+    /// so they go back past the size bound rather than being dropped.
     fn resubmit_orphaned(&mut self, txs: Vec<LeeTransaction>) {
-        for tx in txs {
-            let tx_hash = tx.hash();
-            match self
-                .mempool
-                .handle()
-                .try_push((TransactionOrigin::User, tx.clone()))
-            {
-                // Its slots may have been freed once it was included.
-                Ok(()) => self.record_pending(&tx),
-                Err(err) => {
-                    self.pending.remove(&tx);
-                    warn!(
-                        %tx_hash,
-                        error = format_args!("{:#}", anyhow!(err)),
-                        "Dropping orphaned transaction on resubmit"
-                    );
-                }
-            }
+        for tx in txs.into_iter().rev() {
+            self.give_back(TransactionOrigin::User, tx);
         }
     }
 
@@ -789,7 +810,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         if publish_res.is_err() {
             // Nothing was inscribed, so the block's transactions go back in front.
             for (origin, tx) in mempool_transactions.into_iter().rev() {
-                self.mempool.push_front((origin, tx));
+                self.give_back(origin, tx);
             }
         }
         let outcome = match publish_res {
@@ -919,7 +940,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         });
         // Nothing was inscribed, so the block's transactions go back in front.
         for (origin, tx) in mempool_transactions.into_iter().rev() {
-            self.mempool.push_front((origin, tx));
+            self.give_back(origin, tx);
         }
 
         let observed_deposits = std::mem::take(&mut self.observed_deposits);
@@ -1224,33 +1245,26 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         }
     }
 
+    /// Builds a block, giving back what it took from the mempool if it fails.
     async fn build_block_from_mempool(&mut self) -> Result<BlockWithMeta> {
-        let mut taken = Taken::default();
+        let mut taken = Vec::new();
         let built = self.build_block_from(&mut taken).await;
-        let Taken {
-            popped,
-            requeued,
-            included,
-        } = taken;
-        let included_hashes: HashSet<_> = included.iter().map(|(_, tx)| tx.hash()).collect();
-        for tx in popped {
-            let tx_hash = tx.hash();
-            if !included_hashes.contains(&tx_hash) && !requeued.contains(&tx_hash) {
-                self.pending.remove(&tx);
-            }
-        }
         if built.is_err() {
-            // No block was built, so what it would have included goes back in front, still holding
-            // its slots.
-            for (origin, tx) in included.into_iter().rev() {
-                self.mempool.push_front((origin, tx));
+            for (origin, tx) in taken.into_iter().rev() {
+                self.give_back(origin, tx);
             }
         }
         built
     }
 
-    async fn build_block_from(&mut self, taken: &mut Taken) -> Result<BlockWithMeta> {
+    /// Builds a block, collecting in `taken` the mempool transactions it includes.
+    async fn build_block_from(
+        &mut self,
+        taken: &mut Vec<(TransactionOrigin, LeeTransaction)>,
+    ) -> Result<BlockWithMeta> {
         let now = Instant::now();
+        self.expire_mempool();
+        self.mempool.unpark();
 
         // Build on the head: its tip is the parent, its state the validation
         // base.
@@ -1276,9 +1290,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
 
             (prev, height, chain.head_state().clone(), parent)
         };
-
-        // Slots below the head nonce were filled by included transactions.
-        self.pending.prune(&working_state);
 
         // A Slash executes against the head config, so it is proposed from it.
         let slash_txs = match committee_discovery::read_config(&working_state) {
@@ -1351,7 +1362,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             !extract_bridge_deposit_recipient(tx).is_some_and(is_restricted_recipient)
         });
         let mut pinned_deposit_notes = Vec::new();
-        let mut deferred_withdrawals = Vec::new();
 
         let max_block_size = usize::try_from(
             committee_discovery::channel_params(&working_state)
@@ -1401,10 +1411,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .collect();
 
         sequencer_core_metrics::record_mempool_size(self.mempool.len());
-        // Everything drained from the store first, then user work. `from_store`
-        // is not the same as a `Sequencer` origin: it says the transaction has a
-        // record behind it and so needs no requeue, where the origin only says
-        // it was not submitted by a user.
+        // Everything drained from the store first, then user work. Only a mempool
+        // transaction has a `ticket`: one drained from the store has a record behind
+        // it and so needs no requeue, whatever its origin.
         // `system_upgrader` changes in the mempool, returned by a reorg, wait for the one slot
         // before the fee.
         let mut upgrade_candidates = Vec::new();
@@ -1418,20 +1427,21 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .checked_div(2)
             .expect("the divisor is not zero");
         let loop_start = Instant::now();
-        while let Some((origin, tx, from_store)) = pending_from_store
+        while let Some((origin, tx, ticket)) = pending_from_store
             .pop_front()
-            .map(|tx| (TransactionOrigin::Sequencer, tx, true))
+            .map(|tx| (TransactionOrigin::Sequencer, tx, None))
             .or_else(|| {
+                // One ahead of its signers' nonces waits, holding its lanes, for the gap to fill.
                 (loop_start.elapsed() < budget)
-                    .then(|| self.mempool.pop())
+                    .then(|| {
+                        self.mempool
+                            .pop_unless(|(_, tx)| awaits_nonces(&working_state, tx))
+                    })
                     .flatten()
-                    .map(|(origin, tx)| (origin, tx, false))
+                    .map(|((origin, tx), ticket)| (origin, tx, Some(ticket)))
             })
         {
             let tx_hash = tx.hash();
-            if !from_store {
-                taken.popped.push(tx.clone());
-            }
 
             if common::system_upgrades::is_system_upgrader_tx(&tx) {
                 upgrade_candidates.push((origin, tx));
@@ -1450,7 +1460,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             // A block pinning deposits publishes on an explicit parent, which
             // cannot carry withdrawals.
             if !pinned_deposit_notes.is_empty() && extract_bridge_withdraw_data(&tx).is_some() {
-                deferred_withdrawals.push((origin, tx));
+                if let Some(ticket) = ticket {
+                    self.defer(origin, tx, ticket);
+                }
                 continue;
             }
 
@@ -1465,82 +1477,15 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 continue;
             }
 
-            let temp_valid_transactions = [
-                valid_transactions.as_slice(),
-                std::slice::from_ref(&tx),
-                trailing.as_slice(),
-            ]
-            .concat();
-            let temp_hashable_data = HashableBlockData {
-                block_id: new_block_height,
-                transactions: temp_valid_transactions,
-                prev_block_hash,
-                timestamp: new_block_timestamp,
-                // Receipts are fixed-size, so placeholders size them exactly: one for this
-                // transaction and one for the reserved `system_upgrader` slot, if any.
-                receipts: receipts
-                    .iter()
-                    .copied()
-                    .chain(reserved_receipts(&trailing))
-                    .collect(),
-            };
-
-            let block_size = borsh::to_vec(&temp_hashable_data)
-                .context("Failed to serialize block for size check")?
-                .len();
-
-            if block_size > max_block_size {
-                // Would a block carrying nothing but this still be too big? Then
-                // it does not fit in any block and deferring it defers it for
-                // ever. A deferred transaction is at the head of the queue every
-                // turn, so breaking here would stop production reaching anything
-                // behind it, including the whole mempool, permanently. Give up on
-                // it instead.
-                //
-                // Measured on its own rather than from `block_size`, which also
-                // counts whatever this block already holds: a transaction that
-                // merely does not fit *today* is the ordinary deferral below.
-                if !Self::fits_in_an_empty_block(
-                    &tx,
-                    &trailing,
-                    max_block_size,
-                    new_block_height,
-                    prev_block_hash,
-                    new_block_timestamp,
-                )? {
-                    warn!(
-                        %tx_hash,
-                        max_block_size,
-                        "Transaction cannot fit in any block, giving up on it rather than stalling \
-                         production"
-                    );
-                    continue;
-                }
-
-                warn!(
-                    %tx_hash,
-                    block_size,
-                    max_block_size,
-                    "Transaction deferred to next block: it would exceed the block size limit"
-                );
-                // Anything drained from the store needs no requeue: its record
-                // stays there and is drained again on the next turn.
-                if !from_store {
-                    taken.requeued.insert(tx_hash);
-                    self.mempool.push_front((origin, tx));
-                }
-                break;
-            }
-
-            // Declared-gas pre-screen: a charged transaction whose signed
-            // limits do not fit this block's remaining budget is deferred with
-            // nothing executed, mirroring the size deferral above — unless they
-            // exceed the caps outright, in which case it fits no budget and is
-            // dropped rather than deferred for ever (the RPC door screens these
-            // out, but gossip ingest does not). One that does not even classify
-            // (an unserializable transaction) falls through: the settlement
-            // below rejects it and it is dropped like any other failed
-            // application.
+            // Declared-gas pre-screen, before the size check that serializes the
+            // whole block: a charged transaction whose signed limits do not fit
+            // this block's remaining budget is deferred with nothing executed —
+            // unless they exceed the caps outright, in which case it fits no
+            // budget and is dropped rather than deferred for ever (the RPC door
+            // screens these out, but gossip ingest does not). One that does not
+            // even classify (an unserializable transaction) falls through: the
+            // settlement below rejects it and it is dropped like any other
+            // failed application.
             let charged_view = match chain_state::classify::classify(&tx, false) {
                 Ok(chain_state::classify::FeeClass::Charged(view)) => Some(view),
                 Ok(chain_state::classify::FeeClass::Exempt) | Err(_) => None,
@@ -1570,12 +1515,76 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                      gas caps"
                 );
                 // Anything drained from the store needs no requeue: its record
-                // stays there and is drained again on the next turn.
-                if !from_store {
-                    taken.requeued.insert(tx_hash);
-                    self.mempool.push_front((origin, tx));
+                // stays there and is drained again on the next turn. Smaller ones
+                // behind it may still fit, so the block keeps filling.
+                if let Some(ticket) = ticket {
+                    self.defer(origin, tx, ticket);
                 }
-                break;
+                continue;
+            }
+
+            let temp_valid_transactions = [
+                valid_transactions.as_slice(),
+                std::slice::from_ref(&tx),
+                trailing.as_slice(),
+            ]
+            .concat();
+            let temp_hashable_data = HashableBlockData {
+                block_id: new_block_height,
+                transactions: temp_valid_transactions,
+                prev_block_hash,
+                timestamp: new_block_timestamp,
+                // Receipts are fixed-size, so placeholders size them exactly: one for this
+                // transaction and one for the reserved `system_upgrader` slot, if any.
+                receipts: receipts
+                    .iter()
+                    .copied()
+                    .chain(reserved_receipts(&trailing))
+                    .collect(),
+            };
+
+            let block_size = borsh::to_vec(&temp_hashable_data)
+                .expect("Autoderived borsh serialization failure")
+                .len();
+
+            if block_size > max_block_size {
+                // Would a block carrying nothing but this still be too big? Then
+                // it does not fit in any block and deferring it defers it for
+                // ever, coming back first every turn. Give up on it instead.
+                //
+                // Measured on its own rather than from `block_size`, which also
+                // counts whatever this block already holds: a transaction that
+                // merely does not fit *today* is the ordinary deferral below.
+                if !Self::fits_in_an_empty_block(
+                    &tx,
+                    &trailing,
+                    max_block_size,
+                    new_block_height,
+                    prev_block_hash,
+                    new_block_timestamp,
+                ) {
+                    warn!(
+                        %tx_hash,
+                        max_block_size,
+                        "Transaction cannot fit in any block, giving up on it rather than stalling \
+                         production"
+                    );
+                    continue;
+                }
+
+                warn!(
+                    %tx_hash,
+                    block_size,
+                    max_block_size,
+                    "Transaction deferred to next block: it would exceed the block size limit"
+                );
+                // Anything drained from the store needs no requeue: its record
+                // stays there and is drained again on the next turn. Smaller ones
+                // behind it may still fit, so the block keeps filling.
+                if let Some(ticket) = ticket {
+                    self.defer(origin, tx, ticket);
+                }
+                continue;
             }
 
             let before_tx_apply = Instant::now();
@@ -1633,8 +1642,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     sequencer_core_metrics::ApplyStatus::Applied,
                     before_tx_apply.elapsed(),
                 );
-                if !from_store {
-                    taken.included.push((origin, tx.clone()));
+                if ticket.is_some() {
+                    taken.push((origin, tx.clone()));
                 }
                 if let Some(notes) = pins.remove(&tx_hash) {
                     pinned_deposit_notes.extend(notes);
@@ -1654,10 +1663,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             if valid_transactions.len() >= self.sequencer_config.max_num_tx_in_block {
                 break;
             }
-        }
-        for (origin, tx) in deferred_withdrawals.into_iter().rev() {
-            taken.requeued.insert(tx.hash());
-            self.mempool.push_front((origin, tx));
         }
 
         // At most one `system_upgrader` transaction, directly before the fee: the due `Apply`
@@ -1697,7 +1702,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     .chain([TransactionReceipt::EXEMPT])
                     .collect(),
             })
-            .context("Failed to serialize block for size check")?
+            .expect("Autoderived borsh serialization failure")
             .len();
             if block_size > max_block_size {
                 warn!(
@@ -1705,8 +1710,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     "system_upgrader transaction deferred: block is full"
                 );
                 if !matches!(origin, TransactionOrigin::Sequencer) {
-                    taken.requeued.insert(tx.hash());
-                    self.mempool.push_front((origin, tx));
+                    self.give_back(origin, tx);
                 }
                 continue;
             }
@@ -1723,7 +1727,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             ) {
                 receipts.push(receipt);
                 if !matches!(origin, TransactionOrigin::Sequencer) {
-                    taken.included.push((origin, tx.clone()));
+                    taken.push((origin, tx.clone()));
                 }
                 valid_transactions.push(tx);
                 break;
@@ -1738,8 +1742,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         }
         for (origin, tx, _) in candidates {
             if !matches!(origin, TransactionOrigin::Sequencer) {
-                taken.requeued.insert(tx.hash());
-                self.mempool.push_front((origin, tx));
+                self.give_back(origin, tx);
             }
         }
         #[cfg(test)]
@@ -1799,7 +1802,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             block,
             withdrawals,
             parent,
-            mempool_transactions: taken.included.clone(),
+            mempool_transactions: std::mem::take(taken),
             pinned_deposit_notes,
         })
     }
@@ -1823,12 +1826,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     /// transaction's replay check, then the fee screen and the signers' authentication (against
     /// pending keys ahead of the head), then the slots, and a new one's proof, which its
     /// signatures do not cover.
-    /// Admits nothing: [`Self::record_pending`] does, once the transaction is in the mempool.
-    pub async fn admit(
-        &mut self,
-        tx: &LeeTransaction,
-    ) -> Result<pending::Admission, AdmissionError> {
-        {
+    /// Admits nothing: the mempool does, once it takes the transaction.
+    pub async fn admit(&self, tx: &LeeTransaction) -> Result<pending::Admission, AdmissionError> {
+        let admission = {
             let chain = self.chain.lock().await;
             let state = chain.head_state();
             // First, so a replay is refused as one however its proof or fee was altered.
@@ -1837,11 +1837,16 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     .map_err(AdmissionError::AlreadySeen)?;
             }
             fees::screen(tx, state)?;
-            self.pending.prune_signers(tx, state);
-            let pending = &self.pending;
-            tx.authenticate_at_head(state, |account, nonce| pending.key_at(account, nonce))?;
-        }
-        let admission = self.pending.check(tx)?;
+            tx.authenticate_at_head(state, |account, nonce| {
+                pending::key_at(&self.mempool, account, nonce)
+            })?;
+            pending::check(
+                &self.mempool,
+                tx,
+                state,
+                self.sequencer_config.mempool_max_per_account,
+            )?
+        };
         if admission == pending::Admission::New
             && let LeeTransaction::PrivacyPreserving(tx) = tx
             && !tx.has_valid_proof()
@@ -1851,10 +1856,55 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         Ok(admission)
     }
 
-    /// Records the slots of a transaction now in the mempool.
-    pub fn record_pending(&mut self, tx: &LeeTransaction) {
-        self.pending.insert(tx);
-        sequencer_core_metrics::record_mempool_pending_slots(self.pending.len());
+    /// Puts a mempool transaction this block leaves for a later one back where it stood, keeping
+    /// its place in the tip order and its age.
+    fn defer(&mut self, origin: TransactionOrigin, tx: LeeTransaction, ticket: mempool::Ticket) {
+        if let Err((_, tx)) = self.mempool.defer((origin, tx), ticket) {
+            warn!(
+                tx_hash = %tx.hash(),
+                "Dropping a deferred transaction another took the nonces of"
+            );
+        }
+    }
+
+    /// Gives a transaction back to the mempool, logging what that drops.
+    fn give_back(&mut self, origin: TransactionOrigin, tx: LeeTransaction) {
+        match self.mempool.give_back((origin, tx)) {
+            Ok(replaced) => {
+                for (_, dropped) in replaced {
+                    warn!(
+                        tx_hash = %dropped.hash(),
+                        "Dropping a pending transaction a given back one replaces"
+                    );
+                    sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                        sequencer_core_metrics::DropReason::Replaced,
+                    );
+                }
+            }
+            Err((_, tx)) => warn!(
+                tx_hash = %tx.hash(),
+                "Dropping a given back transaction whose nonces would deadlock pending ones"
+            ),
+        }
+    }
+
+    /// Adds an admitted transaction to the mempool, logging what it evicts.
+    pub fn admit_to_mempool(
+        &mut self,
+        origin: TransactionOrigin,
+        tx: LeeTransaction,
+    ) -> Result<(), Rejected> {
+        if let Some((_, evicted)) = self.mempool.insert((origin, tx))? {
+            debug!(tx_hash = %evicted.hash(), "Evicting a pending transaction from a full mempool");
+            sequencer_core_metrics::increment_mempool_dropped_transactions_total(
+                sequencer_core_metrics::DropReason::Evicted,
+            );
+        }
+        Ok(())
+    }
+
+    pub const fn mempool_mut(&mut self) -> &mut SequencerMemPool {
+        &mut self.mempool
     }
 
     #[must_use]
@@ -1965,7 +2015,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         block_id: u64,
         prev_block_hash: HashType,
         timestamp: u64,
-    ) -> Result<bool> {
+    ) -> bool {
         let alone = HashableBlockData {
             receipts: reserved_receipts(system_txs).collect(),
             block_id,
@@ -1974,9 +2024,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             timestamp,
         };
         let size = borsh::to_vec(&alone)
-            .context("Failed to serialize block for size check")?
+            .expect("Autoderived borsh serialization failure")
             .len();
-        Ok(size <= max_block_size)
+        size <= max_block_size
     }
 
     /// Shared handle to the two-tier follow state, for tests to drive the
@@ -2045,15 +2095,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     }
 }
 
-/// What a block build takes from the mempool: every transaction popped, those put back, and those
-/// the block includes.
-#[derive(Default)]
-struct Taken {
-    popped: Vec<LeeTransaction>,
-    requeued: HashSet<HashType>,
-    included: Vec<(TransactionOrigin, LeeTransaction)>,
-}
-
 struct BlockWithMeta {
     block: Block,
     withdrawals: Vec<WithdrawArg>,
@@ -2068,6 +2109,18 @@ struct BlockWithMeta {
 
 /// Why a publish, pinned or not, did not go out.
 type PublishError = kameo::error::SendError<(), sequencer_bedrock_actor::error::Error>;
+
+/// The sequencer's mempool: ordered by tip per declared gas, one lane per
+/// signer, slotted by nonce.
+pub type SequencerMemPool = MemPool<(TransactionOrigin, LeeTransaction), u128, Lane, u128>;
+
+/// A mempool lane: an account's nonce sequence, or a nullifier, which a single slot lets only one
+/// pending transaction spend.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Lane {
+    Account(AccountId),
+    Nullifier(lee_core::Nullifier),
+}
 
 /// A turn given up because the channel moved under the block while it was
 /// being built.
@@ -2088,6 +2141,92 @@ fn retain_on_branch(
                 .iter()
                 .all(|note| channel_notes.contains(&note.note_id))
     });
+}
+
+#[must_use]
+pub fn new_mempool(max_size: usize, eviction_bump_percent: u64) -> SequencerMemPool {
+    MemPool::new(
+        max_size,
+        |(_, tx)| priority(tx),
+        |(_, tx)| lane_slots(tx),
+        |new, old, bump_percent| outbids(*new, *old, bump_percent),
+        eviction_bump_percent,
+    )
+}
+
+/// Whether a priority clears the one it would evict by `bump_percent`.
+fn outbids(new: u128, old: u128, bump_percent: u64) -> bool {
+    let bump = old
+        .checked_div(100)
+        .expect("nonzero divisor")
+        .saturating_mul(u128::from(bump_percent));
+    new > old && new >= old.saturating_add(bump)
+}
+
+/// Tip per declared gas, storage weighted by [`STOR_GAS_WEIGHT`], as a 64.64 fixed-point number.
+fn tip_per_gas(tip: u64, gas_limit: u64, gas_stor: u64) -> u128 {
+    let gas = u128::from(gas_stor)
+        .saturating_mul(u128::from(STOR_GAS_WEIGHT))
+        .saturating_add(u128::from(gas_limit));
+    u128::from(tip)
+        .checked_shl(64)
+        .and_then(|tip| tip.checked_div(gas.max(1)))
+        .expect("a u64 shifted by 64 fits u128 and the divisor is nonzero")
+}
+
+/// The order the mempool pops a transaction in, highest first: its tip per
+/// declared gas; zero for exempt or unclassifiable ones.
+fn priority(tx: &LeeTransaction) -> u128 {
+    match chain_state::classify::classify(tx, false) {
+        Ok(chain_state::classify::FeeClass::Charged(view)) => {
+            tip_per_gas(view.tip(), view.gas_limit(), view.gas_stor())
+        }
+        Ok(chain_state::classify::FeeClass::Exempt) | Err(_) => 0,
+    }
+}
+
+/// The nonce each signer, a co-signing payer included, signs a transaction at. A private tx
+/// signs for its public accounts the same way; a purely private one has none.
+fn nonce_slots(tx: &LeeTransaction) -> Vec<(AccountId, u128)> {
+    let nonces = match tx {
+        LeeTransaction::Public(tx) => &tx.message().nonces,
+        LeeTransaction::PrivacyPreserving(tx) => &tx.message().nonces,
+    };
+    nonces.iter().map(|(id, nonce)| (*id, nonce.0)).collect()
+}
+
+/// The lane slots of a transaction: each signer's at its nonce, and each nullifier it spends at 0.
+pub(crate) fn lane_slots(tx: &LeeTransaction) -> Vec<(Lane, u128)> {
+    let mut slots: Vec<(Lane, u128)> = nonce_slots(tx)
+        .into_iter()
+        .map(|(account, nonce)| (Lane::Account(account), nonce))
+        .collect();
+    if let LeeTransaction::PrivacyPreserving(tx) = tx {
+        for (nullifier, _) in tx.message().execution.nullifiers() {
+            let slot = (Lane::Nullifier(nullifier), 0);
+            if !slots.contains(&slot) {
+                slots.push(slot);
+            }
+        }
+    }
+    slots
+}
+
+/// Whether a transaction signs at a nonce one of its accounts has not reached yet, and at none
+/// one has passed: it waits for the gap to fill rather than fails.
+fn awaits_nonces(state: &lee::V03State, tx: &LeeTransaction) -> bool {
+    let mut ahead = false;
+    for (account_id, nonce) in nonce_slots(tx) {
+        let current = state
+            .get_account_by_id_ref(account_id)
+            .map_or(0, |account| account.nonce.0);
+        match nonce.cmp(&current) {
+            std::cmp::Ordering::Less => return false,
+            std::cmp::Ordering::Greater => ahead = true,
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+    ahead
 }
 
 /// Whether `deposit_op_id`'s mint is already reflected in `state` — the bridge

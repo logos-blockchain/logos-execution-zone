@@ -121,11 +121,7 @@ impl V03State {
     #[must_use]
     pub fn with_programs(mut self, programs: impl IntoIterator<Item = Program>) -> Self {
         for program in programs {
-            self.insert_program_at(
-                AccountId::from_builtin_program(program.id()),
-                &program,
-                true,
-            );
+            self.insert_program_at(AccountId::for_test_program(program.id()), &program, true);
         }
         self
     }

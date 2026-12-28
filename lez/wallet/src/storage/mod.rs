@@ -404,6 +404,77 @@ mod tests {
     }
 
     #[test]
+    fn a_program_keyed_pda_entry_is_dropped_and_its_group_kept() {
+        use key_protocol::key_management::group_key_holder::GroupKeyHolder;
+        use lee_core::{PrivateAccountKind, program::PdaSeed};
+
+        use crate::storage::key_chain::{SharedAccountDerivation, SharedAccountEntry};
+
+        let (mut storage, _) = Storage::new();
+        let group_label = Label::new("group");
+        let holder = GroupKeyHolder::new();
+        storage
+            .key_chain_mut()
+            .insert_group_key_holder(group_label.clone(), holder.clone(), true);
+
+        let actor = lee::AccountId::new([9; 32]);
+        let seed = PdaSeed::new([7; 32]);
+        let pda_id = lee::AccountId::new([1; 32]);
+        storage.key_chain_mut().insert_shared_private_account(
+            pda_id,
+            SharedAccountEntry {
+                group_label: group_label.clone(),
+                derivation: SharedAccountDerivation::Pda { seed, actor },
+                kind: PrivateAccountKind::Pda {
+                    account_id: actor,
+                    seed,
+                },
+                account: lee::Account::default(),
+            },
+        );
+        let regular_id = lee::AccountId::new([2; 32]);
+        let regular = SharedAccountEntry {
+            group_label: group_label.clone(),
+            derivation: SharedAccountDerivation::Regular {
+                derivation_id: [3; 32],
+            },
+            kind: PrivateAccountKind::Regular,
+            account: lee::Account::default(),
+        };
+        storage
+            .key_chain_mut()
+            .insert_shared_private_account(regular_id, regular.clone());
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let storage_path = temp_dir.path().join("storage.json");
+        storage.save_to_path(&storage_path, None).unwrap();
+
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&storage_path).unwrap()).unwrap();
+        let derivation =
+            file["key_chain"]["shared_private_accounts"][pda_id.to_string()]["derivation"]["Pda"]
+                .as_object_mut()
+                .unwrap();
+        assert!(derivation.remove("actor").is_some());
+        derivation.insert(
+            "program_id".to_owned(),
+            serde_json::to_value([9_u32; 8]).unwrap(),
+        );
+        std::fs::write(&storage_path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+        let (loaded, _) = Storage::from_path(&storage_path, "").unwrap();
+        assert!(loaded.key_chain().shared_private_account(pda_id).is_none());
+        assert_eq!(
+            loaded.key_chain().shared_private_account(regular_id),
+            Some(&regular)
+        );
+        assert_eq!(
+            loaded.key_chain().group_key_holder(&group_label),
+            Some(&holder)
+        );
+    }
+
+    #[test]
     fn rewinding_hands_back_a_skipped_history_and_leaves_a_whole_one() {
         let (mut storage, _) = Storage::new();
         storage.set_last_synced_block(42);

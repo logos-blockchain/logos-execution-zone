@@ -29,7 +29,7 @@ pub use fees::{DeclaredFee, DryRunReport, FeeParams, PrivateFee};
 use futures::TryFutureExt as _;
 use key_protocol::key_management::key_tree::chain_index::ChainIndex;
 use lee::{
-    Account, AccountId, EncryptedNote, PredictedCrossMessages, Presenter, Presenting,
+    Account, AccountId, BoundaryStep, EncryptedNote, PredictedCrossMessages, Presenter, Presenting,
     PrivacyPreservingTransaction, ProgramId, ProvingInput, PublicExecutionContext, PublicationMode,
     PublicationsPage, Recipient, RecipientEncryption, SenderPresentation, Simulation,
     privacy_preserving_transaction::{
@@ -46,7 +46,7 @@ use lee_core::{
     execution_state::{Authority, TransactionEntry},
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::{MessageBody, MessageData, PROGRAM_LOADER_ACCOUNT_ID, Publication},
-    signing_key::{KeyType, SigningKeyState, signature_program_id},
+    signing_key::{KeyType, RotationCount, SignatureState, SigningKeyState, signature_program_id},
 };
 /// The fee quote a [`WalletSequencerClient`] returns.
 pub use sequencer_service_rpc::FeeStateQuote;
@@ -992,7 +992,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         &mut self,
         group_name: Label,
         pda_seed: lee_core::program::PdaSeed,
-        program_id: lee_core::program::ProgramId,
+        actor: AccountId,
     ) -> Result<SharedAccountInfo> {
         let holder = self
             .storage
@@ -1000,15 +1000,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             .group_key_holder(&group_name)
             .context(format!("Group '{group_name}' not found"))?;
 
-        let keys = holder.derive_keys_for_pda(&program_id, &pda_seed);
+        let keys = holder.derive_keys_for_pda(&actor, &pda_seed);
         let npk = keys.generate_nullifier_public_key();
         let vpk = keys.generate_viewing_public_key();
-        let account_id = AccountId::for_private_pda(
-            &AccountId::from_builtin_program(program_id),
-            &pda_seed,
-            &npk,
-            &vpk,
-        );
+        let account_id = AccountId::for_private_pda(&actor, &pda_seed, &npk, &vpk);
 
         let joined = !self
             .storage
@@ -1018,10 +1013,10 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             group_label: group_name,
             derivation: SharedAccountDerivation::Pda {
                 seed: pda_seed,
-                program_id,
+                actor,
             },
             kind: lee_core::PrivateAccountKind::Pda {
-                account_id: AccountId::from_builtin_program(program_id),
+                account_id: actor,
                 seed: pda_seed,
             },
             account: Account::default(),
@@ -1321,22 +1316,33 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         self.storage.key_chain().pub_account_initial_key(account_id)
     }
 
-    /// The type of a public account's current key: its stored key's, or the initial type for an
-    /// account that has not signed yet.
-    pub async fn current_key_type(&self, account_id: AccountId) -> Result<KeyType> {
+    /// A public account's stored signature state: its key and rotation count, if a key was ever
+    /// set.
+    pub(crate) async fn stored_signature_state(
+        &self,
+        account_id: AccountId,
+    ) -> Result<Option<SignatureState>> {
         let Some(account) = self
             .get_account_view(Actor::new(account_id, signature_program_id()))
             .await?
         else {
-            return Ok(INITIAL_KEY_TYPE);
+            return Ok(None);
         };
-        let stored = account.data.actor_state(signature_program_id());
-        if stored.is_empty() {
-            return Ok(INITIAL_KEY_TYPE);
-        }
-        Ok(SigningKeyState::decode(stored)
-            .context("The account's stored key does not decode")?
-            .key_type)
+        SignatureState::stored(account.data.actor_state(signature_program_id()))
+            .context("The account's signature state does not decode")
+    }
+
+    /// The type of a held public account's current key and the rotation count it is derived at.
+    pub async fn current_signing_key(
+        &self,
+        account_id: AccountId,
+    ) -> Result<(KeyType, RotationCount)> {
+        Ok(self
+            .stored_signature_state(account_id)
+            .await?
+            .map_or((INITIAL_KEY_TYPE, RotationCount(0)), |state| {
+                (state.key.key_type, state.rotation_count)
+            }))
     }
 
     #[must_use]
@@ -1932,6 +1938,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             // Given cross messages stand in for the simulation; the public part is priced free.
             Some(_) => (input, simulation, programs, 0),
         };
+        let signers = acc_manager.signers();
         let run_unproven = async |input: ProvingInput, present| {
             let (present, choose_publications) =
                 present_and_publish(present, seals.clone(), clear_messages.clone());
@@ -1957,6 +1964,11 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 ),
             })
             .await
+            .map(|output| {
+                let output = output?;
+                refuse_rotating_a_signer(&output.execution.boundary, &signers)?;
+                Ok::<_, lee::error::LeeError>(output)
+            })
         };
         let run_proven = async |input: ProvingInput, present| {
             let (present, choose_publications) =
@@ -1983,6 +1995,11 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 ),
             })
             .await
+            .map(|proven| {
+                let (output, proof) = proven?;
+                refuse_rotating_a_signer(&output.execution.boundary, &signers)?;
+                Ok::<_, lee::error::LeeError>((output, proof))
+            })
         };
 
         // A public signer's declared fee lies outside the proof, so the transaction is measured
@@ -2100,7 +2117,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 &message,
                 proof,
                 &zone,
-                &acc_manager.signing_keys(&message.nonces),
+                &acc_manager.signing_keys(),
             );
             let tx = PrivacyPreservingTransaction::new(message, witness_set);
             let tx_hash = self
@@ -2184,7 +2201,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 &message,
                 proof,
                 &zone,
-                &acc_manager.signing_keys(&message.nonces),
+                &acc_manager.signing_keys(),
             );
             Ok::<_, ExecutionFailureKind>(PrivacyPreservingTransaction::new(message, witness_set))
         };
@@ -2646,13 +2663,13 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     .map_err(ExecutionFailureKind::SequencerError)?
                     .unwrap_or_default();
                 nonces.insert(payer, account.nonce);
-                let key_type = self
-                    .current_key_type(payer)
+                let (key_type, rotation_count) = self
+                    .current_signing_key(payer)
                     .await
                     .map_err(ExecutionFailureKind::SequencerError)?;
                 (
                     payer,
-                    Some(account_manager::signer(&secret, account.nonce, key_type)),
+                    Some(account_manager::signer(&secret, rotation_count, key_type)),
                     Some(account.data.native_balance().unwrap_or(0)),
                 )
             }
@@ -2738,7 +2755,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         let fee = lee::FeeDeclaration::new(payer, gas_limit, tip, max_fee);
         message.fee = Some(fee);
 
-        let mut signers = acc_manager.signing_keys(&message.nonces);
+        let mut signers = acc_manager.signing_keys();
         signers.extend(co_signer);
         let witness_set =
             lee::public_transaction::WitnessSet::sign(&message, &self.zone().await?, &signers);
@@ -3476,6 +3493,32 @@ fn choose_publications_with(
 }
 
 // The root is one of the transaction's accounts, so it runs with the placement declared for it.
+/// Refuses a transaction that sets the key of one of its own public signers: settlement would
+/// refuse it, since the signer's own rotation would overwrite that key.
+fn refuse_rotating_a_signer(
+    boundary: &[BoundaryStep],
+    signers: &HashSet<AccountId>,
+) -> Result<(), lee::error::LeeError> {
+    let rotated_signer = boundary.iter().find_map(|step| match step {
+        BoundaryStep::PrivateToPublic(delivery)
+            if delivery.envelope.to.program_account_id == signature_program_id()
+                && signers.contains(&delivery.envelope.to.account_id) =>
+        {
+            Some(delivery.envelope.to.account_id)
+        }
+        BoundaryStep::PrivateToPublic(_)
+        | BoundaryStep::PublicToPrivate(_)
+        | BoundaryStep::EndPrivateSubtree
+        | BoundaryStep::EndPublicSubtree => None,
+    });
+    rotated_signer.map_or(Ok(()), |account| {
+        Err(lee::error::LeeError::InvalidInput(format!(
+            "{account} signs this transaction and has its key set by it: settlement refuses a \
+             transaction that rotates one of its own signers"
+        )))
+    })
+}
+
 fn root_actor(accounts: &[AccountMention], root: usize) -> Result<Actor, ExecutionFailureKind> {
     accounts
         .get(root)
@@ -3511,16 +3554,18 @@ mod tests {
         error::{InvalidProgramBehaviorError, LeeError},
         privacy_preserving_transaction::circuit::ProgramCatalog,
         program::Program,
+        signature::INITIAL_KEY_TYPE,
     };
     use lee_core::{
         Commitment, CommitmentPosition, EncryptedNote, EphemeralSecretKey, MembershipProof,
         Nullifier, NullifierPublicKey, PrivateAccountKind, ProgramImageClaim, PublicationMode,
         Recipient, RecipientEncryption, RecoveryBinding,
-        account::{Account, Actor, ActorState},
+        account::{Account, Actor, ActorState, Nonce},
         compute_digest_for_path,
         encryption::ViewingPublicKey,
         native_token::{self, TransferError},
         program::{MessageBody, PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramHeader, Publication},
+        signing_key::{KeyType, RotationCount, SignatureState},
     };
     use program_loader_core::{LoaderActorState as _, MAX_SEGMENT_DATA_LEN, ProgramSegment};
     use sequencer_service_rpc::SequencerClient;
@@ -4147,6 +4192,202 @@ mod tests {
         assert!(submitted.lock().unwrap().is_empty());
     }
 
+    /// A sequencer whose only account is `account` at `nonce`, holding `stored`.
+    fn sequencer_with_key(
+        account: AccountId,
+        nonce: Nonce,
+        stored: SignatureState,
+    ) -> RpcModule<()> {
+        let held = Account {
+            nonce,
+            ..Account::default()
+        }
+        .with_actor_state(
+            lee_core::signing_key::signature_program_id(),
+            stored.encode(),
+        );
+        let mut sequencer = RpcModule::new(());
+        sequencer
+            .register_method("getAccountView", move |params, (), _| {
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Option<Finality>>()?;
+                Ok::<_, ErrorObjectOwned>((actor.account_id == account).then(|| held.clone()))
+            })
+            .unwrap();
+        sequencer
+    }
+
+    /// A sequencer holding only the signature program's header for `image_id`.
+    fn sequencer_with_guest(image_id: lee_core::program::ProgramId) -> RpcModule<()> {
+        use program_loader_core::LoaderActorState as _;
+        let signature = lee_core::signing_key::signature_program_id();
+        let header = Account::default().with_actor_state(
+            lee_core::program::PROGRAM_LOADER_ACCOUNT_ID,
+            lee_core::program::ProgramHeader {
+                image_id,
+                program_first_segment: AccountId::new([1; 32]),
+                immutable: false,
+            }
+            .to_loader_actor_state()
+            .into(),
+        );
+        let mut sequencer = RpcModule::new(());
+        sequencer
+            .register_method("getAccountView", move |params, (), _| {
+                let mut params = params.sequence();
+                let actor = params.next::<Actor>()?;
+                let _finality = params.next::<Option<Finality>>()?;
+                Ok::<_, ErrorObjectOwned>((actor.account_id == signature).then(|| header.clone()))
+            })
+            .unwrap();
+        sequencer
+    }
+
+    fn rotation_error<T: std::fmt::Debug>(result: Result<T, ExecutionFailureKind>) -> String {
+        match result {
+            Err(ExecutionFailureKind::TransactionBuildError(error)) => error.to_string(),
+            other => panic!("expected a refused manual rotation, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn manual_rotation_requires_a_private_fee_payer() {
+        let (wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .manual_rotation(&[AccountId::new([2; 32])], AccountId::new([3; 32]))
+                .await,
+        );
+        assert!(
+            error.contains("private account this wallet holds"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_rotation_refuses_a_stale_guest() {
+        let (mut wallet, _home, _sequencer) = served_wallet(sequencer_with_guest([9; 8])).await;
+        let (payer, _) = wallet.create_new_account_private(None);
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .manual_rotation(&[AccountId::new([2; 32])], payer)
+                .await,
+        );
+        assert!(error.contains("out of date"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn manual_rotation_refuses_an_account_the_wallet_does_not_hold() {
+        let (mut wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        let (payer, _) = wallet.create_new_account_private(None);
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .manual_rotation(&[AccountId::new([2; 32])], payer)
+                .await,
+        );
+        assert!(error.contains("holds no secret"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn manual_rotation_refuses_no_accounts() {
+        let (mut wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        let (payer, _) = wallet.create_new_account_private(None);
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .manual_rotation(&[], payer)
+                .await,
+        );
+        assert!(error.contains("at least one account"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn manual_rotation_refuses_an_account_named_twice() {
+        let (mut wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        let (payer, _) = wallet.create_new_account_private(None);
+        let account = AccountId::new([2; 32]);
+        let error = rotation_error(
+            crate::program_facades::signature::Signature(&wallet)
+                .manual_rotation(&[account, AccountId::new([4; 32]), account], payer)
+                .await,
+        );
+        assert!(error.contains("named twice"), "{error}");
+    }
+
+    #[test]
+    fn a_transaction_setting_one_of_its_signers_keys_is_refused() {
+        let signer = AccountId::new([2; 32]);
+        let other = AccountId::new([4; 32]);
+        let signature = lee_core::signing_key::signature_program_id();
+        let crossing =
+            |to: Actor, step: fn(lee_core::execution_state::Delivery<Actor>) -> BoundaryStep| {
+                step(lee_core::execution_state::Delivery {
+                    envelope: lee_core::program::MessageEnvelope {
+                        from: Actor::new(AccountId::new([9; 32]), signature),
+                        to,
+                        message: Vec::new(),
+                    },
+                    grants: BTreeSet::new(),
+                    pda_seeds: BTreeSet::new(),
+                })
+            };
+        let signers = std::collections::HashSet::from([signer]);
+
+        let error = super::refuse_rotating_a_signer(
+            &[
+                crossing(Actor::new(other, signature), BoundaryStep::PrivateToPublic),
+                crossing(Actor::new(signer, signature), BoundaryStep::PrivateToPublic),
+            ],
+            &signers,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(&signer.to_string()), "{error}");
+
+        for allowed in [
+            crossing(Actor::new(other, signature), BoundaryStep::PrivateToPublic),
+            crossing(Actor::native_balance(signer), BoundaryStep::PrivateToPublic),
+            crossing(Actor::new(signer, signature), BoundaryStep::PublicToPrivate),
+        ] {
+            assert!(super::refuse_rotating_a_signer(&[allowed], &signers).is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_current_key_is_at_the_stored_rotation_count() {
+        let secret = lee::signature::PublicAccountSecret::new([3; 32]);
+        let account = lee::signature::public_account_id(&secret);
+        for rotation_count in [RotationCount(4), RotationCount(6)] {
+            let stored = SignatureState {
+                key: lee::signature::key_state(&secret, KeyType::Schnorr, rotation_count),
+                rotation_count,
+            };
+            let (wallet, _home, _sequencer) =
+                served_wallet(sequencer_with_key(account, Nonce(4), stored)).await;
+
+            assert_eq!(
+                wallet.current_signing_key(account).await.unwrap(),
+                (KeyType::Schnorr, rotation_count)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_account_with_no_stored_key_signs_with_its_initial_key() {
+        let (wallet, _home, _sequencer) =
+            served_wallet(sequencer_with_guest(programs::signature_program().id())).await;
+        assert_eq!(
+            wallet
+                .current_signing_key(AccountId::new([2; 32]))
+                .await
+                .unwrap(),
+            (INITIAL_KEY_TYPE, RotationCount(0))
+        );
+    }
+
     // A wallet holding the key of a funded public account, whose sequencer binds `bound` alone and
     // keeps what it is sent.
     async fn wallet_with_a_public_sender(
@@ -4162,6 +4403,7 @@ mod tests {
         let sender = lee::test_utils::TestSigner::from(&key).account_id();
         let submitted: Arc<Mutex<Vec<LeeTransaction>>> = Arc::default();
         let mut sequencer = RpcModule::new(Arc::clone(&submitted));
+
         sequencer
             .register_method("getRecoveryBinding", move |params, _, _| {
                 let mut params = params.sequence();

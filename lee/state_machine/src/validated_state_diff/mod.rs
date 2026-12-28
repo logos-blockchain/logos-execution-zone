@@ -14,13 +14,13 @@ use lee_core::{
         TransactionEntry, TransitionView, WholeExecution,
     },
     program::{PROGRAM_LOADER_ACCOUNT_ID, Publication, ReceiveInput, TransactionEvent, Transition},
-    signing_key::{SigningKeyState, signature_program_id},
+    signing_key::{SignatureState, SigningKeyState, signature_program_id},
 };
 use public_backend::PublicBackend;
 
 use crate::{
     PublicAccountEvidence, SignedTransaction, V03State, ensure,
-    error::LeeError,
+    error::{InvalidProgramBehaviorError, LeeError},
     privacy_preserving_transaction::{PrivacyPreservingTransaction, circuit::Proof},
     public_transaction::{PublicTransaction, WitnessEntry},
     signature::{authenticate, current_key},
@@ -647,6 +647,21 @@ fn settle(
             changed.then_some((account_id, post))
         })
         .collect();
+    // A signer's key is rotated when the diff is applied, which would overwrite a key a message
+    // set in this transaction.
+    for &(signer, _) in &diff.signers {
+        if let Some(post) = diff.public_diff.get(&signer) {
+            let post = post.data.actor_state(signature_program_id());
+            let unchanged = state.get_account_by_id_ref(signer).map_or_else(
+                || post.is_empty(),
+                |pre| pre.data.actor_state(signature_program_id()) == post,
+            );
+            ensure!(
+                unchanged,
+                InvalidProgramBehaviorError::SignerKeySetByMessage { account_id: signer }
+            );
+        }
+    }
     diff.new_commitments.extend(backend.finish()?);
     diff.events = events
         .into_iter()
@@ -725,10 +740,10 @@ fn authenticate_signer(
     };
     let account = state.get_account_by_id_ref(signer);
     let stored = account
-        .map(|account| account.data.actor_state(signature_program_id()))
-        .filter(|key| !key.is_empty())
-        .map(SigningKeyState::decode)
-        .transpose()?;
+        .map(|account| SignatureState::stored(account.data.actor_state(signature_program_id())))
+        .transpose()?
+        .flatten()
+        .map(|stored| stored.key);
     let nonce = account.map_or_else(Nonce::default, |account| account.nonce);
     ensure!(
         stored.is_some() || nonce == Nonce::default(),

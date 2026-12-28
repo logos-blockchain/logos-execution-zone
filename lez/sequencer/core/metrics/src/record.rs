@@ -34,6 +34,20 @@ pub enum ApplyStatus {
     Failed,
 }
 
+/// Why the mempool dropped a pending transaction before any block took it.
+#[derive(Debug, Clone, Copy, strum::IntoStaticStr, strum::EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum DropReason {
+    /// A newcomer took its place in a full pool.
+    Evicted,
+    /// It waited longer than the mempool TTL.
+    Expired,
+    /// A transaction given back from a block took its slots.
+    Replaced,
+    /// The head already used one of its nonces.
+    Stale,
+}
+
 impl From<common::transaction::TxKind> for TxKind {
     fn from(kind: common::transaction::TxKind) -> Self {
         match kind {
@@ -47,6 +61,9 @@ impl From<common::transaction::TxKind> for TxKind {
 pub fn init() {
     blocks_produced_total_counter().increment(0);
     mempool_failed_transactions_total_counter().increment(0);
+    for reason in DropReason::iter() {
+        mempool_dropped_transactions_total_counter(reason).increment(0);
+    }
     record_mempool_size(0);
     record_chain_height(0);
 
@@ -95,15 +112,6 @@ fn blocks_produced_total_counter() -> Counter {
 
 pub fn increment_blocks_produced_total() {
     blocks_produced_total_counter().increment(1);
-}
-
-pub fn record_mempool_pending_slots(slots: usize) {
-    gauge!(
-        description: "Pending (account, nonce) slots the mempool holds",
-        unit: Unit::Count,
-        names::MEMPOOL_PENDING_SLOTS
-    )
-    .set(u64::try_from(slots).expect("Pending slot count should fit into u64") as f64);
 }
 
 pub fn record_mempool_size(size: usize) {
@@ -172,4 +180,17 @@ fn mempool_failed_transactions_total_counter() -> Counter {
 
 pub fn increment_mempool_failed_transactions_total() {
     mempool_failed_transactions_total_counter().increment(1);
+}
+
+fn mempool_dropped_transactions_total_counter(reason: DropReason) -> Counter {
+    counter!(
+        description: "Number of pending transactions the mempool dropped before any block took them",
+        unit: Unit::Count,
+        names::MEMPOOL_DROPPED_TRANSACTIONS_TOTAL,
+        names::DROP_REASON_LABEL => <&'static str>::from(reason),
+    )
+}
+
+pub fn increment_mempool_dropped_transactions_total(reason: DropReason) {
+    mempool_dropped_transactions_total_counter(reason).increment(1);
 }

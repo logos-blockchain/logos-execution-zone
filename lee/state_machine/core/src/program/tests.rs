@@ -184,7 +184,7 @@ fn a_zero_factor_still_blinds_the_account() {
 /// ordering, or the underlying hash breaks this test.
 #[test]
 fn for_private_pda_matches_pinned_value() {
-    let program_id = AccountId::from_builtin_program([1; 8]);
+    let program_id = AccountId::for_test_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
     let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
@@ -199,7 +199,7 @@ fn for_private_pda_matches_pinned_value() {
 /// Two groups with different viewing keys at the same (program, seed) get different addresses.
 #[test]
 fn for_private_pda_differs_for_different_npk() {
-    let program_id = AccountId::from_builtin_program([1; 8]);
+    let program_id = AccountId::for_test_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk_a = NullifierPublicKey([3; 32]);
     let npk_b = NullifierPublicKey([4; 32]);
@@ -213,7 +213,7 @@ fn for_private_pda_differs_for_different_npk() {
 /// Different seeds produce different addresses, even with the same program and npk.
 #[test]
 fn for_private_pda_differs_for_different_seed() {
-    let program_id = AccountId::from_builtin_program([1; 8]);
+    let program_id = AccountId::for_test_program([1; 8]);
     let seed_a = PdaSeed::new([2; 32]);
     let seed_b = PdaSeed::new([5; 32]);
     let npk = NullifierPublicKey([3; 32]);
@@ -227,8 +227,8 @@ fn for_private_pda_differs_for_different_seed() {
 /// Different programs produce different addresses, even with the same seed and npk.
 #[test]
 fn for_private_pda_differs_for_different_program_id() {
-    let program_id_a = AccountId::from_builtin_program([1; 8]);
-    let program_id_b = AccountId::from_builtin_program([9; 8]);
+    let program_id_a = AccountId::for_test_program([1; 8]);
+    let program_id_b = AccountId::for_test_program([9; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
     let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
@@ -242,7 +242,7 @@ fn for_private_pda_differs_for_different_program_id() {
 /// because the private formula uses a different prefix and includes npk.
 #[test]
 fn for_private_pda_differs_from_public_pda() {
-    let program_id = AccountId::from_builtin_program([1; 8]);
+    let program_id = AccountId::for_test_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
     let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
@@ -267,7 +267,7 @@ fn for_shadow_program_matches_pinned_value() {
 
 #[test]
 fn for_immutable_mirror_matches_pinned_value() {
-    let header_account_id = AccountId::from_builtin_program([1; 8]);
+    let header_account_id = AccountId::for_test_program([1; 8]);
     let expected = AccountId::new([
         116, 27, 253, 19, 65, 119, 18, 71, 79, 6, 124, 144, 48, 90, 98, 120, 12, 117, 132, 161,
         100, 22, 44, 64, 106, 111, 10, 129, 4, 211, 48, 244,
@@ -277,8 +277,8 @@ fn for_immutable_mirror_matches_pinned_value() {
 
 #[test]
 fn for_immutable_mirror_differs_for_different_header() {
-    let header_a = AccountId::from_builtin_program([1; 8]);
-    let header_b = AccountId::from_builtin_program([9; 8]);
+    let header_a = AccountId::for_test_program([1; 8]);
+    let header_b = AccountId::for_test_program([9; 8]);
     assert_ne!(
         AccountId::for_immutable_mirror(header_a),
         AccountId::for_immutable_mirror(header_b),
@@ -332,7 +332,7 @@ fn a_private_account_kind_header_has_a_pinned_layout() {
 
 #[test]
 fn for_private_account_dispatches_correctly() {
-    let program_id = AccountId::from_builtin_program([1; 8]);
+    let program_id = AccountId::for_test_program([1; 8]);
     let seed = PdaSeed::new([2; 32]);
     let npk = NullifierPublicKey([3; 32]);
     let vpk = ViewingPublicKey::from_seed(&[1_u8; 32], &[2_u8; 32]);
@@ -355,7 +355,7 @@ fn for_private_account_dispatches_correctly() {
 }
 
 #[test]
-fn account_id_from_builtin_program_reinterprets_words_as_le_bytes() {
+fn account_id_for_test_program_reinterprets_words_as_le_bytes() {
     let program_id: ProgramId = [
         0x0403_0201,
         0x0807_0605,
@@ -370,10 +370,7 @@ fn account_id_from_builtin_program_reinterprets_words_as_le_bytes() {
         1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
         26, 27, 28, 29, 30, 31, 32,
     ];
-    assert_eq!(
-        AccountId::from_builtin_program(program_id).value(),
-        &expected
-    );
+    assert_eq!(AccountId::for_test_program(program_id).value(), &expected);
 }
 
 #[test]

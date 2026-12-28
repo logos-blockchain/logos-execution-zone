@@ -7,8 +7,9 @@ use key_protocol::key_management::{
     },
     secret_holders::ViewingSecretKey,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use testnet_initial_state::{PrivateAccountPrivateInitialData, PublicAccountPrivateInitialData};
+use tracing::warn;
 
 use crate::{
     account::{AccountIdWithPrivacy, Label},
@@ -32,7 +33,7 @@ pub struct KeyChainPersistentData {
     pub sealing_secret_key: Option<ViewingSecretKey>,
     #[serde(default)]
     pub group_key_holders: BTreeMap<Label, GroupKeyHolder>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_shared_private_accounts")]
     pub shared_private_accounts: BTreeMap<lee::AccountId, SharedAccountEntry>,
     #[serde(default)]
     pub locally_created_groups: BTreeSet<Label>,
@@ -92,4 +93,21 @@ impl From<ChildKeysPrivatePersistent> for ChildKeysPrivate {
             cci,
         }
     }
+}
+
+/// Drops entries that no longer parse, so the rest of the storage still loads.
+fn deserialize_shared_private_accounts<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<lee::AccountId, SharedAccountEntry>, D::Error> {
+    let raw = BTreeMap::<lee::AccountId, serde_json::Value>::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|(account_id, value)| match serde_json::from_value(value) {
+            Ok(entry) => Some((account_id, entry)),
+            Err(err) => {
+                warn!("Dropping unreadable shared account {account_id}: {err}");
+                None
+            }
+        })
+        .collect())
 }

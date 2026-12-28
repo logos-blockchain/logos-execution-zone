@@ -15,7 +15,10 @@ use lee::{
     AccountId, Actor,
     signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, public_account_id},
 };
-use lee_core::{account::Nonce, signing_key::KeyType};
+use lee_core::{
+    account::Nonce,
+    signing_key::{KeyType, RotationCount},
+};
 
 use crate::{
     HashType,
@@ -142,7 +145,7 @@ pub fn produce_dummy_empty_transaction() -> LeeTransaction {
         &[0; 32],
         &[Signer::new(
             &secret,
-            Nonce(0),
+            RotationCount(0),
             INITIAL_KEY_TYPE,
             KeyType::Schnorr,
         )],

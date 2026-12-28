@@ -325,7 +325,7 @@ pub fn run_scripted_transfers(depth: u32) -> PpeBenchResult {
 
 fn prove_scripted_transfers(num_transfers: u32) -> anyhow::Result<Proven> {
     let scripted = test_programs::scripted();
-    let scripted_id = AccountId::from_builtin_program(scripted.id());
+    let scripted_id = AccountId::for_test_program(scripted.id());
     let catalog = ProgramCatalog::from([(scripted_id, scripted)]);
     let (sender_id, sender_witness) = private_account(
         3,

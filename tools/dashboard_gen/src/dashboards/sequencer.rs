@@ -9,7 +9,7 @@
 use dashboard_gen::{
     Color, Dashboard, FieldOverride, GradientMode, Panel, Selector, Target, Thresholds, Unit, avg,
     explore_logs_url, label_values_variable, percentile_legend, percentile_variable, rate_per_min,
-    selected_percentile,
+    selected_percentile, sum_rate_per_min,
 };
 
 const PERCENTILES: &[u32] = &[50, 90, 95, 99];
@@ -186,6 +186,19 @@ pub fn dashboard() -> Dashboard {
                     )
                     .with_override(FieldOverride::by_name("queued").color(Color::fixed("blue"))),
             ],
+        )
+        .row(
+            8,
+            [Panel::timeseries("Mempool drops by reason (per minute)")
+                .description("Pending transactions dropped before any block took them: evicted, expired, replaced or stale.")
+                .width(24)
+                .unit(Unit::Short)
+                .min(0.0)
+                .target(sum_rate_per_min(
+                    &seq(sequencer_core_metrics::names::MEMPOOL_DROPPED_TRANSACTIONS_TOTAL),
+                    &[sequencer_core_metrics::names::DROP_REASON_LABEL],
+                    "{{reason}}",
+                ))],
         )
         .row(
             8,

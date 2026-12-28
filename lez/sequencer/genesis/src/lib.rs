@@ -16,7 +16,10 @@ use lee::{
         public_account_id,
     },
 };
-use lee_core::{account::Nonce, signing_key::SigningKeyState};
+use lee_core::{
+    account::Nonce,
+    signing_key::{RotationCount, SigningKeyState},
+};
 use sequencer_stake_core::{ChannelParams, SequencerKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -286,12 +289,13 @@ pub fn genesis_stake_funding_account() -> AccountId {
     public_account_id(&GENESIS_STAKE_FUNDING_KEY)
 }
 
-/// The genesis funding account as a signer at its nonce in `message`.
+/// The genesis funding account as a signer at its nonce in `message`, which is its rotation count:
+/// it is never rotated manually.
 fn genesis_stake_funding_signer(message: &Message) -> Signer {
     let nonce = message.nonces[&genesis_stake_funding_account()];
     Signer::new(
         &GENESIS_STAKE_FUNDING_KEY,
-        nonce,
+        RotationCount(nonce.0),
         INITIAL_KEY_TYPE,
         INITIAL_KEY_TYPE,
     )
@@ -388,7 +392,7 @@ pub fn sign_genesis_stake(
 ) -> WitnessEntry {
     let owner = Signer::new(
         ownership_secret,
-        Nonce(0),
+        RotationCount(0),
         INITIAL_KEY_TYPE,
         INITIAL_KEY_TYPE,
     );

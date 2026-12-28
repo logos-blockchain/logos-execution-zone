@@ -111,7 +111,7 @@ fn a_sent_transitions_events_are_attributed_to_its_program_not_its_sender() {
     let initiator = crate::test_methods::flash_swap_initiator();
 
     let vault_id = AccountId::for_public_pda(
-        &AccountId::from_builtin_program(initiator.id()),
+        &AccountId::for_test_program(initiator.id()),
         &PdaSeed::new([0; 32]),
     );
     let receiver_id = AccountId::new([2; 32]);
@@ -142,7 +142,7 @@ fn a_sent_transitions_events_are_attributed_to_its_program_not_its_sender() {
     assert_eq!(events[0].account_id, scripted_id());
     assert_ne!(
         events[0].account_id,
-        AccountId::from_builtin_program(initiator.id())
+        AccountId::for_test_program(initiator.id())
     );
     assert_ne!(events[0].account_id, NATIVE_TOKEN_PROGRAM_ID);
 }

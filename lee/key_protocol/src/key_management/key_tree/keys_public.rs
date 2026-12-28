@@ -61,7 +61,7 @@ impl KeyTreeNode for ChildKeysPublic {
 #[cfg(test)]
 mod tests {
     use lee::signature::{KeyScheme as _, Schnorr, signing_key};
-    use lee_core::account::Nonce;
+    use lee_core::signing_key::RotationCount;
 
     use super::*;
 
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn account_id_is_that_of_the_nonce_zero_key() {
         let keys = ChildKeysPublic::root(SEED);
-        let (_sk_0, pk_0) = signing_key::<Schnorr>(&keys.secret, Nonce(0));
+        let (_sk_0, pk_0) = signing_key::<Schnorr>(&keys.secret, RotationCount(0));
 
         assert_eq!(
             Some(keys.account_id()),

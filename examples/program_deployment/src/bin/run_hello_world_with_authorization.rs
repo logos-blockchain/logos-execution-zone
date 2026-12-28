@@ -5,7 +5,7 @@ use lee::{
     AccountId, Actor, Authority, PublicTransaction,
     public_transaction::{Message, WitnessSet},
 };
-use program_deployment::{deploy_program, fee_paid_by, signer_at};
+use program_deployment::{current_signer, deploy_program, fee_paid_by};
 use wallet::{WalletCore, WalletSequencerClient as _};
 
 // Before running this example, compile the `hello_world_with_authorization.rs` guest program with:
@@ -69,10 +69,11 @@ async fn main() {
         .await
         .expect("Node should be reachable to query account data")[0];
     let mut nonces = BTreeMap::from([(account_id, nonce)]);
-    // Sign with the key at the current nonce, committing to the key at the next nonce, which the
-    // account rotates to
+    // Sign with the account's current key, committing to the key it rotates to
     let mut signing_keys = vec![
-        signer_at(&wallet_core, account_id, nonce)
+        current_signer(&wallet_core, account_id)
+            .await
+            .expect("Node should be reachable to query the account's key")
             .expect("Input account should be a self owned public account"),
     ];
     // The fee is charged to `payer`, which must also sign (unless it is `account_id` itself).
