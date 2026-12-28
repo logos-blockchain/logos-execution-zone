@@ -91,6 +91,8 @@ pub struct GossipActor {
     swarm: Option<Swarm<GossipBehaviour>>,
     connected: HashSet<PeerId>,
     first_connections: HashMap<PeerId, ConnectionId>,
+    /// Peers disconnected only to connect to them again.
+    reconnecting: HashSet<PeerId>,
     isolation_warned_at: Option<Instant>,
     had_channel_peer: bool,
     /// This node's channel, which an inbound approval must be signed over.
@@ -358,6 +360,7 @@ impl GossipActor {
             swarm: Some(swarm),
             connected: HashSet::new(),
             first_connections: HashMap::new(),
+            reconnecting: HashSet::new(),
             isolation_warned_at: None,
             had_channel_peer: false,
             channel_id,
@@ -568,6 +571,7 @@ impl GossipActor {
                         connected_peers = self.connected.len(),
                         "Gossip peer disconnected"
                     );
+                    self.reconnect(peer_id);
                 }
                 self.record_peer_counts();
             }
@@ -1057,7 +1061,17 @@ impl GossipActor {
             .is_none_or(|first| *first == connection_id);
         if is_first {
             self.first_connections.remove(&peer_id);
+            self.reconnecting.insert(peer_id);
             _ = self.swarm_mut().disconnect_peer_id(peer_id);
+        }
+    }
+
+    /// Dials the addresses Kademlia has for the peer, if any.
+    fn reconnect(&mut self, peer_id: PeerId) {
+        if self.reconnecting.remove(&peer_id)
+            && let Err(error) = self.swarm_mut().dial(peer_id)
+        {
+            tracing::debug!(%peer_id, %error, "Failed to redial a gossip peer");
         }
     }
 

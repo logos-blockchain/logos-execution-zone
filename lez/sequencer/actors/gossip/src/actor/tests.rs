@@ -108,19 +108,18 @@ impl Message<ConnectionCount> for GossipActor {
     }
 }
 
-struct FirstConnection;
+struct FirstConnection(libp2p::PeerId);
 
 impl Message<FirstConnection> for GossipActor {
     type Reply = Option<String>;
 
     async fn handle(
         &mut self,
-        FirstConnection: FirstConnection,
+        FirstConnection(peer_id): FirstConnection,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.first_connections
-            .values()
-            .next()
+            .get(&peer_id)
             .map(ToString::to_string)
     }
 }
@@ -730,13 +729,14 @@ async fn is_connected(node: &TestNode, peer: [u8; 32]) -> bool {
     .await
 }
 
-async fn first_connection(node: &TestNode) -> Option<String> {
-    node.actor_ref.ask(FirstConnection).await.unwrap()
+async fn first_connection(node: &TestNode, peer: &TestNode) -> Option<String> {
+    let message = FirstConnection(peer.local_peer_id);
+    node.actor_ref.ask(message).await.unwrap()
 }
 
-async fn connects_anew(node: &TestNode, old: Option<&String>) -> bool {
+async fn connects_anew(node: &TestNode, peer: &TestNode, old: Option<&String>) -> bool {
     wait_for(Duration::from_secs(30), async || {
-        let current = first_connection(node).await;
+        let current = first_connection(node, peer).await;
         current.is_some() && current.as_ref() != old
     })
     .await
@@ -794,10 +794,34 @@ async fn a_peer_reconnects_when_only_its_second_connection_is_left() {
     assert!(wait_for(Duration::from_secs(10), async || connections().await == 2).await);
     tokio::time::sleep(Duration::from_secs(2)).await;
 
-    let old = first_connection(&node).await;
+    let old = first_connection(&node, &peer).await;
     node.actor_ref.ask(CloseBefore(second)).await.unwrap();
-    assert!(connects_anew(&node, old.as_ref()).await);
+    assert!(connects_anew(&node, &peer, old.as_ref()).await);
     assert!(is_connected(&node, [24; 32]).await);
+    assert_deliver_to_each_other((&node, &mut node_sinks), (&peer, &mut peer_sinks)).await;
+}
+
+#[tokio::test]
+async fn a_peer_that_is_no_bootstrap_peer_is_redialed_after_losing_its_first_connection() {
+    let (peer, mut peer_sinks) = start_node([44; 32], vec![]).await;
+    let addr = peer.listen_addrs[0].clone();
+    let (bootstrap, _bootstrap_sinks) = start_node([46; 32], vec![]).await;
+    let (node, mut node_sinks) = start_node([45; 32], bootstrap.listen_addrs.clone()).await;
+    assert!(is_connected(&node, [46; 32]).await);
+    let connections = async || node.actor_ref.ask(ConnectionCount).await.unwrap();
+    let mut second = 0;
+    for count in 2..=3 {
+        second = node.actor_ref.ask(DialAgain(addr.clone())).await.unwrap();
+        let is_open = async || connections().await == count;
+        assert!(wait_for(Duration::from_secs(10), is_open).await);
+        // Lets the subscriptions and Identify settle.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+
+    let old = first_connection(&node, &peer).await;
+    node.actor_ref.ask(CloseBefore(second)).await.unwrap();
+    assert!(connects_anew(&node, &peer, old.as_ref()).await);
+    assert!(is_connected(&node, [44; 32]).await);
     assert_deliver_to_each_other((&node, &mut node_sinks), (&peer, &mut peer_sinks)).await;
 }
 
@@ -820,8 +844,8 @@ async fn a_peer_back_before_its_old_connection_timed_out_gets_gossip() {
     crashed.actor_ref.wait_for_shutdown().await;
     let (back, mut back_sinks) = start_node([43; 32], vec![addr]).await;
     assert!(is_connected(&back, [42; 32]).await);
-    let old = first_connection(&back).await;
-    assert!(connects_anew(&back, old.as_ref()).await);
+    let old = first_connection(&back, &survivor).await;
+    assert!(connects_anew(&back, &survivor, old.as_ref()).await);
     assert!(is_connected(&back, [42; 32]).await);
     assert_deliver_to_each_other((&back, &mut back_sinks), (&survivor, &mut survivor_sinks)).await;
 }
