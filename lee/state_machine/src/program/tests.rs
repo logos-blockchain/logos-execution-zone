@@ -8,7 +8,9 @@ use test_guest_core::Script;
 
 use crate::{
     error::LeeError,
-    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program},
+    program::{
+        DEFAULT_PUBLIC_CYCLE_BUDGET, GUEST_OUTPUT_CAP, Program, risc0_reference::GuestOutput,
+    },
 };
 
 fn receive_input(program: &Program, message: Vec<u8>) -> ReceiveInput {
@@ -146,4 +148,217 @@ fn nonzero_exit_is_rejected_with_its_cycles() {
         matches!(err, LeeError::ProgramExitedWithCode { code: 3, cycles } if cycles > 0),
         "expected ProgramExitedWithCode {{ code: 3, cycles > 0 }}, got: {err:?}"
     );
+}
+
+#[test]
+fn r0vm_failing_to_start_is_a_host_failure() {
+    use risc0_zkvm::Executor as _;
+
+    let err = risc0_zkvm::ExternalProver::new("ipc", "/nonexistent/r0vm")
+        .execute(ExecutorEnv::default(), &[])
+        .expect_err("there is no r0vm to spawn");
+
+    assert!(matches!(
+        super::execution_error(&err, 1, true),
+        LeeError::HostFailure(_)
+    ));
+    // In process, the same error is the guest's.
+    assert!(matches!(
+        super::execution_error(&err, 1, false),
+        LeeError::ProgramExecutionFailed(_)
+    ));
+}
+
+#[test]
+fn only_r0vm_failures_are_host_failures() {
+    let host = [
+        anyhow::Error::msg("Child finished with: 1"),
+        anyhow::Error::msg("Your installation of the r0vm server is not compatible"),
+        anyhow::Error::msg("failed to parse server version number"),
+        anyhow::Error::msg("incompatible server version: 3.0.5"),
+        anyhow::Error::msg("Malformed error: kind"),
+        anyhow::Error::msg("Illegal client callback"),
+        anyhow::Error::msg("invalid wire type").context("rx decode failed"),
+        anyhow::Error::from(std::sync::mpsc::RecvTimeoutError::Timeout),
+    ];
+    for err in host {
+        assert!(
+            matches!(
+                super::execution_error(&err, 1, true),
+                LeeError::HostFailure(_)
+            ),
+            "{err}"
+        );
+    }
+    // A guest's failure reaches the client as r0vm's message, whatever the guest printed.
+    for guest in [
+        "Guest panicked: boom",
+        "Guest panicked: Child finished with: 1",
+        "Child finished with: 101",
+    ] {
+        assert!(matches!(
+            super::execution_error(&anyhow::Error::msg(guest), 1, true),
+            LeeError::ProgramExecutionFailed(_)
+        ));
+    }
+    assert!(matches!(
+        super::execution_error(&anyhow::Error::msg("Session limit exceeded: 9"), 1, true),
+        LeeError::OutOfGas { budget: 1 }
+    ));
+}
+
+#[test]
+fn guest_output_fails_past_its_cap_across_descriptors() {
+    use std::io::Write as _;
+    let mut stdout = GuestOutput::default();
+    let mut stderr = stdout.clone();
+    assert_eq!(stdout.write(&[b'x'; 3000]).unwrap(), 3000);
+    assert_eq!(
+        stderr.write(&[b'x'; 3000]).unwrap(),
+        GUEST_OUTPUT_CAP - 3000
+    );
+    assert!(stdout.write(b"x").is_err());
+    assert_eq!(stderr.write(&[]).unwrap(), 0);
+}
+
+/// Runs `writes_large`: `mode` 1 writes `len` bytes `repeat` times to stdout, 2 to a pipe.
+fn write_large(mode: u32, len: u32, repeat: u32) -> anyhow::Result<()> {
+    let mut env_builder = super::risc0_reference::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET);
+    env_builder.write(&(mode, len, repeat))?;
+    let session =
+        default_executor().execute(env_builder.build()?, test_methods::WRITES_LARGE_ELF)?;
+    assert_eq!(session.journal.bytes, b"done");
+    Ok(())
+}
+
+#[test]
+fn a_guest_writes_up_to_the_cap_and_opens_no_pipe() {
+    write_large(1, 1024, 4).unwrap();
+    for (err, reason) in [
+        (write_large(1, 1024, 5), "past its cap"),
+        (write_large(1, 64 << 20, 1), "past its cap"),
+        (write_large(2, 1, 1), "Could not allocate pipe"),
+    ] {
+        let err = err.unwrap_err();
+        let LeeError::ProgramExecutionFailed(message) =
+            super::execution_error(&err, 1, cfg!(not(feature = "prove")))
+        else {
+            panic!("a guest's write is the guest's: {err:#}");
+        };
+        assert!(format!("{err:#} {message}").contains(reason), "{err:#}");
+    }
+}
+
+#[test]
+fn a_guest_failure_message_is_capped() {
+    let err = anyhow::anyhow!("Guest panicked: {}", "\u{e9}".repeat(GUEST_OUTPUT_CAP));
+    let LeeError::ProgramExecutionFailed(message) = super::execution_error(&err, 1, false) else {
+        panic!("a guest panic is the guest's");
+    };
+    assert!(message.len() <= GUEST_OUTPUT_CAP);
+    assert!(message.starts_with("Guest panicked: \u{e9}"));
+}
+
+#[test]
+fn a_guest_that_panics_the_executor_fails_chargeably() {
+    let env = super::risc0_reference::guest_env(DEFAULT_PUBLIC_CYCLE_BUDGET)
+        .build()
+        .unwrap();
+    let Err(LeeError::ProgramExecutionFailed(message)) = Program::execute_session(
+        env,
+        test_methods::CRASHES_HOST_ELF,
+        DEFAULT_PUBLIC_CYCLE_BUDGET,
+    ) else {
+        panic!("a guest that panics the executor fails as the guest's");
+    };
+    #[cfg(feature = "prove")]
+    assert!(message.contains("the executor panicked"), "{message}");
+    #[cfg(not(feature = "prove"))]
+    assert!(message.contains("Child finished with: 101"), "{message}");
+}
+
+#[test]
+fn only_a_failed_thread_spawn_panic_is_the_hosts() {
+    let host = super::executor_panic(Box::new(String::from(
+        "failed to spawn thread: Os { code: 35, .. }",
+    )));
+    assert!(matches!(host, LeeError::HostFailure(_)));
+    let assert = super::executor_panic(Box::new("Word-aligned read buffer must be fully filled"));
+    assert!(matches!(assert, LeeError::ProgramExecutionFailed(_)));
+    let LeeError::ProgramExecutionFailed(message) = super::executor_panic(Box::new(0_u8)) else {
+        panic!("a non-string panic is the guest's");
+    };
+    assert!(message.ends_with("a non-string payload"));
+}
+
+#[test]
+fn only_lees_executor_runs_a_guest_reading_randomness_the_same_twice() {
+    let risc0 = || {
+        default_executor()
+            .execute(ExecutorEnv::default(), test_methods::READS_RANDOM_ELF)
+            .unwrap()
+            .journal
+            .bytes
+    };
+    assert_ne!(risc0(), risc0());
+    let ours = || run_ours(test_methods::READS_RANDOM_ELF, 1 << 20).unwrap();
+    let run = ours();
+    assert_eq!(run, ours());
+    assert_eq!(run.journal, vec![0_u8; 32]);
+}
+
+#[test]
+fn lees_executor_fails_a_guest_that_panics_risc0s_host() {
+    for elf in [
+        test_methods::CRASHES_HOST_ELF,
+        test_methods::BAD_RETURN_READ_ELF,
+    ] {
+        let err = run_ours(elf, DEFAULT_PUBLIC_CYCLE_BUDGET).unwrap_err();
+        assert!(matches!(
+            super::execution_error(&err, 1, false),
+            LeeError::ProgramExecutionFailed(_)
+        ));
+        #[cfg(feature = "prove")]
+        {
+            let Err(LeeError::ProgramExecutionFailed(message)) =
+                Program::execute_session(ExecutorEnv::default(), elf, DEFAULT_PUBLIC_CYCLE_BUDGET)
+            else {
+                panic!("risc0 fails it too");
+            };
+            assert!(message.contains("the executor panicked"), "{message}");
+        }
+    }
+}
+
+fn run_ours(
+    elf: &[u8],
+    budget: lee_core::account::Cycles,
+) -> anyhow::Result<super::public_executor::PublicRun> {
+    let (image, _) = super::image_cache::image(elf)?;
+    super::public_executor::execute((*image).clone(), &[], budget, 4096, 4096)
+}
+
+fn commit_journal(len: u64) -> anyhow::Result<super::public_executor::PublicRun> {
+    let (image, _) = super::image_cache::image(test_methods::WRITES_LARGE_ELF)?;
+    let words = risc0_zkvm::serde::to_vec(&(3_u32, u32::try_from(len)?, 1_u32))?;
+    super::public_executor::execute(
+        (*image).clone(),
+        bytemuck::cast_slice(&words),
+        DEFAULT_PUBLIC_CYCLE_BUDGET,
+        GUEST_OUTPUT_CAP,
+        super::journal_cap(),
+    )
+}
+
+#[test]
+fn a_journal_holds_up_to_its_cap() {
+    let run = commit_journal(super::MAX_JOURNAL).unwrap();
+    assert_eq!(run.journal.len(), super::journal_cap());
+    let err = commit_journal(super::MAX_JOURNAL + 1).unwrap_err();
+    let LeeError::ProgramExecutionFailed(message) =
+        super::execution_error(&err, DEFAULT_PUBLIC_CYCLE_BUDGET, false)
+    else {
+        panic!("a write past the journal cap is the guest's: {err:#}");
+    };
+    assert!(message.contains("past its cap"), "{message}");
 }

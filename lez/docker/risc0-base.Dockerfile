@@ -7,7 +7,7 @@
 # Wiring:
 #   - docker-compose: `build.additional_contexts: { risc0_base: "service:risc0_base" }`
 #   - CI: built first and passed via `build-contexts: risc0_base=docker-image://...`
-FROM rust:1.98.1-slim-trixie
+FROM rust:1.98.1-slim-trixie@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y \

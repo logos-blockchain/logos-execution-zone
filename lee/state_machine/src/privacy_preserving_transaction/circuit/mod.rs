@@ -20,18 +20,28 @@ use lee_core::{
 };
 use risc0_zkvm::{
     AssumptionReceipt, ExecutorEnv, ExecutorEnvBuilder, InnerReceipt, MaybePruned, ProverOpts,
-    Receipt, SessionStats, default_executor, default_prover, sha::Digestible as _,
+    Receipt, SessionStats, VerifierContext, default_executor, default_prover, sha::Digestible as _,
 };
 
 use crate::{
     PRIVACY_PRESERVING_CIRCUIT_ELF, PRIVACY_PRESERVING_CIRCUIT_ID, PublicTransaction,
     error::{InvalidProgramBehaviorError, LeeError},
-    program::{DEFAULT_PUBLIC_CYCLE_BUDGET, Program, check_exit_code, transition_journal},
+    program::{
+        DEFAULT_PUBLIC_CYCLE_BUDGET, Program, charge, check_exit_code, journal_cap,
+        transition_journal,
+    },
     validated_state_diff::{charged_cycles, run_program_loader},
 };
 
 /// Borsh tag of `InnerReceipt::Composite`, the only receipt variant that nests in risc0-zkvm 3.1.0.
 const COMPOSITE_RECEIPT_TAG: u8 = 0;
+
+/// Whether a verifier may accept fake proofs, which it then does only under `RISC0_DEV_MODE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevProofs {
+    Refused,
+    Allowed,
+}
 
 /// Proof of the privacy preserving execution circuit.
 #[derive(Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -64,6 +74,7 @@ impl Proof {
         &self,
         public_context: &PublicExecutionContext,
         execution: &ProvenExecution,
+        dev_proofs: DevProofs,
     ) -> bool {
         // Refused by tag: decoding a composite receipt recurses without bound.
         if self.0.first() == Some(&COMPOSITE_RECEIPT_TAG) {
@@ -86,7 +97,14 @@ impl Proof {
             inner,
             lee_core::to_borsh_frame(&(public_context, execution)),
         );
-        receipt.verify(PRIVACY_PRESERVING_CIRCUIT_ID).is_ok()
+        let context = VerifierContext::default();
+        let dev_mode = context.dev_mode() && dev_proofs == DevProofs::Allowed;
+        receipt
+            .verify_with_context(
+                &context.with_dev_mode(dev_mode),
+                PRIVACY_PRESERVING_CIRCUIT_ID,
+            )
+            .is_ok()
     }
 }
 
@@ -258,6 +276,7 @@ struct Simulator<'input> {
     selector: PromotionSelector<'input>,
     cycle_budget: Cycles,
     cycles_used: Cycles,
+    resolved: BTreeSet<AccountId>,
 }
 
 impl ExecutionEnvironment for Simulator<'_> {
@@ -272,6 +291,7 @@ impl ExecutionEnvironment for Simulator<'_> {
         // without private accounts; it reads the declared accounts' loader states.
         if input.receiver.program_account_id == PROGRAM_LOADER_ACCOUNT_ID {
             const ABSENT: &ActorState = &ActorState::empty();
+            self.resolved.remove(&input.receiver.account_id);
             let states = self.public_actor_states;
             let (transition, _) = run_program_loader(
                 input,
@@ -297,7 +317,19 @@ impl ExecutionEnvironment for Simulator<'_> {
             if runs_privately {
                 Ok(program.handle_message(input, Cycles::MAX)?.0)
             } else {
-                program.handle_message_metered(input, self.cycle_budget, &mut self.cycles_used)
+                if self.resolved.insert(input.receiver.program_account_id) {
+                    charge(
+                        program.resolution_cycles(),
+                        self.cycle_budget,
+                        &mut self.cycles_used,
+                    )?;
+                }
+                program.handle_message_metered(
+                    input,
+                    self.cycle_budget,
+                    &mut self.cycles_used,
+                    &mut None,
+                )
             }
         })
     }
@@ -600,6 +632,7 @@ pub fn simulate_public_transaction(
         },
         cycle_budget,
         cycles_used: 0,
+        resolved: BTreeSet::new(),
     };
     let root = message.execution.root.clone();
     let result = if message.public_context.runs_publicly(root.to) {
@@ -642,6 +675,7 @@ fn simulate_whole(
         },
         cycle_budget: DEFAULT_PUBLIC_CYCLE_BUDGET,
         cycles_used: 0,
+        resolved: BTreeSet::new(),
     };
 
     // Given the initial context and top level call, simulate a whole transaction and record
@@ -897,25 +931,34 @@ fn run_session(
     program: &Program,
     write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
 ) -> Result<(Vec<u8>, AssumptionReceipt), LeeError> {
-    if proving {
+    let (journal, assumption) = if proving {
         let receipt = prove_session(program, write)?;
-        return Ok((receipt.journal.bytes.clone(), receipt.into()));
+        (receipt.journal.bytes.clone(), receipt.into())
+    } else {
+        let mut env_builder = ExecutorEnv::builder();
+        write(&mut env_builder)?;
+        let env = env_builder.build().unwrap();
+        let session = default_executor()
+            .execute(env, program.elf())
+            .map_err(|e| LeeError::ProgramProveFailed(e.to_string()))?;
+        check_exit_code(
+            session.exit_code,
+            session.cycles(),
+            LeeError::ProgramProveFailed,
+        )?;
+        let claim = session.receipt_claim.ok_or_else(|| {
+            LeeError::ProgramProveFailed("the executor returned no receipt claim".to_owned())
+        })?;
+        (session.journal.bytes, claim.into())
+    };
+    // A backstop to the simulation, whose executor already refuses a longer journal.
+    if journal.len() > journal_cap() {
+        return Err(LeeError::ProgramProveFailed(format!(
+            "program journal of {} bytes past its cap",
+            journal.len()
+        )));
     }
-    let mut env_builder = ExecutorEnv::builder();
-    write(&mut env_builder)?;
-    let env = env_builder.build().unwrap();
-    let session = default_executor()
-        .execute(env, program.elf())
-        .map_err(|e| LeeError::ProgramProveFailed(e.to_string()))?;
-    check_exit_code(
-        session.exit_code,
-        session.cycles(),
-        LeeError::ProgramProveFailed,
-    )?;
-    let claim = session.receipt_claim.ok_or_else(|| {
-        LeeError::ProgramProveFailed("the executor returned no receipt claim".to_owned())
-    })?;
-    Ok((session.journal.bytes, claim.into()))
+    Ok((journal, assumption))
 }
 
 fn prove_session(

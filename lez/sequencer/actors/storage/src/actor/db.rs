@@ -8,7 +8,8 @@ use crate::{
     ReadStore, Result, Schema, Storable,
     error::Error,
     keys::{
-        decode_entry, encode_key, key_range, range_bounds, split_prefix, start_key, version_end,
+        back_bounds, decode_entry, encode_key, key_range, range_bounds, split_prefix, start_key,
+        version_end,
     },
     protocol::RangeStart,
     schema::StoredType,
@@ -122,6 +123,20 @@ impl Database {
             values.next();
             Some(item)
         })
+    }
+
+    pub fn iter_range_back<T: Storable>(
+        &self,
+        start: &RangeStart<T>,
+        end: Option<&T::Key>,
+    ) -> impl Iterator<Item = Result<(T::Key, T)>> + '_ {
+        let bounds = back_bounds::<T>(start, end);
+        let empty = bounds.start >= bounds.end;
+        let values = (!empty).then(|| Iter::<T> {
+            values: self.values(T::COLUMN_FAMILY, bounds),
+            _phantom: std::marker::PhantomData,
+        });
+        values.into_iter().flat_map(Iterator::rev)
     }
 
     /// How many items of the given type are stored, counted without decoding

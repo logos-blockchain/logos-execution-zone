@@ -8,7 +8,10 @@ use sequencer_core::storage::{
     CoreStorage,
     blocks::{AccountBlockKey, AccountBlockRecord, BlockIdByTransactionRecord, BlockRecord},
 };
-use sequencer_storage_actor::{encoding::BigEndian, protocol::Get, utils::Pages};
+use sequencer_storage_actor::{
+    encoding::BigEndian,
+    protocol::{Get, GetRange, GetRangeBack, RangeStart},
+};
 
 use crate::{
     Result,
@@ -18,6 +21,65 @@ use crate::{
 
 /// How many blocks of an account one read of the store returns.
 const ACCOUNT_BLOCKS_PAGE: usize = 64;
+
+/// Ids of the stored blocks affecting an account, read a page at a time from a block on.
+struct AccountBlocks {
+    account_id: AccountId,
+    newest_first: bool,
+    next_start: Option<RangeStart<AccountBlockRecord>>,
+    read: std::collections::VecDeque<BlockId>,
+}
+
+impl AccountBlocks {
+    fn new(account_id: AccountId, from: Option<BlockId>, newest_first: bool) -> Self {
+        let from = from.unwrap_or(if newest_first { BlockId::MAX } else { 0 });
+        Self {
+            account_id,
+            newest_first,
+            next_start: Some(RangeStart::At(AccountBlockKey::new(account_id, from))),
+            read: std::collections::VecDeque::new(),
+        }
+    }
+
+    async fn next<S: CoreStorage>(&mut self, storage_ref: &ActorRef<S>) -> Result<Option<BlockId>> {
+        if self.read.is_empty()
+            && let Some(start) = self.next_start.take()
+        {
+            let entries = if self.newest_first {
+                storage_ref
+                    .ask(GetRangeBack {
+                        start,
+                        end: Some(AccountBlockKey::new(self.account_id, 0)),
+                        limit: ACCOUNT_BLOCKS_PAGE,
+                    })
+                    .await?
+            } else {
+                storage_ref
+                    .ask(GetRange {
+                        start,
+                        end: Some(AccountBlockKey::new(self.account_id, BlockId::MAX)),
+                        limit: ACCOUNT_BLOCKS_PAGE,
+                    })
+                    .await?
+            };
+            if entries.len() == ACCOUNT_BLOCKS_PAGE {
+                self.next_start = entries
+                    .last()
+                    .map(|(key, _entry)| RangeStart::After(key.clone()));
+            }
+            self.read
+                .extend(entries.into_iter().map(|(_key, entry)| entry.block_id));
+        }
+        Ok(self.read.pop_front())
+    }
+
+    async fn any<S: CoreStorage>(storage_ref: &ActorRef<S>, account_id: AccountId) -> Result<bool> {
+        Ok(Self::new(account_id, None, false)
+            .next(storage_ref)
+            .await?
+            .is_some())
+    }
+}
 
 /// The stored block holding the transaction `hash`, and the position of the transaction in it.
 pub async fn block_with_transaction<S: CoreStorage>(
@@ -50,39 +112,29 @@ pub async fn account_transactions<S: CoreStorage>(
     newest_first: bool,
 ) -> Result<Option<AccountTransactionsPage>> {
     let limit = usize::try_from(limit.min(MAX_ACCOUNT_TRANSACTIONS_PAGE)).unwrap_or(usize::MAX);
-    let mut block_ids = account_block_ids(storage_ref, account_id).await?;
-    if block_ids.is_empty() {
-        return Ok(None);
-    }
-    if newest_first {
-        block_ids.reverse();
-    }
-
     let mut page = AccountTransactionsPage {
         transactions: Vec::new(),
         next_cursor: None,
     };
-    if limit == 0 {
-        return Ok(Some(page));
-    }
-
     // The cursor block may be gone since, replaced at its height.
-    let first = cursor.map_or(0, |cursor| {
-        block_ids.partition_point(|block_id| {
-            if newest_first {
-                *block_id > cursor.entry
-            } else {
-                *block_id < cursor.entry
-            }
-        })
-    });
-    let mut blocks = block_ids.iter().copied().skip(first).peekable();
-    while let Some(block_id) = blocks.next() {
+    let mut blocks =
+        AccountBlocks::new(account_id, cursor.map(|cursor| cursor.entry), newest_first);
+    let mut read_any = false;
+    while limit > 0
+        && let Some(block_id) = blocks.next(storage_ref).await?
+    {
+        read_any = true;
         let skip = cursor
             .filter(|cursor| cursor.entry == block_id)
             .map_or(0, |cursor| cursor.tx);
-        let mut affecting: Vec<_> = stored_block(storage_ref, block_id)
+        // Gone since the index read, as a reorg can shorten the head.
+        let Some(record) = storage_ref
+            .ask(Get::<BlockRecord>::new(BigEndian::new(&block_id)))
             .await?
+        else {
+            continue;
+        };
+        let mut affecting: Vec<_> = record
             .block
             .body
             .transactions
@@ -115,33 +167,21 @@ pub async fn account_transactions<S: CoreStorage>(
                     tx: read,
                 })
             } else {
-                blocks.peek().map(|&following| AccountTransactionsCursor {
-                    entry: following,
-                    tx: 0,
-                })
+                blocks
+                    .next(storage_ref)
+                    .await?
+                    .map(|following| AccountTransactionsCursor {
+                        entry: following,
+                        tx: 0,
+                    })
             };
             break;
         }
     }
-    Ok(Some(page))
-}
-
-/// Ids of the stored blocks affecting `account_id`, lowest first.
-async fn account_block_ids<S: CoreStorage>(
-    storage_ref: &ActorRef<S>,
-    account_id: AccountId,
-) -> Result<Vec<BlockId>> {
-    let mut block_ids = Vec::new();
-    let mut pages = Pages::<_, AccountBlockRecord>::new(
-        storage_ref,
-        Some(AccountBlockKey::new(account_id, 0)),
-        Some(AccountBlockKey::new(account_id, BlockId::MAX)),
-        ACCOUNT_BLOCKS_PAGE,
-    );
-    while let Some(entries) = pages.next().await? {
-        block_ids.extend(entries.into_iter().map(|(_key, entry)| entry.block_id));
+    if !read_any && !AccountBlocks::any(storage_ref, account_id).await? {
+        return Ok(None);
     }
-    Ok(block_ids)
+    Ok(Some(page))
 }
 
 async fn stored_block<S: CoreStorage>(
