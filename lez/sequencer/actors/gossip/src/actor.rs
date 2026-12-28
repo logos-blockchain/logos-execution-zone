@@ -16,8 +16,6 @@ use kameo::{
     mailbox::{MailboxReceiver, Signal},
     message::{Context, Message},
 };
-#[cfg(feature = "mdns")]
-use libp2p::mdns;
 use libp2p::{
     Multiaddr, PeerId, SwarmBuilder, gossipsub, identify,
     identity::Keypair,
@@ -25,6 +23,8 @@ use libp2p::{
     multiaddr::Protocol,
     swarm::{ConnectionId, DialError, NetworkBehaviour, Swarm, SwarmEvent},
 };
+#[cfg(feature = "mdns")]
+use libp2p::{mdns, swarm::behaviour::toggle::Toggle};
 use logos_blockchain_zone_sdk::key_management_system_service::keys::{
     Ed25519Key, Ed25519PublicKey,
 };
@@ -80,7 +80,7 @@ struct GossipBehaviour {
     identify: identify::Behaviour,
     kademlia: kad::Behaviour<kad::store::MemoryStore>,
     #[cfg(feature = "mdns")]
-    mdns: mdns::tokio::Behaviour,
+    mdns: Toggle<mdns::tokio::Behaviour>,
 }
 
 /// The gossip actor. Manages the libp2p swarm.
@@ -266,7 +266,10 @@ impl GossipActor {
             kademlia
         };
         #[cfg(feature = "mdns")]
-        let mdns_behaviour = mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id)
+        // Off in unit tests, whose nodes would find those of other tests.
+        let mdns_behaviour = (!cfg!(test))
+            .then(|| mdns::tokio::Behaviour::new(mdns::Config::default(), local_peer_id))
+            .transpose()
             .map_err(|err| anyhow!("Failed to build mdns behaviour: {err}"))?;
 
         let local_scopes = LocalScopes::default();
@@ -280,7 +283,7 @@ impl GossipActor {
                 identify: identify_behaviour,
                 kademlia: kademlia_behaviour,
                 #[cfg(feature = "mdns")]
-                mdns: mdns_behaviour,
+                mdns: mdns_behaviour.into(),
             })
             .expect("behaviour constructor is infallible")
             .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(Duration::from_secs(60)))
