@@ -4,7 +4,9 @@ use lee::{
     program::Program,
 };
 use lee_core::SharedSecretKey;
-use sequencer_stake_core::{ChannelParams, Message, SequencerKey, StakeRecord, stake_funds_seed};
+use sequencer_stake_core::{
+    Admission, ChannelParams, Message, SequencerKey, StakeRecord, stake_funds_seed,
+};
 
 use crate::{
     AccountIdentity, AccountMention, AsyncDelivery, ExecutionFailureKind, WalletCore,
@@ -23,6 +25,7 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
         funding: AccountIdentity,
         sequencer_key: SequencerKey,
         amount: Balance,
+        admission: Option<Admission>,
     ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
         let program = programs::sequencer_stake_account_id();
         let has_record = !super::actor_state(self.0, &ownership, program)
@@ -46,6 +49,7 @@ impl<C: WalletSequencerClient> SequencerStake<'_, C> {
             amount,
             has_record,
             funding: funding_address,
+            admission,
         })
         .expect("Message should serialize");
         // A private owner's fee payouts are published under its recovery binding.

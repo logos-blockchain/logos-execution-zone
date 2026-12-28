@@ -15,6 +15,7 @@ use crate::config::SequencerPartialConfig;
 pub struct LezLocalApp {
     bedrock: BedrockApp,
     sequencer: SequencerPartialConfig,
+    founders: u32,
     scenario_base_dir: Option<PathBuf>,
     initialize_private_accounts: bool,
 }
@@ -76,6 +77,7 @@ impl LezLocalApp {
         Self {
             bedrock: BedrockApp::default(),
             sequencer: SequencerPartialConfig::default(),
+            founders: 1,
             scenario_base_dir: None,
             initialize_private_accounts: true,
         }
@@ -85,6 +87,13 @@ impl LezLocalApp {
     #[must_use]
     pub const fn with_sequencer_config(mut self, sequencer: SequencerPartialConfig) -> Self {
         self.sequencer = sequencer;
+        self
+    }
+
+    /// Runs `founders` sequencers staked at genesis.
+    #[must_use]
+    pub const fn with_founders(mut self, founders: u32) -> Self {
+        self.founders = founders;
         self
     }
 
@@ -143,7 +152,8 @@ impl AppDeployment<AppHostEnv> for LezLocalApp {
         let bedrock = ctx.deploy_and_expose(bedrock_app).await?;
         wait_for_bedrock_ready(&bedrock).await?;
 
-        let sequencer = SequencerApp::new(self.sequencer, bedrock.primary_api_addr());
+        let sequencer = SequencerApp::new(self.sequencer, bedrock.primary_api_addr())
+            .with_founders(self.founders);
         let sequencer = scenario_base_dir.as_ref().map_or_else(
             || sequencer.clone(),
             |dir| sequencer.clone().with_state_dir(dir.join("lez/sequencer")),

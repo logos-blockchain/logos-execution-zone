@@ -1,17 +1,20 @@
 use std::collections::btree_map::Entry;
 
 use lee_core::{
+    BlockId, GENESIS_BLOCK_ID,
     account::{AccountId, Actor, Balance},
     native_token::{self, custody_transfer},
     program::{ReceiveInput, Response, SyncMessage},
 };
 use sequencer_stake_core::{
-    ChannelParams, CommitteeApproval, MAX_MAX_BLOCK_SIZE, MIN_MAX_BLOCK_SIZE, MIN_POSTING_TIMEOUT,
-    Message, PendingUnstake, SLASH_APPROVAL_DOMAIN, SequencerEntry, SequencerKey,
-    SequencerStakeConfig, SlashApproval, StakeRecord, committee_approval_message,
+    ADMISSION_DOMAIN, Admission, ChannelParams, CommitteeApproval, MAX_ENTRIES, MAX_MAX_BLOCK_SIZE,
+    MIN_MAX_BLOCK_SIZE, MIN_POSTING_TIMEOUT, Message, POSSESSION_DOMAIN, PendingUnstake,
+    SLASH_APPROVAL_DOMAIN, SequencerEntry, SequencerKey, SequencerStakeConfig, SlashApproval,
+    StakeRecord, admission_payload, committee_approval_message,
     ed25519_dalek::{Signature, VerifyingKey},
-    params_vote_threshold, sequencer_stake_config_account_id, slash_approval_message,
-    slash_approval_threshold, slash_sink_account_id, stake_funds_account_id, stake_funds_seed,
+    params_vote_threshold, possession_message, sequencer_stake_config_account_id,
+    slash_approval_message, slash_approval_threshold, slash_sink_account_id,
+    stake_funds_account_id, stake_funds_seed,
 };
 
 lee_core::actor_entrypoint!(handle_message);
@@ -23,7 +26,8 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             amount,
             has_record,
             funding,
-        } => stake(input, sequencer_key, amount, has_record, funding),
+            admission,
+        } => stake(input, sequencer_key, amount, has_record, funding, admission),
         Message::UnstakeRequest {
             sequencer_key,
             amount,
@@ -45,7 +49,15 @@ fn handle_message(input: &ReceiveInput, message: Message) -> Response {
             ownership,
             amount,
             has_record,
-        } => record_stake(input, sequencer_key, ownership, amount, has_record),
+            admission,
+        } => record_stake(
+            input,
+            sequencer_key,
+            ownership,
+            amount,
+            has_record,
+            admission,
+        ),
         Message::TrackUnstakeRequest {
             sequencer_key,
             ownership,
@@ -90,6 +102,7 @@ fn stake(
     amount: Balance,
     has_record: bool,
     funding: AccountId,
+    admission: Option<Admission>,
 ) -> Response {
     assert_root_origin(
         input,
@@ -121,6 +134,7 @@ fn stake(
                 ownership,
                 amount,
                 has_record,
+                admission,
             },
         ))
         .send(
@@ -260,6 +274,7 @@ fn record_stake(
     ownership: AccountId,
     amount: Balance,
     has_record: bool,
+    admission: Option<Admission>,
 ) -> Response {
     assert_bookkeeping(input);
     let mut config = decode_config(&input.pre_state);
@@ -271,6 +286,13 @@ fn record_stake(
         !config.slashed.contains(&sequencer_key),
         "a slashed sequencer key cannot stake again"
     );
+    let window = if config.entries.contains_key(&sequencer_key) {
+        assert!(admission.is_none(), "a top-up carries no admission");
+        None
+    } else {
+        let admission = admission.expect("a new sequencer key needs an admission");
+        Some(admit(&config, sequencer_key, ownership, &admission))
+    };
     match config.entries.entry(sequencer_key) {
         Entry::Occupied(mut occupied) => {
             assert!(
@@ -299,7 +321,60 @@ fn record_stake(
             });
         }
     }
-    Response::set_state(config.to_bytes())
+    let response = Response::set_state(config.to_bytes());
+    match window {
+        Some(last) => response.block_window(..last.saturating_add(1)),
+        None => response,
+    }
+}
+
+/// Checks a new key's admission and returns the last block it is valid in: the genesis block
+/// without approvals, else the earliest `valid_until` among them.
+fn admit(
+    config: &SequencerStakeConfig,
+    sequencer_key: SequencerKey,
+    ownership: AccountId,
+    admission: &Admission,
+) -> BlockId {
+    assert!(
+        config.entries.len() < MAX_ENTRIES,
+        "the config holds the most entries it may"
+    );
+    let channel_id = channel_id(config);
+    let signature = Signature::from_slice(&admission.possession)
+        .expect("possession signature should be 64 bytes");
+    VerifyingKey::from_bytes(&sequencer_key.to_bytes())
+        .expect("a SequencerKey is a valid Ed25519 public key")
+        .verify_strict(&possession_message(channel_id, ownership), &signature)
+        .expect("possession signature should verify against the sequencer key");
+
+    if admission.approvals.is_empty() {
+        return GENESIS_BLOCK_ID;
+    }
+    let payload = admission_payload(sequencer_key, ownership);
+    verify_signatures(
+        config,
+        admission.approvals.iter().map(|approval| {
+            (
+                approval.signer,
+                approval.signature.as_slice(),
+                committee_approval_message(
+                    ADMISSION_DOMAIN,
+                    channel_id,
+                    config.salt,
+                    &payload,
+                    approval.valid_until,
+                ),
+            )
+        }),
+        "the admission carries fewer approvals than the threshold",
+    );
+    admission
+        .approvals
+        .iter()
+        .map(|approval| approval.valid_until)
+        .min()
+        .expect("the approvals are not empty")
 }
 
 fn track_unstake_request(
@@ -532,10 +607,10 @@ fn verify_committee_approvals(
     approvals: &[CommitteeApproval],
 ) -> Response {
     assert_config_account(input);
-    // A slash approval's bytes match a committee approval's under this domain.
-    assert_ne!(
-        domain, SLASH_APPROVAL_DOMAIN,
-        "VerifyApprovals cannot verify slash approvals"
+    // Signatures under these domains authorize something else.
+    assert!(
+        ![SLASH_APPROVAL_DOMAIN, ADMISSION_DOMAIN, POSSESSION_DOMAIN].contains(&domain),
+        "VerifyApprovals cannot verify slash, admission or possession signatures"
     );
     let config = decode_config(&input.pre_state);
     let channel_id = channel_id(&config);
@@ -806,6 +881,7 @@ mod tests {
             amount: MINIMUM,
             has_record,
             funding: FUNDING,
+            admission: None,
         }
     }
 
@@ -815,6 +891,7 @@ mod tests {
             ownership,
             amount,
             has_record,
+            admission: None,
         }
     }
 
@@ -1128,6 +1205,319 @@ mod tests {
             Some(PROGRAM),
             &config_with(&[(key(1), entry(OWNER, 3_000, 0))]),
             record_stake(OTHER_OWNER, MINIMUM, false),
+        );
+    }
+
+    // --- Admission ---
+
+    fn possession(seed: u8, ownership: AccountId) -> Vec<u8> {
+        signing_key(seed)
+            .sign(&possession_message(CHANNEL_ID, ownership))
+            .to_bytes()
+            .to_vec()
+    }
+
+    fn admission_approval(
+        seed: u8,
+        sequencer_key: SequencerKey,
+        ownership: AccountId,
+        valid_until: BlockId,
+    ) -> CommitteeApproval {
+        CommitteeApproval {
+            signer: key(seed),
+            valid_until,
+            signature: signing_key(seed)
+                .sign(&committee_approval_message(
+                    ADMISSION_DOMAIN,
+                    CHANNEL_ID,
+                    SALT,
+                    &admission_payload(sequencer_key, ownership),
+                    valid_until,
+                ))
+                .to_bytes()
+                .to_vec(),
+        }
+    }
+
+    /// Key 4 asking for an entry backed by `OWNER`.
+    fn admission_message(possession: Vec<u8>, approvals: Vec<CommitteeApproval>) -> Message {
+        Message::RecordStake {
+            sequencer_key: key(4),
+            ownership: OWNER,
+            amount: MINIMUM,
+            has_record: false,
+            admission: Some(Admission {
+                possession,
+                approvals,
+            }),
+        }
+    }
+
+    fn approved_by(seeds: &[u8]) -> Vec<CommitteeApproval> {
+        seeds
+            .iter()
+            .map(|seed| admission_approval(*seed, key(4), OWNER, 30))
+            .collect()
+    }
+
+    fn committee_of_two() -> Vec<u8> {
+        config_with(&[
+            (key(1), entry(OWNER, 3_000, 0)),
+            (key(2), entry(OTHER_OWNER, 3_000, 0)),
+        ])
+    }
+
+    fn full_config() -> Vec<u8> {
+        let entries: Vec<_> = (1..=u8::try_from(MAX_ENTRIES).unwrap())
+            .map(|seed| (key(seed), entry(OWNER, 3_000, 0)))
+            .collect();
+        config_with(&entries)
+    }
+
+    #[test]
+    fn a_new_key_without_approvals_is_valid_only_in_the_genesis_block() {
+        let transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[]),
+            admission_message(possession(4, OWNER), Vec::new()),
+        );
+
+        assert!(decoded_config(&transition).entries.contains_key(&key(4)));
+        let blocks = &transition.response.validity.blocks;
+        assert!(blocks.is_valid_for(GENESIS_BLOCK_ID));
+        assert!(!blocks.is_valid_for(GENESIS_BLOCK_ID + 1));
+    }
+
+    #[test]
+    fn a_new_key_approved_by_two_thirds_is_admitted_through_the_earliest_expiry() {
+        let transition = at_config(
+            Some(PROGRAM),
+            &committee_of_three(),
+            admission_message(
+                possession(4, OWNER),
+                vec![
+                    admission_approval(1, key(4), OWNER, 30),
+                    admission_approval(2, key(4), OWNER, 20),
+                ],
+            ),
+        );
+
+        assert_eq!(
+            decoded_config(&transition).entries.get(&key(4)),
+            Some(&entry(OWNER, MINIMUM, 0))
+        );
+        let blocks = &transition.response.validity.blocks;
+        assert!(blocks.is_valid_for(20));
+        assert!(!blocks.is_valid_for(21));
+    }
+
+    #[test]
+    #[should_panic(expected = "a new sequencer key needs an admission")]
+    fn a_new_key_without_an_admission_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &committee_of_three(),
+            Message::RecordStake {
+                sequencer_key: key(4),
+                ownership: OWNER,
+                amount: MINIMUM,
+                has_record: false,
+                admission: None,
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a new sequencer key needs an admission")]
+    fn a_fully_exited_key_needs_an_admission_again() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[(key(2), entry(OTHER_OWNER, 3_000, 0))]),
+            record_stake(OWNER, MINIMUM, true),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a top-up carries no admission")]
+    fn a_top_up_carrying_an_admission_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[(key(4), entry(OWNER, 3_000, 0))]),
+            Message::RecordStake {
+                sequencer_key: key(4),
+                ownership: OWNER,
+                amount: MINIMUM,
+                has_record: true,
+                admission: Some(Admission {
+                    possession: possession(4, OWNER),
+                    approvals: Vec::new(),
+                }),
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "possession signature should verify against the sequencer key")]
+    fn a_possession_signed_by_another_key_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[]),
+            admission_message(possession(5, OWNER), Vec::new()),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "possession signature should verify against the sequencer key")]
+    fn a_possession_for_another_ownership_account_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[]),
+            admission_message(possession(4, OTHER_OWNER), Vec::new()),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the admission carries fewer approvals than the threshold")]
+    fn an_admission_below_the_threshold_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &committee_of_three(),
+            admission_message(possession(4, OWNER), approved_by(&[1])),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "approval from a key this config does not accredit")]
+    fn keys_outside_the_committee_cannot_approve_an_admission() {
+        // Sybil keys approving one another.
+        let _transition = at_config(
+            Some(PROGRAM),
+            &committee_of_three(),
+            admission_message(possession(4, OWNER), approved_by(&[5, 6, 7])),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "approval signature should verify against its signer")]
+    fn an_approval_for_another_ownership_account_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &committee_of_three(),
+            admission_message(
+                possession(4, OWNER),
+                vec![
+                    admission_approval(1, key(4), OTHER_OWNER, 30),
+                    admission_approval(2, key(4), OTHER_OWNER, 30),
+                ],
+            ),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the same key approved twice")]
+    fn an_admission_approved_twice_by_one_key_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &committee_of_three(),
+            admission_message(possession(4, OWNER), approved_by(&[1, 1])),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "approval signature should verify against its signer")]
+    fn an_approval_under_another_domain_is_refused() {
+        let payload = admission_payload(key(4), OWNER);
+        let _transition = at_config(
+            Some(PROGRAM),
+            &committee_of_three(),
+            admission_message(
+                possession(4, OWNER),
+                vec![
+                    committee_approval(1, &payload, 30),
+                    committee_approval(2, &payload, 30),
+                ],
+            ),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the admission carries fewer approvals than the threshold")]
+    fn a_lone_member_cannot_admit_a_key() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[(key(1), entry(OWNER, 3_000, 0))]),
+            admission_message(possession(4, OWNER), approved_by(&[1])),
+        );
+    }
+
+    #[test]
+    fn a_committee_of_two_admits_a_key_both_approve() {
+        let transition = at_config(
+            Some(PROGRAM),
+            &committee_of_two(),
+            admission_message(possession(4, OWNER), approved_by(&[1, 2])),
+        );
+
+        assert!(decoded_config(&transition).entries.contains_key(&key(4)));
+    }
+
+    #[test]
+    #[should_panic(expected = "approval from a key this config does not accredit")]
+    fn a_key_below_the_minimum_cannot_approve_an_admission() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &config_with(&[
+                (key(1), entry(OWNER, 3_000, 0)),
+                (key(2), entry(OTHER_OWNER, MINIMUM - 1, 0)),
+            ]),
+            admission_message(possession(4, OWNER), approved_by(&[1, 2])),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the config holds the most entries it may")]
+    fn a_new_key_past_the_entry_cap_is_refused() {
+        let _transition = at_config(
+            Some(PROGRAM),
+            &full_config(),
+            Message::RecordStake {
+                sequencer_key: key(40),
+                ownership: OWNER,
+                amount: MINIMUM,
+                has_record: false,
+                admission: Some(Admission {
+                    possession: possession(40, OWNER),
+                    approvals: Vec::new(),
+                }),
+            },
+        );
+    }
+
+    #[test]
+    fn a_top_up_at_the_entry_cap_is_accepted() {
+        let transition = at_config(
+            Some(PROGRAM),
+            &full_config(),
+            record_stake(OWNER, MINIMUM, true),
+        );
+
+        assert_eq!(
+            decoded_config(&transition).entries[&key(1)].total_staked,
+            3_000 + MINIMUM
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "VerifyApprovals cannot verify slash, admission or possession")]
+    fn admission_approvals_cannot_pass_as_committee_approvals() {
+        let _transition = at_config(
+            None,
+            &committee_of_three(),
+            Message::VerifyApprovals {
+                domain: ADMISSION_DOMAIN,
+                payload: admission_payload(key(4), OWNER),
+                approvals: approved_by(&[1, 2]),
+            },
         );
     }
 
@@ -1821,7 +2211,7 @@ mod tests {
     /// A slash approval, read as a committee approval of key ‖ inscription[..24] valid until
     /// inscription[24..], has the same bytes; the Slash domain is refused outright.
     #[test]
-    #[should_panic(expected = "VerifyApprovals cannot verify slash approvals")]
+    #[should_panic(expected = "VerifyApprovals cannot verify slash, admission or possession")]
     fn slash_approvals_cannot_pass_as_committee_approvals() {
         let mut payload = key(1).to_bytes().to_vec();
         payload.extend_from_slice(&INSCRIPTION[..24]);

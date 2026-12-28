@@ -16,14 +16,9 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use lee::{
-    PrivateKey,
-    signature::{PublicAccountSecret, public_account_id},
-};
-use logos_blockchain_zone_sdk::key_management_system_service::keys::Ed25519Key;
+use lee::{PrivateKey, signature::PublicAccountSecret};
 use sequencer_core::config::{ChannelParams, GenesisAction, GossipConfig, SequencerConfig};
-use sequencer_genesis::sign_genesis_stake;
-use sequencer_stake_core::SequencerKey;
+use sequencer_genesis::founding_stake;
 
 /// Committee size the devnet compose file runs.
 const NODES: usize = 4;
@@ -129,19 +124,18 @@ fn genesis_sequencer_stakes(
         .iter()
         .enumerate()
         .map(|(index, signing_key)| {
-            let public_key = Ed25519Key::from_bytes(signing_key).public_key();
-            let sequencer_key = SequencerKey::new(public_key.to_bytes())
-                .context("Sequencer signing key is not a valid Ed25519 point")?;
             // Separate from the signing key: posting and stake control are
             // distinct roles.
             let owner = PublicAccountSecret::new_os_random();
-            Ok(GenesisAction::StakeSequencer {
-                sequencer_key,
-                ownership_id: public_account_id(&owner),
-                // The index is signed over too, so these must stay in the order
-                // they are written to the genesis list.
-                stake_entry: sign_genesis_stake(index, sequencer_key, zone, &owner, minimum_stake),
-            })
+            // The index is signed over too, so these must stay in the order
+            // they are written to the genesis list.
+            Ok(founding_stake(
+                index,
+                signing_key,
+                zone,
+                &owner,
+                minimum_stake,
+            ))
         })
         .collect()
 }
@@ -202,11 +196,18 @@ mod tests {
                 sequencer_key,
                 ownership_id,
                 stake_entry,
-            } => Some((sequencer_key, *ownership_id, stake_entry)),
+                possession,
+            } => Some((sequencer_key, *ownership_id, stake_entry, possession)),
             GenesisAction::SupplyAccount { .. } => None,
         });
-        for (index, (sequencer_key, ownership_id, stake_entry)) in stakes.enumerate() {
-            let message = genesis_stake_message(index, *sequencer_key, ownership_id, minimum_stake);
+        for (index, (sequencer_key, ownership_id, stake_entry, possession)) in stakes.enumerate() {
+            let message = genesis_stake_message(
+                index,
+                *sequencer_key,
+                ownership_id,
+                minimum_stake,
+                possession.clone(),
+            );
             let message_with_keys =
                 genesis_stake_message_with_keys(&message, &zone, ownership_id, stake_entry.next);
             anyhow::ensure!(
@@ -219,6 +220,15 @@ mod tests {
                     ))
                     .is_ok(),
                 "Stake signature of founding sequencer {index} is stale, run `just regenerate-devnet-configs`"
+            );
+            anyhow::ensure!(
+                sequencer_genesis::possession_matches(
+                    *sequencer_key,
+                    &zone,
+                    ownership_id,
+                    possession
+                ),
+                "Possession of founding sequencer {index} is stale, run `just regenerate-devnet-configs`"
             );
         }
         Ok(())
