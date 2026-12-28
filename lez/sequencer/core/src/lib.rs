@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow};
 use chain_state::{
-    AcceptOutcome, ChainState, ChannelEntry, L1DepositRecord, L1Order, PublishRecord,
-    full_stake_releases, note_key,
+    AcceptOutcome, BlockIngestError, ChainState, ChannelEntry, L1DepositRecord, L1Order,
+    PublishRecord, full_stake_releases, note_key,
 };
 use common::{
     Finality, HashType,
@@ -213,6 +213,8 @@ pub struct SequencerCore<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorT
     observed_deposits: Vec<DepositInfo>,
     #[cfg(test)]
     fail_build: bool,
+    #[cfg(test)]
+    host_failure_on: Option<HashType>,
     /// The update last published to the gossip mesh.
     stake_config: StakeConfigUpdate,
 
@@ -307,6 +309,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             observed_deposits: Vec::new(),
             #[cfg(test)]
             fail_build: false,
+            #[cfg(test)]
+            host_failure_on: None,
         };
         sequencer_core_metrics::record_mempool_max_size(
             sequencer.sequencer_config.mempool_max_size,
@@ -406,6 +410,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             for entry in finalized {
                 // A root lineage over a held tier is a store restored without its view.
                 let judgeable = chain.final_tip().is_some() && chain.final_msg() != MsgId::root();
+                let final_before = chain.final_msg();
                 let outcome = chain.apply_finalized_at(
                     entry.msg,
                     entry.parent,
@@ -429,7 +434,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     AcceptOutcome::AlreadyApplied => {
                         irreversible_redelivered.push(block.clone());
                     }
-                    AcceptOutcome::Parked(err) | AcceptOutcome::RetryableFailure(err) => {
+                    AcceptOutcome::Parked(err) => {
                         warn!(
                             block_id = block.header.block_id,
                             final_tip = chain.final_tip().map(|tip| tip.block_id),
@@ -441,7 +446,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 judged.push(faults::Finalized {
                     msg: entry.msg,
                     outcome,
-                    next: judgeable && chain.final_msg() == entry.msg,
+                    next: faults::became_next(
+                        judgeable,
+                        final_before,
+                        chain.final_msg(),
+                        entry.msg,
+                    ),
                 });
             }
             // Before the persist, as Bedrock stores the checkpoint past this update once it is.
@@ -495,9 +505,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             self.tell_final_mints(&finalized_deposit_ids).await;
 
             let persisted = async {
-                let (deposit_records_writes, recorded_deposits) =
-                    deposit_writes(&self.storage_ref, deposit_records, &finalized_deposit_ids)
-                        .await?;
+                let (deposit_records_writes, recorded_deposits) = deposit_writes(
+                    &self.storage_ref,
+                    deposit_records,
+                    &finalized_deposit_ids,
+                    |record| deposit_never_mints(chain.final_state(), record),
+                )
+                .await?;
                 let (withdrawal_records_writes, unmatched_withdrawals) =
                     withdrawal_writes(&self.storage_ref, &HashSet::new(), &consumed_withdrawals)
                         .await?;
@@ -1151,7 +1165,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
 
     /// Validates and applies a single mempool transaction to the current state.
     /// Returns its receipt if the transaction was valid and applied, or `None` if
-    /// it was skipped due to validation failure.
+    /// it was skipped due to validation failure. Errs when the executor failed on
+    /// this host, which says nothing about the transaction.
     #[expect(
         clippy::too_many_arguments,
         reason = "the settlement threads exactly the block-transition context the spec names"
@@ -1166,7 +1181,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         opening: &fee_core::state::FeeState,
         tx_index: u64,
         summary: &mut fee_core::BlockFeeSummary,
-    ) -> Option<TransactionReceipt> {
+        dev_proofs: lee::DevProofs,
+    ) -> Result<Option<TransactionReceipt>, BlockIngestError> {
         let tx_hash = tx.hash();
         if !matches!(origin, TransactionOrigin::Sequencer) {
             // Only the sequencer mints deposits, from their L1 events.
@@ -1176,12 +1192,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 } else {
                     warn!(%tx_hash, "Dropping user-submitted bridge deposit");
                 }
-                return None;
+                return Ok(None);
             }
             // Slashes and stake releases are rebuilt from the store every turn.
             if is_stake_injection(tx) {
                 debug!(%tx_hash, "Dropping submitted fee-exempt slash or stake release");
-                return None;
+                return Ok(None);
             }
 
             // The cheap admission screen first: an unfundable or fee-invalid
@@ -1193,7 +1209,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     error = format_args!("{:#}", anyhow!(rejection)),
                     "Dropping candidate at the fee screen"
                 );
-                return None;
+                return Ok(None);
             }
         }
 
@@ -1209,6 +1225,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             timestamp,
             tx_index,
             &mut scratch_summary,
+            dev_proofs,
         ) {
             Ok((_events, receipt)) => {
                 if receipt.success
@@ -1219,8 +1236,9 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 *state = scratch;
                 *summary = scratch_summary;
                 debug!(%tx_hash, "Validated transaction, including it in block");
-                Some(receipt)
+                Ok(Some(receipt))
             }
+            Err(err @ BlockIngestError::HostFailure { .. }) => Err(err),
             Err(err) => {
                 let error = format_args!("{:#}", anyhow!(err));
                 match origin {
@@ -1242,7 +1260,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                         );
                     }
                 }
-                None
+                Ok(None)
             }
         }
     }
@@ -1265,6 +1283,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         taken: &mut Vec<(TransactionOrigin, LeeTransaction)>,
     ) -> Result<BlockWithMeta> {
         let now = Instant::now();
+        let dev_proofs = self.sequencer_config.dev_proofs();
         self.expire_mempool();
         self.mempool.unpark();
 
@@ -1429,6 +1448,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .checked_div(2)
             .expect("the divisor is not zero");
         let loop_start = Instant::now();
+        let mut host_failure = None;
         while let Some((origin, tx, ticket)) = pending_from_store
             .pop_front()
             .map(|tx| (TransactionOrigin::Sequencer, tx, None))
@@ -1609,7 +1629,27 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 &opening,
                 valid_transactions.len().try_into().expect("fits u64"),
                 &mut summary,
+                dev_proofs,
             );
+            #[cfg(test)]
+            let applied = if self.host_failure_on == Some(tx_hash) {
+                Err(BlockIngestError::HostFailure {
+                    tx_index: 0,
+                    reason: "injected".to_owned(),
+                })
+            } else {
+                applied
+            };
+            let applied = match applied {
+                Ok(applied) => applied,
+                Err(err) => {
+                    if let Some(ticket) = ticket {
+                        self.defer(origin, tx, ticket);
+                    }
+                    host_failure = Some(err);
+                    break;
+                }
+            };
             if applied.is_some()
                 && let Some((stake_entries_before, state, summary_before, withdrawal_count)) =
                     snapshot
@@ -1666,6 +1706,14 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 break;
             }
         }
+        if let Some(err) = host_failure {
+            for (origin, tx) in upgrade_candidates.into_iter().rev() {
+                if !matches!(origin, TransactionOrigin::Sequencer) {
+                    self.give_back(origin, tx);
+                }
+            }
+            return Err(anyhow!(err)).context("Executor failed on this host, skipping the turn");
+        }
 
         // At most one `system_upgrader` transaction, directly before the fee: the due `Apply`
         // first, then changes a threshold of collected approvals carries, then approved changes a
@@ -1716,7 +1764,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 }
                 continue;
             }
-            if let Some(receipt) = Self::apply_mempool_transaction(
+            let applied = match Self::apply_mempool_transaction(
                 &mut working_state,
                 origin,
                 &tx,
@@ -1726,7 +1774,16 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 &opening,
                 valid_transactions.len().try_into().expect("fits u64"),
                 &mut summary,
+                dev_proofs,
             ) {
+                Ok(applied) => applied,
+                Err(err) => {
+                    candidates.push_front((origin, tx, proposal));
+                    host_failure = Some(err);
+                    break;
+                }
+            };
+            if let Some(receipt) = applied {
                 receipts.push(receipt);
                 if !matches!(origin, TransactionOrigin::Sequencer) {
                     taken.push((origin, tx.clone()));
@@ -1742,10 +1799,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 self.system_approvals.remove(&proposal);
             }
         }
-        for (origin, tx, _) in candidates {
+        for (origin, tx, _) in candidates.into_iter().rev() {
             if !matches!(origin, TransactionOrigin::Sequencer) {
                 self.give_back(origin, tx);
             }
+        }
+        if let Some(err) = host_failure {
+            return Err(anyhow!(err)).context("Executor failed on this host, skipping the turn");
         }
         #[cfg(test)]
         if self.fail_build {
@@ -1851,7 +1911,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         };
         if admission == pending::Admission::New
             && let LeeTransaction::PrivacyPreserving(tx) = tx
-            && !tx.has_valid_proof()
+            && !tx.has_valid_proof(self.sequencer_config.dev_proofs())
         {
             return Err(AdmissionError::InvalidProof);
         }
@@ -2230,6 +2290,28 @@ fn awaits_nonces(state: &lee::V03State, tx: &LeeTransaction) -> bool {
         }
     }
     ahead
+}
+
+/// Whether a pending deposit can never mint: minted on the final state, or to a restricted account,
+/// which is logged. One this binary cannot build is kept for a release that can.
+#[must_use]
+pub fn deposit_never_mints(
+    final_state: &lee::V03State,
+    record: &PendingDepositEventRecord,
+) -> bool {
+    if deposit_already_minted(final_state, record.deposit_op_id) {
+        return true;
+    }
+    let restricted = build_bridge_deposit_tx_from_event(record)
+        .is_ok_and(|tx| extract_bridge_deposit_recipient(&tx).is_some_and(is_restricted_recipient));
+    if restricted {
+        warn!(
+            deposit = %hex::encode(record.deposit_op_id),
+            amount = record.amount,
+            "Dropping a deposit to a restricted account"
+        );
+    }
+    restricted
 }
 
 /// Whether `deposit_op_id`'s mint is already reflected in `state` — the bridge

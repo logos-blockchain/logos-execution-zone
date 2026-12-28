@@ -78,8 +78,6 @@ default = ["rpc"]
 # Serves the sequencer over the JSON-RPC API. Off for embedders that hold a
 # `SequencerHandle` and talk to the executor directly.
 rpc = ["dep:sequencer_rpc_server_actor"]
-# In-process guest execution with a memoized memory image, via `lee`.
-prove = ["sequencer_core/prove"]
 # Runs the sequencer in standalone mode without depending on Bedrock.
 standalone = ["sequencer_bedrock_actor/mock"]
 # Enable mDNS-based local peer discovery for gossip.

@@ -419,4 +419,32 @@ mod tests {
 
         assert!(ffi_acc_identity.viewing_public_key.is_null());
     }
+
+    #[test]
+    fn a_keycard_identity_read_twice_frees_its_path_once() {
+        let acc_identity = AccountIdentity::PublicKeycard {
+            account_id: AccountId::new([42; 32]),
+            key_path: "path/to/key".to_owned(),
+        };
+        let mut ffi_acc_identity: FfiAccountIdentity = acc_identity.clone().into();
+
+        for _ in 0..2 {
+            assert_eq!(
+                AccountIdentity::try_from(&ffi_acc_identity).unwrap(),
+                acc_identity
+            );
+        }
+        unsafe {
+            wallet_ffi_free_account_identity(&raw mut ffi_acc_identity);
+        }
+
+        let null_path = FfiAccountIdentity {
+            kind: crate::wallet::FfiAccountIdentityKind::PublicKeycard,
+            ..FfiAccountIdentity::default()
+        };
+        assert_eq!(
+            AccountIdentity::try_from(&null_path),
+            Err(crate::error::FfiOperationError::NullPointer)
+        );
+    }
 }

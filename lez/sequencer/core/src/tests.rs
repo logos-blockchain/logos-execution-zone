@@ -67,7 +67,7 @@ use crate::{
     SequencerCore, TransactionOrigin, build_bridge_deposit_tx_from_event,
     build_finalize_unstake_tx, build_finalize_unstake_txs,
     config::{self, BedrockConfig, SequencerConfig},
-    config_target, deposit_already_minted, extract_bridge_deposit_recipient,
+    config_target, deposit_already_minted, deposit_never_mints, extract_bridge_deposit_recipient,
     is_restricted_recipient, is_sequencer_only_program, resubmittable_txs,
     storage::{
         self, ChannelViewRecord, FinalSnapshotRecord, HeadStateRecord,
@@ -215,13 +215,6 @@ async fn start_sequencer_on(
     sequencer
 }
 
-/// A sequencer whose channel reports nothing.
-async fn start_sequencer_bare(
-    config: SequencerConfig,
-) -> SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>> {
-    start_sequencer_bare_on(config, CannedChannel::empty().share()).await
-}
-
 /// A sequencer over the store at `config`'s home, seeded with the genesis this
 /// node stakes itself in when it holds nothing yet. The chain is restored from
 /// the store the way the executor restores it: the final tier, with the stored
@@ -279,13 +272,17 @@ async fn start_sequencer_bare_on(
                 (state, Some(chain_state::Tip::from(meta)))
             },
         );
-    let mut chain = ChainState::from_final(final_state, final_tip);
-    // An undecodable view leaves the chain on the final tier, as it does the executor's.
-    let _restored = storage_ref
+    let mut chain =
+        ChainState::from_final(final_state, final_tip).with_dev_proofs(config.dev_proofs());
+    if let Some(view) = storage_ref
         .ask(Get::<ChannelViewRecord>::default())
         .await
         .unwrap()
-        .is_some_and(|view| chain.restore_view(&view.bytes).is_ok());
+    {
+        chain
+            .restore_view(&view.bytes)
+            .expect("the stored view decodes");
+    }
 
     let bedrock_pool_ref = ShardingPoolActor::spawn(ShardingPoolActor::new(
         RestartConfig {
@@ -445,6 +442,7 @@ fn setup_sequencer_config() -> SequencerConfig {
         channel_signing_key_file: None,
         funding_public_key: None,
         wait_for_channel: false,
+        insecure_dev_proofs: false,
     }
 }
 
@@ -557,9 +555,14 @@ fn settled_peer_block(
     producer: lee::AccountId,
 ) -> common::block::Block {
     let timestamp = id.saturating_mul(100);
-    let (summary, payout, receipts) =
-        chain_state::apply::derive_block_summary(state, &txs, id, timestamp)
-            .expect("test transactions settle");
+    let (summary, payout, receipts) = chain_state::apply::derive_block_summary(
+        state,
+        &txs,
+        id,
+        timestamp,
+        lee::DevProofs::Allowed,
+    )
+    .expect("test transactions settle");
     let mut transactions = txs;
     transactions.push(LeeTransaction::Public(fee_invocation(
         summary,
@@ -739,6 +742,7 @@ async fn a_charged_bridge_deposit_is_dropped_by_the_builder_bridge_guard() {
         0,
         0,
         &mut fee_core::BlockFeeSummary::default(),
+        lee::DevProofs::Allowed,
     )
     .expect("a charged deposit debiting the bridge settles as a paid revert");
     assert!(!receipt.success);
@@ -1245,7 +1249,12 @@ async fn transaction_pre_check_native_transfer_other_signature() {
     let tx = tx.transaction_stateless_check().unwrap();
 
     // Signature is not from sender. Execution fails
-    let result = tx.execute_check_on_state(sequencer.chain().lock().await.head_state_mut(), 0, 0);
+    let result = tx.execute_check_on_state(
+        sequencer.chain().lock().await.head_state_mut(),
+        0,
+        0,
+        lee::DevProofs::Allowed,
+    );
 
     assert!(matches!(
         result,
@@ -1281,6 +1290,7 @@ async fn transaction_pre_check_native_transfer_sent_too_much() {
         sequencer.chain().lock().await.head_state_mut(),
         0,
         0,
+        lee::DevProofs::Allowed,
     );
     // Balance-sufficiency is checked by the protocol's own transfer implementation.
     let is_failed_at_balance_mismatch = matches!(
@@ -1309,8 +1319,13 @@ async fn transaction_execute_native_transfer() {
         &zone, acc1, 0, acc2, 100, &sign_key1,
     );
 
-    tx.execute_check_on_state(sequencer.chain().lock().await.head_state_mut(), 0, 0)
-        .unwrap();
+    tx.execute_check_on_state(
+        sequencer.chain().lock().await.head_state_mut(),
+        0,
+        0,
+        lee::DevProofs::Allowed,
+    )
+    .unwrap();
 
     let bal_from = sequencer
         .with_state(
@@ -3274,6 +3289,38 @@ fn a_deposit_mint_names_its_recipient_and_fee_accounts_are_restricted() {
     assert!(!is_restricted_recipient(deposit_recipient()));
 }
 
+#[test]
+fn only_a_minted_or_restricted_deposit_never_mints() {
+    let state = testnet_initial_state::initial_state();
+    let record = |op_id: u8, metadata: Vec<u8>| PendingDepositEventRecord {
+        deposit_op_id: HashType([op_id; 32]),
+        source_tx_hash: HashType([op_id; 32]),
+        amount: 1,
+        metadata,
+    };
+    let to = |recipient| borsh::to_vec(&DepositMetadata { recipient }).unwrap();
+    let inbox = DepositRecipient::Identified(lee::PublicAccountEvidence::Pda {
+        program: programs::fee_account_id(),
+        seed: fee_core::fee_inbox_seed(),
+    });
+    let user = DepositRecipient::Identified(create_signing_key_for_account2().evidence());
+
+    assert!(deposit_never_mints(&state, &record(1, to(inbox))));
+    assert!(!deposit_never_mints(&state, &record(2, vec![0xff])));
+    assert!(!deposit_never_mints(&state, &record(3, to(user.clone()))));
+
+    let mut state = state;
+    let LeeTransaction::Public(mint) =
+        build_bridge_deposit_tx_from_event(&record(3, to(user.clone()))).unwrap()
+    else {
+        panic!("a bridge deposit is a public transaction");
+    };
+    state
+        .transition_from_public_transaction(&mint, 2, 0)
+        .unwrap();
+    assert!(deposit_never_mints(&state, &record(3, to(user))));
+}
+
 #[tokio::test]
 async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
     for (op_id, seed) in [
@@ -3303,7 +3350,8 @@ async fn a_deposit_to_a_fee_account_is_left_out_and_production_goes_on() {
             .expect("produced block is stored");
         assert_eq!(mint_count(&block, op_id, 5), 0);
         assert_eq!(mint_count(&block, honest_op_id, 5), 1);
-        chain_state::apply_block_to_state(&block, &mut state).expect("adopters accept the block");
+        chain_state::apply_block_to_state(&block, &mut state, lee::DevProofs::Allowed)
+            .expect("adopters accept the block");
         sequencer.run_production_turn().await.unwrap();
     }
 }
@@ -4329,7 +4377,8 @@ async fn follow_update_persists_blocks_meta_and_state_atomically() {
         bootstrap_stake_account_id(&config),
     );
     let mut state_after_2 = sequencer.with_state(Clone::clone, None).await;
-    chain_state::apply::apply_block_to_state(&block2, &mut state_after_2).expect("block2 applies");
+    chain_state::apply::apply_block_to_state(&block2, &mut state_after_2, lee::DevProofs::Allowed)
+        .expect("block2 applies");
     let block3 = settled_peer_block(
         &state_after_2,
         3,
@@ -4530,68 +4579,6 @@ async fn a_block_back_on_the_head_is_stored_again() {
         .expect("the block is back in the store");
     assert_eq!(stored.header.hash, block2.header.hash);
     assert!(matches!(stored.bedrock_status, BedrockStatus::Pending));
-}
-
-/// A store with a checkpoint but no readable view restarts on the final tier
-/// and takes its blocks back as the channel finalizes them.
-#[tokio::test]
-async fn a_restart_without_a_view_follows_the_channel_from_the_final_tier() {
-    #[derive(Writes)]
-    struct UnreadableViewWrites {
-        view: Store<ChannelViewRecord>,
-        block: Store<BlockRecord>,
-        head_state: Store<HeadStateRecord>,
-    }
-
-    let config = setup_sequencer_config();
-    let (storage_weak, view) = {
-        let mut sequencer = start_sequencer(config.clone()).await;
-        sequencer.run_production_turn().await.unwrap();
-        let view = sequencer.chain().lock().await.view().to_vec();
-        let block = view[1].block.clone().unwrap();
-        let writes = UnreadableViewWrites {
-            view: Store::from_value(ChannelViewRecord { bytes: vec![0xff] }),
-            block: Store::new(
-                BigEndian::new(&block.header.block_id),
-                BlockRecord { block },
-            ),
-            head_state: Store::from_value(HeadStateRecord {
-                state: BorshArc(sequencer.chain().lock().await.share_head_state()),
-            }),
-        };
-        sequencer.storage_ref.ask(WriteBatch(writes)).await.unwrap();
-        (sequencer.storage_ref.downgrade(), view)
-    };
-    storage_weak.wait_for_shutdown_with_result(|_| ()).await;
-
-    let mut sequencer = start_sequencer_bare(config).await;
-    {
-        let chain = sequencer.chain();
-        let chain = chain.lock().await;
-        assert!(chain.view().is_empty());
-        assert!(chain.head_tip().is_none(), "nothing finalized yet");
-    }
-
-    let finalized = view;
-    sequencer
-        .on_channel_update(&ChannelUpdate {
-            finalized,
-            ..empty_channel_update()
-        })
-        .await;
-
-    assert_eq!(sequencer.chain_height().await.unwrap_or(0), 2);
-    assert_eq!(
-        sequencer
-            .storage_ref
-            .ask(GetLast::<BlockRecord>::new())
-            .await
-            .unwrap()
-            .map(|(_block_id, record)| BlockMeta::from(&record.block))
-            .unwrap()
-            .id,
-        2
-    );
 }
 
 /// Diagnostic repro: exercises `sequencer_stake`'s `Stake` instruction (the outer call writes
@@ -6694,11 +6681,14 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
             &opening,
             0,
             &mut fee_core::BlockFeeSummary::default(),
+            lee::DevProofs::Allowed,
         )
     };
 
-    assert!(apply(fee_less).is_none());
-    let receipt = apply(paying).expect("a fee-paying stake is included");
+    assert!(apply(fee_less).unwrap().is_none());
+    let receipt = apply(paying)
+        .unwrap()
+        .expect("a fee-paying stake is included");
     assert!(receipt.success);
     let balance = state
         .get_account_by_id(funding_id)
@@ -6733,12 +6723,13 @@ async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
             &opening,
             0,
             &mut fee_core::BlockFeeSummary::default(),
+            lee::DevProofs::Allowed,
         )
     };
 
-    assert!(apply(TransactionOrigin::User).is_none());
-    assert!(apply(TransactionOrigin::Gossip).is_none());
-    assert!(apply(TransactionOrigin::Sequencer).is_some());
+    assert!(apply(TransactionOrigin::User).unwrap().is_none());
+    assert!(apply(TransactionOrigin::Gossip).unwrap().is_none());
+    assert!(apply(TransactionOrigin::Sequencer).unwrap().is_some());
 }
 
 #[tokio::test]
@@ -6763,6 +6754,7 @@ async fn a_block_releasing_a_stake_before_its_removal_is_final_is_invalid() {
         &built.block,
         &mut state.clone(),
         Some(&BTreeSet::new()),
+        lee::DevProofs::Allowed,
     )
     .expect_err("a release before its removal is final is refused");
     assert!(matches!(
@@ -6775,6 +6767,7 @@ async fn a_block_releasing_a_stake_before_its_removal_is_final_is_invalid() {
         &built.block,
         &mut state,
         Some(&BTreeSet::from([test_sequencer_key(0x46)])),
+        lee::DevProofs::Allowed,
     )
     .expect("a release whose removal is final applies");
 }
@@ -7583,7 +7576,7 @@ async fn a_turn_on_a_view_with_a_hole_is_skipped() {
     let producer = bootstrap_stake_account_id(&config);
     let mut state = sequencer.with_state(Clone::clone, None).await;
     let block2 = settled_peer_block(&state, 2, genesis_meta.hash, vec![], producer);
-    chain_state::apply_block_to_state(&block2, &mut state).unwrap();
+    chain_state::apply_block_to_state(&block2, &mut state, lee::DevProofs::Allowed).unwrap();
     let block3 = settled_peer_block(&state, 3, block2.header.hash, vec![], producer);
     sequencer
         .on_channel_update(&ChannelUpdate {
@@ -8096,6 +8089,57 @@ async fn a_failed_block_build_returns_its_transactions_to_the_mempool() {
 }
 
 #[tokio::test]
+async fn a_host_failure_skips_the_turn_and_keeps_its_transactions() {
+    let mut sequencer = common_setup().await;
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let txs: Vec<_> = [(0, 1), (1, 0)]
+        .into_iter()
+        .map(|(from, to)| {
+            common::test_utils::create_transaction_native_token_transfer_in(
+                &zone,
+                accounts[from].account_id,
+                0,
+                accounts[to].account_id,
+                1,
+                &TestSigner::from(&accounts[from].secret),
+            )
+        })
+        .collect();
+    for tx in &txs {
+        assert_eq!(
+            sequencer.admit(tx).await.unwrap(),
+            crate::pending::Admission::New
+        );
+        sequencer
+            .mempool
+            .insert((TransactionOrigin::User, tx.clone()))
+            .unwrap();
+    }
+
+    sequencer.host_failure_on = Some(txs[1].hash());
+    assert!(sequencer.build_block_from_mempool().await.is_err());
+    sequencer.host_failure_on = None;
+
+    for tx in &txs {
+        assert_eq!(
+            sequencer.admit(tx).await.unwrap(),
+            crate::pending::Admission::Duplicate
+        );
+    }
+    let built = sequencer.build_block_from_mempool().await.unwrap();
+    let included: Vec<_> = built
+        .mempool_transactions
+        .iter()
+        .map(|(_, tx)| tx.hash())
+        .collect();
+    assert_eq!(
+        included,
+        txs.iter().map(LeeTransaction::hash).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
 async fn the_build_loop_takes_no_candidate_past_its_deadline() {
     let mut config = setup_sequencer_config();
     config.block_create_timeout = Duration::ZERO;
@@ -8274,4 +8318,72 @@ fn tip_per_gas_ranks_by_tip_over_declared_gas() {
     assert_eq!(tip_per_gas(5, 1_000, 0), tip_per_gas(5, 0, 100));
     // a zero gas limit does not divide by zero
     assert_eq!(tip_per_gas(7, 0, 0), tip_per_gas(7, 1, 0));
+}
+
+#[tokio::test]
+async fn the_config_decides_whether_admission_takes_a_fake_proof() {
+    let dev_mode = std::env::var("RISC0_DEV_MODE")
+        .is_ok_and(|value| ["1", "true", "yes"].contains(&value.to_lowercase().as_str()));
+    let mut refusing = setup_sequencer_config();
+    refusing.insecure_dev_proofs = false;
+    let mut allowing = setup_sequencer_config();
+    allowing.insecure_dev_proofs = true;
+    let refusing = common_setup_with_config(refusing).await;
+    let allowing = common_setup_with_config(allowing).await;
+
+    let accounts = initial_pub_accounts_private_keys();
+    let signer = TestSigner::from(&accounts[0].secret);
+    let account_id = accounts[0].account_id;
+    let message = lee::privacy_preserving_transaction::Message {
+        public_context: lee::PublicExecutionContext::new(vec![], [account_id]),
+        fee: Some(lee::FeeDeclaration::new(
+            account_id,
+            fee_core::market::PRIVATE_VERIFY_GAS,
+            0,
+            u128::MAX >> 1,
+        )),
+        nonces: BTreeMap::from([(account_id, lee_core::account::Nonce(0))]),
+        ..lee::privacy_preserving_transaction::Message::default()
+    };
+    let claim = risc0_zkvm::ReceiptClaim::ok(
+        lee::PRIVACY_PRESERVING_CIRCUIT_ID,
+        lee_core::to_borsh_frame(&(&message.public_context, &message.execution)),
+    );
+    let fake =
+        risc0_zkvm::InnerReceipt::Fake(risc0_zkvm::FakeReceipt::new(risc0_zkvm::MaybePruned::<
+            risc0_zkvm::ReceiptClaim,
+        >::Pruned(
+            risc0_zkvm::sha::Digestible::digest(&claim),
+        )));
+    let signed_in = |zone| {
+        LeeTransaction::PrivacyPreserving(lee::PrivacyPreservingTransaction::new(
+            message.clone(),
+            lee::test_utils::privacy_witness_for_zone(
+                &message,
+                lee::privacy_preserving_transaction::circuit::Proof::from_inner(
+                    borsh::to_vec(&fake).unwrap(),
+                ),
+                &zone,
+                &[&signer],
+            ),
+        ))
+    };
+
+    let refused = refusing.admit(&signed_in(head_zone(&refusing).await)).await;
+    assert!(
+        matches!(refused, Err(crate::AdmissionError::InvalidProof)),
+        "{refused:?}"
+    );
+    let admitted = allowing.admit(&signed_in(head_zone(&allowing).await)).await;
+    if dev_mode {
+        assert!(
+            matches!(admitted, Ok(crate::pending::Admission::New)),
+            "{admitted:?}"
+        );
+    } else {
+        assert!(
+            matches!(admitted, Err(crate::AdmissionError::InvalidProof)),
+            "{admitted:?}"
+        );
+    }
 }

@@ -19,6 +19,8 @@ pub struct Transition {
 
 The guest commits the whole `Transition` to its journal (the public output a RISC Zero receipt proves). The program author does nothing: `actor_entrypoint!` reads the input, passes it to the handler, and commits it unchanged next to the handler's response. Only a guest that writes its own `main` must commit its input itself.
 
+The journal is capped at 4 MiB (`MAX_JOURNAL`, `lee/state_machine/src/program/mod.rs`), and one call's journal holds the starting state, the message, the messages and events the handler emits and, when it writes one, the new state. The old and new state together must fit, so past about 2 MiB (less with large emitted messages or events) a state can only be written smaller; a call that leaves it unchanged still runs.
+
 What must match, byte for byte, is the whole `ReceiveInput`: the receiver, the sender, the grant set, the starting state and the message. It is checked in two places.
 
 On the sequencer, for a public actor. It runs the guest, decodes the `Transition` it committed, and the engine compares (`process_actor_message`, `lee/state_machine/core/src/execution_state.rs`):

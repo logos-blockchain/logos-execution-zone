@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::{
@@ -7,16 +7,17 @@ use lee_core::{
     program::{MessageData, ProgramId, ReceiveInput, Transition},
     to_frame,
 };
-use program_loader_core::get_program_via;
-#[cfg(not(feature = "prove"))]
-use risc0_zkvm::default_executor;
-use risc0_zkvm::{ExecutorEnv, ExecutorEnvBuilder, ExitCode};
+use program_loader_core::{MAX_LOADABLE_MEMORY, get_program_via, loadable_memory};
+use risc0_binfmt::MemoryImage;
+use risc0_zkvm::{ExecutorEnvBuilder, ExitCode};
 
 use crate::error::LeeError;
 
-#[cfg(feature = "prove")]
 pub(crate) mod image_cache;
+pub mod public_executor;
 
+#[cfg(test)]
+pub(crate) mod risc0_reference;
 #[cfg(test)]
 mod tests;
 
@@ -25,15 +26,24 @@ mod tests;
 /// `gas_limit` instead.
 pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
 
-/// What `execute_session` needs off a no-proof run: the committed journal and the user-cycle
-/// count. Narrower than `risc0_zkvm::SessionInfo`, which is `#[non_exhaustive]` and so cannot be
-/// built outside risc0.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SessionOutcome {
-    pub journal: Vec<u8>,
-    pub cycles: Cycles,
-    pub exit_code: ExitCode,
+/// Fixed part of [`Program::resolution_cycles`]: header read, kernel attach and cache lookup.
+pub const RESOLVE_BASE: Cycles = 25_000;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CACHE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// The most bytes a run's guest writes, every descriptor but the journal together, and kept of its
+/// failure message. The host reads guest writes without metering them in cycles.
+const GUEST_OUTPUT_CAP: usize = 4096;
+
+/// One past the highest output descriptor, as risc0's `MAX_FD`.
+const GUEST_FDS: u32 = 1000;
+
+/// The most bytes a program's journal holds; a write carries the old and new state, so a state over
+/// about 2 MiB can only be written smaller.
+pub const MAX_JOURNAL: u64 = 4 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Program {
@@ -76,6 +86,25 @@ impl Program {
             .to_vec())
     }
 
+    /// Charged once per address per transaction, see `docs/benchmarks/cycle_bench.md`.
+    #[must_use]
+    pub fn resolution_cycles(&self) -> Cycles {
+        // The user ELF as the segment chain stores it; the fixed kernel is inside the base.
+        let (elf_len, memory) = risc0_binfmt::ProgramBinary::decode(&self.elf).map_or(
+            (self.elf.len(), None),
+            |binary| {
+                (
+                    binary.user_elf.len(),
+                    loadable_memory(binary.user_elf).map(|(_, memory)| memory),
+                )
+            },
+        );
+        let elf_len = u64::try_from(elf_len).expect("an ELF's length fits u64");
+        RESOLVE_BASE
+            .saturating_add(elf_len.div_ceil(32))
+            .saturating_add(memory.unwrap_or(MAX_LOADABLE_MEMORY))
+    }
+
     pub fn serialize_message<T: BorshSerialize>(message: T) -> Result<MessageData, LeeError> {
         borsh::to_vec(&message).map_err(|e| LeeError::MessageSerializationError(e.to_string()))
     }
@@ -85,8 +114,22 @@ impl Program {
         input: &ReceiveInput,
         cycle_budget: Cycles,
     ) -> Result<(Transition, Cycles), LeeError> {
-        let (journal, cycles) =
-            self.run(|env| Self::write_receive_input(input, env), cycle_budget)?;
+        self.handle_message_with_image(input, cycle_budget, &mut None)
+    }
+
+    fn handle_message_with_image(
+        &self,
+        input: &ReceiveInput,
+        cycle_budget: Cycles,
+        image: &mut Option<Arc<MemoryImage>>,
+    ) -> Result<(Transition, Cycles), LeeError> {
+        let result = self.run_public(input, cycle_budget, image);
+        #[cfg(test)]
+        risc0_reference::same_run(
+            &self.run(|env| Self::write_receive_input(input, env), cycle_budget),
+            &result,
+        );
+        let (journal, cycles) = result?;
         Ok((transition_journal(&journal)?, cycles))
     }
 
@@ -102,78 +145,60 @@ impl Program {
             .map(|(transition, _)| transition)
     }
 
+    pub(crate) fn run_public(
+        &self,
+        input: &ReceiveInput,
+        cycle_budget: Cycles,
+        memo: &mut Option<Arc<MemoryImage>>,
+    ) -> Result<(Vec<u8>, Cycles), LeeError> {
+        let payload =
+            borsh::to_vec(input).map_err(|e| LeeError::ProgramWriteInputFailed(e.to_string()))?;
+        let stdin = to_frame(&payload);
+        let (image, miss) = if let Some(image) = memo {
+            (Arc::clone(image), None)
+        } else {
+            #[cfg(test)]
+            CACHE_LOOKUPS.with(|lookups| lookups.set(lookups.get().saturating_add(1)));
+            image_cache::image(self.elf())
+                .map_err(|e| LeeError::ProgramExecutionFailed(e.to_string()))?
+        };
+        *memo = Some(Arc::clone(&image));
+        let run = std::panic::catch_unwind(|| {
+            public_executor::execute(
+                (*image).clone(),
+                &stdin,
+                cycle_budget,
+                GUEST_OUTPUT_CAP,
+                journal_cap(),
+            )
+        })
+        .map_err(executor_panic)?
+        .map_err(|e| execution_error(&e, cycle_budget, false))?;
+        check_exit_code(run.exit_code, run.cycles, LeeError::ProgramExecutionFailed)?;
+        // Only after a clean run, so a cheap failing call cannot pin an entry.
+        if let Some(key) = miss {
+            image_cache::remember(key, self.elf(), &image);
+        }
+        Ok((run.journal, run.cycles))
+    }
+
+    /// `image` keeps the transaction's resolved image so repeat calls skip the cache lookup.
     pub(crate) fn handle_message_metered(
         &self,
         input: &ReceiveInput,
         cycle_budget: Cycles,
         cycles_used: &mut Cycles,
+        image: &mut Option<Arc<MemoryImage>>,
     ) -> Result<Transition, LeeError> {
-        let (transition, cycles) =
-            self.handle_message(input, cycle_budget.saturating_sub(*cycles_used))?;
+        let (transition, cycles) = self.handle_message_with_image(
+            input,
+            cycle_budget.saturating_sub(*cycles_used),
+            image,
+        )?;
         *cycles_used = cycles_used
             .checked_add(cycles)
             .expect("cycle sums fit u64: overflow would need ~2^64 executed cycles");
         Ok(transition)
-    }
-
-    fn run(
-        &self,
-        write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
-        cycle_budget: Cycles,
-    ) -> Result<(Vec<u8>, Cycles), LeeError> {
-        let mut env_builder = ExecutorEnv::builder();
-        env_builder.session_limit(Some(cycle_budget));
-        write(&mut env_builder)?;
-        let env = env_builder.build().unwrap();
-
-        let session = Self::execute_session(env, self.elf(), cycle_budget)?;
-        Ok((session.journal, session.cycles))
-    }
-
-    /// Runs the session, translating the executor's session-limit bail into the
-    /// typed [`LeeError::OutOfGas`]. The only place that error string is
-    /// recognized.
-    pub(crate) fn execute_session(
-        env: ExecutorEnv<'_>,
-        elf: &[u8],
-        cycle_budget: Cycles,
-    ) -> Result<SessionOutcome, LeeError> {
-        #[cfg(feature = "prove")]
-        let raw = image_cache::execute(env, elf);
-        #[cfg(not(feature = "prove"))]
-        let raw = default_executor().execute(env, elf).map(|info| {
-            // Cycles first so the journal moves instead of cloning.
-            let cycles = info.cycles();
-            SessionOutcome {
-                journal: info.journal.bytes,
-                cycles,
-                exit_code: info.exit_code,
-            }
-        });
-
-        // NOTE: risc0 bails with an untyped anyhow error and the r0vm IPC path
-        // flattens it to a string. the best we can do is a string match...
-        let outcome = raw.map_err(|e| {
-            // check the root cause specifically to avoid spoofed errors
-            // like "Guest panicked: Session limit exceeded"
-            if e.root_cause()
-                .to_string()
-                .starts_with("Session limit exceeded:")
-            {
-                LeeError::OutOfGas {
-                    budget: cycle_budget,
-                }
-            } else {
-                LeeError::ProgramExecutionFailed(e.to_string())
-            }
-        })?;
-
-        check_exit_code(
-            outcome.exit_code,
-            outcome.cycles,
-            LeeError::ProgramExecutionFailed,
-        )?;
-        Ok(outcome)
     }
 
     pub fn write_receive_input(
@@ -185,6 +210,80 @@ impl Program {
         env_builder.write_slice(&to_frame(&payload));
         Ok(())
     }
+}
+
+pub(crate) fn journal_cap() -> usize {
+    usize::try_from(MAX_JOURNAL).expect("MAX_JOURNAL fits usize")
+}
+
+pub(crate) fn charge(
+    cycles: Cycles,
+    cycle_budget: Cycles,
+    cycles_used: &mut Cycles,
+) -> Result<(), LeeError> {
+    let budget = cycle_budget.saturating_sub(*cycles_used);
+    crate::ensure!(cycles <= budget, LeeError::OutOfGas { budget });
+    *cycles_used = cycles_used
+        .checked_add(cycles)
+        .expect("cycle sums fit u64: the charge is within the budget");
+    Ok(())
+}
+
+/// A guest can panic the executor, its own failure; a thread the host cannot spawn is the host's.
+fn executor_panic(payload: Box<dyn std::any::Any + Send>) -> LeeError {
+    let mut message = match payload.downcast::<String>() {
+        Ok(message) => *message,
+        Err(payload) => payload.downcast_ref::<&str>().map_or_else(
+            || "a non-string payload".to_owned(),
+            |message| (*message).to_owned(),
+        ),
+    };
+    if message.starts_with("failed to spawn thread") {
+        return LeeError::HostFailure(message);
+    }
+    let end = message.floor_char_boundary(GUEST_OUTPUT_CAP);
+    message.truncate(end);
+    LeeError::ProgramExecutionFailed(format!("the executor panicked: {message}"))
+}
+
+fn execution_error(err: &anyhow::Error, cycle_budget: Cycles, r0vm: bool) -> LeeError {
+    // check the root cause specifically to avoid spoofed errors
+    // like "Guest panicked: Session limit exceeded"
+    let root = err.root_cause().to_string();
+    if root.starts_with("Session limit exceeded:") {
+        LeeError::OutOfGas {
+            budget: cycle_budget,
+        }
+    } else if r0vm && is_r0vm_host_failure(err, &root) {
+        LeeError::HostFailure(format!("{err:#}"))
+    } else {
+        let mut message = err.to_string();
+        if message.len() > GUEST_OUTPUT_CAP {
+            let end = message.floor_char_boundary(GUEST_OUTPUT_CAP);
+            message.truncate(end);
+        }
+        LeeError::ProgramExecutionFailed(message)
+    }
+}
+
+/// Whether r0vm failed on this host, not the guest. Only the r0vm path asks: in process, a guest's
+/// own I/O errors could pose as one. Exit 101 is r0vm's panic, which a guest can cause.
+fn is_r0vm_host_failure(err: &anyhow::Error, root: &str) -> bool {
+    err.chain().any(|cause| {
+        cause.is::<std::io::Error>()
+            || cause.is::<std::sync::mpsc::RecvTimeoutError>()
+            || cause.is::<std::string::FromUtf8Error>()
+            || cause.to_string() == "rx decode failed"
+    }) || (root.starts_with("Child finished with:") && root != "Child finished with: 101")
+        || [
+            "Your installation of the r0vm server",
+            "failed to parse server version number",
+            "incompatible server version",
+            "Malformed error",
+            "Illegal client callback",
+        ]
+        .iter()
+        .any(|prefix| root.starts_with(prefix))
 }
 
 /// Gates a finished session on its exit code.

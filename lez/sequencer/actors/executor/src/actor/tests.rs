@@ -33,7 +33,10 @@ use sequencer_channel_signing_actor::ChannelSigningActor;
 use sequencer_core::{
     MsgId,
     config::{BedrockConfig, SequencerConfig},
-    storage::{CoreStorage, blocks::BlockRecord},
+    storage::{
+        CoreStorage,
+        blocks::{AccountBlockRecord, BlockRecord},
+    },
 };
 use sequencer_slasher_actor::{SlasherActor, storage::SlasherStorage};
 use sequencer_stake_core::{SequencerEntry, SequencerKey};
@@ -115,6 +118,7 @@ pub(super) fn sequencer_config() -> (SequencerConfig, TempDir) {
         channel_signing_key_file: None,
         funding_public_key: None,
         wait_for_channel: false,
+        insecure_dev_proofs: false,
     };
     std::fs::write(
         config
@@ -945,6 +949,66 @@ async fn get_block_range_keeps_executor_responsive() -> Result<()> {
 }
 
 #[test]
+async fn get_account_transactions_keeps_executor_responsive() -> Result<()> {
+    let _res = logging::try_init();
+
+    let (config, _home) = sequencer_config();
+
+    let (stalled_tx, mut stalled_rx) = mpsc::unbounded_channel();
+    let mut mock_storage = prepare_mock_storage_with_empty_genesis();
+    mock_storage.stall_reads::<AccountBlockRecord>(
+        |_key| true,
+        move || stalled_tx.send(()).expect("Test must still be listening"),
+    );
+
+    let storage_ref = MockStorageActor::spawn(mock_storage);
+    let executor = spawn_on_genesis(
+        config,
+        storage_ref.clone(),
+        spawn_bedrock_pool(prepare_mock_bedrock_on_genesis),
+    )
+    .await?;
+
+    let stalled_request = tokio::spawn({
+        let executor = executor.clone();
+        async move {
+            executor
+                .ask(protocol::GetAccountTransactions {
+                    account_id: AccountId::new([7; 32]),
+                    cursor: None,
+                    limit: 1,
+                    newest_first: false,
+                })
+                .await
+        }
+    });
+
+    stalled_rx
+        .recv()
+        .await
+        .expect("Executor must reach storage for the stalled read");
+
+    timeout(
+        Duration::from_secs(5),
+        executor.ask(protocol::GetLastBlockId),
+    )
+    .await
+    .expect("Executor must answer while the stalled read is still in flight")?;
+
+    assert!(
+        !stalled_request.is_finished(),
+        "The stalled read must still be waiting, otherwise nothing was proven"
+    );
+    stalled_request.abort();
+
+    storage_ref
+        .tell(sequencer_storage_actor::mock::Checkpoint)
+        .await?;
+
+    Ok(())
+}
+
+#[test]
 async fn handle_transaction_rejects_a_fee_invalid_submission() -> Result<()> {
     let _res = logging::try_init();
 
@@ -1138,6 +1202,7 @@ async fn handle_transaction_refuses_a_bad_signature_at_the_head_non_definitively
     };
     assert!(matches!(err, crate::error::Error::RefusedAtHead(_)));
     assert!(!err.is_definitive());
+    assert!(err.is_refused_at_head());
 
     Ok(())
 }
@@ -1219,6 +1284,7 @@ async fn handle_transaction_checks_a_future_nonce_against_its_pending_key() -> R
         panic!("a bad signature against the pending key was admitted: {res:?}");
     };
     assert!(matches!(err, crate::error::Error::PendingAuthentication(_)));
+    assert!(!err.is_refused_at_head());
     assert!(!err.is_definitive());
 
     Ok(())
