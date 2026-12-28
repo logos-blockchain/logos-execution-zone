@@ -17,6 +17,33 @@ use super::*;
 
 // Programs for the tests that run under the kernel, assembled with risc0's GNU `as`.
 
+/// Multiplies 3 by 5 modulo 7 with the `bigint` call, with the result over the modulus, writes the
+/// result to fd 3, and halts.
+const BIGINT: [u32; 23] = [
+    0x4010_1437, // lui s0, 0x40101
+    0x0030_0313, // li t1, 3
+    0x0064_2023, // sw t1, 0(s0)
+    0x0050_0313, // li t1, 5
+    0x0264_2023, // sw t1, 32(s0)
+    0x0070_0313, // li t1, 7
+    0x0464_2023, // sw t1, 64(s0)
+    0x0404_0513, // add a0, s0, 64
+    0x0000_0593, // li a1, 0
+    0x0004_0613, // mv a2, s0
+    0x0204_0693, // add a3, s0, 32
+    0x0404_0713, // add a4, s0, 64
+    0x0040_0293, // li t0, 4
+    0x0000_0073, // ecall
+    0x0404_0713, // add a4, s0, 64
+    0x0200_0793, // li a5, 32
+    0x0030_0693, // li a3, 3
+    0x0100_0f93, // li t6, 16
+    0x0020_0293, // li t0, 2
+    0x0000_0073, // ecall
+    0x0000_0513, // li a0, 0
+    0x0000_0293, // li t0, 0
+    0x0000_0073, // ecall
+];
 /// `li t0, 6; ecall`: the `bigint2` call, which our kernel does not serve.
 const BIGINT2: [u32; 2] = [0x0060_0293, 0x0000_0073];
 /// Where the programs are loaded and start.
@@ -248,6 +275,41 @@ fn sha256_matches_sha2() {
 }
 
 #[test]
+fn reduce_matches_the_remainder() {
+    let words = |value: u128| {
+        let mut out = [0; 8];
+        for (word, bytes) in out.iter_mut().zip(value.to_le_bytes().as_chunks::<4>().0) {
+            *word = u32::from_le_bytes(*bytes);
+        }
+        out
+    };
+    for (value, modulus) in [
+        (5, 7),
+        (7, 7),
+        (u128::MAX, 1),
+        (u128::MAX, 0xdead_beef_0bad),
+    ] {
+        assert_eq!(
+            reduce(&words(value), &words(modulus)),
+            words(value.checked_rem(modulus).unwrap())
+        );
+    }
+
+    // 3 * (2^200 + 7) + 5, in a buffer as wide as the kernel's.
+    let mut modulus = words(7);
+    modulus[6] = 0x100;
+    let mut value = [0; 20];
+    (value[0], value[6]) = (26, 0x300);
+    assert_eq!(reduce(&value, &modulus), words(5));
+    // 2^256 + 5 modulo 2^200 + 7: 2^256 is 2^56 moduli less 7 * 2^56.
+    (value[0], value[6], value[8]) = (5, 0, 1);
+    let mut expected = modulus;
+    (expected[0], expected[1], expected[6]) = (12, 0xf900_0000, 0xff);
+    expected[2..6].fill(u32::MAX);
+    assert_eq!(reduce(&value, &modulus), expected);
+}
+
+#[test]
 fn output_digest_matches_risc0() {
     for journal in [&b""[..], b"hello"] {
         let expected = ReceiptClaim::ok(Digest::ZERO, journal.to_vec())
@@ -296,6 +358,14 @@ fn a_run_starts_with_its_registers_set_and_pays_for_its_calls() {
         hashed.gas_used,
         C_START + 3 * C_CALL + C_SHA_BLOCK + 32 * C_WRITE
     );
+
+    // The bigint call, on the kernel's copies: with a modulus, and as a plain product.
+    let (remainder, multiplied) = run(&BIGINT, GAS, b"");
+    assert_eq!(remainder, [&[1][..], &[0; 31]].concat());
+    assert_eq!(multiplied.gas_used, C_START + 3 * C_CALL + 32 * C_WRITE);
+    let mut product = BIGINT;
+    product[5] = 0x0000_0313; // li t1, 0
+    assert_eq!(run(&product, GAS, b"").0, [&[15][..], &[0; 31]].concat());
 
     // One unit short of the write's bytes: the run ends there, charged its whole limit.
     let gas = C_START + C_CALL + 5 * C_WRITE - 1;

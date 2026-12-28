@@ -155,6 +155,50 @@ pub fn random_block(
     sha256(&data, compress)
 }
 
+/// `value` modulo `modulus`, both as little-endian words. `modulus` must not be zero.
+///
+/// When `value` is already below `modulus`, as an honest host's bigint result is, it is returned
+/// without the division.
+// One bit per step: the division only runs for a host that returns an unreduced result.
+#[must_use]
+pub fn reduce(value: &[u32], modulus: &[u32; 8]) -> [u32; 8] {
+    let (low, high) = value.split_at_checked(8).unwrap_or((value, &[]));
+    if high.iter().all(|word| *word == 0) && low.iter().rev().lt(modulus.iter().rev()) {
+        let mut out = [0; 8];
+        out[..low.len()].copy_from_slice(low);
+        return out;
+    }
+
+    let mut rem = [0_u32; 8];
+    for (word, shift) in value
+        .iter()
+        .rev()
+        .flat_map(|word| (0..32).rev().map(move |shift| (word, shift)))
+    {
+        // rem = 2 * rem + the next bit of `value`; `carry` ends as the bit shifted out.
+        let mut carry = word.wrapping_shr(shift) & 1;
+        for limb in &mut rem {
+            let next = limb.wrapping_shr(31);
+            *limb = limb.wrapping_shl(1) | carry;
+            carry = next;
+        }
+
+        // Take the modulus off once if it fits.
+        let mut diff = [0_u32; 8];
+        let mut borrow = false;
+        for ((out, limb), m) in diff.iter_mut().zip(rem).zip(modulus) {
+            let (first, under) = limb.overflowing_sub(*m);
+            let (second, under_again) = first.overflowing_sub(u32::from(borrow));
+            *out = second;
+            borrow = under || under_again;
+        }
+        if carry == 1 || !borrow {
+            rem = diff;
+        }
+    }
+    rem
+}
+
 /// The digest a session halts with, as risc0's guest library computes it: the tagged hash of the
 /// journal's digest and of an empty list of assumptions.
 #[must_use]

@@ -24,14 +24,13 @@ mod zkvm {
     use core::{
         arch::{asm, global_asm},
         cmp::min,
-        mem::MaybeUninit,
     };
 
     use include_bytes_aligned::include_bytes_aligned;
     use lez_kernel::{
-        output_digest, random_block, sha256, Trailer, BAD_KERNEL_CALL, C_CALL, C_INPUT, C_RANDOM,
-        C_READ, C_SHA_BLOCK, C_START, C_WRITE, DATA, EXIT, MAX_INPUT, MAX_JOURNAL, OK, OUT_OF_GAS,
-        PANIC, STACK_TOP, TRAILER_SIZE, TRAILER_VERSION, TRAP,
+        output_digest, random_block, reduce, sha256, Trailer, BAD_KERNEL_CALL, C_CALL, C_INPUT,
+        C_RANDOM, C_READ, C_SHA_BLOCK, C_START, C_WRITE, DATA, EXIT, MAX_INPUT, MAX_JOURNAL, OK,
+        OUT_OF_GAS, PANIC, STACK_TOP, TRAILER_SIZE, TRAILER_VERSION, TRAP,
     };
     use risc0_zkvm_platform::syscall::{nr, Syscall};
 
@@ -88,6 +87,9 @@ mod zkvm {
     const MUL_256: &[u8] = include_bytes_aligned!(4, "bigint_v1compat/mul_256.blob");
     const BIGINT_OP_MULTIPLY: u32 = 0;
     const BIGINT_WIDTH_WORDS: usize = 256 / 8 / WORD_SIZE as usize;
+    /// Words in each buffer the accelerator is given. It rounds a store up to 16 bytes, and its
+    /// widest, the product without a modulus, takes 80.
+    const BIGINT_BUFFER_WORDS: usize = 20;
 
     #[repr(C)]
     pub struct BigIntBlobHeader {
@@ -152,57 +154,33 @@ mod zkvm {
             end(BAD_KERNEL_CALL, 0);
         }
 
-        unsafe {
-            let mod_zero = (*modulus).iter().all(|e| *e == 0);
-            let blob_ptr = if mod_zero {
-                MUL_256.as_ptr()
-            } else {
-                MODMUL_256.as_ptr()
-            };
-            let header = blob_ptr as *const BigIntBlobHeader;
-            let nondet_program_ptr = (header.add(1)) as *const u32;
-            let verify_program_ptr = nondet_program_ptr.add((*header).nondet_program_size as usize);
-            let consts_ptr = verify_program_ptr.add((*header).verify_program_size as usize);
-            let temp_space = ((*header).temp_size as usize) << 2;
+        // The accelerator only sees the kernel's copies. It writes its result after reading every
+        // input, so a result inside the program's modulus would change the modulus compared below.
+        let own = |words: *const [u32; BIGINT_WIDTH_WORDS]| {
+            let mut buffer = [0; BIGINT_BUFFER_WORDS];
+            buffer[..BIGINT_WIDTH_WORDS].copy_from_slice(unsafe { &*words });
+            buffer
+        };
+        let (x, y, modulus) = (own(x), own(y), own(modulus));
+        let mut out = [0_u32; BIGINT_BUFFER_WORDS];
+        let buffers = [x.as_ptr(), y.as_ptr(), modulus.as_ptr(), out.as_mut_ptr()];
 
-            if mod_zero {
-                let mut temp_result = MaybeUninit::<[[u32; BIGINT_WIDTH_WORDS]; 2]>::uninit();
-
-                asm!("sub sp, sp, {temp_space}", temp_space = in(reg) temp_space);
-                host_ecall_bigint_3(
-                    nondet_program_ptr,
-                    verify_program_ptr,
-                    consts_ptr,
-                    blob_ptr,
-                    x as *const u32,
-                    y as *const u32,
-                    temp_result.as_mut_ptr() as *const u32,
-                );
-                asm!("add sp, sp, {temp_space}", temp_space = in(reg) temp_space);
-
-                let temp_result = temp_result.assume_init();
-
-                // Check for overflow of the result
-                if temp_result[1].iter().any(|e| *e != 0) {
-                    end(BAD_KERNEL_CALL, 0);
-                }
-
-                (*result).copy_from_slice(&temp_result[0]);
-            } else {
-                asm!("sub sp, sp, {temp_space}", temp_space = in(reg) temp_space);
-                host_ecall_bigint_4(
-                    nondet_program_ptr,
-                    verify_program_ptr,
-                    consts_ptr,
-                    blob_ptr,
-                    x as *const u32,
-                    y as *const u32,
-                    modulus as *const u32,
-                    result as *const u32,
-                );
-                asm!("add sp, sp, {temp_space}", temp_space = in(reg) temp_space);
+        let mut low = [0; BIGINT_WIDTH_WORDS];
+        if modulus == [0; BIGINT_BUFFER_WORDS] {
+            host_ecall_bigint(MUL_256, [buffers[0], buffers[1], buffers[3], buffers[3]]);
+            let (product, overflow) = out.split_at(BIGINT_WIDTH_WORDS);
+            if overflow.iter().any(|word| *word != 0) {
+                end(BAD_KERNEL_CALL, 0);
             }
+            low.copy_from_slice(product);
+        } else {
+            host_ecall_bigint(MODMUL_256, buffers);
+            low.copy_from_slice(&modulus[..BIGINT_WIDTH_WORDS]);
+            // The accelerator fixes the result only up to multiples of the modulus, so the host
+            // could choose among them. An honest host's result is already below the modulus.
+            low = reduce(&out, &low);
         }
+        unsafe { *result = low };
     }
 
     #[inline(always)]
@@ -210,50 +188,25 @@ mod zkvm {
         unsafe { asm!("unimp", options(noreturn)) }
     }
 
-    #[inline(always)]
-    fn host_ecall_bigint_3(
-        nondet_program_ptr: *const u32,
-        verify_program_ptr: *const u32,
-        consts_ptr: *const u32,
-        blob_ptr: *const u8,
-        a1: *const u32,
-        a2: *const u32,
-        a3: *const u32,
-    ) {
+    /// Runs one of the bigint programs on the kernel's buffers `a1` to `a4`. The accelerator puts
+    /// its temporaries at `sp`, so the space the program asks for is kept free there meanwhile.
+    fn host_ecall_bigint(blob: &[u8], [a1, a2, a3, a4]: [*const u32; 4]) {
         unsafe {
-            asm!("ecall",
+            let header = blob.as_ptr() as *const BigIntBlobHeader;
+            let nondet_program_ptr = header.add(1) as *const u32;
+            let verify_program_ptr = nondet_program_ptr.add((*header).nondet_program_size as usize);
+            let consts_ptr = verify_program_ptr.add((*header).verify_program_size as usize);
+            asm!(
+                "sub sp, sp, {temp_space}",
+                "ecall",
+                "add sp, sp, {temp_space}",
+                temp_space = in(reg) (*header).temp_size << 2,
                 in("a7") HOST_ECALL_BIGINT,
                 in("t0") MACHINE_MODE,
                 in("t1") nondet_program_ptr,
                 in("t2") verify_program_ptr,
                 in("t3") consts_ptr,
-                in("a0") blob_ptr,
-                in("a1") a1,
-                in("a2") a2,
-                in("a3") a3,
-            )
-        };
-    }
-
-    #[inline(always)]
-    fn host_ecall_bigint_4(
-        nondet_program_ptr: *const u32,
-        verify_program_ptr: *const u32,
-        consts_ptr: *const u32,
-        blob_ptr: *const u8,
-        a1: *const u32,
-        a2: *const u32,
-        a3: *const u32,
-        a4: *const u32,
-    ) {
-        unsafe {
-            asm!("ecall",
-                in("a7") HOST_ECALL_BIGINT,
-                in("t0") MACHINE_MODE,
-                in("t1") nondet_program_ptr,
-                in("t2") verify_program_ptr,
-                in("t3") consts_ptr,
-                in("a0") blob_ptr,
+                in("a0") blob.as_ptr(),
                 in("a1") a1,
                 in("a2") a2,
                 in("a3") a3,
