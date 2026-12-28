@@ -100,8 +100,16 @@ const BLOCKS_PAGE: usize = 64;
 /// A number of Bedrock slots, as opposed to a [`Slot`] position.
 type SlotCount = u64;
 
-/// Pending transactions the mempool dropped before any block took them, evicted or expired,
-/// for the gossip mesh to stop treating as seen.
+/// Why the builder left a mempool transaction out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Skipped {
+    /// Refused by the fee screen, as admission would refuse it at this head.
+    FeeScreen,
+    Invalid,
+}
+
+/// Pending transactions the mempool dropped before any block took them while they could still
+/// become valid, for the gossip mesh to stop treating as seen.
 #[derive(Clone, Debug)]
 pub struct MempoolDropped(pub Vec<HashType>);
 
@@ -1191,9 +1199,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     }
 
     /// Validates and applies a single mempool transaction to the current state.
-    /// Returns its receipt if the transaction was valid and applied, or `None` if
-    /// it was skipped due to validation failure. Errs when the executor failed on
-    /// this host, which says nothing about the transaction.
+    /// Returns its receipt if the transaction was valid and applied, or why it was skipped. Errs
+    /// when the executor failed on this host, which says nothing about the transaction.
     #[expect(
         clippy::too_many_arguments,
         reason = "the settlement threads exactly the block-transition context the spec names"
@@ -1209,7 +1216,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         tx_index: u64,
         summary: &mut fee_core::BlockFeeSummary,
         dev_proofs: lee::DevProofs,
-    ) -> Result<Option<TransactionReceipt>, BlockIngestError> {
+    ) -> Result<Result<TransactionReceipt, Skipped>, BlockIngestError> {
         let tx_hash = tx.hash();
         if !matches!(origin, TransactionOrigin::Sequencer) {
             // Only the sequencer mints deposits, from their L1 events.
@@ -1219,12 +1226,12 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 } else {
                     warn!(%tx_hash, "Dropping user-submitted bridge deposit");
                 }
-                return Ok(None);
+                return Ok(Err(Skipped::Invalid));
             }
             // Slashes and stake releases are rebuilt from the store every turn.
             if is_stake_injection(tx) {
                 debug!(%tx_hash, "Dropping submitted fee-exempt slash or stake release");
-                return Ok(None);
+                return Ok(Err(Skipped::Invalid));
             }
 
             // The cheap admission screen first: an unfundable or fee-invalid
@@ -1236,7 +1243,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     error = format_args!("{:#}", anyhow!(rejection)),
                     "Dropping candidate at the fee screen"
                 );
-                return Ok(None);
+                return Ok(Err(Skipped::FeeScreen));
             }
         }
 
@@ -1263,7 +1270,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 *state = scratch;
                 *summary = scratch_summary;
                 debug!(%tx_hash, "Validated transaction, including it in block");
-                Ok(Some(receipt))
+                Ok(Ok(receipt))
             }
             Err(err @ BlockIngestError::HostFailure { .. }) => Err(err),
             Err(err) => {
@@ -1287,7 +1294,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                         );
                     }
                 }
-                Ok(None)
+                Ok(Err(Skipped::Invalid))
             }
         }
     }
@@ -1677,7 +1684,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     break;
                 }
             };
-            if applied.is_some()
+            if applied.is_ok()
                 && let Some((stake_entries_before, state, summary_before, withdrawal_count)) =
                     snapshot
             {
@@ -1701,7 +1708,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     continue;
                 }
             }
-            if let Some(receipt) = applied {
+            if let Ok(receipt) = applied {
                 receipts.push(receipt);
                 // track the charged gas
                 gas_budget.sync(&summary);
@@ -1719,6 +1726,11 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 }
                 valid_transactions.push(tx);
             } else {
+                // The same refusal at admission leaves it unseen, so a rebroadcast is admitted
+                // again once it is fundable.
+                if applied == Err(Skipped::FeeScreen) {
+                    self.forget_seen(vec![tx_hash]);
+                }
                 sequencer_core_metrics::increment_mempool_failed_transactions_total();
                 sequencer_core_metrics::record_mempool_transaction_application_time(
                     origin.into(),
@@ -1810,7 +1822,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                     break;
                 }
             };
-            if let Some(receipt) = applied {
+            if let Ok(receipt) = applied {
                 receipts.push(receipt);
                 if !matches!(origin, TransactionOrigin::Sequencer) {
                     taken.push((origin, tx.clone()));
@@ -1953,6 +1965,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 tx_hash = %tx.hash(),
                 "Dropping a deferred transaction another took the nonces of"
             );
+            self.forget_seen(vec![tx.hash()]);
         }
     }
 
@@ -1960,15 +1973,17 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
     fn give_back(&mut self, origin: TransactionOrigin, tx: LeeTransaction) {
         match self.mempool.give_back((origin, tx)) {
             Ok(replaced) => {
+                let mut hashes = Vec::new();
                 for (_, dropped) in replaced {
-                    warn!(
-                        tx_hash = %dropped.hash(),
-                        "Dropping a pending transaction a given back one replaces"
-                    );
+                    let hash = dropped.hash();
+                    warn!(tx_hash = %hash, "Dropping a pending transaction a given back one replaces");
                     sequencer_core_metrics::increment_mempool_dropped_transactions_total(
                         sequencer_core_metrics::DropReason::Replaced,
                     );
+                    hashes.push(hash);
                 }
+                // The given back one may still expire or be evicted, freeing their nonces.
+                self.forget_seen(hashes);
             }
             Err((_, tx)) => warn!(
                 tx_hash = %tx.hash(),
