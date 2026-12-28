@@ -61,6 +61,8 @@ pub struct SetCommittee(pub SequencerStakeConfig);
 pub struct Approval {
     pub offence: Offence,
     pub signer: SequencerKey,
+    /// The offender's stake the signature binds, for as long as that stake is held.
+    pub serial: u64,
     pub signature: [u8; 64],
 }
 
@@ -72,6 +74,7 @@ impl Approval {
             channel_id,
             salt,
             self.offence.offender,
+            self.serial,
             self.offence.inscription,
         );
         let Ok(key) = VerifyingKey::from_bytes(&self.signer.to_bytes()) else {

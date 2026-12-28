@@ -123,6 +123,7 @@ pub fn sequencer_stake_config_account(
     Account::default().with_actor_state(
         programs::sequencer_stake_account_id(),
         sequencer_stake_core::SequencerStakeConfig {
+            next_serial: 0,
             channel_params,
             channel_id,
             salt: [0; 32],

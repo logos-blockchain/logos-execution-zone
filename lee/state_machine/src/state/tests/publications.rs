@@ -107,29 +107,8 @@ fn clear_credit(state: &V03State) -> PrivacyPreservingTransaction {
 // A proof whose public root runs `script` on the sender's account, its fee paid to `INBOX` from
 // the funded note `state` holds for Alice.
 fn fee_paying_public_root(state: &V03State, script: &Script) -> PrivacyPreservingTransaction {
-    let funded = Account::funded(FUNDS);
     let proven = execute_and_prove(
-        ProvingInput {
-            public_context: PublicExecutionContext::new(
-                signed_by(vec![sender(), Actor::native_balance(INBOX)], []),
-                [],
-            ),
-            private_witnesses: vec![update_witness(
-                &test_private_account_keys_2(),
-                funded.clone(),
-                state
-                    .get_proof_for_commitment(&Commitment::new(&alice(), &funded))
-                    .expect("Alice's note must be in state"),
-            )],
-            fee: Some(FeeTransfer {
-                payer: alice(),
-                recipient: INBOX,
-                amount: FEE,
-                refund_to: None,
-                tip: 0,
-            }),
-            ..proving_input(root(sender(), script))
-        },
+        fee_paying_input(state, script, vec![sender(), Actor::native_balance(INBOX)]),
         &Simulation::default(),
         &scripted_programs(),
         |_| SenderPresentation::Canonical,
@@ -138,6 +117,87 @@ fn fee_paying_public_root(state: &V03State, script: &Script) -> PrivacyPreservin
     )
     .unwrap();
     private_tx(proven, vec![], &[])
+}
+
+fn fee_paying_input(state: &V03State, script: &Script, actors: Vec<Actor>) -> ProvingInput {
+    let funded = Account::funded(FUNDS);
+    ProvingInput {
+        public_context: PublicExecutionContext::new(signed_by(actors, []), []),
+        private_witnesses: vec![update_witness(
+            &test_private_account_keys_2(),
+            funded.clone(),
+            state
+                .get_proof_for_commitment(&Commitment::new(&alice(), &funded))
+                .expect("Alice's note must be in state"),
+        )],
+        fee: Some(FeeTransfer {
+            payer: alice(),
+            recipient: INBOX,
+            amount: FEE,
+            refund_to: None,
+            tip: 0,
+        }),
+        ..proving_input(root(sender(), script))
+    }
+}
+
+fn hybrid_charged_alike(script: &Script, actors: Vec<Actor>) -> u64 {
+    let state = funded_state()
+        .with_test_programs()
+        .with_empty_public_accounts([sender().account_id]);
+    let input = fee_paying_input(&state, script, actors);
+    let simulated = crate::simulate_privacy_preserving_transaction(
+        &input,
+        &Simulation::default(),
+        &scripted_programs(),
+        |_| SenderPresentation::Canonical,
+        |_, _| false,
+    )
+    .unwrap();
+    let proven = execute_and_prove(
+        input,
+        &Simulation::default(),
+        &scripted_programs(),
+        |_| SenderPresentation::Canonical,
+        |_, _| false,
+        no_seal,
+    )
+    .unwrap();
+    let (_, charge) = ValidatedStateDiff::from_privacy_preserving_transaction_metered(
+        &private_tx(proven, vec![], &[]),
+        &state,
+        1,
+        0,
+        crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        crate::DevProofs::Allowed,
+    )
+    .unwrap();
+    assert_eq!(charge.revert, None);
+    assert_eq!(simulated, charge.cycles);
+    charge.cycles
+}
+
+#[test]
+fn a_hybrid_transaction_calling_two_addresses_repeatedly_is_simulated_as_settled() {
+    let twin = Actor::new(sender().account_id, TWIN);
+    let script = Script::write(vec![1])
+        .send_sync(twin, &Script::default())
+        .send_sync(twin, &Script::default())
+        .send_sync(sender(), &Script::default());
+    let cycles = hybrid_charged_alike(&script, vec![sender(), twin, Actor::native_balance(INBOX)]);
+    assert!(cycles > 2 * crate::test_methods::scripted().resolution_cycles());
+}
+
+#[test]
+fn a_hybrid_transactions_async_message_to_a_declared_actor_is_simulated_as_settled() {
+    let twin = Actor::new(sender().account_id, TWIN);
+    let actors = vec![sender(), twin, Actor::native_balance(INBOX)];
+    let without = hybrid_charged_alike(&Script::write(vec![1]), actors.clone());
+    let with = hybrid_charged_alike(
+        &Script::write(vec![1]).send_async(twin, &Script::default()),
+        actors,
+    );
+    assert!(with - without > crate::test_methods::scripted().resolution_cycles());
 }
 
 #[test]
@@ -370,6 +430,7 @@ fn a_private_sender_pays_a_bound_alias_in_clear_and_the_alias_holder_receives_it
         1,
         0,
         crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        crate::DevProofs::Allowed,
     )
     .unwrap();
     assert_eq!(charge.revert, None);
@@ -453,6 +514,7 @@ fn a_clear_credit_to_an_unbound_alias_reverts_its_transaction_to_the_fee_fallbac
         1,
         0,
         crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        crate::DevProofs::Allowed,
     )
     .unwrap();
     assert_eq!(
@@ -507,8 +569,15 @@ fn a_proofs_public_root_publishing_to_an_unbound_address_is_charged_the_cycles_i
         &Script::write(vec![1]).send_async(payout(), &credit(1)),
     );
     let settled = |state: &V03State| {
-        ValidatedStateDiff::from_privacy_preserving_transaction_metered(&tx, state, 1, 0, budget)
-            .unwrap()
+        ValidatedStateDiff::from_privacy_preserving_transaction_metered(
+            &tx,
+            state,
+            1,
+            0,
+            budget,
+            crate::DevProofs::Allowed,
+        )
+        .unwrap()
     };
 
     let (bound_diff, bound_charge) = settled(&bound);

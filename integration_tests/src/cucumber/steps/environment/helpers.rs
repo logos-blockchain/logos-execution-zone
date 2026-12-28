@@ -35,6 +35,7 @@ pub(crate) async fn deploy_lez_stack(
     bedrock: BedrockApp,
     initialize_private_accounts: bool,
     sequencer_config: Option<SequencerPartialConfig>,
+    founders: u32,
     step: &Step,
 ) -> StepResult {
     if world.lez.is_some() {
@@ -50,7 +51,8 @@ pub(crate) async fn deploy_lez_stack(
     let app = LezLocalApp::new()
         .with_bedrock(bedrock)
         .with_scenario_base_dir(scenario_base_dir)
-        .with_sequencer_config(sequencer_config);
+        .with_sequencer_config(sequencer_config)
+        .with_founders(founders);
     let app = if initialize_private_accounts {
         app
     } else {

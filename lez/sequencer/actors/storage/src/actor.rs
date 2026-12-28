@@ -12,7 +12,8 @@ use crate::{
     ReadStore as _, Result, Schema, Storable, StorageActorTrait,
     error::Error,
     protocol::{
-        Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, Store, WriteBatch,
+        Count, DbDump, Delete, DumpDb, Get, GetFirst, GetLast, GetRange, GetRangeBack, Store,
+        WriteBatch,
     },
     writes::{StagedWrites, Writes},
 };
@@ -153,6 +154,21 @@ impl<T: Storable> Message<GetRange<T>> for StorageActor {
     ) -> Self::Reply {
         self.db_of::<T>()?
             .iter_range::<T>(&start, end.as_ref())
+            .take(limit)
+            .collect()
+    }
+}
+
+impl<T: Storable> Message<GetRangeBack<T>> for StorageActor {
+    type Reply = Result<Vec<(T::Key, T)>>;
+
+    async fn handle(
+        &mut self,
+        GetRangeBack { start, end, limit }: GetRangeBack<T>,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.db_of::<T>()?
+            .iter_range_back::<T>(&start, end.as_ref())
             .take(limit)
             .collect()
     }

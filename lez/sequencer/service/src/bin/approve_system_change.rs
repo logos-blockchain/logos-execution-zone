@@ -17,7 +17,9 @@ use anyhow::{Result, anyhow, bail, ensure};
 use clap::{Parser, Subcommand};
 use lee::{AccountId, ProgramId};
 use lee_core::BlockId;
-use system_upgrader_core::{Approval, Proposal, SequencerKey, SignedApproval, SystemProgramName};
+use system_upgrader_core::{
+    Approval, MIN_UPGRADE_DELAY, Proposal, SequencerKey, SignedApproval, SystemProgramName,
+};
 
 /// Several producer rotations and a reorg's worth of blocks, for a `Schedule` to land in.
 const DEFAULT_MIN_LEAD: BlockId = 100;
@@ -33,11 +35,11 @@ struct Args {
     /// The chain's current height.
     #[clap(long)]
     tip: BlockId,
-    /// The last block at which the approval may be used. Defaults to the block before the
-    /// activation height; required for `install`.
+    /// The last block at which the approval may be used. Defaults to the last block the change
+    /// can land in; required for `install`.
     #[clap(long)]
     valid_until: Option<BlockId>,
-    /// The fewest blocks a `Schedule`'s activation height may lead the tip by.
+    /// The fewest blocks a `Schedule` has to land in, on top of `MIN_UPGRADE_DELAY`.
     #[clap(long, default_value_t = DEFAULT_MIN_LEAD)]
     min_lead: BlockId,
     /// The zone's genesis salt as 64 hex digits, as the `sequencer_stake` config records it.
@@ -196,9 +198,10 @@ fn valid_until(
         Proposal::Schedule {
             activation_height, ..
         } => {
+            let lead = min_lead.saturating_add(MIN_UPGRADE_DELAY);
             ensure!(
-                *activation_height >= tip.saturating_add(min_lead),
-                "activation height {activation_height} leads the tip {tip} by less than {min_lead} \
+                *activation_height >= tip.saturating_add(lead),
+                "activation height {activation_height} leads the tip {tip} by less than {lead} \
                  blocks"
             );
             Some(*activation_height)
@@ -210,13 +213,17 @@ fn valid_until(
     };
     let valid_until = match (valid_until, activation_height) {
         (Some(valid_until), _) => valid_until,
-        (None, Some(activation_height)) => activation_height.saturating_sub(1),
+        (None, Some(_)) => proposal
+            .landing_deadline()
+            .expect("a change with an activation height has a deadline")
+            .saturating_sub(1),
         (None, None) => return Err(anyhow!("an install needs --valid-until")),
     };
-    if let Some(activation_height) = activation_height {
+    if let Some(deadline) = proposal.landing_deadline() {
         ensure!(
-            valid_until < activation_height,
-            "valid_until {valid_until} isn't before the activation height {activation_height}"
+            valid_until < deadline,
+            "valid_until {valid_until} isn't before block {deadline}, past which the change \
+             can't land"
         );
     }
     ensure!(
@@ -335,15 +342,15 @@ mod tests {
     }
 
     #[test]
-    fn an_approval_defaults_to_the_block_before_its_height() {
-        assert_eq!(valid_until(&schedule(200), 100, None, 100).unwrap(), 199);
+    fn an_approval_defaults_to_the_last_block_its_change_can_land_in() {
+        assert_eq!(valid_until(&schedule(300), 100, None, 100).unwrap(), 199);
         assert_eq!(valid_until(&cancel(200), 190, None, 100).unwrap(), 199);
     }
 
     #[test]
     fn a_schedule_without_enough_lead_is_refused() {
-        assert!(valid_until(&schedule(199), 100, None, 100).is_err());
-        assert!(valid_until(&schedule(200), 100, None, 100).is_ok());
+        assert!(valid_until(&schedule(299), 100, None, 100).is_err());
+        assert!(valid_until(&schedule(300), 100, None, 100).is_ok());
     }
 
     #[test]
@@ -354,8 +361,8 @@ mod tests {
     #[test]
     fn a_useless_valid_until_is_refused() {
         assert!(
-            valid_until(&schedule(200), 100, Some(200), 100).is_err(),
-            "at the height"
+            valid_until(&schedule(300), 100, Some(200), 100).is_err(),
+            "at the deadline"
         );
         assert!(valid_until(&cancel(200), 199, None, 100).is_err(), "passed");
         let install = Proposal::Install {

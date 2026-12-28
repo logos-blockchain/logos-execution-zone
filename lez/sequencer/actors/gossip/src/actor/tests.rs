@@ -286,10 +286,12 @@ fn approval(secret: [u8; 32], inscription: [u8; 32]) -> Approval {
         CHANNEL,
         SALT,
         offence.offender,
+        0,
         offence.inscription,
     );
 
     Approval {
+        serial: 0,
         offence,
         signer,
         signature: key.sign_payload(&message).to_bytes(),
@@ -1340,9 +1342,9 @@ fn an_invalid_verdict_is_rejected_and_never_submitted_again() {
 }
 
 #[test]
-fn an_already_seen_verdict_is_neither_forwarded_nor_penalized() {
+fn a_verdict_refused_at_the_head_is_neither_forwarded_nor_penalized() {
     assert!(matches!(
-        IngestVerdict::AlreadySeen("nullifier already seen".to_owned()).mesh_handling(),
+        IngestVerdict::RefusedAtHead("bad signature at the head".to_owned()).mesh_handling(),
         (libp2p::gossipsub::MessageAcceptance::Ignore, false)
     ));
 }

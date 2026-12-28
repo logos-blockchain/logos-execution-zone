@@ -206,8 +206,7 @@ pub fn queried_account(sequencer: &SequencerServiceFFI, account_id: AccountId) -
     account.map(|account| (&account).try_into().expect("Data must fit"))
 }
 
-/// Sets up blocking context with one leader node
-/// and joins FFI node through staking flow.
+/// Joins the FFI node, through the staking flow, to three founding nodes that admit it.
 pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
     let joining_sequencer_key = Ed25519Key::from_bytes(&JOINER_SIGNING_KEY).public_key();
     let joining_stake_key =
@@ -222,14 +221,19 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
     let mut ctx = Box::new(
         MultiZoneTestContextBuilder::default()
             .with_zone(
-                ZoneTestContextBuilder::new(MultiNodeTestContextConfig::default())
-                    .with_sequencer_partial_config(fast_blocks())
-                    .with_genesis(vec![GenesisAction::SupplyAccount {
-                        recipient: DepositRecipient::Identified(funding_signer.evidence()),
-                        balance: (FUNDING_BALANCE + crate::STAKE_FEE_ALLOWANCE)
-                            .try_into()
-                            .expect("Must fit"),
-                    }]),
+                ZoneTestContextBuilder::new(MultiNodeTestContextConfig {
+                    num_nodes: 3,
+                    ..MultiNodeTestContextConfig::default()
+                })
+                .with_sequencer_partial_config(fast_blocks())
+                // A founder co-signs the channel config that accredits the joiner.
+                .with_gossip()
+                .with_genesis(vec![GenesisAction::SupplyAccount {
+                    recipient: DepositRecipient::Identified(funding_signer.evidence()),
+                    balance: (FUNDING_BALANCE + crate::STAKE_FEE_ALLOWANCE)
+                        .try_into()
+                        .expect("Must fit"),
+                }]),
             )
             .build_blocking()
             .context("Failed to build test context")?,
@@ -266,12 +270,20 @@ pub fn joining_setup_with_stake() -> Result<JoiningSetup> {
     );
     let stake_id = programs::sequencer_stake_account_id();
     ctx.block_on(|ctx| async {
+        let admission = crate::admission(
+            ctx.sequencer_client(),
+            &JOINER_SIGNING_KEY,
+            ownership_id,
+            &[0, 1],
+        )
+        .await?;
         SequencerStake(ctx.wallet())
             .send_stake(
                 AccountIdentity::Public(ownership_id),
                 AccountIdentity::Public(funding_id),
                 joining_stake_key,
                 FUNDING_BALANCE,
+                Some(admission),
             )
             .await
             .map_err(|err| anyhow::anyhow!("Failed to submit Stake transaction: {err:?}"))

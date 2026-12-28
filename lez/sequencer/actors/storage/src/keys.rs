@@ -1,7 +1,7 @@
 //! How keys are kept: each behind the name and the version of its type.
 
 #[cfg(any(feature = "actor", feature = "mock"))]
-pub use self::read::{decode_entry, key_range, range_bounds, start_key};
+pub use self::read::{back_bounds, decode_entry, key_range, range_bounds, start_key};
 #[cfg(feature = "actor")]
 pub use self::read::{split_prefix, version_end};
 use crate::Storable;

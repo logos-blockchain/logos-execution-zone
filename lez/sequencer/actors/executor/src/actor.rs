@@ -864,6 +864,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSys
     ) -> Self::Reply {
         let sequencer_core::system_approvals::SystemProposals {
             threshold,
+            cancel_threshold,
             proposals,
         } = self
             .state
@@ -874,6 +875,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetSys
             .map_err(Error::SystemProposalsUnavailable)?;
         Ok(GetSystemProposalsReply {
             threshold,
+            cancel_threshold,
             proposals,
         })
     }
@@ -921,7 +923,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetBlo
 impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAccountTransactions>
     for ExecutorActor<S, B, Sl>
 {
-    type Reply = Result<Option<AccountTransactionsPage>>;
+    type Reply = DelegatedReply<Result<Option<AccountTransactionsPage>>>;
 
     async fn handle(
         &mut self,
@@ -931,10 +933,19 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Message<GetAcc
             limit,
             newest_first,
         }: GetAccountTransactions,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        queries::account_transactions(&self.storage_ref, account_id, cursor, limit, newest_first)
-            .await
+        // Off the mailbox, as a page can read many blocks.
+        let storage_ref = self.storage_ref.clone();
+        let read = tracing::info_span!(parent: None, "account_transactions_read");
+        read.follows_from(tracing::Span::current());
+        ctx.spawn(
+            async move {
+                queries::account_transactions(&storage_ref, account_id, cursor, limit, newest_first)
+                    .await
+            }
+            .instrument(read),
+        )
     }
 }
 

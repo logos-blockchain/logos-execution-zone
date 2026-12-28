@@ -28,7 +28,7 @@ Feature: Sequencer registration
   #   G-01 and G-02 are already covered
 
   Background:
-    Given a LEZ stack with fast blocks and configured public accounts
+    Given a LEZ stack with fast blocks, configured public accounts and three founding sequencers
     And the sequencer_stake config account is at the default minimum stake
     And a sequencer key with no config entry
     And a default-owned, unclaimed ownership account for the sequencer key

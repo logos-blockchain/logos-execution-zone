@@ -12,13 +12,16 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{PROGRAM_LOADER_ACCOUNT_ID, PdaSeed, ProgramId},
 };
-pub use sequencer_stake_core::{CommitteeApproval as Approval, SequencerKey};
+pub use sequencer_stake_core::{CommitteeApproval as Approval, Quorum, SequencerKey};
 use sequencer_stake_core::{
     committee_approval_message, sequencer_stake_account_id, sequencer_stake_config_account_id,
 };
 
 /// Separates the committee's approvals of system changes from its other approvals.
 pub const APPROVAL_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/SystemApproval/0000000";
+/// Blocks a `Schedule` must land ahead of its activation height, so the keys that did not approve
+/// it can `Cancel` it.
+pub const MIN_UPGRADE_DELAY: BlockId = 100;
 const REGISTRY_SEED: [u8; 32] = *b"/LEZ/v0.3/SystemRegistry/0000000";
 const STAGING_PREFIX: [u8; 32] = *b"/LEZ/v0.3/SystemStaging/00000000";
 
@@ -212,6 +215,29 @@ pub enum Proposal {
 }
 
 impl Proposal {
+    /// The keys two thirds leaves out can cancel an upgrade; every other change needs two thirds.
+    #[must_use]
+    pub const fn quorum(&self) -> Quorum {
+        match self {
+            Self::Cancel { .. } => Quorum::Minority,
+            Self::Schedule { .. } | Self::Install { .. } => Quorum::TwoThirds,
+        }
+    }
+
+    /// The first block a change can no longer land in, if any.
+    #[must_use]
+    pub const fn landing_deadline(&self) -> Option<BlockId> {
+        match self {
+            Self::Schedule {
+                activation_height, ..
+            } => Some(activation_height.saturating_sub(MIN_UPGRADE_DELAY)),
+            Self::Cancel {
+                activation_height, ..
+            } => Some(*activation_height),
+            Self::Install { .. } => None,
+        }
+    }
+
     /// What the committee signs over, after [`APPROVAL_DOMAIN`] and the channel id.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
