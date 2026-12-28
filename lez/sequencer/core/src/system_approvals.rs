@@ -200,6 +200,7 @@ mod tests {
     /// Three accredited members (seeds 1 to 3), so two approvals meet the threshold.
     fn committee() -> SequencerStakeConfig {
         SequencerStakeConfig {
+            next_serial: 0,
             channel_params: Some(ChannelParams {
                 minimum_sequencer_stake: 1,
                 posting_timeframe: 1,
@@ -214,6 +215,7 @@ mod tests {
                     (
                         sequencer_key(seed),
                         SequencerEntry {
+                            serial: 0,
                             account_id: AccountId::new([seed; 32]),
                             total_staked: 10,
                             pending_unstake: None,

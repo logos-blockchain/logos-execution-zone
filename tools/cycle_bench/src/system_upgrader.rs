@@ -250,6 +250,7 @@ fn committee_config(committee_size: usize) -> (Actor, ActorState) {
             (
                 sequencer_key(&committee_key(index)),
                 SequencerEntry {
+                    serial: 0,
                     account_id: AccountId::new([seed.wrapping_add(1); 32]),
                     total_staked: 10,
                     pending_unstake: None,
@@ -258,6 +259,7 @@ fn committee_config(committee_size: usize) -> (Actor, ActorState) {
         })
         .collect();
     let config = SequencerStakeConfig {
+        next_serial: 0,
         channel_params: Some(ChannelParams {
             minimum_sequencer_stake: 1,
             posting_timeframe: 1,

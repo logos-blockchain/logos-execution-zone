@@ -221,6 +221,7 @@ mod tests {
         let config = Account::default().with_actor_state(
             sequencer_stake_program_id,
             SequencerStakeConfig {
+                next_serial: 0,
                 channel_params: Some(sequencer_stake_core::ChannelParams {
                     minimum_sequencer_stake: MINIMUM,
                     posting_timeframe: system_accounts::DEFAULT_SEQUENCER_POSTING_TIMEFRAME,
@@ -236,6 +237,7 @@ mod tests {
                         (
                             staked.key,
                             SequencerEntry {
+                                serial: 0,
                                 account_id: staked.account_id,
                                 total_staked: staked.total,
                                 pending_unstake: staked.pending,

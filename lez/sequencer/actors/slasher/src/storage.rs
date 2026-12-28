@@ -3,7 +3,7 @@
 use sequencer_storage_actor::{Schema, StoredType, Stores};
 use trait_set::trait_set;
 
-pub use self::slash::{Approvals, SlashRecord};
+pub use self::slash::{Approvals, SlashRecord, StakeSignature};
 
 pub mod slash;
 

@@ -318,7 +318,12 @@ fn record_stake(
                 account_id: ownership,
                 total_staked: amount,
                 pending_unstake: None,
+                serial: config.next_serial,
             });
+            config.next_serial = config
+                .next_serial
+                .checked_add(1)
+                .expect("entry serial overflow");
         }
     }
     let response = Response::set_state(config.to_bytes());
@@ -583,8 +588,18 @@ fn verify_approvals(
     inscription: [u8; 32],
     approvals: &[SlashApproval],
 ) {
-    let message =
-        slash_approval_message(channel_id(config), config.salt, sequencer_key, inscription);
+    let serial = config
+        .entries
+        .get(&sequencer_key)
+        .expect("slashed key must have a config entry")
+        .serial;
+    let message = slash_approval_message(
+        channel_id(config),
+        config.salt,
+        sequencer_key,
+        serial,
+        inscription,
+    );
     verify_signatures(
         config,
         approvals.iter().map(|approval| {
@@ -746,6 +761,7 @@ mod tests {
         votes: &[(SequencerKey, ChannelParams)],
     ) -> Vec<u8> {
         SequencerStakeConfig {
+            next_serial: 0,
             channel_params: Some(genesis_params()),
             channel_id: Some(CHANNEL_ID),
             salt: SALT,
@@ -778,6 +794,7 @@ mod tests {
 
     fn entry(account_id: AccountId, total_staked: u128, pending: u128) -> SequencerEntry {
         SequencerEntry {
+            serial: 0,
             account_id,
             total_staked,
             pending_unstake: (pending > 0).then_some(PendingUnstake {
@@ -792,6 +809,10 @@ mod tests {
     }
 
     fn approval(seed: u8, sequencer_key: SequencerKey) -> SlashApproval {
+        approval_of_serial(seed, sequencer_key, 0)
+    }
+
+    fn approval_of_serial(seed: u8, sequencer_key: SequencerKey, serial: u64) -> SlashApproval {
         let signer = signing_key(seed);
         SlashApproval {
             signer: key(seed),
@@ -800,6 +821,7 @@ mod tests {
                     CHANNEL_ID,
                     SALT,
                     sequencer_key,
+                    serial,
                     INSCRIPTION,
                 ))
                 .to_bytes()
@@ -1462,6 +1484,22 @@ mod tests {
     }
 
     #[test]
+    fn a_new_entry_takes_the_next_serial() {
+        let mut config =
+            SequencerStakeConfig::from_bytes(&committee_of_two()).expect("the config decodes");
+        config.next_serial = 7;
+        let transition = at_config(
+            Some(PROGRAM),
+            &config.to_bytes(),
+            admission_message(possession(4, OWNER), approved_by(&[1, 2])),
+        );
+
+        let written = decoded_config(&transition);
+        assert_eq!(written.entries[&key(4)].serial, 7);
+        assert_eq!(written.next_serial, 8);
+    }
+
+    #[test]
     #[should_panic(expected = "approval from a key this config does not accredit")]
     fn a_key_below_the_minimum_cannot_approve_an_admission() {
         let _transition = at_config(
@@ -1522,6 +1560,25 @@ mod tests {
     }
 
     // --- Slash ---
+
+    #[test]
+    #[should_panic(expected = "approval signature should verify against its signer")]
+    fn approvals_for_an_earlier_stake_cannot_slash_a_later_one() {
+        let mut restaked = entry(OWNER, 3_000, 0);
+        restaked.serial = 5;
+        let _transition = at_config(
+            None,
+            &config_with(&[
+                (key(1), restaked),
+                (key(2), entry(OTHER_OWNER, 3_000, 0)),
+                (key(3), entry(OTHER_OWNER, 3_000, 0)),
+            ]),
+            slash(vec![
+                approval_of_serial(2, key(1), 4),
+                approval_of_serial(3, key(1), 4),
+            ]),
+        );
+    }
 
     #[test]
     fn an_approved_slash_removes_the_entry() {
@@ -2208,12 +2265,13 @@ mod tests {
         );
     }
 
-    /// A slash approval, read as a committee approval of key ‖ inscription[..24] valid until
-    /// inscription[24..], has the same bytes; the Slash domain is refused outright.
+    /// A slash approval, read as a committee approval of key ‖ serial ‖ inscription[..24] valid
+    /// until inscription[24..], has the same bytes; the Slash domain is refused outright.
     #[test]
     #[should_panic(expected = "VerifyApprovals cannot verify slash, admission or possession")]
     fn slash_approvals_cannot_pass_as_committee_approvals() {
         let mut payload = key(1).to_bytes().to_vec();
+        payload.extend_from_slice(&0_u64.to_le_bytes());
         payload.extend_from_slice(&INSCRIPTION[..24]);
         let valid_until = u64::from_le_bytes(INSCRIPTION[24..].try_into().unwrap());
         let approvals = [2, 3]
@@ -2234,7 +2292,7 @@ mod tests {
                 &payload,
                 valid_until
             ),
-            slash_approval_message(CHANNEL_ID, SALT, key(1), INSCRIPTION),
+            slash_approval_message(CHANNEL_ID, SALT, key(1), 0, INSCRIPTION),
             "the two formats collide"
         );
 
