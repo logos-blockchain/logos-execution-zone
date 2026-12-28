@@ -513,6 +513,40 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Without a connected peer the node is L1-only: its transactions reach no other sequencer.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10 },
+          "unit": "short",
+          "min": 0.0
+        },
+        "overrides": [ ]
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 54 },
+      "id": 16,
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "calcs": [ "last", "max" ] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "gossip_connected_peers{sequencer=\"$sequencer\"}",
+          "legendFormat": "connected",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "gossip_mesh_peers{sequencer=\"$sequencer\"}",
+          "legendFormat": "in mesh",
+          "refId": "B"
+        }
+      ],
+      "title": "Gossip peers",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
@@ -530,8 +564,8 @@
         },
         "overrides": [ ]
       },
-      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 54 },
-      "id": 16,
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 62 },
+      "id": 17,
       "options": {
         "reduceOptions": { "calcs": [ "lastNotNull" ], "fields": "", "values": false },
         "showThresholdLabels": false,
@@ -571,8 +605,8 @@
           }
         ]
       },
-      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 54 },
-      "id": 17,
+      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 62 },
+      "id": 18,
       "options": {
         "legend": { "displayMode": "table", "placement": "bottom", "calcs": [ "last", "max" ] },
         "tooltip": { "mode": "multi", "sort": "desc" }
@@ -603,8 +637,8 @@
     {
       "datasource": { "type": "loki", "uid": "loki" },
       "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [ ] },
-      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 62 },
-      "id": 18,
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 70 },
+      "id": 19,
       "links": [
         {
           "targetBlank": false,

@@ -556,6 +556,7 @@ impl ZoneTestContextBuilder {
                 .parse()
                 .expect("hardcoded gossip listen multiaddr is valid"),
             bootstrap_peers: vec![],
+            external_addr: None,
         });
         let (leader_addr, leader_components) = build_sequencer_components(
             partial_config,
@@ -581,6 +582,7 @@ impl ZoneTestContextBuilder {
                     .parse()
                     .expect("hardcoded gossip listen multiaddr is valid"),
                 bootstrap_peers,
+                external_addr: None,
             });
 
         // Wait for genesis to be published

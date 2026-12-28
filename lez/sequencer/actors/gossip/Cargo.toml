@@ -25,6 +25,7 @@ actor = [
   "dep:hex",
   "dep:lee",
   "dep:libp2p",
+  "dep:rand",
   "dep:tracing",
 ]
 # Enable mDNS-based local peer discovery for gossip.
@@ -57,6 +58,7 @@ tokio = { workspace = true, features = [
 futures = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 libp2p = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
 
 [dev-dependencies]
 common = { workspace = true, features = ["test-utils"] }
