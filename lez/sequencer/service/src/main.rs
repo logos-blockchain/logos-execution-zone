@@ -86,7 +86,8 @@ enum Command {
         #[clap(long)]
         wallet_home: Option<PathBuf>,
     },
-    /// Requests the release of a channel signing key's stake, through the wallet's sequencer.
+    /// Requests the release of a channel signing key's stake, or with `--redirect` sends the
+    /// pending one elsewhere, through the wallet's sequencer.
     Unstake {
         /// Channel signing public key whose stake to release, in hex.
         #[clap(long, value_parser = operator::parse_sequencer_key)]
@@ -95,8 +96,11 @@ enum Command {
         #[clap(long)]
         destination: CliAccountMention,
         /// Defaults to the whole stake.
-        #[clap(long)]
+        #[clap(long, conflicts_with = "redirect")]
         amount: Option<Balance>,
+        /// Sends the release already pending to `destination` instead of requesting one.
+        #[clap(long)]
+        redirect: bool,
         /// Account paying the fee, as `Public/<id>` or a label. Defaults to the stake's ownership
         /// account, which must then hold a balance.
         #[clap(long)]
@@ -201,9 +205,20 @@ async fn main() -> Result<()> {
             sequencer_key,
             destination,
             amount,
+            redirect,
             fee_payer,
             wallet_home,
-        } => operator::unstake(wallet_home, sequencer_key, destination, amount, fee_payer).await,
+        } => {
+            operator::unstake(
+                wallet_home,
+                sequencer_key,
+                destination,
+                amount,
+                redirect,
+                fee_payer,
+            )
+            .await
+        }
         Command::VoteParams {
             sequencer_key,
             changes,

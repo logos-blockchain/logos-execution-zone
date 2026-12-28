@@ -16,14 +16,14 @@ use sequencer_stake_core::{
     sequencer_stake_account_id, slash_approval_threshold,
 };
 use system_upgrader_core::{
-    Approval, Message, Proposal, Registry, ScheduledUpgrade, approval_message, committee_actor,
-    loader_actor, registry_actor, staging_actor,
+    Approval, MIN_UPGRADE_DELAY, Message, Proposal, Registry, ScheduledUpgrade, approval_message,
+    committee_actor, loader_actor, registry_actor, staging_actor,
 };
 
 /// Committee sizes swept by `Schedule`: its approval checks grow with the committee.
 pub const COMMITTEE_SIZES: [usize; 4] = [2, 4, 7, 10];
 pub const SCHEDULE_BLOCK: BlockId = 1;
-pub const ACTIVATION_HEIGHT: BlockId = 2;
+pub const ACTIVATION_HEIGHT: BlockId = SCHEDULE_BLOCK + MIN_UPGRADE_DELAY + 1;
 
 const CHANNEL_ID: [u8; 32] = [5; 32];
 const SALT: [u8; 32] = [6; 32];

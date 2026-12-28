@@ -25,10 +25,22 @@ The three possible changes that a sequencer committee can apply:
    chain with `tools/committee_watch.py --salt --sequencer <rpc>`. The salt the chain records is
    the one approvals must use, even if a node's home holds another.
 4. Once a threshold of approvals is pooled, the next block producer includes the change in its
-   block. An `install` or `cancel` takes effect in that block. A `cancel`'s activation height only
-   identifies the pending upgrade it withdraws.
+   block: two thirds of the accredited keys, never fewer than two, for a `schedule` or `install`,
+   and as many keys as two thirds leaves out, never fewer than one, for a `cancel`. A `schedule`
+   must land more than `MIN_UPGRADE_DELAY` (100) blocks before its activation height, so the keys
+   that did not approve it have that window to cancel it. An `install` or `cancel` takes effect in
+   that block. A `cancel`'s activation height only identifies the pending upgrade it withdraws.
 5. A `schedule` only records the upgrade as pending. The chain enforces it: the block producer at
    its activation height must apply it. Otherwise, the peers reject the block.
+
+## Limits of the delay
+
+The delay counts zone blocks, which the producers set the pace of, and the minority it protects is
+counted when the `cancel` lands. Two thirds of the committee can produce the window's blocks in its
+own turns, or slash, outvote or outnumber the minority before it cancels. The delay guards against
+honest mistakes, not against two thirds acting together; only committee admission limits who that
+can be. The other way round, the keys two thirds leaves out can cancel every upgrade until the
+committee slashes them.
 
 ## Not upgradable on-chain
 
