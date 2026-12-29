@@ -46,13 +46,17 @@ fn a_binding_proved_without_any_private_account_is_kept_for_its_recipient() {
 }
 
 #[test]
-fn an_address_is_bound_at_most_once() {
+fn a_bound_address_keeps_its_first_note_and_a_binding_only_replay_is_refused() {
     let mut state = V03State::new().with_test_programs();
     let first = binding(&Script::default(), vec![recovery([7; 32], 5)]);
     let again = binding(&Script::default(), vec![recovery([7; 32], 6)]);
     let twice = binding(
         &Script::default(),
         vec![recovery([8; 32], 5), recovery([8; 32], 6)],
+    );
+    let widened = binding(
+        &Script::default(),
+        vec![recovery([7; 32], 6), recovery([9; 32], 5)],
     );
     let validated_before_the_first =
         ValidatedStateDiff::from_privacy_preserving_transaction(&again, &state, 1, 0).unwrap();
@@ -64,7 +68,8 @@ fn an_address_is_bound_at_most_once() {
     for tx in [&first, &again] {
         assert!(matches!(
             state.transition_from_privacy_preserving_transaction(tx, 2, 0),
-            Err(LeeError::InvalidInput(message)) if message.starts_with("A recovery binding for ")
+            Err(LeeError::InvalidInput(message))
+                if message == "The recovery bindings bind no new address"
         ));
     }
     assert!(matches!(
@@ -74,9 +79,24 @@ fn an_address_is_bound_at_most_once() {
     ));
     assert!(matches!(
         state.apply_state_diff(validated_before_the_first),
-        Err(LeeError::InvalidInput(message)) if message.starts_with("A recovery binding for ")
+        Err(LeeError::InvalidInput(message))
+            if message == "The recovery bindings bind no new address"
     ));
     assert_eq!(state, before);
+
+    state
+        .transition_from_privacy_preserving_transaction(&widened, 2, 0)
+        .unwrap();
+
+    let address = recipient([7; 32]).address();
+    assert_eq!(
+        state.recovery_binding(address),
+        before.recovery_binding(address)
+    );
+    assert_eq!(
+        state.recovery_binding(recipient([9; 32]).address()),
+        Some(&recovery([9; 32], 5).bind_recovery().note)
+    );
 }
 
 #[test]
@@ -94,4 +114,47 @@ fn a_proof_with_neither_private_actions_nor_bindings_is_refused() {
         Err(LeeError::InvalidInput(message))
             if message == "Empty commitments, nullifiers and recovery bindings found in message"
     ));
+}
+
+#[test]
+fn a_signed_transaction_binding_only_bound_addresses_is_accepted() {
+    let mut state = V03State::new().with_test_programs();
+    state
+        .transition_from_privacy_preserving_transaction(
+            &binding(&Script::default(), vec![recovery([7; 32], 5)]),
+            1,
+            0,
+        )
+        .unwrap();
+    let address = recipient([7; 32]).address();
+    let stored = state.recovery_binding(address).cloned();
+    let keys = test_public_account_keys_1();
+    let public = Actor::new(keys.account_id(), scripted_id());
+    let proven = execute_and_prove(
+        ProvingInput {
+            public_context: PublicExecutionContext::new(
+                signed_by(vec![public], [keys.account_id()]),
+                [keys.account_id()],
+            ),
+            recoveries: vec![recovery([7; 32], 6)],
+            ..proving_input(root(public, &Script::default()))
+        },
+        &Simulation::default(),
+        &scripted_programs(),
+        |_| SenderPresentation::Canonical,
+        |_, _| false,
+        no_seal,
+    )
+    .unwrap();
+
+    state
+        .transition_from_privacy_preserving_transaction(
+            &private_tx(proven, vec![Nonce(0)], &[&keys]),
+            2,
+            0,
+        )
+        .unwrap();
+
+    assert_eq!(state.recovery_binding(address).cloned(), stored);
+    assert_eq!(state.get_account_by_id(keys.account_id()).nonce, Nonce(1));
 }

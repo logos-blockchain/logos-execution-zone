@@ -400,7 +400,7 @@ impl ValidatedStateDiff {
             LeeError::OutOfValidityWindow
         );
 
-        // 4. Commitment, nullifier and recovery binding freshness
+        // 4. Replay checks
         tx.check_unspent(state)?;
 
         // 5. Proof verification, after the state lookups a replayed transaction fails
@@ -689,7 +689,7 @@ fn publish(
 ) -> Result<Publication, LeeError> {
     if let Publication::Clear(body) = &publication {
         ensure!(
-            state.bound_note(introduced, body.to.account_id).is_some(),
+            state.is_bound(introduced, body.to.account_id),
             LeeError::UnboundAsyncDestination { actor: body.to }
         );
     }
