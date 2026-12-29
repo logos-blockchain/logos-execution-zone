@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::Result;
 use lee::{
-    AccountId, Authority, Presenter, Presenting, PublicAccountEvidence, Recipient,
+    AccountId, Authority, Presenter, Presenting, ProvingInput, PublicAccountEvidence, Recipient,
     RecipientEncryption,
     signature::{INITIAL_KEY_TYPE, PublicAccountSecret, Signer, initial_key},
 };
@@ -18,6 +18,7 @@ use lee_core::{
     account::{Account, Actor, ActorState, Nonce},
     compute_digest_for_path,
     encryption::{Ciphertext, EncryptedNote, MlKem768EncapsulationKey, ViewingPublicKey},
+    execution_state::TransactionEntry,
     native_token::NATIVE_TOKEN_PROGRAM_ID,
     program::PdaSeed,
     signing_key::{KeyType, RotationCount, SigningKeyState},
@@ -827,6 +828,31 @@ impl AccountManager {
             .collect()
     }
 
+    /// Redraws every random value `input` was built with, note seeds included. The fee's recovery,
+    /// keyed to the payer's note, is the caller's to rebuild.
+    pub fn refresh_randomness(
+        &mut self,
+        input: &mut ProvingInput,
+    ) -> Result<(), ExecutionFailureKind> {
+        for state in &mut self.states {
+            if let State::Private(pre) = state {
+                pre.random_seed = random_bytes();
+            }
+        }
+        input.private_witnesses = self.private_witnesses()?;
+        input.dummy_inputs = self.dummy_inputs_default();
+        if let TransactionEntry::Async(message) = &mut input.root {
+            message.filler = dummy_output();
+        }
+        for claim in &mut input.claims {
+            claim.filler = dummy_output();
+        }
+        for recovery in &mut input.recoveries {
+            recovery.esk = EphemeralSecretKey(random_bytes());
+        }
+        Ok(())
+    }
+
     pub fn presenter(&self, fee_alias: Option<(AccountId, [u8; 32])>) -> WalletPresenter {
         WalletPresenter {
             private: self
@@ -1434,6 +1460,7 @@ mod tests {
     use std::future::{Ready, ready};
 
     use futures::executor::block_on;
+    use lee_core::{MessageWitness, execution_state::PublicExecutionContext, program::MessageBody};
 
     use super::*;
 
@@ -1635,6 +1662,74 @@ mod tests {
         let mut manager = manager(vec![private_signing_state(2, 1_000), payer]);
         manager.fee_payer = Some(payer_id);
         assert_eq!(manager.private_fee_payer_account_id(101), Some(payer_id));
+    }
+
+    #[test]
+    fn refreshing_the_randomness_redraws_every_value_drawn_for_the_input() {
+        let mut manager = manager(vec![private_state()]);
+        let message = || MessageWitness {
+            body: MessageBody {
+                from: Actor::native_balance(AccountId::new([1; 32])),
+                to: Actor::native_balance(AccountId::new([2; 32])),
+                message: Vec::new(),
+            },
+            rho: None,
+            membership_proof: (0, Vec::new()),
+            filler: dummy_output(),
+        };
+        let mut input = ProvingInput {
+            root: TransactionEntry::Async(message()),
+            claims: vec![message()],
+            fee: None,
+            public_context: PublicExecutionContext::default(),
+            private_witnesses: manager.private_witnesses().unwrap(),
+            dummy_inputs: manager.dummy_inputs_default(),
+            ciphertext_padding: Some(CIPHERTEXT_PAD_SIZE),
+            recoveries: vec![RecipientEncryption {
+                recipient: Recipient {
+                    npk: NullifierPublicKey([0; 32]),
+                    vpk: ViewingPublicKey::from_seed(&[0; 32], &[0; 32]),
+                    kind: PrivateAccountKind::Regular,
+                    opening: None,
+                },
+                esk: EphemeralSecretKey(random_bytes()),
+            }],
+            private_promotions: BTreeSet::new(),
+        };
+        let drawn = |manager: &AccountManager, input: &ProvingInput| {
+            let TransactionEntry::Async(root) = &input.root else {
+                unreachable!("the root is a received message");
+            };
+            let mut drawn = vec![root.filler.commitment_seed];
+            drawn.extend(
+                input
+                    .claims
+                    .iter()
+                    .map(|claim| claim.filler.commitment_seed),
+            );
+            drawn.extend(
+                input
+                    .private_witnesses
+                    .iter()
+                    .map(|witness| witness.random_seed),
+            );
+            drawn.extend(
+                input
+                    .dummy_inputs
+                    .iter()
+                    .flat_map(|dummy| [dummy.nullifier_seed, dummy.output.commitment_seed]),
+            );
+            drawn.extend(input.recoveries.iter().map(|recovery| recovery.esk.0));
+            drawn.extend(manager.shared_secrets().iter().map(|secret| secret.0));
+            drawn
+        };
+        let before: HashSet<[u8; 32]> = drawn(&manager, &input).into_iter().collect();
+
+        manager.refresh_randomness(&mut input).unwrap();
+
+        let after = drawn(&manager, &input);
+        assert_eq!(after.len(), before.len());
+        assert!(after.iter().all(|value| !before.contains(value)));
     }
 
     #[test]

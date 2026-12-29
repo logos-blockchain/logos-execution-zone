@@ -1811,7 +1811,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 "Claiming pending credits before the root"
             );
         }
-        let acc_manager =
+        let mut acc_manager =
             account_manager::AccountManager::new(self, accounts, message, fee_payer, &claims)
                 .await?;
 
@@ -1846,7 +1846,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             );
         }
 
-        let shared_secrets = acc_manager.shared_secrets();
+        let mut shared_secrets = acc_manager.shared_secrets();
         let mut input = ProvingInput {
             root: root.map(|Receipt { body, rho, .. }| MessageWitness {
                 body,
@@ -2178,7 +2178,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                  transaction to it"
             );
         }
-        let opening = account_manager::random_bytes();
+        let mut opening = account_manager::random_bytes();
         // Where the fee's recovery sits; a publicly paid transaction goes without it.
         let mut fee_recovery_idx = None;
         // A refund to a public target is never published to the payer's alias.
@@ -2199,7 +2199,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             });
             priced
         };
-        let assemble = |output, proof| {
+        let assemble = |acc_manager: &account_manager::AccountManager, output, proof| {
             let message = Message {
                 admission_evidence: acc_manager.admission_evidence(),
                 ..Message::from_circuit_output(acc_manager.public_account_nonces(), output)
@@ -2220,7 +2220,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             let output =
                 run_unproven(priced(0), acc_manager.presenter(Some((payer, opening)))).await??;
             let proof = lee::privacy_preserving_transaction::circuit::Proof::from_inner(Vec::new());
-            let tx = assemble(output, proof)?;
+            let tx = assemble(&acc_manager, output, proof)?;
             let fallback = tx
                 .message()
                 .execution
@@ -2340,7 +2340,17 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 )));
             }
 
-            let priced = priced(reserve);
+            let mut priced = priced(reserve);
+            // A retry draws afresh, so the refused attempt's dummies, aliases and note keys never
+            // repeat in the transaction sent.
+            if reprices > 0 {
+                acc_manager.refresh_randomness(&mut priced)?;
+                opening = account_manager::random_bytes();
+                if let Some(index) = fee_recovery_idx {
+                    priced.recoveries[index] = acc_manager.fee_recovery(payer, opening)?;
+                }
+                shared_secrets = acc_manager.shared_secrets();
+            }
             let (output, proof) = run_proven(priced, acc_manager.presenter(Some((payer, opening))))
                 .await?
                 .map_err(|error| {
@@ -2357,7 +2367,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     }
                 })?;
 
-            let tx = LeeTransaction::PrivacyPreserving(assemble(output, proof)?);
+            let tx = LeeTransaction::PrivacyPreserving(assemble(&acc_manager, output, proof)?);
             debug_assert!(
                 tx.charged_bytes().is_ok_and(|bytes| bytes == wire_bytes),
                 "the proven transaction differs from its measurement"
@@ -3540,7 +3550,7 @@ fn root_actor(accounts: &[AccountMention], root: usize) -> Result<Actor, Executi
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::{BTreeMap, BTreeSet, HashMap},
+        collections::{BTreeMap, BTreeSet, HashMap, HashSet},
         ffi::CString,
         str::FromStr as _,
         sync::{Arc, Mutex},
@@ -3557,16 +3567,16 @@ mod tests {
         types::ErrorObjectOwned,
     };
     use lee::{
-        AccountId, BoundaryStep, PublicationsPage,
+        AccountId, BoundaryStep, PrivacyPreservingTransaction, PublicationsPage,
         error::{InvalidProgramBehaviorError, LeeError},
         privacy_preserving_transaction::circuit::ProgramCatalog,
         program::Program,
         signature::INITIAL_KEY_TYPE,
     };
     use lee_core::{
-        Commitment, CommitmentPosition, EncryptedNote, EphemeralSecretKey, MembershipProof,
-        Nullifier, NullifierPublicKey, PrivateAccountKind, ProgramImageClaim, PublicationMode,
-        Recipient, RecipientEncryption, RecoveryBinding,
+        Commitment, CommitmentPosition, EncryptedNote, EncryptionScheme, EphemeralSecretKey,
+        MembershipProof, Nullifier, NullifierPublicKey, PrivateAccountKind, ProgramImageClaim,
+        PublicationMode, Recipient, RecipientEncryption, RecoveryBinding,
         account::{Account, Actor, ActorState, Nonce},
         compute_digest_for_path,
         encryption::ViewingPublicKey,
@@ -3604,6 +3614,8 @@ mod tests {
         recovery_bindings: BTreeMap<AccountId, EncryptedNote>,
         accounts: HashMap<AccountId, Account>,
         submitted: Vec<LeeTransaction>,
+        /// How many submissions to refuse as priced below the head fee, each still recorded.
+        fee_below_head: usize,
     }
 
     #[test]
@@ -4912,7 +4924,16 @@ mod tests {
             .register_method("sendTransaction", |params, served, _| {
                 let tx = params.one::<LeeTransaction>()?;
                 let hash = tx.hash();
-                served.lock().unwrap().submitted.push(tx);
+                let mut served = served.lock().unwrap();
+                served.submitted.push(tx);
+                if let Some(left) = served.fee_below_head.checked_sub(1) {
+                    served.fee_below_head = left;
+                    return Err(ErrorObjectOwned::owned(
+                        sequencer_service_rpc::PRIVATE_FEE_BELOW_HEAD_ERROR_CODE,
+                        "fee below head",
+                        None::<()>,
+                    ));
+                }
                 Ok::<_, ErrorObjectOwned>(hash)
             })
             .unwrap();
@@ -5445,6 +5466,109 @@ mod tests {
             receipt.message.execution.async_messages.as_slice(),
             [Publication::Clear(body)] if body.to == listener && body.message == [7]
         ));
+    }
+
+    #[tokio::test]
+    async fn a_repriced_transaction_is_proven_again_sharing_no_randomness_with_the_refused_one() {
+        let (mut wallet, _home, _sequencer, served) = wallet_with_a_received_message().await;
+        served.lock().unwrap().fee_below_head = 1;
+        let pending = wallet.find_pending_message(1).await.unwrap().unwrap();
+        let recipient = pending.recipient.account_id();
+
+        let (_, shared_secrets) = wallet.receive_pending_message(pending).await.unwrap();
+
+        let submitted = std::mem::take(&mut served.lock().unwrap().submitted);
+        let [
+            LeeTransaction::PrivacyPreserving(refused),
+            LeeTransaction::PrivacyPreserving(sent),
+        ] = submitted.as_slice()
+        else {
+            panic!("the refused transaction and its reprice should have been submitted privately");
+        };
+        // The commitments of the recipient's notes in `tx` that `secret` opens, found as a
+        // syncing wallet finds them.
+        let opened = |tx: &PrivacyPreservingTransaction, secret| {
+            let commitments = tx.message.execution.commitments();
+            tx.message
+                .execution
+                .private_actions
+                .iter()
+                .filter_map(|action| {
+                    commitments.iter().copied().find(|commitment| {
+                        EncryptionScheme::decrypt(
+                            &action.encrypted_post_state.ciphertext,
+                            secret,
+                            commitment,
+                        )
+                        .is_some_and(|(_, account)| {
+                            Commitment::new(&recipient, &account) == *commitment
+                        })
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(!shared_secrets.is_empty());
+        let mut notes = HashSet::new();
+        for secret in &shared_secrets {
+            let in_sent = opened(sent, secret);
+            assert_eq!(in_sent.len(), 1);
+            assert!(opened(refused, secret).is_empty());
+            notes.extend(in_sent);
+        }
+
+        // Every value the wallet draws at random, as it shows in the transaction. A note's
+        // commitment holds none.
+        let drawn = |tx: &PrivacyPreservingTransaction| {
+            let execution = &tx.message.execution;
+            let mut drawn: Vec<Vec<u8>> = Vec::new();
+            for action in &execution.private_actions {
+                if !notes.contains(&action.commitment) {
+                    drawn.push(borsh::to_vec(&action.commitment).unwrap());
+                }
+                drawn.push(action.encrypted_post_state.epk.0.clone());
+                drawn.push(borsh::to_vec(&action.encrypted_post_state.ciphertext).unwrap());
+            }
+            for binding in &execution.recovery_bindings {
+                drawn.push(binding.address.value().to_vec());
+                drawn.push(binding.note.epk.0.clone());
+                drawn.push(borsh::to_vec(&binding.note.ciphertext).unwrap());
+            }
+            if let Some(fallback) = execution
+                .proven_fee
+                .as_ref()
+                .and_then(|fee| fee.fallback.as_ref())
+            {
+                drawn.push(borsh::to_vec(&fallback.ciphertext).unwrap());
+            }
+            for step in &execution.boundary {
+                if let BoundaryStep::PrivateToPublic(delivery) = step {
+                    drawn.push(delivery.envelope.from.account_id.value().to_vec());
+                }
+            }
+            drawn
+        };
+        assert!(!refused.message.execution.recovery_bindings.is_empty());
+        let refused_drawn: HashSet<Vec<u8>> = drawn(refused).into_iter().collect();
+        let sent_drawn = drawn(sent);
+        assert!(!sent_drawn.is_empty());
+        assert!(
+            sent_drawn
+                .iter()
+                .all(|value| !refused_drawn.contains(value))
+        );
+        // Only the account's and the receipt's nullifiers repeat; the dummies' are drawn.
+        let nullifiers = |tx: &PrivacyPreservingTransaction| {
+            tx.message
+                .execution
+                .private_actions
+                .iter()
+                .map(|action| action.nullifier)
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(
+            nullifiers(sent).intersection(&nullifiers(refused)).count(),
+            2
+        );
     }
 
     // The recipient pays the receipt's fee, but its key authorizes only the fee entry: the message
