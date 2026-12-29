@@ -452,7 +452,7 @@ async fn an_approved_system_program_installs_and_runs() -> Result<()> {
     .await?;
 
     every_sequencer_runs(&ctx, program, new_code.id()).await?;
-    run_scripted_write(&mut ctx, program).await?;
+    Box::pin(run_scripted_write(&mut ctx, program)).await?;
 
     Ok(())
 }
