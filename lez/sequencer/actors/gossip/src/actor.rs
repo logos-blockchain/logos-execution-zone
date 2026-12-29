@@ -1281,6 +1281,9 @@ impl Message<MempoolDropped> for GossipActor {
             self.admitting.remove(hash);
         }
         sequencer_gossip_actor_metrics::record_admission_queue_size(self.admitting.len());
+        // nor publish one still queued, which would mark it seen
+        self.pending_publish
+            .retain(|tx| !hashes.contains(&tx.hash()));
         self.seen.forget(&hashes);
     }
 }
