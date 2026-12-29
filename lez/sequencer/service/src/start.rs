@@ -78,6 +78,10 @@ pub struct StartArgs {
     #[clap(long, env = "SEQUENCER_GOSSIP_BOOTSTRAP_PEER", value_delimiter = ',')]
     #[serde(default, rename = "gossip_bootstrap_peers")]
     pub gossip_bootstrap_peer: Vec<String>,
+    /// `host:port` or a multiaddr other nodes can reach this one at, for a node with a public IP
+    /// or a forwarded port. Overrides the config's `external_addr`, and turns gossip on.
+    #[clap(long, env = "SEQUENCER_GOSSIP_EXTERNAL_ADDR")]
+    pub gossip_external_addr: Option<String>,
 }
 
 impl StartArgs {
@@ -150,7 +154,10 @@ impl StartArgs {
         if args.metrics_listen_address.is_some() {
             config.metrics_listen_address = args.metrics_listen_address;
         }
-        if args.gossip_listen_addr.is_some() || !args.gossip_bootstrap_peer.is_empty() {
+        if args.gossip_listen_addr.is_some()
+            || !args.gossip_bootstrap_peer.is_empty()
+            || args.gossip_external_addr.is_some()
+        {
             let gossip = config.gossip.get_or_insert_with(GossipConfig::default);
             if let Some(address) = args.gossip_listen_addr {
                 gossip.listen_addr = quic_multiaddr(address);
@@ -164,6 +171,12 @@ impl StartArgs {
                             .with_context(|| format!("Invalid --gossip-bootstrap-peer {peer}"))
                     })
                     .collect::<Result<_>>()?;
+            }
+            if let Some(address) = &args.gossip_external_addr {
+                gossip.external_addr = Some(
+                    parse_gossip_peer(address)
+                        .with_context(|| format!("Invalid --gossip-external-addr {address}"))?,
+                );
             }
         }
 

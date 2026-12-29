@@ -7,7 +7,13 @@ use sequencer_storage_actor::{ColumnFamily, Storable, encoding::SingletonKey};
 use crate::protocol::Offence;
 
 /// Peers' signatures, by offence and then by signer.
-pub type Approvals = BTreeMap<Offence, BTreeMap<SequencerKey, [u8; 64]>>;
+pub type Approvals = BTreeMap<Offence, BTreeMap<SequencerKey, StakeSignature>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct StakeSignature {
+    pub serial: u64,
+    pub signature: [u8; 64],
+}
 
 /// Offences this node found and peers' approvals of them.
 #[derive(BorshSerialize, BorshDeserialize)]
@@ -34,7 +40,7 @@ mod tests {
     use sequencer_stake_core::SequencerKey;
     use sequencer_storage_actor::{assert_layout, encoding::SingletonKey};
 
-    use super::SlashRecord;
+    use super::{SlashRecord, StakeSignature};
     use crate::protocol::Offence;
 
     fn key(secret: u8) -> SequencerKey {
@@ -57,8 +63,20 @@ mod tests {
     fn layout() {
         let approvals = |seed: u8| {
             BTreeMap::from([
-                (key(seed), [seed; 64]),
-                (key(seed.wrapping_add(1)), [seed.wrapping_add(1); 64]),
+                (
+                    key(seed),
+                    StakeSignature {
+                        serial: seed.into(),
+                        signature: [seed; 64],
+                    },
+                ),
+                (
+                    key(seed.wrapping_add(1)),
+                    StakeSignature {
+                        serial: seed.wrapping_add(1).into(),
+                        signature: [seed.wrapping_add(1); 64],
+                    },
+                ),
             ])
         };
 

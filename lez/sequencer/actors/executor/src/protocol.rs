@@ -220,6 +220,8 @@ pub struct GetSystemProposals;
 pub struct GetSystemProposalsReply {
     /// Approvals the head's committee must reach for a change.
     pub threshold: usize,
+    /// Approvals the head's committee must reach for a `Cancel`.
+    pub cancel_threshold: usize,
     pub proposals: Vec<common::system_upgrades::ProposalApprovals>,
 }
 

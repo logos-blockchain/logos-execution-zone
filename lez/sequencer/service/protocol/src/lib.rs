@@ -181,8 +181,11 @@ impl FromStr for HexBytes {
 /// The `system_upgrader` changes a sequencer holds committee approvals of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemProposalReport {
-    /// Approvals the committee must reach for a change.
+    /// Approvals the committee must reach for a `Schedule` or `Install`.
     pub threshold: u32,
+    /// Approvals the committee must reach for a `Cancel`; `None` from a node that predates it.
+    #[serde(default)]
+    pub cancel_threshold: Option<u32>,
     pub proposals: Vec<SystemProposal>,
 }
 

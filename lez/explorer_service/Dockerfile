@@ -1,4 +1,4 @@
-FROM rust:1.98.1-trixie AS builder
+FROM rust:1.98.1-trixie@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546 AS builder
 
 # Install cargo-binstall, which makes it easier to install other
 # cargo extensions like cargo-leptos
@@ -30,7 +30,7 @@ RUN --mount=type=cache,id=explorer-cargo-registry-index,target=/usr/local/cargo/
   && cp /explorer_service/target/release/explorer_service /usr/local/bin/explorer_service \
   && cp -r /explorer_service/target/site /explorer_service/site_output
 
-FROM debian:trixie-slim AS runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 WORKDIR /explorer_service
 RUN apt-get update -y \
   && apt-get install -y --no-install-recommends openssl ca-certificates curl \

@@ -557,9 +557,8 @@ fn sequencer_ffi_starting_events_produced_correctly() -> Result<()> {
     // SAFETY: ensured by FFI.
     let events_vec = unsafe { events_res.value.read() };
 
-    // Sanity checks: there is exactly 6 events in first block
-    // All produced by the same transaction.
-    assert_eq!(events_vec.len, 6);
+    // One bridge `Deposit` event per genesis deposit, the three founding stakes' included.
+    assert_eq!(events_vec.len, 8);
 
     // SAFETY: ensured by FFI.
     let event_1 = unsafe { events_vec.get(0) };

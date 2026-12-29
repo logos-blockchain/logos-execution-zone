@@ -17,7 +17,7 @@ Feature: Stake instruction validation
   # Stake moves the funds natively and ConfirmStake is gone from the program.
 
   Background:
-    Given a LEZ stack with fast blocks and configured public accounts
+    Given a LEZ stack with fast blocks, configured public accounts and three founding sequencers
     And the sequencer_stake config account is at the default minimum stake
     And a sequencer key with no config entry
     And a fresh, unclaimed ownership account for the sequencer key

@@ -5,8 +5,8 @@ use wallet::{AccountIdentity, AccountMention};
 use super::{
     super::log_step,
     helpers::{
-        first_configured_public_account, has_stake_record, stake_accounts, submit_and_record,
-        submit_and_record_paid_by,
+        admission_for, first_configured_public_account, has_stake_record, stake_accounts,
+        submit_and_record, submit_and_record_paid_by,
     },
 };
 use crate::cucumber::{
@@ -25,11 +25,18 @@ async fn submit_stake_with_accounts(
     let scenario = world.stake()?;
     let amount = scenario.amount(expression)?;
     let has_record = has_stake_record(world.lez()?, scenario.ownership_id()?).await?;
+    let admission = admission_for(
+        world.lez()?,
+        scenario.sequencer_key(),
+        scenario.ownership_id()?,
+    )
+    .await?;
     let message = stake_message(
         scenario.sequencer_key(),
         amount,
         has_record,
         scenario.funding_id()?,
+        admission,
     )?;
     submit_and_record(world, accounts, message, amount).await
 }
@@ -63,9 +70,16 @@ async fn submit_stake_from_another_actor(
     let relay_id = context.new_public_account().await?;
     let has_record = has_stake_record(context, ownership_id).await?;
     let stake_actor = Actor::new(ownership_id, programs::sequencer_stake_account_id());
+    let admission = admission_for(context, scenario.sequencer_key(), ownership_id).await?;
     let message = relayed_message(
         stake_actor,
-        &stake(scenario.sequencer_key(), amount, has_record, funding_id),
+        &stake(
+            scenario.sequencer_key(),
+            amount,
+            has_record,
+            funding_id,
+            admission,
+        ),
     )?;
     // The relay heads the declared accounts as the root; the Stake's own
     // canonical accounts follow, since the relayed Stake reaches all of them.

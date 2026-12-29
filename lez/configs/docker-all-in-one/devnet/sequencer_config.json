@@ -58,11 +58,12 @@
             132,
             121
           ],
-          "ownership_id": "5BGAa68y77kWxdi4Fyoa5cuofJ42UhCDLqTA9ojp1hJg",
+          "ownership_id": "u7i7hzbz6xPC2m8i3AGCsqnmoPnGLjKiWEc9iJrSnFH",
           "stake_entry": {
-            "auth_data": "002ee0d39067cc6862c7e3b2f72d79499624b798b96581d51062ad5b4b87dd41d9df30111dae4c4c3972258d95c44bd2a486d89e3d4807e3cd8b95844c7b5edb02f754159275a365edf5c4649a39472bdc22b9e622a357811d8184b29fc82cb974af72da1bc16a52101fe1c18b4eda93dec0d4be70e58d152c035cd3a1f6248fd0",
-            "next": "0080a602c1a27de8c250f4c7ae38a591a053d18b26d1a5cca50df7890feface6d5"
-          }
+            "auth_data": "003834d9c216f623681c60526b9503a037caee50c63816a4bf2709cc07ff9879a2cf6abec80ce29b7ebac290c039668171e08c920d4096f994cf1fa2cac2dc0aa3272d47cd5ee5548a54d13b1347467ac1ed04b4109526ef4bb1fdb423380ffca79824266f5e52bd6b21b6cc7a005ec426927260a1e302a1a08f61ee3c7c0baab6",
+            "next": "004c448acab34d1ed7d4e229cdc0df0403c0b4e812067abbd8348e9daf0c6e3d33"
+          },
+          "possession": "eef46cbeff5d350521c01fceddd8b5b405a91ec38468863ee6fda81b5a6f9bb9abd6b57443aef524821bf912fae062354adb0e001b67767768ac833910c50f06"
         }
       },
       {
@@ -101,11 +102,12 @@
             42,
             251
           ],
-          "ownership_id": "8xW4gAv4NgjZ6sqKt7FhtaRWBLDk4e3zReuFQLc5puvp",
+          "ownership_id": "3M1rGUSTdXUtLaT1o17pQzZ2EaF2AFr98bt3jK4kvsrn",
           "stake_entry": {
-            "auth_data": "00693e87a7b84d7177c3cbf2551ca0fbd15b06986b80341eec209062f5edc7d7b5a87c7ca2b87ea411b4f94dec3fedac1fbc1eb26c474cddaaa15c0dc41142a1d9d5c1d248541158eae607eb13bde13cf116d2f4fdb705108b473d24218c19517cf910bf5f495aed6299a6070671c4f9f0a090fe778d98dc103c8377677570ac6b",
-            "next": "00db7fedb3d3d3b8deeebeae0187f592e1a9325dd164d02b406b5ba9cbbd6283ec"
-          }
+            "auth_data": "00807d413be56d6057714d807a97bf71526fe4f1ae52c2b7d6d07ac316be4fd1d86560929f42917e57b5324004a4a830ed351b5bee428cb4a3729fbcb20b68cb09f9aeac91851caaf057eb127cca977635db5f6c10045748795457415ad93fc0d6f641164331b3cba30fbe520a4eb68074096d89f22a89aba731cd6ad6b24933cd",
+            "next": "006c61a4cd757172f7669b156186b2f753cd504bc8dbb306c178aa293460a1a46d"
+          },
+          "possession": "c7e5cc3367f67db4f6dd6db202a3b19364b76a2bfd0e25e0443c56d5eb3ad754ca37d8fcb87ef6f5d968e2063e5152547b329b14558df9b2b67eabed90344d06"
         }
       },
       {
@@ -144,11 +146,12 @@
             113,
             209
           ],
-          "ownership_id": "9i9MpwfTfZDWQWG44RHDwN2s9HdyqTpA7e6fJL1WWHRG",
+          "ownership_id": "E77rjLZDruLUMWaYiS6wWQFqt19UZoaTkDj1L5DTgvEu",
           "stake_entry": {
-            "auth_data": "0085896ad5bc32a799deb9388b92078e4f48c485f2563322a4f7c3c2a65e9fc57d873e5fdfba326862cba2dd8c911b75c48cbd04f33ab5be47242e945449c00482dcdbfd3556a451db30cc59908c61924b52a99a3afe65b06d11195efc31ae4f9e82180b0ae4305dfd7114f30619dbefe84d114ab6bb71e1e311fefb01124101f0",
-            "next": "0049223c98dfa7ddfa42139aae0d96d5e0551736d63180c615dce95403ddfcb09f"
-          }
+            "auth_data": "0091def3a74fade299ee69fd2e675d9e1b3fd27bc57004807b649bca08dd6dfb4a018c34f1ac5e8510f84e5d688a12634a751ed1fe6ba3610f0a18a9bb9496cd9fff61ccd1a1f3174d8374bba12d4f9acf1e43f7f40b9a54838a676270d70580058dbdf4393034c7fe03066b8aafc2ff21529604b68605c918bae27d5c421c3c92",
+            "next": "004845efa96b0a61019fda0e91afcbd8bea973b2b9b8776d1f7690aba85ddedcc0"
+          },
+          "possession": "bc6a10d565a4067bdca481001c0346ceaad66c2d58b298a9b59cefcbfc602ab2e71f3c18ffd2fc02ce276b0384260cea86225fddcb16fd05b4a1bb6833b1db03"
         }
       },
       {
@@ -187,11 +190,12 @@
             17,
             10
           ],
-          "ownership_id": "4BEzHRk8vAkhA3cVYAzaMrpK8CEH3A4fpAUTGdMzcPvJ",
+          "ownership_id": "8KxZh3aEn7FwLREG94JFuywL2ZEPLmLsDvsBosD1nGyu",
           "stake_entry": {
-            "auth_data": "00c5421c5d7d40a93ab6e71bea6283a9ac166bb55072dbd5e658ada0dc50b17ded021bca251251d6a733115a1ec95c4287fc3b2cf32bb9d2894a3d98f1612853f80c24d4d9bd0da6a3bc2f2496b76a1d4c776d3067479aa4818027d8ad929944aa9ddf5d7663bdce4820f243383ee7264e46f89f3d1fe91d6efee87b172eaf1bb5",
-            "next": "008fbcaa7966e950519439c7fe9427d51024f8b9156b7ed3101c5c8455f50577ac"
-          }
+            "auth_data": "0097cead1594e8d795481ee8db5f7d77125ee4d8a7050dfc314c4cde1bb29360c2bbd0e819b3f2fa481888bf888774ba00a354ea43c852b78993565a6b6ba7158e19132716cd0bb22d69c48f18334f04add69a5b591bfeb38271edcd26a06f7f705716399d889f838b5e73cb5cce03cfa69cb79aadf4eb440b08ee34957e8d8937",
+            "next": "00b4d683f76cf9fa2e062d51d8e8b34af51da4799df3e9677669fc707852dec227"
+          },
+          "possession": "3c9d3358f2d69d191e11c566b903488bb6b3a12d350ce4cfad88608551700dfc9092538c37a308a805ebd2a5cd89942ddbf988cdd29d7ee4432b88f0ff413c0a"
         }
       },
       {

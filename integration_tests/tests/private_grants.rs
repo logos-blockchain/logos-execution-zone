@@ -12,7 +12,8 @@ use std::collections::BTreeSet;
 use anyhow::{Context as _, Result};
 use common::transaction::LeeTransaction;
 use integration_tests::{
-    TestContext, account_balance, funded_private_account, new_account, private_balance,
+    MultiZoneTestContextBuilder, TestContext, ZoneTestContextBuilder, account_balance,
+    config::MultiNodeTestContextConfig, funded_private_account, new_account, private_balance,
     sync_private, wait_for_inclusion,
 };
 use lee::{
@@ -30,6 +31,8 @@ use wallet::{
 
 const AMOUNT: u128 = 7;
 const FUNDING: u128 = 10_000_000;
+/// Covers the stake's fee too, which pays for checking its admission's signatures.
+const STAKE_FUNDING: u128 = 1_000_000_000;
 const OPENING: [u8; 32] = [42; 32];
 
 // A funded private `alice`, and public `router` and `pool` actors running `grant_relay`; the pool
@@ -239,10 +242,19 @@ async fn a_private_funder_pays_a_stake_without_publishing_its_account() -> Resul
 
     for private_owner in [false, true] {
         // Each stake registers a sequencer nobody runs, so each case gets its own chain.
-        let mut ctx = TestContext::new().await?;
-        let funder = funded_private_account(&mut ctx, FUNDING).await?;
+        let mut ctx = MultiZoneTestContextBuilder::default()
+            .with_zone(ZoneTestContextBuilder::new(MultiNodeTestContextConfig {
+                num_nodes: 3,
+                ..MultiNodeTestContextConfig::default()
+            }))
+            .build()
+            .await?;
+        let funder = funded_private_account(&mut ctx, STAKE_FUNDING).await?;
         let owner = new_account(&mut ctx, private_owner, None).await?;
         let funder_before = private_balance(&ctx, funder)?;
+        let admission =
+            integration_tests::admission(ctx.sequencer_client(), &[0x42; 32], owner, &[0, 1])
+                .await?;
 
         let (hash, _) = SequencerStake(ctx.wallet())
             .send_stake(
@@ -254,6 +266,7 @@ async fn a_private_funder_pays_a_stake_without_publishing_its_account() -> Resul
                 AccountIdentity::PrivateOwned(funder),
                 key,
                 amount,
+                Some(admission),
             )
             .await
             .context("the stake should be sent")?;

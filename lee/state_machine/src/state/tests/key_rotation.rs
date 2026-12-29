@@ -683,6 +683,7 @@ fn privacy_a_charged_revert_falls_back_to_the_fee_but_rotates_the_signers_key_an
         1,
         0,
         crate::program::DEFAULT_PUBLIC_CYCLE_BUDGET,
+        crate::DevProofs::Allowed,
     )
     .expect("a charged revert falls back to the fee");
     assert_eq!(

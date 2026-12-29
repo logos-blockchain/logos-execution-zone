@@ -105,6 +105,8 @@ An unbounded mailbox exports infinity, which the exporter writes as Rust prints 
 
 Kameo only sees the mailbox: work an actor does inside its own `next()`, like the Bedrock actor's zone SDK events or the gossip actor's swarm events, is not in these counters.
 
+How many peers gossip has is in `gossip_connected_peers`, and how many of them are in the transaction topic's mesh in `gossip_mesh_peers`; the mesh count is refreshed on every connection change and every 30 seconds.
+
 The gossiped transactions awaiting the node's verdict are counted by `sequencer_gossip_actor_metrics` instead: `gossip_admission_queue_size` against `gossip_admission_queue_capacity`, and `gossip_admission_queue_overflow_total` for those ignored at the limit, on the **Sequencer** dashboard.
 
 ### Handling time and lifecycle
@@ -150,7 +152,7 @@ Helpers take a `Selector` (metric name plus label matchers: `label_eq` for `=`, 
 
 ### One sequencer at a time
 
-Every sequencer exports the same metric names, so an unscoped query mixes all of them. To tell them apart, `sequencer_service` labels every series it exports with its channel signing public key, in hex — the key `setup` prints and `stake --sequencer-key` takes:
+Every sequencer exports the same metric names, so an unscoped query mixes all of them. To tell them apart, `sequencer_service` labels every series it exports with its channel signing public key, in hex, the key `setup` prints and `stake --home` stakes:
 
 ```
 chain_height{sequencer="b0af2105…c68c"} 42

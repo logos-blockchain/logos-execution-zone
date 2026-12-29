@@ -53,8 +53,6 @@ thiserror.workspace = true
 
 [features]
 default = []
-# In-process guest execution with a memoized memory image, via `lee`.
-prove = ["lee/prove", "chain_state/prove"]
 
 [dev-dependencies]
 chain_state = { workspace = true, features = ["test-utils"] }
@@ -68,5 +66,6 @@ sequencer_storage_actor = { workspace = true, features = [
 sequencer_bedrock_actor = { workspace = true, features = ["mock"] }
 test_programs.workspace = true
 program_loader_core.workspace = true
-lee = { workspace = true, features = ["test-utils"] }
+lee = { workspace = true, features = ["test-utils", "prove"] }
 key_protocol.workspace = true
+risc0-zkvm.workspace = true

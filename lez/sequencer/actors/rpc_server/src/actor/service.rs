@@ -436,6 +436,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
     async fn get_system_proposals(&self) -> Result<SystemProposalReport, ErrorObjectOwned> {
         let sequencer_executor_actor::protocol::GetSystemProposalsReply {
             threshold,
+            cancel_threshold,
             proposals,
         } = self
             .executor_ref
@@ -445,6 +446,7 @@ impl<E: ExecutorActorTrait> sequencer_service_rpc::RpcServer for Service<E> {
 
         Ok(SystemProposalReport {
             threshold: u32::try_from(threshold).unwrap_or(u32::MAX),
+            cancel_threshold: Some(u32::try_from(cancel_threshold).unwrap_or(u32::MAX)),
             proposals: proposals
                 .into_iter()
                 .map(|held| SystemProposal {
@@ -641,18 +643,22 @@ mod tests {
                         },
                     )
             })
-            .returning(|_, _| {
-                Ok(Some(
-                    sequencer_executor_actor::protocol::AccountTransactionsPage {
-                        transactions: Vec::new(),
-                        next_cursor: Some(
-                            sequencer_executor_actor::protocol::AccountTransactionsCursor {
-                                entry: 3,
-                                tx: 0,
-                            },
-                        ),
-                    },
-                ))
+            .returning(|_, ctx| {
+                let (reply, sender) = ctx.reply_sender();
+                if let Some(sender) = sender {
+                    sender.send(Ok(Some(
+                        sequencer_executor_actor::protocol::AccountTransactionsPage {
+                            transactions: Vec::new(),
+                            next_cursor: Some(
+                                sequencer_executor_actor::protocol::AccountTransactionsCursor {
+                                    entry: 3,
+                                    tx: 0,
+                                },
+                            ),
+                        },
+                    )));
+                }
+                reply
             });
         let service = Service::new(MockExecutorActor::spawn(executor), None);
 

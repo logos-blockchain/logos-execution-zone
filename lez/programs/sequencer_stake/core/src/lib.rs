@@ -15,6 +15,11 @@ const SEQUENCER_STAKE_CONFIG_SEED_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/MinSequencerSt
 /// Names the fault, so a second fault gets its own domain and its own signatures.
 pub const SLASH_APPROVAL_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/SlashApproval/NonBlock";
 const SLASH_SINK_SEED_DOMAIN: [u8; 32] = *b"/LEZ/v0.3/SlashedStakeSink/00000";
+pub const ADMISSION_DOMAIN: [u8; 32] = *b"/LEZ/v0.5/CommitteeAdmission/000";
+pub const POSSESSION_DOMAIN: [u8; 32] = *b"/LEZ/v0.5/SequencerKeyPossession";
+
+/// Most entries the config holds, so an admission's threshold of approvals fits `MAX_GAS_EXEC`.
+pub const MAX_ENTRIES: usize = 10;
 
 pub const SEQUENCER_STAKE_NAME: lee_core::program::SystemProgramName =
     lee_core::program::SystemProgramName::new(b"sequencer_stake");
@@ -88,11 +93,14 @@ pub enum Message {
     /// Locks `amount` into the stake funds account of `sequencer_key`'s ownership account.
     /// First use initializes the ownership account's actor state for this program. Refused for
     /// a key that was slashed.
+    ///
+    /// A key with no config entry needs `admission`; a top-up must not carry one.
     Stake {
         sequencer_key: SequencerKey,
         amount: Balance,
         has_record: bool,
         funding: AccountId,
+        admission: Option<Admission>,
     },
 
     /// Records a request to release `amount` to `destination`; no balance
@@ -135,6 +143,7 @@ pub enum Message {
         ownership: AccountId,
         amount: Balance,
         has_record: bool,
+        admission: Option<Admission>,
     },
     TrackUnstakeRequest {
         sequencer_key: SequencerKey,
@@ -153,6 +162,8 @@ pub enum Message {
         domain: [u8; 32],
         payload: Vec<u8>,
         approvals: Vec<CommitteeApproval>,
+        /// Must be fixed by the kind of change approved, never taken from the change's sender.
+        quorum: Quorum,
     },
 
     /// Sets the standing vote of the key the ownership account backs to `params`; signed by the
@@ -180,6 +191,28 @@ pub enum Message {
         sequencer_key: SequencerKey,
         ownership: AccountId,
     },
+
+    /// Sends the key's pending unstake to `destination` instead; signed by the ownership account.
+    ReplaceUnstakeDestination {
+        sequencer_key: SequencerKey,
+        destination: AccountId,
+    },
+
+    TrackUnstakeDestination {
+        sequencer_key: SequencerKey,
+        ownership: AccountId,
+        destination: AccountId,
+    },
+}
+
+/// What a key with no config entry needs to get one.
+#[derive(Clone, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct Admission {
+    /// Ed25519 signature by the sequencer key over [`possession_message`].
+    pub possession: Vec<u8>,
+    /// Approvals of [`admission_payload`] under [`ADMISSION_DOMAIN`] at
+    /// [`slash_approval_threshold`]; empty only in the genesis block.
+    pub approvals: Vec<CommitteeApproval>,
 }
 
 /// One accredited sequencer's approval of a payload, usable through block `valid_until`.
@@ -269,9 +302,9 @@ pub struct SequencerStakeConfig {
     pub entries: BTreeMap<SequencerKey, SequencerEntry>,
     /// Each key's standing [`Message::VoteChannelParams`] vote.
     pub params_votes: BTreeMap<SequencerKey, ChannelParams>,
-    /// Keys a [`Message::Slash`] removed. None may stake again, or the approvals that slashed
-    /// it would slash it again.
+    /// Keys a [`Message::Slash`] removed. None may stake again.
     pub slashed: BTreeSet<SequencerKey>,
+    pub next_serial: u64,
 }
 
 impl SequencerStakeConfig {
@@ -330,6 +363,8 @@ pub struct SequencerEntry {
     pub account_id: AccountId,
     pub total_staked: Balance,
     pub pending_unstake: Option<PendingUnstake>,
+    /// Never reused, so a slash approval binds this stake and not a later one of the same key.
+    pub serial: u64,
 }
 
 impl SequencerEntry {
@@ -364,6 +399,28 @@ impl SequencerEntry {
     }
 }
 
+/// How many accredited keys a change verified by [`Message::VerifyApprovals`] needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub enum Quorum {
+    /// [`slash_approval_threshold`].
+    TwoThirds,
+    /// As many keys as two thirds leaves out, never fewer than one: the keys that did not
+    /// approve a change can stop it.
+    Minority,
+}
+
+impl Quorum {
+    #[must_use]
+    pub fn threshold(self, committee_size: usize) -> usize {
+        match self {
+            Self::TwoThirds => slash_approval_threshold(committee_size),
+            Self::Minority => committee_size
+                .saturating_sub(slash_approval_threshold(committee_size))
+                .max(1),
+        }
+    }
+}
+
 #[must_use]
 pub fn sequencer_stake_account_id() -> AccountId {
     AccountId::from_system_program_name(&SEQUENCER_STAKE_NAME)
@@ -394,21 +451,22 @@ const fn two_thirds_rounded_up(n: usize) -> usize {
 
 /// Bytes an approver signs.
 ///
-/// The channel id and the genesis salt keep the approval to one zone and
-/// the inscription names the offence. Nothing here makes it single use: a slashed key never
-/// stakes again, so no second `Slash` finds an entry to burn.
+/// The channel id and the genesis salt keep the approval to one zone, `serial` to the offender's
+/// current stake, and the inscription names the offence.
 #[must_use]
 pub fn slash_approval_message(
     channel_id: [u8; 32],
     salt: [u8; 32],
     sequencer_key: SequencerKey,
+    serial: u64,
     inscription: [u8; 32],
 ) -> Vec<u8> {
-    let mut message = Vec::with_capacity(160);
+    let mut message = Vec::with_capacity(168);
     message.extend_from_slice(&SLASH_APPROVAL_DOMAIN);
     message.extend_from_slice(&channel_id);
     message.extend_from_slice(&salt);
     message.extend_from_slice(&sequencer_key.to_bytes());
+    message.extend_from_slice(&serial.to_le_bytes());
     message.extend_from_slice(&inscription);
     message
 }
@@ -429,6 +487,23 @@ pub fn committee_approval_message(
     message.extend_from_slice(payload);
     message.extend_from_slice(&valid_until.to_le_bytes());
     message
+}
+
+/// Bytes a sequencer key signs to back the stake of `ownership`. The genesis salt is left out, as
+/// founders sign before the chain draws it.
+#[must_use]
+pub fn possession_message(channel_id: [u8; 32], ownership: AccountId) -> Vec<u8> {
+    let mut message = POSSESSION_DOMAIN.to_vec();
+    message.extend_from_slice(&channel_id);
+    message.extend_from_slice(ownership.value());
+    message
+}
+
+#[must_use]
+pub fn admission_payload(sequencer_key: SequencerKey, ownership: AccountId) -> Vec<u8> {
+    let mut payload = sequencer_key.to_bytes().to_vec();
+    payload.extend_from_slice(ownership.value());
+    payload
 }
 
 /// Seed of the PDA burned stakes move into. Nothing moves balance out of it.
@@ -525,12 +600,14 @@ mod tests {
         entries.insert(
             test_key(1),
             SequencerEntry {
+                serial: 0,
                 account_id: test_destination(),
                 total_staked: 1_000_000,
                 pending_unstake: None,
             },
         );
         SequencerStakeConfig {
+            next_serial: 0,
             channel_params: Some(ChannelParams {
                 minimum_sequencer_stake: 1_000_000,
                 posting_timeframe: 300,
@@ -581,6 +658,7 @@ mod tests {
 
     fn entry(total_staked: u128, pending: u128) -> SequencerEntry {
         SequencerEntry {
+            serial: 0,
             account_id: test_destination(),
             total_staked,
             pending_unstake: (pending > 0).then_some(PendingUnstake {
@@ -743,6 +821,7 @@ mod tests {
         )
         .expect("valid key");
         let config = SequencerStakeConfig {
+            next_serial: 0,
             channel_params: Some(ChannelParams {
                 minimum_sequencer_stake: 1_000,
                 posting_timeframe: 300,
@@ -769,8 +848,25 @@ mod tests {
         );
     }
 
-    /// `system_upgrader` changes only by protocol upgrade and sends `VerifyApprovals`, so its
-    /// encoding and the bytes approvers sign are fixed for as long as it is deployed.
+    #[test]
+    fn the_cancel_quorum_is_what_two_thirds_leaves_out() {
+        let thresholds: Vec<(usize, usize)> = (1..=7)
+            .map(|size| {
+                (
+                    Quorum::TwoThirds.threshold(size),
+                    Quorum::Minority.threshold(size),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            thresholds,
+            vec![(2, 1), (2, 1), (2, 1), (3, 1), (4, 1), (4, 2), (5, 2)]
+        );
+    }
+
+    /// `system_upgrader` is immutable and sends `VerifyApprovals`, so its encoding and the bytes
+    /// approvers sign change only with a new genesis.
     #[test]
     fn verify_approvals_encodings_are_pinned() {
         let signer = test_key(1);
@@ -782,6 +878,7 @@ mod tests {
                 valid_until: 5,
                 signature: vec![6; 64],
             }],
+            quorum: Quorum::Minority,
         };
 
         let mut expected = vec![7];
@@ -793,6 +890,7 @@ mod tests {
         expected.extend_from_slice(&5_u64.to_le_bytes());
         expected.extend_from_slice(&64_u32.to_le_bytes());
         expected.extend_from_slice(&[6; 64]);
+        expected.push(1);
         assert_eq!(borsh::to_vec(&message).unwrap(), expected);
 
         let mut signed = vec![2; 32];

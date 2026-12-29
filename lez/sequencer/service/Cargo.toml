@@ -19,13 +19,14 @@ sequencer_storage_actor = { workspace = true, features = ["actor"] }
 sequencer_bedrock_actor = { workspace = true, features = ["actor"] }
 sharding_pool_actor = { workspace = true, features = ["actor"] }
 lee.workspace = true
-lee_core = { workspace = true, optional = true }
+lee_core.workspace = true
 common.workspace = true
-borsh = { workspace = true, optional = true }
+borsh.workspace = true
 programs.workspace = true
 system_accounts.workspace = true
 wallet.workspace = true
 sequencer_stake_core.workspace = true
+sequencer_genesis.workspace = true
 sequencer_service_rpc.workspace = true
 sequencer_service_metrics = { workspace = true, features = ["record"] }
 system_upgrader_core = { workspace = true, optional = true }
@@ -55,6 +56,7 @@ serde_json.workspace = true
 metrics.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
+sequencer_genesis = { workspace = true, features = ["test-utils"] }
 
 [[bin]]
 name = "sequencer_service"
@@ -76,8 +78,6 @@ default = ["rpc"]
 # Serves the sequencer over the JSON-RPC API. Off for embedders that hold a
 # `SequencerHandle` and talk to the executor directly.
 rpc = ["dep:sequencer_rpc_server_actor"]
-# In-process guest execution with a memoized memory image, via `lee`.
-prove = ["sequencer_core/prove"]
 # Runs the sequencer in standalone mode without depending on Bedrock.
 standalone = ["sequencer_bedrock_actor/mock"]
 # Enable mDNS-based local peer discovery for gossip.
@@ -86,11 +86,6 @@ mdns = ["sequencer_gossip_actor/mdns"]
 inscribe_garbage = [
   "sequencer_storage_actor/mock",
   "sequencer_bedrock_actor/test-utils",
-  "dep:borsh",
 ]
 # Needed only by the approve_system_change bin.
-approve_system_change = [
-  "dep:lee_core",
-  "dep:borsh",
-  "dep:system_upgrader_core",
-]
+approve_system_change = ["dep:system_upgrader_core"]

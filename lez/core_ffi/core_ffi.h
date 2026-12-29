@@ -1139,7 +1139,8 @@ typedef struct FfiAccountIdentity {
   enum FfiAccountIdentityKind kind;
   struct FfiBytes32 account_id;
   /**
-   * C-compatible string.
+   * NUL-terminated UTF-8, borrowed on input. When returned by `wallet_ffi_resolve_*` it is the
+   * wallet's, freed by `wallet_ffi_free_account_identity`.
    */
   char *key_path;
   struct FfiSigningKeyState initial_key;
@@ -1606,10 +1607,10 @@ enum FfiOperationError sequencer_ffi_setup(const char *home,
  *   taking its default: `config` (null for `<home>/sequencer_config.json`, the config `setup`
  *   wrote), `create_channel`, `wait_for_channel`, `channel_signing_key_file`,
  *   `funding_public_key`, `bedrock_node_url`, `channel_id`, `rpc_listen_address` (`127.0.0.1:3040`
- *   unless given), `metrics_listen_address`, `gossip_listen_addr` and `gossip_bootstrap_peers` (an
- *   array). See `sequencer_service start --help`. Unlike `start`, no option falls back to a
- *   `SEQUENCER_*` env var. Null or empty for no overrides; anything else is refused with
- *   `InvalidArgument`.
+ *   unless given), `metrics_listen_address`, `gossip_listen_addr`, `gossip_bootstrap_peers` (an
+ *   array) and `gossip_external_addr`. See `sequencer_service start --help`. Unlike `start`, no
+ *   option falls back to a `SEQUENCER_*` env var. Null or empty for no overrides; anything else is
+ *   refused with `InvalidArgument`.
  *
  * # Returns
  *
