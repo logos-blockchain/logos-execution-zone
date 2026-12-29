@@ -74,6 +74,7 @@ pub mod faults;
 pub mod fees;
 pub mod logging;
 pub mod pending;
+pub mod recovery;
 pub mod release_finality;
 pub mod storage;
 pub mod system_approvals;
@@ -1160,7 +1161,15 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
         block: Block,
     ) -> Result<()> {
         let mut chain = self.chain.lock().await;
-        record_published_block(&mut chain, &self.storage_ref, outcome, block).await
+        let finally_absent_keys = full_stake_releases::finalize_unstake_keys(&block);
+        record_published_block(
+            &mut chain,
+            &self.storage_ref,
+            outcome,
+            block,
+            finally_absent_keys,
+        )
+        .await
     }
 
     /// Validates and applies a single mempool transaction to the current state.
@@ -2407,6 +2416,7 @@ pub async fn record_published_block<S: CoreStorage>(
     storage_ref: &ActorRef<S>,
     outcome: sequencer_bedrock_actor::protocol::PublishOutcome,
     block: Block,
+    finally_absent_keys: BTreeSet<sequencer_stake_core::SequencerKey>,
 ) -> Result<()> {
     let sequencer_bedrock_actor::protocol::PublishOutcome {
         this_msg,
@@ -2421,7 +2431,7 @@ pub async fn record_published_block<S: CoreStorage>(
         msg: this_msg,
         parent,
         block: Some(block.clone()),
-        finally_absent_keys: full_stake_releases::finalize_unstake_keys(&block),
+        finally_absent_keys,
         final_slot: None,
         final_index: None,
         pinned_notes: pinned_notes.iter().map(note_key).collect(),

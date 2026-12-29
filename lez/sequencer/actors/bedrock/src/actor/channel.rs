@@ -607,7 +607,7 @@ impl PublishingChannel {
         Ok(())
     }
 
-    /// Our blocks zone-sdk holds as published but not finalized yet, parents first.
+    /// Every pending channel inscription, whoever signed it, in no set order.
     pub fn pending_blocks(&self) -> Vec<PendingBlock> {
         let Some(checkpoint) = self.followed.sequencer.checkpoint() else {
             return Vec::new();
@@ -620,16 +620,17 @@ impl PublishingChannel {
                 let pinned_notes = pinned_notes(tx, self.followed.channel_id);
                 channel_inscriptions(tx, self.followed.channel_id)
                     .into_iter()
-                    .filter_map(move |inscription| {
-                        Some(PendingBlock {
-                            block: block_from_inscription(&inscription)?,
-                            outcome: PublishOutcome {
-                                this_msg: inscription.this_msg,
-                                parent: inscription.parent_msg,
-                                released_notes: released_notes.clone(),
-                                pinned_notes: pinned_notes.clone(),
-                            },
-                        })
+                    .map(move |inscription| PendingBlock {
+                        block: channel_entry(&inscription, None, BTreeSet::new()).block,
+                        outcome: PublishOutcome {
+                            this_msg: inscription.this_msg,
+                            parent: inscription.parent_msg,
+                            released_notes: released_notes.clone(),
+                            pinned_notes: pinned_notes.clone(),
+                        },
+                        signer: inscription
+                            .signer
+                            .and_then(|signer| Ed25519PublicKey::try_from(signer).ok()),
                     })
             })
             .collect()
