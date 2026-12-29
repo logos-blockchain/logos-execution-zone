@@ -164,10 +164,11 @@ pub enum IngestVerdict {
 
 impl IngestVerdict {
     /// The mesh acceptance to report, and whether the transaction is marked seen so a
-    /// rebroadcast is not submitted again.
-    const fn mesh_handling(&self) -> (gossipsub::MessageAcceptance, bool) {
+    /// rebroadcast is not submitted again. An admitted one is marked only if it was still
+    /// `awaited`: a mempool drop can overtake its own verdict, and takes it out of `admitting`.
+    const fn mesh_handling(&self, awaited: bool) -> (gossipsub::MessageAcceptance, bool) {
         match self {
-            Self::Admitted => (gossipsub::MessageAcceptance::Accept, true),
+            Self::Admitted => (gossipsub::MessageAcceptance::Accept, awaited),
             Self::Refused(_) => (gossipsub::MessageAcceptance::Accept, false),
             Self::Invalid(_) => (gossipsub::MessageAcceptance::Reject, true),
             Self::RefusedAtHead(_) => (gossipsub::MessageAcceptance::Ignore, false),
@@ -788,7 +789,7 @@ impl GossipActor {
             hash,
             verdict,
         } = verdict;
-        self.admitting.remove(&hash);
+        let awaited = self.admitting.remove(&hash);
         sequencer_gossip_actor_metrics::record_admission_queue_size(self.admitting.len());
         match &verdict {
             IngestVerdict::Admitted => {}
@@ -799,7 +800,7 @@ impl GossipActor {
                 tracing::debug!(tx_hash = %hash, %source, %reason, "Rejecting gossiped tx");
             }
         }
-        let (acceptance, seen) = verdict.mesh_handling();
+        let (acceptance, seen) = verdict.mesh_handling(awaited);
         if seen {
             self.seen.insert(hash);
         }
@@ -1274,6 +1275,12 @@ impl Message<MempoolDropped> for GossipActor {
         MempoolDropped(hashes): MempoolDropped,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        for hash in &hashes {
+            // A drop can overtake its own verdict: leaving `admitting` tells the verdict not to
+            // mark it.
+            self.admitting.remove(hash);
+        }
+        sequencer_gossip_actor_metrics::record_admission_queue_size(self.admitting.len());
         self.seen.forget(&hashes);
     }
 }

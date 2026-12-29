@@ -1336,7 +1336,7 @@ async fn a_transaction_awaiting_admission_does_not_hold_up_other_gossip() {
 #[test]
 fn an_invalid_verdict_is_rejected_and_never_submitted_again() {
     assert!(matches!(
-        IngestVerdict::Invalid("bad signature".to_owned()).mesh_handling(),
+        IngestVerdict::Invalid("bad signature".to_owned()).mesh_handling(false),
         (libp2p::gossipsub::MessageAcceptance::Reject, true)
     ));
 }
@@ -1344,7 +1344,7 @@ fn an_invalid_verdict_is_rejected_and_never_submitted_again() {
 #[test]
 fn a_verdict_refused_at_the_head_is_neither_forwarded_nor_penalized() {
     assert!(matches!(
-        IngestVerdict::RefusedAtHead("bad signature at the head".to_owned()).mesh_handling(),
+        IngestVerdict::RefusedAtHead("bad signature at the head".to_owned()).mesh_handling(true),
         (libp2p::gossipsub::MessageAcceptance::Ignore, false)
     ));
 }
@@ -1352,12 +1352,20 @@ fn a_verdict_refused_at_the_head_is_neither_forwarded_nor_penalized() {
 #[test]
 fn a_refused_verdict_is_forwarded_and_may_be_retried() {
     assert!(matches!(
-        IngestVerdict::Refused("payer cannot fund".to_owned()).mesh_handling(),
+        IngestVerdict::Refused("payer cannot fund".to_owned()).mesh_handling(true),
         (libp2p::gossipsub::MessageAcceptance::Accept, false)
     ));
     assert!(matches!(
-        IngestVerdict::Admitted.mesh_handling(),
+        IngestVerdict::Admitted.mesh_handling(true),
         (libp2p::gossipsub::MessageAcceptance::Accept, true)
+    ));
+}
+
+#[test]
+fn an_admitted_verdict_a_mempool_drop_overtook_is_not_marked_seen() {
+    assert!(matches!(
+        IngestVerdict::Admitted.mesh_handling(false),
+        (libp2p::gossipsub::MessageAcceptance::Accept, false)
     ));
 }
 
