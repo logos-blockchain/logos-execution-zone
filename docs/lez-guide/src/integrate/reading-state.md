@@ -47,7 +47,8 @@ A submission can be refused before it reaches the mempool:
 | its fee fails the fee screen | the same |
 | a signer's nonce is below its account's, or a signer fails authentication at the head or against a pending transaction | the same |
 | a nonce or nullifier it claims is already pending, or a signer is at its pending limit | the same |
-| a private transaction's commitment, nullifier or recovery binding is already in the head | the same |
+| a private transaction's commitment or nullifier is already in the head | the same |
+| a private transaction with no nonce and no private action carries recovery bindings, all for addresses already bound in the head | the same |
 | the mempool is full and nothing in it can be evicted | `-31900` |
 | a private fee reserve the head base fee has outgrown | `-31901`: price it again and resubmit |
 | the sequencer is not online yet | `-31902` |
