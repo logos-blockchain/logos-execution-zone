@@ -645,6 +645,8 @@ pub fn rewrite(code: &Code, base: u32, pad: bool) -> Result<Rewritten> {
 
 #[cfg(test)]
 mod tests {
+    use rv32_asm::rv32;
+
     use super::*;
     use crate::{
         check::check_code,
@@ -762,17 +764,17 @@ mod tests {
 
     #[test]
     fn guards_loads_and_stores() {
-        // lw a1, 8(s0) and lw ra, 12(sp): the second needs no guard.
-        let aligned = rewritten_body(&[0x0084_2583, 0x00c1_2083, RET], &[]);
+        // The load from the stack needs no guard.
+        let aligned = rewritten_body(&rv32![lw a1, 8(s0); lw ra, 12(sp); ret], &[]);
         assert_eq!(
             aligned[..4],
-            [0x01a4_7bb3, 0x003b_ebb3, 0x008b_a583, 0x00c1_2083]
+            rv32![and s7, s0, s10; or s7, s7, gp; lw a1, 8(s7); lw ra, 12(sp)]
         );
-        // sw a1, 2(s0): the guard has to see the whole address.
-        let misaligned = rewritten_body(&[0x00b4_2123, RET], &[]);
+        // With a misaligned offset the guard has to see the whole address.
+        let misaligned = rewritten_body(&rv32![sw a1, 2(s0); ret], &[]);
         assert_eq!(
             misaligned[..4],
-            [0x0024_0b93, 0x01ab_fbb3, 0x003b_ebb3, 0x00bb_a023]
+            rv32![addi s7, s0, 2; and s7, s7, s10; or s7, s7, gp; sw a1, 0(s7)]
         );
         // lui a0, hi; lw a1, lo(a0), at an address that is not a multiple of 4.
         let old = OLD_DATA.wrapping_add(6);
@@ -781,36 +783,36 @@ mod tests {
         let relocated = rewritten_body(&[set_u(0x537, old), load, RET], &[(20, old), (24, old)]);
         assert_eq!(
             relocated[..5],
-            [
-                set_u(0x537, new),
-                set_i(0x0005_0b93, new),
-                0x01ab_fbb3,
-                0x003b_ebb3,
-                0x000b_a583
+            rv32![
+                .word set_u(0x537, new); // lui a0, hi
+                .word set_i(0x0005_0b93, new); // addi s7, a0, lo
+                and s7, s7, s10;
+                or s7, s7, gp;
+                lw a1, 0(s7);
             ]
         );
     }
 
     #[test]
     fn guards_the_stack_pointer_and_computed_jumps() {
-        // addi sp, sp, 0 disappears, addi sp, sp, -16 gets the lower check.
-        let lowered = rewritten_body(&[0x0001_0113, 0xff01_0113, RET], &[]);
-        assert_eq!(lowered[..2], [0xff01_0113, 0x4000_1bb7]);
+        // A change by 0 disappears, and one downwards gets the lower check.
+        let lowered = rewritten_body(&rv32![addi sp, sp, 0; addi sp, sp, -16; ret], &[]);
+        assert_eq!(lowered[..2], rv32![addi sp, sp, -16; lui s7, 0x4_0001]);
         assert_eq!(lowered.len(), 13);
-        // sub sp, sp, t0 goes through s7.
-        let computed = rewritten_body(&[0x4051_0133, RET], &[]);
-        assert_eq!(computed[..2], [0x4051_0bb3, 0x00fb_fc13]);
-        assert_eq!(computed[7], 0x000b_8113);
-        // jalr ra, 8(a0): addi s7, a0, 8; the guard reads s7; jalr ra, 0(s7).
-        let call = rewritten_body(&[0x0085_00e7, RET], &[]);
-        assert_eq!(call[..2], [0x0085_0b93, 0x00ab_9b93]);
-        assert_eq!(call[10], 0x000b_80e7);
+        // A change by a register goes through s7.
+        let computed = rewritten_body(&rv32![sub sp, sp, t0; ret], &[]);
+        assert_eq!(computed[..2], rv32![sub s7, sp, t0; andi s8, s7, 15]);
+        assert_eq!([computed[7]], rv32![mv sp, s7]);
+        // A call with an offset: the target goes to s7, which the guard reads.
+        let call = rewritten_body(&rv32![jalr ra, 8(a0); ret], &[]);
+        assert_eq!(call[..2], rv32![addi s7, a0, 8; slli s7, s7, 10]);
+        assert_eq!([call[10]], rv32![jalr ra, 0(s7)]);
     }
 
     #[test]
     fn every_guard_reaches_an_exit() {
         // 6000 stack changes are 72 KB of guarded code.
-        let mut body = [0xff01_0113, 0x0101_0113].repeat(3000);
+        let mut body = rv32![addi sp, sp, -16; addi sp, sp, 16].repeat(3000);
         body.push(RET);
         assert!(accepted(&rewrite(&code(&body, &[]), NEW, false).unwrap()));
         assert!(accepted(&rewrite(&code(&body, &[]), NEW, true).unwrap()));
@@ -859,7 +861,7 @@ mod tests {
         let rewritten = rewrite(&code(&body, &[]), NEW, false).unwrap();
         // After the start-up code and its counter: lui s7, addi s7, the guard and jalr ra.
         assert_eq!(rewritten.words[7] & 0xfff, LUI_S7);
-        assert_eq!(rewritten.words[18], 0x000b_80e7);
+        assert_eq!([rewritten.words[18]], rv32![jalr ra, 0(s7)]);
         assert!(accepted(&rewritten));
     }
 
@@ -868,12 +870,12 @@ mod tests {
         // An address that is neither code nor data.
         let stray = code(&[0x537, RET], &[(20, 0x1000)]);
         assert!(rewrite(&stray, NEW, false).is_err());
-        for word in [
-            0x517,       // auipc that is not a call
-            0x01a4_7bb3, // and s7, s0, s10
-            0x0002_0513, // mv a0, tp
-            0x0005_2103, // lw sp, 0(a0)
-            0x0005_02e7, // jalr t0, 0(a0)
+        for word in rv32![
+            auipc a0, 0; // not a call
+            and s7, s0, s10;
+            mv a0, tp;
+            lw sp, 0(a0);
+            jalr t0, 0(a0);
         ] {
             let result = rewrite(&code(&[word, RET], &[]), NEW, false);
             assert!(result.is_err(), "{word:#010x}");

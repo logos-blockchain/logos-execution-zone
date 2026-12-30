@@ -267,6 +267,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use anyhow::Result;
+    use rv32_asm::rv32;
 
     use super::*;
     use crate::{
@@ -456,8 +457,7 @@ mod tests {
 
     #[test]
     fn counts_gas_and_runs_out_of_it() {
-        // addi a0, x0, 5; loop: addi a0, a0, -1; bnez a0, loop; unimp
-        let body = [0x0050_0513, 0xfff5_0513, 0xfe05_1ee3, UNIMP];
+        let body = rv32![li a0, 5; addi a0, a0, -1; bnez a0, -4; unimp];
         // One instruction, five turns of two, and the jump that replaces unimp.
         assert_eq!(ends(&body), (End::Exit(TRAP), 12));
 
@@ -471,29 +471,24 @@ mod tests {
 
     #[test]
     fn stack_and_jump_guards_end_the_run() {
-        // nop; f: addi sp, sp, -16; sw ra, 12(sp); jal ra, f; unimp
-        let recursion = [NOP, 0xff01_0113, 0x0011_2623, 0xff9f_f0ef, UNIMP];
+        // A function that calls itself.
+        let recursion = rv32![nop; addi sp, sp, -16; sw ra, 12(sp); jal ra, -8; unimp];
         // One instruction, then three per call: 65280 calls fit in the 1020 KB of stack, and the
         // next one fails its check.
         assert_eq!(ends(&recursion), (End::Exit(STACK_OVERFLOW), 195_844));
-        // nop; loop: addi sp, sp, 16; j loop
         assert_eq!(
-            ends(&[NOP, 0x0101_0113, 0xffdf_f06f]).0,
+            ends(&rv32![nop; addi sp, sp, 16; j -4]).0,
             End::Exit(BAD_STACK)
         );
-        // addi ra, x0, 4; jalr x0, 0(ra): not a run start.
-        assert_eq!(ends(&[0x0040_0093, 0x0000_8067]).0, End::Exit(BAD_JUMP));
-        // jal ra, g; unimp; g: jalr x0, 0(ra): a return goes through.
-        assert_eq!(
-            ends(&[0x0080_00ef, UNIMP, 0x0000_8067]),
-            (End::Exit(TRAP), 3)
-        );
+        // A return to an address that is not a run start.
+        assert_eq!(ends(&rv32![li ra, 4; ret]).0, End::Exit(BAD_JUMP));
+        // A return to the instruction after its call goes through.
+        assert_eq!(ends(&rv32![jal ra, 8; unimp; ret]), (End::Exit(TRAP), 3));
     }
 
     #[test]
     fn full_stack_check_keeps_sp_aligned() {
-        // addi t0, x0, 32; sub sp, sp, t0; addi t0, x0, 8; sub sp, sp, t0; unimp
-        let body = [0x0200_0293, 0x4051_0133, 0x0080_0293, 0x4051_0133, UNIMP];
+        let body = rv32![li t0, 32; sub sp, sp, t0; li t0, 8; sub sp, sp, t0; unimp];
         let (words, table) = build(&body).unwrap();
         let (end, machine) = run(&words, &table, 100);
         assert_eq!(end, End::Exit(BAD_STACK));
@@ -502,14 +497,14 @@ mod tests {
 
     #[test]
     fn wild_stores_land_in_the_data_window() {
-        let body = [
-            0xc000_0537, // lui a0, 0xc0000: kernel memory
-            0x00a5_2023, // sw a0, 0(a0)
-            0x2000_05b7, // lui a1, 0x20000: the code
-            0x05a0_0613, // addi a2, x0, 0x5a
-            0x00c5_80a3, // sb a2, 1(a1)
-            0x00c5_91a3, // sh a2, 3(a1), misaligned
-            UNIMP,
+        let body = rv32![
+            lui a0, 0xc_0000; // kernel memory
+            sw a0, 0(a0);
+            lui a1, 0x2_0000; // the code
+            li a2, 0x5a;
+            sb a2, 1(a1);
+            sh a2, 3(a1); // misaligned
+            unimp;
         ];
         let (words, table) = build(&body).unwrap();
         let (end, machine) = run(&words, &table, 100);

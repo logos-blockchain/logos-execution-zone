@@ -367,60 +367,74 @@ pub fn check(elf: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use rv32_asm::rv32;
+
     use super::*;
     use crate::{
         guards::{BAD_JUMP, BAD_STACK, STACK_OVERFLOW, exit_code},
         riscv::{NOP, UNIMP, set_j},
     };
 
-    const DOWN: [u32; 3] = [0xff01_0113, 0x4000_1bb7, 0x0171_6063];
-    /// `sub s7, sp, t0`, the full check and `mv sp, s7`.
-    const FULL: [u32; 8] = [
-        0x4051_0bb3,
-        0x00fb_fc13,
-        0x000c_1063,
-        0x4000_1c37,
-        0x018b_e063,
-        0x4010_0c37,
-        0x017c_6063,
-        0x000b_8113,
+    // A guard's branch goes to an exit. Its offset is 0 here, and `program` fills it in.
+    const DOWN: [u32; 3] = rv32![addi sp, sp, -16; lui s7, 0x4_0001; bltu sp, s7, 0];
+    /// A change of `sp` by a register, with the full check.
+    const FULL: [u32; 8] = rv32![
+        sub s7, sp, t0;
+        andi s8, s7, 15;
+        bnez s8, 0;
+        lui s8, 0x4_0001;
+        bltu s7, s8, 0;
+        lui s8, 0x4_0100;
+        bltu s8, s7, 0;
+        mv sp, s7;
     ];
-    /// The guard for a jump to `ra`, and `jalr x0, 0(s7)`.
-    const JUMP: [u32; 10] = [
-        0x00a0_9b93,
-        0x00cb_db93,
-        0x3000_0c37,
-        0x017c_0c33,
-        0x000c_4c03,
-        0x000c_0063,
-        0x002b_9b93,
-        0x2000_0c37,
-        0x018b_ebb3,
-        0x000b_8067,
+    /// A jump to `ra` with its guard.
+    const JUMP: [u32; 10] = rv32![
+        slli s7, ra, 10;
+        srli s7, s7, 12;
+        lui s8, 0x3_0000;
+        add s8, s8, s7;
+        lbu s8, 0(s8);
+        beqz s8, 0;
+        slli s7, s7, 2;
+        lui s8, 0x2_0000;
+        or s7, s7, s8;
+        jr s7;
     ];
-    /// The guard for bytes and `lbu a1, 3(s7)`.
-    const LOAD_BYTE: [u32; 4] = [0x0024_1b93, 0x002b_db93, 0x003b_ebb3, 0x003b_c583];
-    /// The guard for 2-byte accesses and `lhu a1, 6(s7)`.
-    const LOAD_HALF: [u32; 5] = [
-        0x0024_1b93,
-        0x002b_db93,
-        0xffeb_fb93,
-        0x003b_ebb3,
-        0x006b_d583,
+    /// A load of a byte with its guard.
+    const LOAD_BYTE: [u32; 4] = rv32![
+        slli s7, s0, 2;
+        srli s7, s7, 2;
+        or s7, s7, gp;
+        lbu a1, 3(s7);
     ];
-    /// The guard for words and `lw a1, 8(s7)`.
-    const LOAD_WORD: [u32; 3] = [0x01a4_7bb3, 0x003b_ebb3, 0x008b_a583];
+    /// A load of 2 bytes with its guard.
+    const LOAD_HALF: [u32; 5] = rv32![
+        slli s7, s0, 2;
+        srli s7, s7, 2;
+        andi s7, s7, -2;
+        or s7, s7, gp;
+        lhu a1, 6(s7);
+    ];
+    /// A load of a word with its guard.
+    const LOAD_WORD: [u32; 3] = rv32![and s7, s0, s10; or s7, s7, gp; lw a1, 8(s7)];
     /// A run that jumps back to its own counter.
     const LOOP: (u32, &[u32]) = (1, &[set_j(JAL, 0_u32.wrapping_sub(8))]);
-    const UP: [u32; 3] = [0x0101_0113, 0x4010_0bb7, 0x002b_e063];
+    const UP: [u32; 3] = rv32![addi sp, sp, 16; lui s7, 0x4_0100; bltu s7, sp, 0];
 
     /// Status of the exit a guard's branch goes to.
     const fn status(branch: u32) -> u32 {
-        match branch {
-            0x0002_4063 => OUT_OF_GAS,
-            0x0171_6063 | 0x018b_e063 => STACK_OVERFLOW,
-            0x000c_0063 => BAD_JUMP,
-            _ => BAD_STACK,
+        const GAS: [u32; 1] = rv32![blt tp, zero, 0];
+        const LOW: [u32; 2] = rv32![bltu sp, s7, 0; bltu s7, s8, 0];
+        const TABLE: [u32; 1] = rv32![beqz s8, 0];
+        if branch == GAS[0] {
+            OUT_OF_GAS
+        } else if branch == LOW[0] || branch == LOW[1] {
+            STACK_OVERFLOW
+        } else if branch == TABLE[0] {
+            BAD_JUMP
+        } else {
+            BAD_STACK
         }
     }
 
@@ -534,23 +548,25 @@ mod tests {
         for guard in guards {
             assert!(costs(guard, 1), "{guard:x?}");
         }
-        assert!(costs(&[0x00c1_2083], 1));
+        assert!(costs(&rv32![lw ra, 12(sp)], 1));
 
-        // addi s7, s0, 2 is free right before a memory guard that reads s7: here sw a1, 0(s7).
+        // An addi into s7 is free right before a memory guard that reads s7.
         assert!(costs(
-            &[0x0024_0b93, 0x01ab_fbb3, 0x003b_ebb3, 0x00bb_a023],
+            &rv32![addi s7, s0, 2; and s7, s7, s10; or s7, s7, gp; sw a1, 0(s7)],
             1
         ));
         // It is counted before other code and before a guard that reads s0.
-        assert!(costs(&[0x0024_0b93, NOP], 2));
-        let [and, or, lw] = LOAD_WORD;
-        assert!(costs(&[0x0024_0b93, and, or, lw], 2));
-        // addi s7, sp, -32 is the counted instruction of a full stack check.
+        assert!(costs(&rv32![addi s7, s0, 2; nop], 2));
+        assert!(costs(
+            &rv32![addi s7, s0, 2; and s7, s0, s10; or s7, s7, gp; lw a1, 8(s7)],
+            2
+        ));
+        // It is the counted instruction of a full stack check.
         let mut frame = FULL;
-        frame[0] = 0xfe01_0b93;
+        [frame[0]] = rv32![addi s7, sp, -32];
         assert!(costs(&frame, 1));
-        // addi s7, a0, 8 before a jump guard that reads s7 is counted.
-        let mut call = vec![0x0085_0b93];
+        // It is counted before a jump guard that reads s7.
+        let mut call = rv32![addi s7, a0, 8].to_vec();
         call.extend(jump_guard(S7).map(|step| step.word));
         call.push(JALR_S7);
         assert!(costs(&call, 2));
@@ -565,20 +581,20 @@ mod tests {
 
     #[test]
     fn rejects_unguarded_code() {
-        for word in [
-            0x0084_2583, // lw a1, 8(s0)
-            0x00b4_2123, // sw a1, 2(s0)
-            0x008b_a583, // lw a1, 8(s7), no guard
-            0x00e1_2083, // lw ra, 14(sp), misaligned
-            0x0000_8067, // jalr x0, 0(ra)
-            0x000b_8067, // jalr x0, 0(s7), no guard
-            0x0001_0113, // addi sp, sp, 0
-            0x000b_8113, // mv sp, s7
-            0x4051_0133, // sub sp, sp, t0
-            0x4010_0137, // lui sp, 0x40100
-            0x0011_8193, // addi gp, gp, 1
-            0x4000_0d37, // lui s10, 0x40000
-            0x0002_0513, // mv a0, tp
+        for word in rv32![
+            lw a1, 8(s0);
+            sw a1, 2(s0);
+            lw a1, 8(s7); // no guard
+            lw ra, 14(sp); // misaligned
+            ret;
+            jr s7; // no guard
+            addi sp, sp, 0;
+            mv sp, s7;
+            sub sp, sp, t0;
+            lui sp, 0x4_0100;
+            addi gp, gp, 1;
+            lui s10, 0x4_0000;
+            mv a0, tp;
         ] {
             assert!(rejects(&[NOP, word]), "{word:#010x}");
         }
@@ -586,25 +602,26 @@ mod tests {
 
     #[test]
     fn rejects_guards_that_protect_the_wrong_instruction() {
-        for last in [
-            0x0000_a583, // lw a1, 0(ra)
-            0x002b_a583, // lw a1, 2(s7), misaligned
-            0x000b_9583, // lh a1, 0(s7), another size
-            0x000b_a103, // lw sp, 0(s7)
-            0x000b_a183, // lw gp, 0(s7)
-            0x000b_a203, // lw tp, 0(s7)
+        for last in rv32![
+            lw a1, 0(ra);
+            lw a1, 2(s7); // misaligned
+            lh a1, 0(s7); // another size
+            lw sp, 0(s7);
+            lw gp, 0(s7);
+            lw tp, 0(s7);
         ] {
-            assert!(rejects(&[0x01a4_7bb3, 0x003b_ebb3, last]), "{last:#010x}");
+            let guarded = rv32![and s7, s0, s10; or s7, s7, gp; .word last];
+            assert!(rejects(&guarded), "{last:#010x}");
         }
-        // jalr t0, 0(s7) after a jump guard, and a full check of a loaded value.
+        // A call after a jump guard, and a full check of a loaded value.
         let mut jump = JUMP;
-        jump[9] = 0x000b_82e7;
+        [jump[9]] = rv32![jalr t0, 0(s7)];
         assert!(rejects(&jump));
         let mut loaded = FULL;
-        loaded[0] = 0x0001_2b83; // lw s7, 0(sp)
+        [loaded[0]] = rv32![lw s7, 0(sp)];
         assert!(rejects(&loaded));
-        // addi sp, sp, 8 is not a multiple of 16, and going down needs the lower limit.
-        assert!(rejects(&[0x0081_0113, UP[1], UP[2]]));
+        // A change by 8 is not a multiple of 16, and going down needs the lower limit.
+        assert!(rejects(&rv32![addi sp, sp, 8; .word UP[1]; .word UP[2]]));
         assert!(rejects(&[DOWN[0], UP[1], UP[2]]));
     }
 

@@ -71,10 +71,12 @@ members = [
   "tools/dashboard_gen",
   "tools/devnet_configs",
   "tools/checked_build",
+  "tools/rv32_asm",
 ]
 exclude = ["lez/keycard_wallet"]
 
 [workspace.dependencies]
+rv32_asm = { path = "tools/rv32_asm" }
 lee = { path = "lee/state_machine" }
 lee_core = { path = "lee/state_machine/core" }
 program_loader_core = { path = "lee/program_loader" }

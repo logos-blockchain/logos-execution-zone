@@ -187,24 +187,24 @@ pub const fn set_u(word: u32, value: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use rv32_asm::rv32;
+
     use super::*;
 
     #[test]
     fn only_standard_encodings_are_allowed() {
-        // and s7, s0, s10; mul a0, a0, a1; srai a0, a0, 1
-        for word in [0x01a4_7bb3, 0x02b5_0533, 0x4015_5513, ECALL, NOP] {
+        for word in rv32![and s7, s0, s10; mul a0, a0, a1; srai a0, a0, 1; ecall; nop] {
             assert!(is_allowed(word), "{word:#010x}");
         }
-        // zero, unimp, ebreak, mret, fence, csrrw, jalr with funct3 1, slli with funct7 1
-        for word in [
-            0,
-            UNIMP,
-            0x0010_0073,
-            0x3020_0073,
-            0x0ff0_000f,
-            0xc00c_1bf3,
-            0x0000_9067,
-            0x0205_1513,
+        for word in rv32![
+            unimp;
+            ebreak;
+            .word 0;
+            .word 0x3020_0073; // mret
+            .word 0x0ff0_000f; // fence
+            .word 0xc00c_1bf3; // csrrw
+            .word 0x0000_9067; // jalr with funct3 1
+            .word 0x0205_1513; // slli with funct7 1
         ] {
             assert!(!is_allowed(word), "{word:#010x}");
         }
@@ -212,11 +212,10 @@ mod tests {
 
     #[test]
     fn decodes_loads_and_stores() {
-        // lhu a1, 6(s0); sw a1, 2(s0); sb a1, -1(s0)
-        for (word, offset, size) in [
-            (0x0064_5583, 6, 2),
-            (0x00b4_2123, 2, 4),
-            (0xfeb4_0fa3, u32::MAX, 1),
+        for ([word], offset, size) in [
+            (rv32![lhu a1, 6(s0)], 6, 2),
+            (rv32![sw a1, 2(s0)], 2, 4),
+            (rv32![sb a1, -1(s0)], u32::MAX, 1),
         ] {
             let access = Access::decode(word).unwrap();
             assert_eq!((access.base, access.offset, access.size), (8, offset, size));

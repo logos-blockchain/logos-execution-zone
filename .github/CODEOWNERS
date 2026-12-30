@@ -129,6 +129,7 @@
 
 ## Checked programs
 /tools/checked_build/                         @erhant
+/tools/rv32_asm/                              @erhant
 
 ## Benchmarks
 /tools/cycle_bench/                           @moudyellaz @agureev
