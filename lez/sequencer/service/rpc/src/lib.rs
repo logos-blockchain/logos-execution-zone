@@ -1,18 +1,26 @@
 use std::collections::BTreeMap;
 
 use common::event_filter::EventRecord;
-use jsonrpsee::proc_macros::rpc;
 pub use jsonrpsee::types::ErrorObjectOwned;
 #[cfg(feature = "client")]
-pub use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder};
+pub use jsonrpsee::{
+    core::ClientError, http_client::HttpClientBuilder as SequencerClientBuilder,
+    ws_client::PingConfig, ws_client::WsClientBuilder as SequencerWsClientBuilder,
+};
+use jsonrpsee::{
+    core::{Serialize, SubscriptionResult},
+    proc_macros::rpc,
+};
 use sequencer_service_protocol::{
     Account, AccountId, AccountSummary, AccountTransactionsCursor, AccountTransactionsPage, Actor,
-    Block, BlockId, ChannelId, Commitment, CommitmentPosition, CommitmentSetDigest, EncryptedNote,
-    Finality, GetEventsFilter, HashType, LeeTransaction, MembershipProof, Nonce, PageLimit,
-    ProgramId, PublicationsPage, SequencerStatus, SubmittedTransaction, SystemProposalReport,
-    TransactionReceipt, ZoneId,
+    Block, BlockFinalitySubscriptionFilter, BlockId, ChannelId, Commitment, CommitmentPosition,
+    CommitmentSetDigest, EncryptedNote, EventSubscriptionFilter, Finality, GetEventsFilter,
+    HashType, LeeTransaction, MembershipProof, Nonce, PageLimit, ProgramId, PublicationsPage,
+    SequencerStatus, SubmittedTransaction, SystemProposalReport, TransactionReceipt,
+    TransactionSubscriptionFilter, ZoneId,
 };
 pub use sequencer_service_protocol::{FeeStateQuote, HexBytes};
+use serde::Deserialize;
 
 #[cfg(all(not(feature = "server"), not(feature = "client")))]
 compile_error!("At least one of `server` or `client` features must be enabled.");
@@ -54,6 +62,75 @@ pub const MEMPOOL_NONCE_CYCLE_ERROR_CODE: i32 = -31904;
 /// ```
 #[cfg(feature = "client")]
 pub type SequencerClient = jsonrpsee::http_client::HttpClient;
+
+#[cfg(feature = "client")]
+pub type SequencerWsClient = jsonrpsee::ws_client::WsClient;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamingFinalizedBlockIdResponse {
+    pub block_id: Option<BlockId>,
+    pub error: Option<ErrorObjectOwned>,
+}
+
+impl From<Result<BlockId, ErrorObjectOwned>> for StreamingFinalizedBlockIdResponse {
+    fn from(value: Result<BlockId, ErrorObjectOwned>) -> Self {
+        match value {
+            Ok(block_id) => Self {
+                block_id: Some(block_id),
+                error: None,
+            },
+            Err(err) => Self {
+                block_id: None,
+                error: Some(err),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamingTransactionResponse {
+    pub tx: Option<LeeTransaction>,
+    pub included_in: Option<u64>,
+    pub error: Option<ErrorObjectOwned>,
+}
+
+impl From<Result<(LeeTransaction, u64), ErrorObjectOwned>> for StreamingTransactionResponse {
+    fn from(value: Result<(LeeTransaction, u64), ErrorObjectOwned>) -> Self {
+        match value {
+            Ok((tx, included_in)) => Self {
+                tx: Some(tx),
+                included_in: Some(included_in),
+                error: None,
+            },
+            Err(err) => Self {
+                tx: None,
+                included_in: None,
+                error: Some(err),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamingEventsResponse {
+    pub events: Option<EventRecord>,
+    pub error: Option<ErrorObjectOwned>,
+}
+
+impl From<Result<EventRecord, ErrorObjectOwned>> for StreamingEventsResponse {
+    fn from(value: Result<EventRecord, ErrorObjectOwned>) -> Self {
+        match value {
+            Ok(events) => Self {
+                events: Some(events),
+                error: None,
+            },
+            Err(err) => Self {
+                events: None,
+                error: Some(err),
+            },
+        }
+    }
+}
 
 #[cfg_attr(all(feature = "server", not(feature = "client")), rpc(server))]
 #[cfg_attr(all(feature = "client", not(feature = "server")), rpc(client))]
@@ -238,5 +315,18 @@ pub trait Rpc {
         filter: GetEventsFilter,
     ) -> Result<Vec<EventRecord>, ErrorObjectOwned>;
 
-    // TODO: Add method to query event stream.
+    #[subscription(name = "subscribeToBlocksFinality", item = StreamingFinalizedBlockIdResponse)]
+    async fn subscribe_to_blocks_finality(
+        &self,
+        filter: BlockFinalitySubscriptionFilter,
+    ) -> SubscriptionResult;
+
+    #[subscription(name = "subscribeToTransactions", item = StreamingTransactionResponse)]
+    async fn subscribe_to_transactions(
+        &self,
+        filter: TransactionSubscriptionFilter,
+    ) -> SubscriptionResult;
+
+    #[subscription(name = "subscribeToEvents", item = StreamingEventsResponse)]
+    async fn subscribe_to_events(&self, filter: EventSubscriptionFilter) -> SubscriptionResult;
 }

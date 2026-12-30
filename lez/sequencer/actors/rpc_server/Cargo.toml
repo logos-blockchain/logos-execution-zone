@@ -25,8 +25,13 @@ jsonrpsee.workspace = true
 borsh.workspace = true
 system_upgrader_core.workspace = true
 bytesize.workspace = true
+futures.workspace = true
+async-stream.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
 
 [dev-dependencies]
 sequencer_executor_actor = { workspace = true, features = ["mock"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 lee_core.workspace = true
+jsonrpsee = { workspace = true, features = ["client"] }

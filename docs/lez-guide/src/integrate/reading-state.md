@@ -37,6 +37,12 @@ The sequencer can answer clients about both the latest and finalized state, and 
 | `getSystemProposals()`, `submitSystemApproval(..)` | the system upgrade queue and a committee approval |
 | `getEvents(filter)` | program events filtered by `filter` |
 
+Also supports the following subscriptions:
+
+| `subscribeToBlocksFinality(filter)` | subscribe to finalized block id's filtered by `filter` |
+| `subscribeToTransactions(filter)` | subscribe to transactions filtered by `filter` |
+| `subscribeToEvents(filter)` | subscribe to events filtered by `filter` |
+
 A submission can be refused before it reaches the mempool:
 
 | Condition | Answer |

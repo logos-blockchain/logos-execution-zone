@@ -17,6 +17,7 @@ use lee::{
     signature::{PublicAccountSecret, initial_key},
     test_utils::TestSigner,
 };
+use sequencer_service_protocol::TransactionSubscriptionFilter;
 use sequencer_service_rpc::RpcClient as _;
 use tokio::test;
 use wallet::{
@@ -456,6 +457,94 @@ async fn successful_transfer_using_to_label() -> Result<()> {
     assert_sender_paid_fee(sender_before, acc_1_balance, 100);
 
     tracing::info!("Successfully transferred using to_label");
+
+    Ok(())
+}
+
+#[test]
+async fn transaction_stream_gets_two_consecutive_successful_transfers() -> Result<()> {
+    let mut ctx = TestContext::new().await?;
+
+    let sender = ctx.existing_public_accounts()[0];
+    let receiver = ctx.existing_public_accounts()[1];
+    let sender_before = account_balance(&ctx, sender).await?;
+    let receiver_before = account_balance(&ctx, receiver).await?;
+
+    let mut tx_stream = ctx
+        .sequencer_ws_client()
+        .subscribe_to_transactions(TransactionSubscriptionFilter {
+            tx_hash: None,
+            affects_account: Some(sender),
+        })
+        .await?;
+
+    // First transfer
+    send(
+        &mut ctx,
+        public_mention(sender),
+        public_mention(receiver),
+        100,
+    )
+    .await?;
+
+    tracing::info!("Waiting for next block creation");
+    tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
+
+    tracing::info!("Checking correct balance move after first transfer");
+    let acc_1_balance = account_balance(&ctx, sender).await?;
+    let acc_2_balance = account_balance(&ctx, receiver).await?;
+
+    tracing::info!(?acc_1_balance, "Balance of sender");
+    tracing::info!(?acc_2_balance, "Balance of receiver");
+
+    assert_eq!(acc_2_balance, receiver_before + 100);
+    assert_sender_paid_fee(sender_before, acc_1_balance, 100);
+    let sender_after_first = acc_1_balance;
+
+    tracing::info!("First TX Success!");
+
+    // Second transfer
+    send(
+        &mut ctx,
+        public_mention(sender),
+        public_mention(receiver),
+        100,
+    )
+    .await?;
+
+    tracing::info!("Waiting for next block creation");
+    tokio::time::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS)).await;
+
+    tracing::info!("Checking correct balance move after second transfer");
+    let acc_1_balance = account_balance(&ctx, sender).await?;
+    let acc_2_balance = account_balance(&ctx, receiver).await?;
+
+    tracing::info!(?acc_1_balance, "Balance of sender");
+    tracing::info!(?acc_2_balance, "Balance of receiver");
+
+    assert_eq!(acc_2_balance, receiver_before + 200);
+    assert_sender_paid_fee(sender_after_first, acc_1_balance, 100);
+
+    tracing::info!("Second TX Success!");
+
+    let resp_1 = tx_stream
+        .next()
+        .await
+        .ok_or_else(|| anyhow::anyhow!("First response must be present"))??;
+    let resp_2 = tx_stream
+        .next()
+        .await
+        .ok_or_else(|| anyhow::anyhow!("Second response must be present"))??;
+
+    let tx_1 = resp_1
+        .tx
+        .ok_or_else(|| anyhow::anyhow!("First tx must be present"))?;
+    let tx_2 = resp_2
+        .tx
+        .ok_or_else(|| anyhow::anyhow!("Second tx must be present"))?;
+
+    assert!(tx_1.affected_public_account_ids().contains(&sender));
+    assert!(tx_2.affected_public_account_ids().contains(&sender));
 
     Ok(())
 }
