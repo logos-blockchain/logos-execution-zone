@@ -54,6 +54,8 @@ pub struct MockStorageActor {
     expectations: MockStorageActorExpectations,
     values: StoredValues,
     stalled_reads: Option<StalledReads>,
+    /// The data name of the type every [`Store`] of fails.
+    failing_stores: Option<&'static str>,
 }
 
 /// Whether a read of a key stalls, by the key bytes.
@@ -82,7 +84,13 @@ impl MockStorageActor {
             expectations: MockStorageActorExpectations::new(),
             values,
             stalled_reads: None,
+            failing_stores: None,
         }
+    }
+
+    /// Makes every later [`Store`] of a `T` fail, while other messages are handled as before.
+    pub const fn fail_stores<T: Storable>(&mut self) {
+        self.failing_stores = Some(T::DATA_NAME);
     }
 
     /// Makes every later [`Get`] of a `T` whose key `stalls`, and every [`GetRange`] or
@@ -161,6 +169,9 @@ impl<T: Storable> Message<Store<T>> for MockStorageActor {
         Store { key, value }: Store<T>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        if self.failing_stores == Some(T::DATA_NAME) {
+            return Err(Error::Encoding(std::io::Error::other("a failing store")));
+        }
         self.values.store(&key, &value)
     }
 }

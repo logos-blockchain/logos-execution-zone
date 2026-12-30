@@ -24,6 +24,8 @@ macro_rules! on_backend {
             Self::Http($node) => $call,
             #[cfg(lez_module_backend)]
             Self::Module($node) => $call,
+            #[cfg(test)]
+            Self::Mock($node) => $call,
         }
     };
 }
@@ -36,6 +38,8 @@ pub enum NodeBackend {
     Http(NodeHttpClient),
     #[cfg(lez_module_backend)]
     Module(NodeModuleClient),
+    #[cfg(test)]
+    Mock(super::tests::mock_node::MockNode),
 }
 
 impl NodeBackend {
@@ -68,6 +72,8 @@ impl NodeBackend {
             Self::Http(_) => true,
             #[cfg(lez_module_backend)]
             Self::Module(_) => false,
+            #[cfg(test)]
+            Self::Mock(_) => true,
         }
     }
 }
