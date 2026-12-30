@@ -4,6 +4,7 @@ use lee_core::{
     to_frame,
 };
 use risc0_zkvm::{ExecutorEnv, default_executor};
+use rv32_asm::rv32;
 use test_guest_core::Script;
 
 use crate::{
@@ -161,6 +162,51 @@ fn attach_kernel_picks_the_kernel_by_the_entry_point() {
     };
     assert_eq!(kernel_of(0x2000_0000), crate::program::LEZ_KERNEL_ELF);
     assert_eq!(kernel_of(0x0020_0800), risc0_zkos_v1compat::V1COMPAT_ELF);
+}
+
+/// A checked run takes its gas limit and input from stdin and is charged the kernel's count.
+#[test]
+fn a_checked_program_runs_under_our_kernel() {
+    // The halt call.
+    let code: Vec<u8> = rv32![li a0, 0; li t0, 0; ecall]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    let (entry, size) = (0x2000_0000_u32, u32::try_from(code.len()).unwrap());
+    // A 32-bit little-endian RISC-V executable with one loadable segment.
+    let mut elf = vec![0x7f, b'E', b'L', b'F', 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    elf.extend(2_u16.to_le_bytes());
+    elf.extend(243_u16.to_le_bytes());
+    // version, entry, program headers, section headers, flags
+    for field in [1, entry, 52, 0, 0] {
+        elf.extend(field.to_le_bytes());
+    }
+    // header size, program header size and count, section header size, count and names
+    for field in [52_u16, 32, 1, 0, 0, 0] {
+        elf.extend(field.to_le_bytes());
+    }
+    // type, offset, address, physical address, file size, memory size, flags, alignment
+    for field in [1, 84, entry, entry, size, size, 5, 4] {
+        elf.extend(field.to_le_bytes());
+    }
+    elf.extend(code);
+    let program = Program::new_unchecked(
+        [0; 8],
+        std::borrow::Cow::Owned(crate::program::attach_kernel(&elf)),
+    );
+
+    let frame = to_frame(b"");
+    let charge = lez_kernel::C_START + lez_kernel::C_CALL;
+    assert_eq!(program.run(&frame, charge).unwrap(), (Vec::new(), charge));
+    assert!(matches!(
+        program.run(&frame, lez_kernel::C_START - 1),
+        Err(LeeError::OutOfGas { .. })
+    ));
+    let long = to_frame(&vec![0; lez_kernel::MAX_INPUT + 1]);
+    assert!(matches!(
+        program.run(&long, DEFAULT_PUBLIC_CYCLE_BUDGET),
+        Err(LeeError::ProgramExecutionFailed(_))
+    ));
 }
 
 /// There is no capability probe in this model: a guest handed an input it cannot decode must

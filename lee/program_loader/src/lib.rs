@@ -29,6 +29,9 @@ pub const MAX_LOAD_SEGMENTS: usize = 8;
 /// Most summed `p_memsz` a deployed program's `PT_LOAD` segments may carry.
 pub const MAX_LOADABLE_MEMORY: u64 = 4 << 20;
 
+/// Where rules v1 loads a checked program's code. No risc0 guest is linked there.
+pub const CHECKED_CODE: core::ops::Range<u32> = 0x2000_0000..0x3000_0000;
+
 /// Variants are append-only. Borsh encodes the variant as a leading tag byte, so inserting one
 /// ahead of `WriteSegment` shifts every existing encoding.
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -162,6 +165,14 @@ pub fn loadable_memory(elf: &[u8]) -> Option<(usize, u64)> {
         }
     }
     Some((segments, memory))
+}
+
+/// Whether the entry point of an ELF32 is where a checked program's code is loaded.
+#[must_use]
+pub fn has_checked_entry(elf: &[u8]) -> bool {
+    elf.get(24..28)
+        .and_then(|bytes| bytes.try_into().ok())
+        .is_some_and(|bytes| CHECKED_CODE.contains(&u32::from_le_bytes(bytes)))
 }
 
 /// The image ID and bytecode of the program whose header is at `account_id`, walking its segment
@@ -384,6 +395,12 @@ fn compute_image_id<'state>(
     assert!(
         memory <= MAX_LOADABLE_MEMORY,
         "loadable memory exceeds the cap of {MAX_LOADABLE_MEMORY} bytes"
+    );
+    // FIXME: allow this once a header can only be written with a checker claim. Until then such a
+    // program would run under our kernel with nothing having checked it.
+    assert!(
+        !has_checked_entry(&elf),
+        "checked programs cannot be deployed yet"
     );
 
     let full_binary =

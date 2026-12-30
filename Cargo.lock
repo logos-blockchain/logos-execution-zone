@@ -5385,6 +5385,7 @@ dependencies = [
  "risc0-zkos-v1compat",
  "risc0-zkvm",
  "rpds",
+ "rv32_asm",
  "semver",
  "serde",
  "serde_with",

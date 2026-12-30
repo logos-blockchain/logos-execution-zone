@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified by the Logos execution zone contributors from risc0's v1compat kernel.
 
 .equ USER_START_ADDR, 0x00010000
 .equ STACK_TOP, 0xfff00000

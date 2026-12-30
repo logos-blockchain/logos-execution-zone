@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified by the Logos execution zone contributors from risc0's v1compat kernel.
 
 #![cfg_attr(target_os = "zkvm", no_std)]
 #![cfg_attr(target_os = "zkvm", no_main)]
@@ -116,7 +118,10 @@ mod zkvm {
         if ptr as u32 & 3 != 0 {
             end(BAD_KERNEL_CALL, 0);
         }
-        check_bytes(ptr as u32, words as u32 * WORD_SIZE);
+        match u32::try_from(words as u64 * u64::from(WORD_SIZE)) {
+            Ok(len) => check_bytes(ptr as u32, len),
+            Err(_) => end(BAD_KERNEL_CALL, 0),
+        }
     }
 
     /// Takes `amount` from the gas the program has left in `tp`, or ends the run.
@@ -264,7 +269,6 @@ mod zkvm {
 
         let mut halves = [0u32; BLOCK_WORDS];
         let blocks = if block2_ptr == block1_ptr.wrapping_add(DIGEST_WORDS) {
-            // Too many blocks to fit the window fail the check as a length of 4 GB would.
             check_words(block1_ptr, (count as usize).saturating_mul(BLOCK_WORDS));
             block1_ptr
         } else if count == 1 {
@@ -292,7 +296,6 @@ mod zkvm {
                 set_ureg(REG_A0, 0);
                 set_ureg(REG_A1, 0);
             }
-            Syscall::Exit => end(OK, 0),
             // No variable is set.
             Syscall::Getenv => set_ureg(REG_A0, u32::MAX),
             // Logs are dropped.
@@ -301,7 +304,9 @@ mod zkvm {
             Syscall::Random => sys_random(buf, len),
             Syscall::Read => sys_read(buf, len),
             Syscall::Write => sys_write(),
-            Syscall::Fork
+            // `Exit` carries no status: a program ends with a halt.
+            Syscall::Exit
+            | Syscall::Fork
             | Syscall::Keccak
             | Syscall::Pipe
             | Syscall::User

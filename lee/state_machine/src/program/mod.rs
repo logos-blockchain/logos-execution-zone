@@ -7,7 +7,7 @@ use lee_core::{
     program::{MessageData, ProgramId, ReceiveInput, Transition},
     to_frame,
 };
-use lez_kernel::{C_INPUT, C_START, EXIT, OK, OUT_OF_GAS, Trailer};
+use lez_kernel::{C_INPUT, C_START, EXIT, MAX_INPUT, OK, OUT_OF_GAS, Trailer};
 use program_loader_core::get_program_via;
 #[cfg(not(feature = "prove"))]
 use risc0_zkvm::default_executor;
@@ -32,8 +32,6 @@ pub const LEZ_KERNEL_ELF: &[u8] = include_bytes!(concat!(
     "/../../artifacts/lez/kernel/lez_kernel"
 ));
 
-/// Where rules v1 loads a checked program's code. No risc0 guest is linked there.
-const CHECKED_CODE: std::ops::Range<u32> = 0x2000_0000..0x3000_0000;
 /// Cycles a session under our kernel may take for each unit of gas.
 const CHECKED_CYCLES_PER_GAS: Cycles = 12;
 /// Cycles on top of that for the kernel's own start and end. A placeholder until they are
@@ -140,10 +138,16 @@ impl Program {
             return Ok((session.journal, session.cycles));
         }
 
-        // Our kernel gives no receipt for a gas limit that does not cover the start, so such a
-        // session is never started.
+        // Our kernel gives no receipt for an input over its limit or a gas limit that does not
+        // cover the start, so such a session is never started.
+        let input_len = frame.len().saturating_sub(4);
+        if input_len > MAX_INPUT {
+            return Err(LeeError::ProgramExecutionFailed(format!(
+                "input of {input_len} bytes exceeds the kernel's {MAX_INPUT}"
+            )));
+        }
         let gas = cycle_budget.min(MAX_CHECKED_GAS);
-        let input_len = u64::try_from(frame.len().saturating_sub(4)).unwrap_or(u64::MAX);
+        let input_len = u64::try_from(input_len).unwrap_or(u64::MAX);
         if gas < C_START.saturating_add(C_INPUT.saturating_mul(input_len)) {
             return Err(LeeError::OutOfGas {
                 budget: cycle_budget,
@@ -276,15 +280,10 @@ pub(crate) fn checked_outcome(
 /// blob ready to decode and execute.
 ///
 /// A checked program gets our kernel, any other program risc0's. Until headers carry a rules
-/// version, a program is taken as checked when its entry point is where rules v1 puts code. A
-/// program that only pretends still runs under our kernel, which writes the trailer itself.
+/// version, a program is taken as checked when its entry point is where rules v1 puts code. The
+/// loader refuses to deploy such a program, so only genesis built-ins are.
 pub(crate) fn attach_kernel(user_elf: &[u8]) -> Vec<u8> {
-    // `e_entry` of a 32-bit ELF header.
-    let checked = user_elf
-        .get(24..28)
-        .and_then(|bytes| bytes.try_into().ok())
-        .is_some_and(|bytes| CHECKED_CODE.contains(&u32::from_le_bytes(bytes)));
-    let kernel = if checked {
+    let kernel = if program_loader_core::has_checked_entry(user_elf) {
         LEZ_KERNEL_ELF
     } else {
         risc0_zkos_v1compat::V1COMPAT_ELF
