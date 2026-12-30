@@ -448,6 +448,21 @@ impl AccountManager {
         fee_payer: Option<AccountId>,
         claims: &[PendingMessage],
     ) -> Result<Self, ExecutionFailureKind> {
+        Self::new_with_existing_public_context(wallet, mentions, message, fee_payer, claims, false)
+            .await
+    }
+
+    /// Exact operations can require already admitted public context. Refuse
+    /// after materializing public views but before requesting private witness
+    /// paths; ordinary callers retain the previous admission behavior.
+    pub(crate) async fn new_with_existing_public_context<C: WalletSequencerClient>(
+        wallet: &WalletCore<C>,
+        mentions: Vec<AccountMention>,
+        message: Option<(CommitmentPosition, Commitment)>,
+        fee_payer: Option<AccountId>,
+        claims: &[PendingMessage],
+        require_existing_public_context: bool,
+    ) -> Result<Self, ExecutionFailureKind> {
         let mut states: Vec<State> = Vec::new();
         let mut rows = Vec::with_capacity(mentions.len());
         let mut prepared: HashMap<AccountId, (usize, AccountIdentity, bool)> = HashMap::new();
@@ -574,6 +589,23 @@ impl AccountManager {
                 })
                 .ok_or(ExecutionFailureKind::UnwitnessedClaim(recipient))?;
             pre.address_openings.extend(claim.recipient.opening);
+        }
+
+        if require_existing_public_context
+            && states.iter().any(|state| {
+                matches!(
+                    state,
+                    State::Public {
+                        admission: Admission::Evidence(_) | Admission::Missing,
+                        ..
+                    }
+                )
+            })
+        {
+            return Err(lee::error::LeeError::InvalidInput(
+                "Exact private operation requires already admitted public context".to_owned(),
+            )
+            .into());
         }
 
         let (dummy_commitment_root, message_path, claim_paths) =

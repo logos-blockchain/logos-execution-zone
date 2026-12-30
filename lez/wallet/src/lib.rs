@@ -70,7 +70,9 @@ pub mod cli;
 pub mod config;
 mod exact_preclaims;
 mod fees;
-pub use exact_preclaims::{BeforeExactDispatch, ExactPreclaim};
+pub use exact_preclaims::{
+    BeforeExactDispatch, CheckExactPrivateOutput, ExactPreclaim, ExactPrivateOutputContext,
+};
 mod keycard_support;
 pub mod poller;
 pub mod program_facades;
@@ -1765,8 +1767,95 @@ impl<C: WalletSequencerClient> WalletCore<C> {
         before_dispatch: Option<BeforeExactDispatch<'_>>,
         tx_pre_check: impl FnOnce(&[SelectedActorState]) -> Result<(), ExecutionFailureKind>,
     ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
-        use exact_preclaims::{invalid, select};
+        self.send_exact_private_operation(
+            accounts,
+            root,
+            message,
+            programs,
+            fee_payer,
+            reviewed,
+            approved_fee,
+            before_dispatch,
+            tx_pre_check,
+            None,
+        )
+        .await
+    }
+
+    /// Run a private-root operation with an explicit, exact set of reviewed claims.
+    ///
+    /// An empty slice means intentionally claim nothing, even if a pending native
+    /// credit appears between review and execution. Nonempty slices consume only
+    /// exact selected messages. The explicit private payer may claim a reviewed
+    /// native credit without receiving root authority.
+    ///
+    /// The root must be owned and private. Other mentions may be owned private
+    /// or explicitly nonauthorizing, already admitted public context accounts.
+    /// A known private identity cannot be declared as public context. The caller must
+    /// freshly verify the scope, typed root, program catalog and exact approved
+    /// effects. The output validator is mandatory and receives the public proof
+    /// output in both priced simulation and proof; it must reject unapproved
+    /// boundary effects, grants and program images. It must not reacquire this
+    /// wallet. Non-authorizing public context alone is not a read-only guarantee.
+    ///
+    /// Approval, fee and durable one-shot dispatch semantics are the same as
+    /// send_privacy_preserving_tx_with_exact_preclaims. No sweep, automatic
+    /// repricing, public signature, refund target or asynchronous publication.
+    /// This is a low-level trusted wallet API, not arbitrary app authorization.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Explicit reviewed claims, fee and validation"
+    )]
+    pub async fn send_privacy_preserving_tx_with_exact_claims<'a>(
+        &mut self,
+        accounts: Vec<AccountMention>,
+        root: usize,
+        message: MessageData,
+        programs: &ProgramCatalog,
+        fee_payer: AccountId,
+        reviewed: &[ExactPreclaim],
+        approved_fee: Option<PrivateFee>,
+        before_dispatch: Option<BeforeExactDispatch<'a>>,
+        tx_pre_check: impl FnOnce(&[SelectedActorState]) -> Result<(), ExecutionFailureKind>,
+        output_check: CheckExactPrivateOutput<'a>,
+    ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
+        self.send_exact_private_operation(
+            accounts,
+            root,
+            message,
+            programs,
+            fee_payer,
+            reviewed,
+            approved_fee,
+            before_dispatch,
+            tx_pre_check,
+            Some(output_check),
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Shared exact private execution path"
+    )]
+    async fn send_exact_private_operation<'a>(
+        &mut self,
+        accounts: Vec<AccountMention>,
+        root: usize,
+        message: MessageData,
+        programs: &ProgramCatalog,
+        fee_payer: AccountId,
+        reviewed: &[ExactPreclaim],
+        approved_fee: Option<PrivateFee>,
+        before_dispatch: Option<BeforeExactDispatch<'a>>,
+        tx_pre_check: impl FnOnce(&[SelectedActorState]) -> Result<(), ExecutionFailureKind>,
+        output_check: Option<CheckExactPrivateOutput<'a>>,
+    ) -> Result<(HashType, Vec<SharedSecretKey>), ExecutionFailureKind> {
+        use exact_preclaims::{
+            ExactOutputPolicy, allowed_public_context, discover_selected, invalid,
+        };
         let to = root_actor(&accounts, root)?;
+        let generalized = output_check.is_some();
         if self.allow_revert
             || self.fee_params.refund_to.is_some()
             || self.dry_run != approved_fee.is_none()
@@ -1774,28 +1863,63 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             || self.resolve_private_account(fee_payer)
                 != Some(AccountIdentity::PrivateOwned(fee_payer))
             || accounts.iter().any(|m| {
-                !matches!(m.identity, AccountIdentity::PrivateOwned(id)
-                if self.resolve_private_account(id) == Some(AccountIdentity::PrivateOwned(id)))
+                !(matches!(m.identity, AccountIdentity::PrivateOwned(id)
+                    if self.resolve_private_account(id) == Some(AccountIdentity::PrivateOwned(id)))
+                    // AccountMention::normalized turns PublicNoSign into
+                    // Public with authorizes=false. Never grant public authority.
+                    || (generalized && allowed_public_context(m, |id| {
+                        let keys = self.storage.key_chain();
+                        keys.private_account(id).is_some() || keys.shared_private_account(id).is_some()
+                    })))
             })
             || !accounts[root].authorizes
+            || !matches!(accounts[root].identity, AccountIdentity::PrivateOwned(_))
         {
             return Err(invalid(
-                "Exact preclaim requires owned private actors, private payer and matching review mode",
+                "Exact private operation requires owned private root/payer, authorized private actors and matching review mode",
             ));
         }
         let states: HashSet<_> = accounts
             .iter()
+            .filter(|m| m.identity.is_private())
             .map(|m| m.identity.account_id())
             .chain(std::iter::once(fee_payer))
             .collect();
+        if generalized && states.len() > account_manager::AccountManager::PADDED_PRIVATE_ACTIONS {
+            return Err(invalid(
+                "Exact private operation exceeds the padded private action budget",
+            ));
+        }
         let slots = account_manager::AccountManager::PADDED_PRIVATE_ACTIONS
             .saturating_sub(states.len())
             .min(MAX_SWEPT_CLAIMS);
-        let fresh = self
-            .owned_pending_messages()
-            .await
-            .map_err(ExecutionFailureKind::SequencerError)?;
-        let claims = select(reviewed, fresh, &accounts, slots)?;
+        // Validate count, duplicates and authorization before discovery.
+        // The explicitly empty generalized selection performs no discovery.
+        let wallet = &mut *self;
+        let claims = discover_selected(
+            reviewed,
+            &accounts,
+            slots,
+            generalized.then_some(fee_payer),
+            move || async move {
+                wallet
+                    .owned_pending_messages()
+                    .await
+                    .map_err(ExecutionFailureKind::SequencerError)
+            },
+        )
+        .await?;
+        let output_policy = match output_check {
+            None => ExactOutputPolicy::FeeOnly,
+            Some(check) => ExactOutputPolicy::Declared {
+                public_actors: accounts
+                    .iter()
+                    .filter(|m| m.identity.is_public())
+                    .map(AccountMention::actor)
+                    .collect(),
+                check,
+            },
+        };
         self.send_proven(
             accounts,
             TransactionEntry::Sync(RootCall { to, message }),
@@ -1808,6 +1932,7 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 claims,
                 approved_fee,
                 before_dispatch,
+                output_policy,
             }),
         )
         .await
@@ -1899,9 +2024,24 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                 "Claiming pending credits before the root"
             );
         }
-        let acc_manager =
-            account_manager::AccountManager::new(self, accounts, message, fee_payer, &claims)
-                .await?;
+        let acc_manager = account_manager::AccountManager::new_with_existing_public_context(
+            self,
+            accounts,
+            message,
+            fee_payer,
+            &claims,
+            exact
+                .as_ref()
+                .is_some_and(exact_preclaims::ExactExecution::requires_existing_public_context),
+        )
+        .await?;
+
+        if let Some(exact) = exact.as_ref() {
+            exact.check_admission_evidence(
+                &acc_manager.admission_evidence(),
+                &acc_manager.admitted_accounts(),
+            )?;
+        }
 
         tx_pre_check(&acc_manager.selected_actor_states())?;
 
@@ -2420,19 +2560,13 @@ impl<C: WalletSequencerClient> WalletCore<C> {
             if let Some(exact) = exact.as_ref() {
                 exact.check_fee(self.dry_run, fee)?;
             }
-            if exact.is_some() {
+            if let Some(exact) = exact.as_ref() {
                 let output = run_unproven(
                     priced(reserve),
                     acc_manager.presenter(Some((payer, opening))),
                 )
                 .await??;
-                exact_preclaims::check_private_forward_output(
-                    &output,
-                    fee_inbox,
-                    payer.blinded(&opening),
-                    fee,
-                )?;
-                exact_preclaims::check_selected_receipts(&output, &claims)?;
+                exact.check_output(&output, fee_inbox, payer.blinded(&opening), fee, &claims)?;
             }
             if self.dry_run {
                 return Err(ExecutionFailureKind::DryRun(Box::new(
@@ -2470,14 +2604,8 @@ impl<C: WalletSequencerClient> WalletCore<C> {
                     }
                 })?;
 
-            if exact.is_some() {
-                exact_preclaims::check_private_forward_output(
-                    &output,
-                    fee_inbox,
-                    payer.blinded(&opening),
-                    fee,
-                )?;
-                exact_preclaims::check_selected_receipts(&output, &claims)?;
+            if let Some(exact) = exact.as_ref() {
+                exact.check_output(&output, fee_inbox, payer.blinded(&opening), fee, &claims)?;
             }
             let tx = LeeTransaction::PrivacyPreserving(assemble(output, proof)?);
             debug_assert!(
