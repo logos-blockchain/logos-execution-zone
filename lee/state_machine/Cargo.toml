@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 lee_core = { workspace = true, features = ["host"] }
 program_loader_core.workspace = true
+lez_kernel.workspace = true
 
 anyhow.workspace = true
 thiserror.workspace = true
@@ -35,6 +36,7 @@ build_utils.workspace = true
 test_guest_core.workspace = true
 lee_core = { workspace = true, features = ["test_utils"] }
 test_methods = { path = "test_methods" }
+rv32_asm.workspace = true
 
 hex-literal = "1.0.0"
 test-case = "3.3.1"

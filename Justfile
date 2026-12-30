@@ -14,6 +14,7 @@ BEDROCK_FUNDING_PUBLIC_KEY := "2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b
 build-artifacts:
     @echo "🔨 Building artifacts"
     @rm -rf {{ARTIFACTS}}
+    @just build-kernel-artifact
     @just build-artifact lee/privacy_preserving_circuit
     @just build-artifact lez/programs programs
 
@@ -36,11 +37,20 @@ build-artifact methods_path features="":
     @mkdir -p "{{ARTIFACTS}}/{{methods_path}}"
     @cp target/{{methods_path}}/riscv32im-risc0-zkvm-elf/docker/*.bin "{{ARTIFACTS}}/{{methods_path}}"
 
-# Build a guest binary for the checked-programs target and rewrite it into `out`; pass `--pad` to
-# put a nop before every instruction. Needs the std source of the risc0 toolchain's Rust version:
+# Build our kernel, which checked programs run under, in the Docker image the programs are built in.
+build-kernel-artifact:
+    @echo "Building artifacts for lez/kernel"
+    @rm -rf target/lez/kernel/riscv32im-risc0-zkvm-elf/docker
+    RISC0_DOCKER_CONTAINER_TAG={{RISC0_DOCKER_CONTAINER_TAG}} CARGO_TARGET_DIR=target/lez/kernel cargo risczero build --manifest-path lez/kernel/Cargo.toml
+    @mkdir -p "{{ARTIFACTS}}/lez/kernel"
+    @cp target/lez/kernel/riscv32im-risc0-zkvm-elf/docker/lez_kernel "{{ARTIFACTS}}/lez/kernel"
+
+# Build a guest binary for the checked-programs target and rewrite it into `out`, under `kernel`,
+# by default the committed one, so its id is the one LEZ computes;
+# pass `--pad` to put a nop before every instruction. Needs the std source of the risc0 toolchain's Rust version:
 # `rustup component add rust-src --toolchain <CHECKED_STD_TOOLCHAIN>`, or point RISC0_RUST_SRC at a
 # `library` directory.
-build-checked-guest package bin out pad="" features="":
+build-checked-guest package bin out pad="" features="" kernel=(ARTIFACTS / "lez/kernel/lez_kernel"):
     #!/usr/bin/env bash
     set -euo pipefail
     features="{{features}}"
@@ -60,10 +70,27 @@ build-checked-guest package bin out pad="" features="":
         cargo +risc0 build --release -p {{package}} --bin {{bin}} --target "$target" -Z json-target-spec \
         -Z build-std=alloc,core,proc_macro,panic_abort,std -Z build-std-features=compiler-builtins-mem \
         ${features:+--no-default-features --features "$features"}
-    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}} {{out}} {{pad}}
+    cargo run -q -p checked_build -- target/checked/riscv32im-lez-checked-elf/release/{{bin}} \
+        {{kernel}} {{out}} {{pad}}
 
-# Replace the system program artifacts with rewritten checked-target builds, to run the existing
-# tests against the rewriter. Local builds: do not commit the result.
+# Build our kernel locally, the way risc0-build builds a kernel, for its own tests.
+build-checked-kernel:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    flags=(-C passes=lower-atomic -C link-arg=-Ttext=0xc0000000 -C link-arg=--fatal-warnings -C panic=abort)
+    CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")" CARGO_TARGET_DIR=target/checked \
+        cargo +risc0 build --release -p lez_kernel --target riscv32im-risc0-zkvm-elf
+
+# Run our kernel's tests, with the ones that run programs under it, a rewritten Rust guest among
+# them, and the one that proves for real.
+test-checked-kernel:
+    just build-checked-kernel
+    just build-checked-guest test_program_guests clock_reader target/checked/clock_reader.bin "" "" \
+        target/checked/riscv32im-risc0-zkvm-elf/release/lez_kernel
+    RISC0_DEV_MODE=0 cargo nextest run -p lez_kernel --run-ignored all
+
+# Replace the system program artifacts with rewritten checked-target builds under our kernel, to
+# run the existing tests against them. Local builds: do not commit the result.
 build-checked-artifacts pad="":
     @for bin in bridge clock fee sequencer_stake system_upgrader; do \
         just build-checked-guest programs $bin {{ARTIFACTS}}/lez/programs/$bin.bin "{{pad}}" programs; \

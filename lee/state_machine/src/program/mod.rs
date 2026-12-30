@@ -7,6 +7,7 @@ use lee_core::{
     program::{MessageData, ProgramId, ReceiveInput, Transition},
     to_frame,
 };
+use lez_kernel::{C_INPUT, C_START, EXIT, MAX_INPUT, OK, OUT_OF_GAS, Trailer};
 use program_loader_core::get_program_via;
 #[cfg(not(feature = "prove"))]
 use risc0_zkvm::default_executor;
@@ -24,6 +25,20 @@ mod tests;
 /// transaction-specific budget; charged transactions supply their own
 /// `gas_limit` instead.
 pub const DEFAULT_PUBLIC_CYCLE_BUDGET: Cycles = 1024 * 1024 * 32; // 32M cycles
+
+/// Our kernel, which checked programs run under, as `just build-kernel-artifact` builds it.
+pub const LEZ_KERNEL_ELF: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../artifacts/lez/kernel/lez_kernel"
+));
+
+/// Cycles a session under our kernel may take for each unit of gas.
+const CHECKED_CYCLES_PER_GAS: Cycles = 12;
+/// Cycles on top of that for the kernel's own start and end. A placeholder until they are
+/// measured.
+const CHECKED_FIXED_CYCLES: Cycles = 1 << 24;
+/// The largest gas limit our kernel starts a run with.
+const MAX_CHECKED_GAS: Cycles = (1 << 31) - 1;
 
 /// What `execute_session` needs off a no-proof run: the committed journal and the user-cycle
 /// count. Narrower than `risc0_zkvm::SessionInfo`, which is `#[non_exhaustive]` and so cannot be
@@ -76,6 +91,14 @@ impl Program {
             .to_vec())
     }
 
+    /// Whether the program runs under our kernel: its budget is then gas, and its journal ends
+    /// with our kernel's trailer.
+    fn is_checked(&self) -> Result<bool, LeeError> {
+        let binary = risc0_binfmt::ProgramBinary::decode(&self.elf)
+            .map_err(LeeError::InvalidProgramBytecode)?;
+        Ok(binary.kernel_elf == LEZ_KERNEL_ELF)
+    }
+
     pub fn serialize_message<T: BorshSerialize>(message: T) -> Result<MessageData, LeeError> {
         borsh::to_vec(&message).map_err(|e| LeeError::MessageSerializationError(e.to_string()))
     }
@@ -85,8 +108,7 @@ impl Program {
         input: &ReceiveInput,
         cycle_budget: Cycles,
     ) -> Result<(Transition, Cycles), LeeError> {
-        let (journal, cycles) =
-            self.run(|env| Self::write_receive_input(input, env), cycle_budget)?;
+        let (journal, cycles) = self.run(&Self::input_frame(input)?, cycle_budget)?;
         Ok((transition_journal(&journal)?, cycles))
     }
 
@@ -104,18 +126,42 @@ impl Program {
         Ok(transition)
     }
 
-    fn run(
-        &self,
-        write: impl FnOnce(&mut ExecutorEnvBuilder) -> Result<(), LeeError>,
-        cycle_budget: Cycles,
-    ) -> Result<(Vec<u8>, Cycles), LeeError> {
+    /// Runs the program on an input frame. Returns its output and what the run is charged: the
+    /// session's cycles, or the gas our kernel counted for a checked program.
+    fn run(&self, frame: &[u8], cycle_budget: Cycles) -> Result<(Vec<u8>, Cycles), LeeError> {
         let mut env_builder = ExecutorEnv::builder();
-        env_builder.session_limit(Some(cycle_budget));
-        write(&mut env_builder)?;
-        let env = env_builder.build().unwrap();
+        if !self.is_checked()? {
+            env_builder.session_limit(Some(cycle_budget));
+            env_builder.write_slice(frame);
+            let session =
+                Self::execute_session(env_builder.build().unwrap(), self.elf(), cycle_budget)?;
+            return Ok((session.journal, session.cycles));
+        }
 
-        let session = Self::execute_session(env, self.elf(), cycle_budget)?;
-        Ok((session.journal, session.cycles))
+        // Our kernel gives no receipt for an input over its limit or a gas limit that does not
+        // cover the start, so such a session is never started.
+        let input_len = frame.len().saturating_sub(4);
+        if input_len > MAX_INPUT {
+            return Err(LeeError::ProgramExecutionFailed(format!(
+                "input of {input_len} bytes exceeds the kernel's {MAX_INPUT}"
+            )));
+        }
+        let gas = cycle_budget.min(MAX_CHECKED_GAS);
+        let input_len = u64::try_from(input_len).unwrap_or(u64::MAX);
+        if gas < C_START.saturating_add(C_INPUT.saturating_mul(input_len)) {
+            return Err(LeeError::OutOfGas {
+                budget: cycle_budget,
+            });
+        }
+        let cycles = gas
+            .saturating_mul(CHECKED_CYCLES_PER_GAS)
+            .saturating_add(CHECKED_FIXED_CYCLES);
+        env_builder.session_limit(Some(cycles));
+        env_builder.write_slice(&gas.to_le_bytes());
+        env_builder.write_slice(frame);
+        let session =
+            Self::execute_session(env_builder.build().unwrap(), self.elf(), cycle_budget)?;
+        checked_outcome(&session.journal, cycle_budget)
     }
 
     /// Runs the session, translating the executor's session-limit bail into the
@@ -168,10 +214,14 @@ impl Program {
         input: &ReceiveInput,
         env_builder: &mut ExecutorEnvBuilder,
     ) -> Result<(), LeeError> {
+        env_builder.write_slice(&Self::input_frame(input)?);
+        Ok(())
+    }
+
+    fn input_frame(input: &ReceiveInput) -> Result<Vec<u8>, LeeError> {
         let payload =
             borsh::to_vec(input).map_err(|e| LeeError::ProgramWriteInputFailed(e.to_string()))?;
-        env_builder.write_slice(&to_frame(&payload));
-        Ok(())
+        Ok(to_frame(&payload))
     }
 }
 
@@ -202,10 +252,43 @@ pub(crate) fn check_exit_code(
     }
 }
 
+/// Reads how a run under our kernel ended off its journal's trailer: the program's output and the
+/// gas the run used, or the error its status stands for.
+pub(crate) fn checked_outcome(
+    journal: &[u8],
+    cycle_budget: Cycles,
+) -> Result<(Vec<u8>, Cycles), LeeError> {
+    let (output, trailer) = Trailer::split(journal).ok_or_else(|| {
+        LeeError::ProgramExecutionFailed("checked program journal has no trailer".to_owned())
+    })?;
+    match trailer.status {
+        OK => Ok((output.to_vec(), trailer.gas_used)),
+        EXIT => Err(LeeError::ProgramExitedWithCode {
+            code: trailer.exit_code,
+            cycles: trailer.gas_used,
+        }),
+        OUT_OF_GAS => Err(LeeError::OutOfGas {
+            budget: cycle_budget,
+        }),
+        status => Err(LeeError::ProgramExecutionFailed(format!(
+            "checked program ended with status {status}"
+        ))),
+    }
+}
+
 /// Re-attaches the protocol's fixed kernel ELF to `user_elf`, producing a full `ProgramBinary`
 /// blob ready to decode and execute.
+///
+/// A checked program gets our kernel, any other program risc0's. Until headers carry a rules
+/// version, a program is taken as checked when its entry point is where rules v1 puts code. The
+/// loader refuses to deploy such a program, so only genesis built-ins are.
 pub(crate) fn attach_kernel(user_elf: &[u8]) -> Vec<u8> {
-    risc0_binfmt::ProgramBinary::new(user_elf, risc0_zkos_v1compat::V1COMPAT_ELF).encode()
+    let kernel = if program_loader_core::has_checked_entry(user_elf) {
+        LEZ_KERNEL_ELF
+    } else {
+        risc0_zkos_v1compat::V1COMPAT_ELF
+    };
+    risc0_binfmt::ProgramBinary::new(user_elf, kernel).encode()
 }
 
 /// Resolves whatever's deployed at `account_id` into a runnable ELF via [`get_program_via`],

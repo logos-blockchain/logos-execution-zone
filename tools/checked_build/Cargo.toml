@@ -12,7 +12,7 @@ workspace = true
 anyhow.workspace = true
 elf.workspace = true
 risc0-binfmt.workspace = true
-risc0-zkos-v1compat.workspace = true
 
 [dev-dependencies]
+lez_kernel.workspace = true
 rv32_asm.workspace = true

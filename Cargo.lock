@@ -1507,8 +1507,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "elf",
+ "lez_kernel",
  "risc0-binfmt",
- "risc0-zkos-v1compat",
  "rv32_asm",
 ]
 
@@ -5378,12 +5378,14 @@ dependencies = [
  "hex-literal 1.1.0",
  "k256",
  "lee_core",
+ "lez_kernel",
  "program_loader_core",
  "rand 0.8.6",
  "risc0-binfmt",
  "risc0-zkos-v1compat",
  "risc0-zkvm",
  "rpds",
+ "rv32_asm",
  "semver",
  "serde",
  "serde_with",
@@ -5651,6 +5653,21 @@ name = "lez"
 version = "0.1.0"
 dependencies = [
  "sequencer_core",
+]
+
+[[package]]
+name = "lez_kernel"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "include_bytes_aligned",
+ "lee_core",
+ "no_std_strings",
+ "risc0-binfmt",
+ "risc0-zkvm",
+ "risc0-zkvm-platform",
+ "rv32_asm",
+ "sha2 0.10.9",
 ]
 
 [[package]]

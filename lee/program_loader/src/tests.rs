@@ -710,6 +710,14 @@ fn create_header_rejects_a_program_over_the_memory_cap() {
 }
 
 #[test]
+#[should_panic(expected = "checked programs cannot be deployed yet")]
+fn create_header_rejects_a_checked_entry_point() {
+    let mut elf = elf_with_loads(&[4]);
+    elf[24..28].copy_from_slice(&CHECKED_CODE.start.to_le_bytes());
+    create_header_over(elf);
+}
+
+#[test]
 #[should_panic(expected = "loadable segments exceed")]
 fn create_header_rejects_a_program_with_too_many_loadable_segments() {
     create_header_over(elf_with_loads(&[4; 9]));

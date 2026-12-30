@@ -1,0 +1,28 @@
+[package]
+name = "lez_kernel"
+description = "The kernel LEZ programs run under: a fork of RISC Zero's v1compat kernel 2.2.3"
+version = "0.1.0"
+# The edition of the code this is forked from.
+edition = "2021"
+license.workspace = true
+publish = false
+
+# Makes risc0's Docker build link the crate at the kernel's address.
+[package.metadata.risc0]
+kernel = true
+
+[dependencies]
+include_bytes_aligned.workspace = true
+no_std_strings.workspace = true
+risc0-zkvm-platform.workspace = true
+
+[dev-dependencies]
+borsh.workspace = true
+lee_core.workspace = true
+risc0-binfmt.workspace = true
+risc0-zkvm = { workspace = true, features = ["client"] }
+rv32_asm.workspace = true
+sha2 = { workspace = true, features = ["compress"] }
+
+[lints]
+workspace = true
