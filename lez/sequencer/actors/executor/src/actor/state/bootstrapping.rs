@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use chain_state::{AcceptOutcome, AnchorConsistencyCheck, ChainConsistency, ChainState};
 use common::{HashType, block::Block, transaction::TxEvents};
@@ -7,7 +7,7 @@ use sequencer_bedrock_actor::{
     BedrockActorTrait,
     protocol::{
         ChannelEntry, ChannelEventKind, ChannelUpdate, DepositInfo, Ed25519Key, Ed25519PublicKey,
-        FollowStart, L1Position, MsgId, Slot, ViewChange,
+        FollowStart, MsgId, Slot, ViewChange,
     },
 };
 use sequencer_core::{
@@ -178,8 +178,8 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
         release_finality::judge_view(
             &self.actors.bedrock_pool_ref,
             self.config.bedrock_config.channel_id,
+            &self.chain,
             &mut view,
-            release_finality::finality_depth(self.chain.final_state()),
         )
         .await;
         match view {
@@ -275,19 +275,15 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             return Err(Error::StoreAndChannelDivergence(mismatch.clone()));
         }
 
-        let finally_absent_keys = match entry_block {
-            Some(block) => {
-                release_finality::finally_absent_keys(
-                    &self.actors.bedrock_pool_ref,
-                    self.config.bedrock_config.channel_id,
-                    L1Position::FinalSlot(slot.into_inner()),
-                    block,
-                    release_finality::finality_depth(self.chain.final_state()),
-                )
-                .await
-            }
-            None => BTreeSet::new(),
-        };
+        let mut judged = entry.clone();
+        let held_finally_absent_keys = release_finality::judge_finalized_entry(
+            &self.actors.bedrock_pool_ref,
+            self.config.bedrock_config.channel_id,
+            &self.chain,
+            &mut judged,
+        )
+        .await;
+        self.chain.set_finally_absent_keys(held_finally_absent_keys);
         let storage_ref = &self.actors.storage_ref;
         let was_empty = self.chain.final_tip().is_none();
         // A root lineage over a held tier is a store restored without its view.
@@ -297,7 +293,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> BootstrappingS
             msg,
             entry.parent,
             entry_block,
-            &finally_absent_keys,
+            &judged.finally_absent_keys,
             entry.final_order(),
         );
 

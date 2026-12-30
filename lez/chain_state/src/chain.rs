@@ -10,7 +10,7 @@ use std::{
 use borsh::{BorshDeserialize, BorshSerialize};
 use common::{
     HashType,
-    block::Block,
+    block::{Block, OwnHasher},
     transaction::{TxEvents, injected_deposit_op_id},
 };
 use lee::{DevProofs, V03State};
@@ -44,7 +44,35 @@ pub struct ChannelEntry {
     pub pinned_notes: BTreeSet<[u8; 32]>,
 }
 
+/// A channel inscription and the LEZ block it carries.
+///
+/// The id commits to the payload on L1. The block is compared all the same, as whoever asks has it
+/// apart from the id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InscribedBlock {
+    pub msg: MsgId,
+    /// The hash of the whole block, `None` when the payload is not one.
+    pub block: Option<HashType>,
+}
+
+impl InscribedBlock {
+    #[must_use]
+    pub fn new(msg: MsgId, block: Option<&Block>) -> Self {
+        // Encoded anew, as a payload may decode to a block in more than one encoding.
+        let block = block.map(|block| {
+            OwnHasher::hash(&borsh::to_vec(block).expect("encoding to memory does not fail"))
+        });
+        Self { msg, block }
+    }
+}
+
 impl ChannelEntry {
+    /// The entry's inscription, to find it on L1 by.
+    #[must_use]
+    pub fn inscribed(&self) -> InscribedBlock {
+        InscribedBlock::new(self.msg, self.block.as_ref())
+    }
+
     /// Where the entry sits on final L1, once reported final.
     #[must_use]
     pub fn final_order(&self) -> Option<L1Order> {
@@ -122,6 +150,7 @@ struct StoredEntry {
 /// Each entry keeps the head it folded to, so a view that changes past an
 /// entry refolds from there rather than from `final_state`. The states share
 /// structure, so keeping one per entry costs only what each block changed.
+#[derive(Clone)]
 pub struct ChainState {
     final_state: V03State,
     final_tip: Option<Tip>,
@@ -143,6 +172,7 @@ pub struct ChainState {
 }
 
 /// The head after folding one view entry.
+#[derive(Clone)]
 struct Fold {
     state: V03State,
     tip: Option<Tip>,
@@ -319,6 +349,58 @@ impl ChainState {
         if let Some(idx) = first_changed {
             self.fold_from(idx);
         }
+    }
+
+    /// Whether L1 decides if finalizing `entry` applies its block: it does only if the block may
+    /// release `released`.
+    ///
+    /// One already applied, not next, or invalid even with every release allowed is not decided by
+    /// L1.
+    #[must_use]
+    pub fn finalizing_depends_on_releases(
+        &self,
+        entry: &ChannelEntry,
+        released: &BTreeSet<SequencerKey>,
+    ) -> bool {
+        let applies = |finally_absent_keys: &BTreeSet<SequencerKey>| {
+            let outcome = self.clone().apply_finalized_at(
+                entry.msg,
+                entry.parent,
+                entry.block.as_ref(),
+                finally_absent_keys,
+                entry.final_order(),
+            );
+            matches!(outcome, Some(AcceptOutcome::Applied(_)))
+        };
+        !applies(&BTreeSet::new()) && applies(released)
+    }
+
+    /// Whether L1 decides if the head has the block of `entry` once the view has the entry, as
+    /// [`Self::finalizing_depends_on_releases`].
+    ///
+    /// It does for a held entry too when only the releases it holds keep its block in the head, as
+    /// [`Self::apply_extension`] narrows them.
+    #[must_use]
+    pub fn viewing_depends_on_releases(
+        &self,
+        entry: &ChannelEntry,
+        released: &BTreeSet<SequencerKey>,
+    ) -> bool {
+        if let Some(idx) = self.view.iter().position(|held| held.msg == entry.msg) {
+            return self.folds[idx].applied.is_some() && {
+                let mut without = self.clone();
+                without.set_finally_absent_keys([(entry.msg, BTreeSet::new())]);
+                without.folds[idx].applied.is_none()
+            };
+        }
+        let applies = |finally_absent_keys: &BTreeSet<SequencerKey>| {
+            let fold = self.fold_next(&ChannelEntry {
+                finally_absent_keys: finally_absent_keys.clone(),
+                ..entry.clone()
+            });
+            fold.applied.is_some()
+        };
+        !applies(&BTreeSet::new()) && applies(released)
     }
 
     /// Records deposits seen on L1, refolding the view from the first entry that mints one that is

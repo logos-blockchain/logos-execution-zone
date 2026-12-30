@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, num::NonZero, time::Duration};
 
-pub use chain_state::{ChannelEntry, L1Order};
+pub use chain_state::{ChannelEntry, InscribedBlock, L1Order};
 use common::block::Block;
 use kameo::{Reply, actor::ReplyRecipient};
 pub use logos_blockchain_zone_sdk::{
@@ -541,11 +541,16 @@ pub enum L1Position {
     Unknown,
     /// In the L1 block holding the inscription with this id, final or not.
     Msg(MsgId),
-    /// In the final L1 block at this slot.
-    FinalSlot(u64),
-    /// In the final L1 block holding the inscription `msg`, at or under the final block at
-    /// `descendant_slot`.
-    FinalAncestor { msg: MsgId, descendant_slot: u64 },
+    /// Inscribed as `inscribed` in the final L1 block at `slot`.
+    Final {
+        inscribed: InscribedBlock,
+        slot: u64,
+    },
+    /// Inscribed as `inscribed` in a final L1 block at or under the one at `descendant_slot`.
+    FinalAncestor {
+        inscribed: InscribedBlock,
+        descendant_slot: u64,
+    },
 }
 
 /// The keys of `keys` the L1 block at `at` may release in full: those absent from the config in

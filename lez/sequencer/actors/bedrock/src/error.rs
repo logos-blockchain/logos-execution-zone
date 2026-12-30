@@ -35,11 +35,26 @@ pub enum Error {
     #[error("The node holds no final block at slot {0}")]
     FinalBlockMissing(u64),
 
+    #[error("The node's final blocks in slots {from}..={to} do not form one chain")]
+    FinalRangeInconsistent { from: u64, to: u64 },
+
     #[error("The node holds no block {0}")]
     BlockMissing(logos_blockchain_zone_sdk::node_types::HeaderId),
 
+    #[error("The node's block {0} is not what its id commits to, or not above its parent")]
+    BlockInvalid(logos_blockchain_zone_sdk::node_types::HeaderId),
+
+    #[error("Block {0} is not on the chain under the node's LIB")]
+    BlockNotFinal(logos_blockchain_zone_sdk::node_types::HeaderId),
+
     #[error("Slot {0} is not final on the node yet")]
     SlotNotFinal(u64),
+
+    #[error("The final block at slot {slot} does not hold inscription {msg:?}")]
+    InscriptionNotInSlot { msg: MsgId, slot: u64 },
+
+    #[error("Inscription {0:?} carries another block on L1 than the one to judge")]
+    InscriptionMismatch(MsgId),
 
     #[error("No final block at or under slot {descendant_slot} holds inscription {msg:?}")]
     FinalInscriptionMissing { msg: MsgId, descendant_slot: u64 },

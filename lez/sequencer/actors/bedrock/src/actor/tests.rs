@@ -438,7 +438,7 @@ fn a_full_cache_keeps_the_newest_block_summaries_by_slot() {
             id: HeaderId::from(id),
             parent: HeaderId::from([0; 32]),
             slot,
-            inscription_msgs: Vec::new(),
+            inscriptions: Vec::new(),
             config_keys: Vec::new(),
         }
     };
