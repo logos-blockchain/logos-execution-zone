@@ -21,7 +21,7 @@ use logos_blockchain_zone_sdk::{
 };
 use sequencer_storage_actor::protocol::{Get, Store};
 use tokio::select;
-use tracing::{info_span, warn};
+use tracing::{error, info_span, warn};
 
 #[cfg(feature = "test-utils")]
 use crate::protocol::PublishRawInscription;
@@ -159,9 +159,28 @@ impl<S: BedrockStorage> BedrockActor<S> {
     }
 
     /// Stores the checkpoint of `published` and hands back its outcome.
-    async fn stored(&mut self, published: channel::Published) -> PublishOutcome {
-        self.store_checkpoint(&published.checkpoint).await;
-        published.outcome
+    ///
+    /// Stops the actor if it can't, as the next start would not know of the publish. Zone-sdk posts
+    /// only once it is asked for its next event, so the publish is gone with it.
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "Helps to make returned future Send"
+    )]
+    async fn stored(
+        &mut self,
+        published: channel::Published,
+        ctx: &mut Context<Self, Result<PublishOutcome>>,
+    ) -> Result<PublishOutcome> {
+        let stored = self
+            .storage_ref
+            .ask(Store::from_value(ZoneCheckpoint(published.checkpoint)))
+            .await;
+        if let Err(err) = stored {
+            error!(error = %err, "Failed to store the checkpoint of a publish, stopping");
+            ctx.stop();
+            return Err(err.into());
+        }
+        Ok(published.outcome)
     }
 
     /// Stores the config index when it is due.
@@ -360,7 +379,7 @@ impl<S: BedrockStorage> Message<CreateChannel> for BedrockActor<S> {
             configuration_threshold,
             transfer_threshold,
         }: CreateChannel,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.assert_channel_id(channel_id);
 
@@ -374,7 +393,7 @@ impl<S: BedrockStorage> Message<CreateChannel> for BedrockActor<S> {
                 transfer_threshold,
             )
             .await?;
-        Ok(self.stored(published).await)
+        self.stored(published, ctx).await
     }
 }
 
@@ -389,7 +408,7 @@ impl<S: BedrockStorage> Message<PublishBlock> for BedrockActor<S> {
             withdrawals,
             parent,
         }: PublishBlock,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.assert_channel_id(channel_id);
         self.deliveries.check_not_moved()?;
@@ -398,7 +417,7 @@ impl<S: BedrockStorage> Message<PublishBlock> for BedrockActor<S> {
             .publishing_channel()?
             .publish_block(block, withdrawals, parent)
             .await?;
-        Ok(self.stored(published).await)
+        self.stored(published, ctx).await
     }
 }
 
@@ -434,7 +453,7 @@ impl<S: BedrockStorage> Message<PublishPin> for BedrockActor<S> {
             prepared,
             signatures,
         }: PublishPin,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.assert_channel_id(channel_id);
         self.deliveries.check_not_moved()?;
@@ -442,7 +461,7 @@ impl<S: BedrockStorage> Message<PublishPin> for BedrockActor<S> {
         let published = self
             .publishing_channel()?
             .publish_pin(prepared, signatures)?;
-        Ok(self.stored(published).await)
+        self.stored(published, ctx).await
     }
 }
 
@@ -724,7 +743,7 @@ impl<S: BedrockStorage> Message<PublishRawInscription> for BedrockActor<S> {
     async fn handle(
         &mut self,
         PublishRawInscription { channel_id, data }: PublishRawInscription,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.assert_channel_id(channel_id);
 
@@ -732,7 +751,7 @@ impl<S: BedrockStorage> Message<PublishRawInscription> for BedrockActor<S> {
             .publishing_channel()?
             .publish_raw_inscription(data)
             .await?;
-        Ok(self.stored(published).await)
+        self.stored(published, ctx).await
     }
 }
 

@@ -237,6 +237,31 @@ async fn an_update_never_applied_is_given_again() {
     }
 }
 
+/// A publish the next start would not know of is refused, and never reaches Bedrock.
+#[tokio::test(start_paused = true)]
+async fn a_publish_that_can_not_be_stored_is_not_posted() {
+    let chain = chain();
+    let (store, applied) = (StoredValues::default(), Arc::default());
+    let mut storage = MockStorageActor::with_values(store);
+    storage.fail_stores::<ZoneCheckpoint>();
+    let node = grown(&chain);
+    let posted = Arc::clone(&node.posted);
+    let bedrock = start_on(storage, node, &applied, usize::MAX).await;
+
+    let refused = bedrock.ask(publish(chain.last_msg)).await;
+    assert!(
+        matches!(
+            refused,
+            Err(SendError::HandlerError(Error::StorageRequestFailed(_)))
+        ),
+        "got {refused:?}"
+    );
+    tokio::time::timeout(QUIET, bedrock.wait_for_shutdown())
+        .await
+        .expect("the actor stops");
+    assert!(posted.lock().unwrap().is_empty());
+}
+
 /// The node stops before Bedrock took a publish. The next start posts it.
 #[tokio::test(start_paused = true)]
 async fn a_publish_outlives_a_restart() {
