@@ -11,47 +11,48 @@ use risc0_zkvm::{
     sha::{Digest, Digestible as _},
     ExecutorEnv, ExitCode, ProverOpts, ReceiptClaim,
 };
+use rv32_asm::rv32;
 use sha2::{digest::generic_array::GenericArray, Digest as _, Sha256};
 
 use super::*;
 
-// Programs for the tests that run under the kernel, assembled with risc0's GNU `as`.
+// Programs for the tests that run under the kernel.
 
 /// Multiplies 3 by 5 modulo 7 with the `bigint` call, with the result over the modulus, writes the
 /// result to fd 3, and halts.
-const BIGINT: [u32; 23] = [
-    0x4010_1437, // lui s0, 0x40101
-    0x0030_0313, // li t1, 3
-    0x0064_2023, // sw t1, 0(s0)
-    0x0050_0313, // li t1, 5
-    0x0264_2023, // sw t1, 32(s0)
-    0x0070_0313, // li t1, 7
-    0x0464_2023, // sw t1, 64(s0)
-    0x0404_0513, // add a0, s0, 64
-    0x0000_0593, // li a1, 0
-    0x0004_0613, // mv a2, s0
-    0x0204_0693, // add a3, s0, 32
-    0x0404_0713, // add a4, s0, 64
-    0x0040_0293, // li t0, 4
-    0x0000_0073, // ecall
-    0x0404_0713, // add a4, s0, 64
-    0x0200_0793, // li a5, 32
-    0x0030_0693, // li a3, 3
-    0x0100_0f93, // li t6, 16
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x0000_0513, // li a0, 0
-    0x0000_0293, // li t0, 0
-    0x0000_0073, // ecall
+const BIGINT: [u32; 23] = rv32![
+    lui s0, 0x4_0101;
+    li t1, 3;
+    sw t1, 0(s0);
+    li t1, 5;
+    sw t1, 32(s0);
+    li t1, 7;
+    sw t1, 64(s0);
+    addi a0, s0, 64;
+    li a1, 0;
+    mv a2, s0;
+    addi a3, s0, 32;
+    addi a4, s0, 64;
+    li t0, 4;
+    ecall;
+    addi a4, s0, 64;
+    li a5, 32;
+    li a3, 3;
+    li t6, 16;
+    li t0, 2;
+    ecall;
+    li a0, 0;
+    li t0, 0;
+    ecall;
 ];
 /// `li t0, 6; ecall`: the `bigint2` call, which our kernel does not serve.
-const BIGINT2: [u32; 2] = [0x0060_0293, 0x0000_0073];
+const BIGINT2: [u32; 2] = rv32![li t0, 6; ecall];
 /// Where the programs are loaded and start.
 const ENTRY: u32 = 0x0020_0800;
 /// [`WRITE`], halting with exit code 7 instead.
 const EXIT_7: [u32; 14] = {
     let mut words = WRITE;
-    words[11] = 0x7000_0513; // li a0, 0x700
+    [words[11]] = rv32![li a0, 0x700];
     words
 };
 /// The gas limit the tests start a run with.
@@ -68,122 +69,122 @@ const KERNEL: &str = concat!(
     "/../../target/checked/riscv32im-risc0-zkvm-elf/release/lez_kernel"
 );
 /// `li a0, 5; li t0, 8; ecall`: the exit of a checked program for a bad stack.
-const LEZ_END: [u32; 3] = [0x0050_0513, 0x0080_0293, 0x0000_0073];
+const LEZ_END: [u32; 3] = rv32![li a0, 5; li t0, 8; ecall];
 /// Writes 4 bytes of its own code, which is outside the data window, to fd 3.
-const OUTSIDE: [u32; 6] = [
-    0x2000_0737, // lui a4, 0x20000
-    0x0040_0793, // li a5, 4
-    0x0030_0693, // li a3, 3
-    0x0100_0f93, // li t6, 16
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
+const OUTSIDE: [u32; 6] = rv32![
+    lui a4, 0x2_0000;
+    li a5, 4;
+    li a3, 3;
+    li t6, 16;
+    li t0, 2;
+    ecall;
 ];
 /// The software call `SYS_PANIC` with the message "hello".
-const PANICS: [u32; 11] = [
-    0x4010_1737, // lui a4, 0x40101
-    0x6c6c_6337, // lui t1, 0x6c6c6
-    0x5683_0313, // add t1, t1, 1384
-    0x0067_2023, // sw t1, 0(a4)
-    0x06f0_0313, // li t1, 111
-    0x0067_2223, // sw t1, 4(a4)
-    0x0007_0693, // mv a3, a4
-    0x0050_0713, // li a4, 5
-    0x0090_0f93, // li t6, 9
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
+const PANICS: [u32; 11] = rv32![
+    lui a4, 0x4_0101;
+    lui t1, 0x6_c6c6;
+    addi t1, t1, 1384;
+    sw t1, 0(a4);
+    li t1, 111;
+    sw t1, 4(a4);
+    mv a3, a4;
+    li a4, 5;
+    li t6, 9;
+    li t0, 2;
+    ecall;
 ];
 /// `li a0, 1; li t0, 0; ecall`: a halt of type pause.
-const PAUSE: [u32; 3] = [0x0010_0513, 0x0000_0293, 0x0000_0073];
+const PAUSE: [u32; 3] = rv32![li a0, 1; li t0, 0; ecall];
 /// Asks `SYS_RANDOM` for 10 words, writes them to fd 3, and halts.
-const RANDOM: [u32; 14] = [
-    0x4010_1537, // lui a0, 0x40101
-    0x00a0_0593, // li a1, 10
-    0x00b0_0f93, // li t6, 11
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x4010_1737, // lui a4, 0x40101
-    0x0280_0793, // li a5, 40
-    0x0030_0693, // li a3, 3
-    0x0100_0f93, // li t6, 16
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x0000_0513, // li a0, 0
-    0x0000_0293, // li t0, 0
-    0x0000_0073, // ecall
+const RANDOM: [u32; 14] = rv32![
+    lui a0, 0x4_0101;
+    li a1, 10;
+    li t6, 11;
+    li t0, 2;
+    ecall;
+    lui a4, 0x4_0101;
+    li a5, 40;
+    li a3, 3;
+    li t6, 16;
+    li t0, 2;
+    ecall;
+    li a0, 0;
+    li t0, 0;
+    ecall;
 ];
 /// Asks `SYS_READ` for 16 bytes of fd 0, writes what it got to fd 3, and halts.
-const READ: [u32; 16] = [
-    0x4010_1537, // lui a0, 0x40101
-    0x0100_0593, // li a1, 16
-    0x0000_0693, // li a3, 0
-    0x0100_0713, // li a4, 16
-    0x00c0_0f93, // li t6, 12
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x0005_0793, // mv a5, a0
-    0x4010_1737, // lui a4, 0x40101
-    0x0030_0693, // li a3, 3
-    0x0100_0f93, // li t6, 16
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x0000_0513, // li a0, 0
-    0x0000_0293, // li t0, 0
-    0x0000_0073, // ecall
+const READ: [u32; 16] = rv32![
+    lui a0, 0x4_0101;
+    li a1, 16;
+    li a3, 0;
+    li a4, 16;
+    li t6, 12;
+    li t0, 2;
+    ecall;
+    mv a5, a0;
+    lui a4, 0x4_0101;
+    li a3, 3;
+    li t6, 16;
+    li t0, 2;
+    ecall;
+    li a0, 0;
+    li t0, 0;
+    ecall;
 ];
 /// Writes `sp`, `gp`, `tp`, `s10` and `s11` as it finds them to fd 3, and halts.
-const REGISTERS: [u32; 14] = [
-    0x4010_1737, // lui a4, 0x40101
-    0x0027_2023, // sw sp, 0(a4)
-    0x0037_2223, // sw gp, 4(a4)
-    0x0047_2423, // sw tp, 8(a4)
-    0x01a7_2623, // sw s10, 12(a4)
-    0x01b7_2823, // sw s11, 16(a4)
-    0x0140_0793, // li a5, 20
-    0x0030_0693, // li a3, 3
-    0x0100_0f93, // li t6, 16
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x0000_0513, // li a0, 0
-    0x0000_0293, // li t0, 0
-    0x0000_0073, // ecall
+const REGISTERS: [u32; 14] = rv32![
+    lui a4, 0x4_0101;
+    sw sp, 0(a4);
+    sw gp, 4(a4);
+    sw tp, 8(a4);
+    sw s10, 12(a4);
+    sw s11, 16(a4);
+    li a5, 20;
+    li a3, 3;
+    li t6, 16;
+    li t0, 2;
+    ecall;
+    li a0, 0;
+    li t0, 0;
+    ecall;
 ];
 /// Compresses a block of zeros into a state of zeros with the `sha` call, writes the state to
 /// fd 3, and halts.
-const SHA: [u32; 16] = [
-    0x4010_1537, // lui a0, 0x40101
-    0x0005_0593, // mv a1, a0
-    0x0405_0613, // add a2, a0, 64
-    0x0605_0693, // add a3, a0, 96
-    0x0010_0713, // li a4, 1
-    0x0030_0293, // li t0, 3
-    0x0000_0073, // ecall
-    0x4010_1737, // lui a4, 0x40101
-    0x0200_0793, // li a5, 32
-    0x0030_0693, // li a3, 3
-    0x0100_0f93, // li t6, 16
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x0000_0513, // li a0, 0
-    0x0000_0293, // li t0, 0
-    0x0000_0073, // ecall
+const SHA: [u32; 16] = rv32![
+    lui a0, 0x4_0101;
+    mv a1, a0;
+    addi a2, a0, 64;
+    addi a3, a0, 96;
+    li a4, 1;
+    li t0, 3;
+    ecall;
+    lui a4, 0x4_0101;
+    li a5, 32;
+    li a3, 3;
+    li t6, 16;
+    li t0, 2;
+    ecall;
+    li a0, 0;
+    li t0, 0;
+    ecall;
 ];
 /// Puts "hello" in the data window, writes it to fd 3 with the software call `SYS_WRITE`, and
 /// halts with exit code 0.
-const WRITE: [u32; 14] = [
-    0x4010_1737, // lui a4, 0x40101
-    0x6c6c_6337, // lui t1, 0x6c6c6
-    0x5683_0313, // add t1, t1, 1384
-    0x0067_2023, // sw t1, 0(a4)
-    0x06f0_0313, // li t1, 111
-    0x0067_2223, // sw t1, 4(a4)
-    0x0050_0793, // li a5, 5
-    0x0030_0693, // li a3, 3
-    0x0100_0f93, // li t6, 16
-    0x0020_0293, // li t0, 2
-    0x0000_0073, // ecall
-    0x0000_0513, // li a0, 0
-    0x0000_0293, // li t0, 0
-    0x0000_0073, // ecall
+const WRITE: [u32; 14] = rv32![
+    lui a4, 0x4_0101;
+    lui t1, 0x6_c6c6;
+    addi t1, t1, 1384;
+    sw t1, 0(a4);
+    li t1, 111;
+    sw t1, 4(a4);
+    li a5, 5;
+    li a3, 3;
+    li t6, 16;
+    li t0, 2;
+    ecall;
+    li a0, 0;
+    li t0, 0;
+    ecall;
 ];
 
 /// SHA-256 compression in software, on the byte-swapped state the accelerator uses.
@@ -364,7 +365,7 @@ fn a_run_starts_with_its_registers_set_and_pays_for_its_calls() {
     assert_eq!(remainder, [&[1][..], &[0; 31]].concat());
     assert_eq!(multiplied.gas_used, C_START + 3 * C_CALL + 32 * C_WRITE);
     let mut product = BIGINT;
-    product[5] = 0x0000_0313; // li t1, 0
+    [product[5]] = rv32![li t1, 0];
     assert_eq!(run(&product, GAS, b"").0, [&[15][..], &[0; 31]].concat());
 
     // One unit short of the write's bytes: the run ends there, charged its whole limit.

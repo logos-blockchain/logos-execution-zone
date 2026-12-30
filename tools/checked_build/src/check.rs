@@ -640,8 +640,8 @@ mod tests {
 
     #[test]
     fn rejects_code_that_sets_the_kernel_registers() {
-        // lui gp, lui s10, lui tp and mv a0, tp: only our kernel and the counters touch these.
-        for word in [0x4000_01b7, 0x4000_0d37, 0x7fff_f237, 0x0002_0513] {
+        // Only our kernel and the counters touch these.
+        for word in rv32![lui gp, 0x4_0000; lui s10, 0x4_0000; lui tp, 0x7_ffff; mv a0, tp] {
             assert!(rejects(&[word]), "{word:#010x}");
         }
     }

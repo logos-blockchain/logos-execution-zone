@@ -5665,6 +5665,7 @@ dependencies = [
  "risc0-binfmt",
  "risc0-zkvm",
  "risc0-zkvm-platform",
+ "rv32_asm",
  "sha2 0.10.9",
 ]
 

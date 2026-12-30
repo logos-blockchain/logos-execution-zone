@@ -21,6 +21,7 @@ borsh.workspace = true
 lee_core.workspace = true
 risc0-binfmt.workspace = true
 risc0-zkvm = { workspace = true, features = ["client"] }
+rv32_asm.workspace = true
 sha2 = { workspace = true, features = ["compress"] }
 
 [lints]
