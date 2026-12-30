@@ -15,8 +15,12 @@ use kameo::{
 };
 use logos_blockchain_zone_sdk::{
     adapter::Node as _,
-    common_http_client::BasicAuthCredentials,
-    core::mantle::NoteId,
+    common_http_client::{ApiBlock, ApiHeader, BasicAuthCredentials},
+    core::{
+        block::{SignedHeader, UncleHeaders, body_root},
+        header::Header,
+        mantle::NoteId,
+    },
     sequencer::{InscriptionInfo, PendingTx},
 };
 use sequencer_storage_actor::protocol::{Get, Store};
@@ -28,7 +32,10 @@ use crate::protocol::PublishRawInscription;
 use crate::{
     BedrockActorTrait, Result, Url,
     actor::{
-        finality::{BlockSummary, ConfigIndex, L1Reader},
+        finality::{
+            BlockPoint, BlockSummary, ChainPart, ConfigIndex, FinalRangeReader, L1Reader,
+            linked_blocks,
+        },
         node::NodeBackend,
     },
     error::Error,
@@ -45,6 +52,8 @@ use crate::{
 
 mod channel;
 mod delivery;
+#[cfg(test)]
+mod final_range_tests;
 pub(crate) mod finality;
 mod node;
 #[cfg(test)]
@@ -86,8 +95,7 @@ pub struct BedrockActor<S: BedrockStorage> {
     storage_ref: ActorRef<S>,
     /// Summaries of the L1 blocks [`FilterFinallyAbsent`] walked, by id.
     block_summary_cache: HashMap<HeaderId, BlockSummary>,
-    /// The channel's final configs, from zone-sdk's finalized events and [`FilterFinallyAbsent`]
-    /// reads.
+    /// The channel's final configs [`FilterFinallyAbsent`] read, kept up with the LIB since.
     config_index: ConfigIndex,
 }
 
@@ -107,8 +115,16 @@ impl<S: BedrockStorage> BedrockActor<S> {
 
     /// Starts following the channel from the stored checkpoint, returning it with the last config
     /// entry that checkpoint holds final.
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "Helps to make returned future Send"
+    )]
     async fn follow(&mut self) -> Result<(channel::FollowedChannel, MsgId)> {
-        let checkpoint = self.resume_checkpoint().await?;
+        let checkpoint = self
+            .storage_ref
+            .ask(Get::<ZoneCheckpoint>::default())
+            .await?
+            .map(|ZoneCheckpoint(checkpoint)| checkpoint);
         let finalized_config = checkpoint
             .as_ref()
             .map_or_else(MsgId::root, |checkpoint| checkpoint.finalized_config);
@@ -119,29 +135,34 @@ impl<S: BedrockStorage> BedrockActor<S> {
             checkpoint,
         )
         .await?;
-        self.store_config_index().await;
         Ok((followed, finalized_config))
     }
 
-    /// The stored checkpoint, with the config index read up to its LIB, as zone-sdk's events
-    /// resumed from it start after it.
-    async fn resume_checkpoint(&mut self) -> Result<Option<SequencerCheckpoint>> {
-        let Some(ZoneCheckpoint(checkpoint)) = self
-            .storage_ref
-            .ask(Get::<ZoneCheckpoint>::default())
-            .await?
-        else {
-            return Ok(None);
-        };
+    /// Reads the configs of the slots that became final, so that the next verdict has few left to
+    /// read. Left to that verdict if it fails.
+    async fn keep_config_index_up(&mut self, lib_slot: Slot) {
         let mut reader = NodeReader {
             node: &self.node,
             block_summary_cache: &mut self.block_summary_cache,
             channel_id: self.channel_id,
         };
-        self.config_index
-            .cover_through(&mut reader, checkpoint.lib_slot.into_inner())
-            .await?;
-        Ok(Some(checkpoint))
+        let read = self
+            .config_index
+            .follow_lib(&mut reader, lib_slot.into_inner());
+        if let Err(err) = tokio::time::timeout(FILTER_FINALLY_ABSENT_BUDGET, read)
+            .await
+            .unwrap_or(Err(Error::VerdictTimedOut))
+        {
+            warn!(error = %err, "Failed to read the channel's newly final configs");
+        }
+        self.shrink_block_summary_cache();
+        self.store_config_index().await;
+    }
+
+    fn shrink_block_summary_cache(&mut self) {
+        if self.block_summary_cache.len() >= NodeReader::CACHE_CAPACITY {
+            keep_newest_block_summaries(&mut self.block_summary_cache);
+        }
     }
 
     #[expect(
@@ -196,18 +217,10 @@ impl<S: BedrockStorage> Actor for BedrockActor<S> {
 
         let node = TimeoutNode::new(NodeBackend::new(node_url, basic_auth)?);
 
-        // Following starts zone-sdk from this stored checkpoint: a cold start backfills from
-        // slot 0, a restart's events start after its LIB.
-        let config_index = match storage_ref.ask(Get::<ZoneCheckpoint>::default()).await? {
-            None => ConfigIndex::starting_at(0),
-            Some(ZoneCheckpoint(checkpoint)) => storage_ref
-                .ask(Get::<FinalConfigs>::default())
-                .await?
-                .map_or_else(
-                    || ConfigIndex::starting_at(checkpoint.lib_slot.into_inner().saturating_add(1)),
-                    |FinalConfigs(index)| index,
-                ),
-        };
+        let config_index = storage_ref
+            .ask(Get::<FinalConfigs>::default())
+            .await?
+            .map_or_else(ConfigIndex::empty, |FinalConfigs(index)| index);
 
         Ok(Self {
             channel_id,
@@ -258,10 +271,13 @@ impl<S: BedrockStorage> Actor for BedrockActor<S> {
                     }
                     event = followed.next_event() => {
                         let span = info_span!("bedrock_event", otel.name = channel::span_name(&event));
+                        let lib_slot = channel::lib_slot(&event);
                         span.in_scope(|| {
-                            followed.on_event(event, &mut self.config_index, &mut self.deliveries)
+                            followed.on_event(event, &mut self.deliveries)
                         })?;
-                        self.store_config_index().await;
+                        if let Some(lib_slot) = lib_slot {
+                            self.keep_config_index_up(lib_slot).await;
+                        }
                     }
                 }
             } else {
@@ -337,12 +353,9 @@ impl<S: BedrockStorage> Message<InitializeChannelPublisher> for BedrockActor<S> 
             resubmit_interval,
             stale_refund_slots,
         });
-        let ready = publishing
-            .wait_until_ready(&mut self.config_index, &mut self.deliveries)
-            .await;
+        let ready = publishing.wait_until_ready(&mut self.deliveries).await;
         let pending_blocks = publishing.pending_blocks();
         self.channel = Some(channel::Channel::Publishing(publishing));
-        self.store_config_index().await;
         ready.map(|()| pending_blocks)
     }
 }
@@ -631,8 +644,8 @@ impl<S: BedrockStorage> Message<FilterFinallyAbsent> for BedrockActor<S> {
             .await
             .unwrap_or(Err(Error::VerdictTimedOut));
         self.store_config_index().await;
-        if verdict.is_ok() && self.block_summary_cache.len() >= NodeReader::CACHE_CAPACITY {
-            keep_newest_block_summaries(&mut self.block_summary_cache);
+        if verdict.is_ok() {
+            self.shrink_block_summary_cache();
         }
         verdict
     }
@@ -653,14 +666,31 @@ impl NodeReader<'_> {
     /// cached.
     const CACHE_KEPT: usize = 2048;
 
-    fn summarize(&self, block: &logos_blockchain_zone_sdk::node_types::ApiBlock) -> BlockSummary {
-        BlockSummary::new(
-            block.header.id,
-            block.header.parent_block,
-            block.header.slot.into_inner(),
-            &block.transactions,
+    /// The summary of `block`, once its id is shown to commit to all of it.
+    fn summarize(&self, block: ApiBlock) -> Result<BlockSummary> {
+        let ApiBlock {
+            header,
+            uncle_headers,
+            transactions,
+        } = block;
+        let id = header.id;
+        let uncle_headers = uncle_headers
+            .into_iter()
+            .map(|uncle| SignedHeader::new(hashed_header(uncle.header), uncle.signature))
+            .collect();
+        let uncle_headers = UncleHeaders::try_new(uncle_headers, u8::MAX)
+            .map_err(|_err| Error::BlockInvalid(id))?;
+        let header = hashed_header(header);
+        if header.id() != id || *header.body_root() != body_root(&uncle_headers, &transactions) {
+            return Err(Error::BlockInvalid(id));
+        }
+        Ok(BlockSummary::new(
+            id,
+            header.parent_block(),
+            header.slot().into_inner(),
+            &transactions,
             self.channel_id,
-        )
+        ))
     }
 }
 
@@ -686,34 +716,48 @@ impl L1Reader for NodeReader<'_> {
             .await
             .map_err(|err| Error::NodeRequestFailed(err.into()))?
             .ok_or(Error::BlockMissing(id))?;
-        let block_summary = self.summarize(&block);
-        self.block_summary_cache
-            .insert(block_summary.id, block_summary.clone());
+        let block_summary = self.summarize(block)?;
+        if block_summary.id != id {
+            return Err(Error::BlockInvalid(id));
+        }
+        self.block_summary_cache.insert(id, block_summary.clone());
         Ok(block_summary)
     }
 
-    async fn final_block_summaries(&mut self, from: u64, to: u64) -> Result<Vec<BlockSummary>> {
-        let lib_slot = self
+    async fn lib(&mut self) -> Result<BlockPoint> {
+        let info = self
             .node
             .consensus_info()
             .await
             .map_err(|err| Error::NodeRequestFailed(err.into()))?
-            .cryptarchia_info
-            .lib_slot
-            .into_inner();
-        // A slot past the node's LIB is refused, not read as empty.
-        if to > lib_slot {
-            return Err(Error::SlotNotFinal(to));
-        }
+            .cryptarchia_info;
+        Ok(BlockPoint {
+            slot: info.lib_slot.into_inner(),
+            id: info.lib,
+        })
+    }
+
+    async fn chain_down_to(
+        &mut self,
+        top: BlockPoint,
+        from: u64,
+        below: Option<BlockPoint>,
+    ) -> Result<ChainPart> {
+        linked_blocks(self, top, from, below).await
+    }
+}
+
+impl FinalRangeReader for NodeReader<'_> {
+    async fn served_final_blocks(&mut self, from: u64, to: u64) -> Result<Vec<BlockSummary>> {
         let blocks = self
             .node
             .immutable_blocks(Slot::from(from), Slot::from(to))
             .await
             .map_err(|err| Error::NodeRequestFailed(err.into()))?;
-        Ok(blocks
+        blocks
             .into_iter()
-            .map(|block| self.summarize(&block))
-            .collect())
+            .map(|block| self.summarize(block))
+            .collect()
     }
 }
 
@@ -749,6 +793,18 @@ impl TryFrom<&logos_blockchain_zone_sdk::node_types::ChannelState> for LiveChann
             posting_timeout: state.posting_timeout.clone().into(),
         })
     }
+}
+
+/// `header` without the id the node gave it.
+const fn hashed_header(header: ApiHeader) -> Header {
+    let ApiHeader {
+        id: _,
+        parent_block,
+        slot,
+        body_root,
+        proof_of_leadership,
+    } = header;
+    Header::new(parent_block, body_root, slot, proof_of_leadership)
 }
 
 /// Drops all but the newest [`NodeReader::CACHE_KEPT`] summaries of `cache` by slot.
