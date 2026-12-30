@@ -34,7 +34,6 @@ pub fn pending_lineage(pin: MsgId, pending: Vec<PendingBlock>) -> Vec<PendingBlo
                 .push(entry);
         }
     }
-    let mut walked = HashSet::from([pin]);
     let mut lineage = Vec::new();
     let mut next = pin;
     while let Some(mut entries) = children.remove(&next) {
@@ -42,7 +41,7 @@ pub fn pending_lineage(pin: MsgId, pending: Vec<PendingBlock>) -> Vec<PendingBlo
             warn!(parent = %next, "Pending entries fork, recovering only up to the fork");
             break;
         };
-        if !walked.insert(entry.outcome.this_msg) {
+        if entry.outcome.this_msg == pin {
             break;
         }
         next = entry.outcome.this_msg;
