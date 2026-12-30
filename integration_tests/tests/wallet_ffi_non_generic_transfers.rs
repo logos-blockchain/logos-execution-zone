@@ -721,6 +721,109 @@ fn test_wallet_ffi_transfer_private() -> Result<()> {
 }
 
 #[test]
+fn test_wallet_ffi_deshielding_insufficient_fee_reserve() -> Result<()> {
+    let sequencer_ffi_helpers::JoiningSetup {
+        ctx,
+        node: _,
+        ownership_id: _,
+        sequencer_ffi: sequencer_ffi_res,
+        sequencer_home,
+    } = sequencer_ffi_helpers::joining_setup(true)?;
+
+    tracing::info!(?sequencer_home, "Joining sequencer home");
+    let home = tempfile::tempdir()?;
+    let FfiCreateWalletOutput {
+        wallet: handle,
+        mnemonic: _,
+    } = new_wallet_ffi_with_test_context_config(&ctx, home.path(), sequencer_ffi_res.value)?;
+
+    let from: FfiBytes32 = ctx.ctx().existing_private_accounts()[0].into();
+    let to: FfiBytes32 = ctx.ctx().existing_public_accounts()[0].into();
+    let amount = 100_u128.to_le_bytes();
+
+    let from_before = ffi_balance(handle, &from, false);
+    let to_before = ffi_balance(handle, &to, true);
+    assert!(from_before > 100);
+
+    unsafe {
+        wallet_ffi_set_dry_run(handle, true).unwrap();
+    }
+
+    // Control: the same transfer succeeds in dry-run mode
+    // with the default fee parameters.
+    let mut control = FfiTransferResult::default();
+    unsafe {
+        wallet_ffi_transfer_deshielded(
+            handle,
+            &raw const from,
+            &raw const to,
+            &raw const amount,
+            &raw mut control,
+        )
+        .unwrap();
+    }
+    assert!(control.success);
+    assert!(control.is_dry_run);
+    assert!(control.tx_hash.is_null());
+    assert_eq!(control.fee.kind, FfiFeeKind::Private);
+
+    unsafe {
+        wallet_ffi_free_transfer_result(&raw mut control);
+    }
+
+    // The transfer itself is affordable, but no fixture
+    // private account can cover this fee.
+    let tip = u64::try_from(*INITIAL_PRIVATE_BALANCES_FOR_WALLET.iter().max().unwrap())? + 1;
+
+    let params = FfiFeeParams {
+        tip,
+        ..FfiFeeParams::default()
+    };
+
+    let mut rejected = FfiTransferResult::default();
+
+    let error_code = unsafe {
+        wallet_ffi_set_fee_params(handle, &raw const params).unwrap();
+
+        wallet_ffi_transfer_deshielded(
+            handle,
+            &raw const from,
+            &raw const to,
+            &raw const amount,
+            &raw mut rejected,
+        )
+    };
+
+    assert!(!rejected.success);
+    assert!(rejected.tx_hash.is_null());
+
+    unsafe {
+        wallet_ffi_free_transfer_result(&raw mut rejected);
+    }
+
+    // Neither simulation should produce a balance change.
+    std::thread::sleep(Duration::from_secs(TIME_TO_WAIT_FOR_BLOCK_SECONDS));
+
+    unsafe {
+        let mut height = 0;
+        wallet_ffi_get_current_block_height(handle, &raw mut height).unwrap();
+        wallet_ffi_sync_to_block(handle, height).unwrap();
+    }
+
+    assert_eq!(ffi_balance(handle, &from, false), from_before);
+    assert_eq!(ffi_balance(handle, &to, true), to_before);
+
+    unsafe {
+        wallet_ffi_destroy(handle);
+        sequencer_ffi_helpers::sequencer_ffi_stop_sequencer(sequencer_ffi_res.value);
+    }
+
+    assert_eq!(error_code, error::FfiOperationError::PayerCannotFund);
+
+    Ok(())
+}
+
+#[test]
 fn test_wallet_ffi_dry_runs_report_without_sending() -> Result<()> {
     let sequencer_ffi_helpers::JoiningSetup {
         ctx,
