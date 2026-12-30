@@ -22,7 +22,7 @@ use logos_blockchain_zone_sdk::{
     key_management_system_service::keys::{Ed25519Key, Ed25519PublicKey},
 };
 use sequencer_channel_signing_actor::protocol::{Signature, Wire};
-use sequencer_core::config::GossipConfig;
+use sequencer_core::{MempoolDropped, config::GossipConfig};
 use sequencer_slasher_actor::protocol::{Approval, Offence};
 use sequencer_stake_core::SequencerKey;
 use system_upgrader_core::SignedApproval;
@@ -1054,6 +1054,49 @@ async fn transaction_submitted_to_one_node_reaches_others() {
 }
 
 #[tokio::test]
+async fn a_queued_publish_the_mempool_dropped_is_not_published() {
+    let (node_a, _sinks_a) = start_node([23; 32], vec![]).await;
+    let acc1 = initial_public_user_accounts()[0].account_id;
+    let acc2 = initial_public_user_accounts()[1].account_id;
+    let signer1 = TestSigner::from(&initial_pub_accounts_private_keys()[0].secret);
+    let [dropped, kept] = [10, 11].map(|amount| {
+        common::test_utils::create_transaction_native_token_transfer(
+            acc1, 0, acc2, amount, &signer1,
+        )
+    });
+    // No peers yet, so both are queued.
+    node_a.publish(dropped.clone());
+    node_a.publish(kept.clone());
+    node_a
+        .actor_ref
+        .tell(MempoolDropped(vec![dropped.hash()]))
+        .await
+        .unwrap();
+
+    let (node_b, mut sinks_b) = start_node([24; 32], vec![node_a.listen_addrs[0].clone()]).await;
+    let mut received = Vec::new();
+    assert!(
+        wait_for(Duration::from_secs(30), async || {
+            while let Ok(tx) = sinks_b.transactions.try_recv() {
+                received.push(tx.hash());
+            }
+            received.contains(&kept.hash())
+        })
+        .await,
+        "B never received the kept transaction"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(tx) = sinks_b.transactions.try_recv() {
+        received.push(tx.hash());
+    }
+    assert!(
+        !received.contains(&dropped.hash()),
+        "B received the dropped transaction"
+    );
+    drop((node_a, node_b));
+}
+
+#[tokio::test]
 async fn invalid_transaction_is_not_propagated() {
     // `Publish::Transaction` only carries a `LeeTransaction`, so genuinely
     // undecodable bytes are not reachable through the public API; instead we
@@ -1336,7 +1379,7 @@ async fn a_transaction_awaiting_admission_does_not_hold_up_other_gossip() {
 #[test]
 fn an_invalid_verdict_is_rejected_and_never_submitted_again() {
     assert!(matches!(
-        IngestVerdict::Invalid("bad signature".to_owned()).mesh_handling(),
+        IngestVerdict::Invalid("bad signature".to_owned()).mesh_handling(false),
         (libp2p::gossipsub::MessageAcceptance::Reject, true)
     ));
 }
@@ -1344,7 +1387,7 @@ fn an_invalid_verdict_is_rejected_and_never_submitted_again() {
 #[test]
 fn a_verdict_refused_at_the_head_is_neither_forwarded_nor_penalized() {
     assert!(matches!(
-        IngestVerdict::RefusedAtHead("bad signature at the head".to_owned()).mesh_handling(),
+        IngestVerdict::RefusedAtHead("bad signature at the head".to_owned()).mesh_handling(true),
         (libp2p::gossipsub::MessageAcceptance::Ignore, false)
     ));
 }
@@ -1352,12 +1395,20 @@ fn a_verdict_refused_at_the_head_is_neither_forwarded_nor_penalized() {
 #[test]
 fn a_refused_verdict_is_forwarded_and_may_be_retried() {
     assert!(matches!(
-        IngestVerdict::Refused("payer cannot fund".to_owned()).mesh_handling(),
+        IngestVerdict::Refused("payer cannot fund".to_owned()).mesh_handling(true),
         (libp2p::gossipsub::MessageAcceptance::Accept, false)
     ));
     assert!(matches!(
-        IngestVerdict::Admitted.mesh_handling(),
+        IngestVerdict::Admitted.mesh_handling(true),
         (libp2p::gossipsub::MessageAcceptance::Accept, true)
+    ));
+}
+
+#[test]
+fn an_admitted_verdict_a_mempool_drop_overtook_is_not_marked_seen() {
+    assert!(matches!(
+        IngestVerdict::Admitted.mesh_handling(false),
+        (libp2p::gossipsub::MessageAcceptance::Accept, false)
     ));
 }
 

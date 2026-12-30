@@ -322,6 +322,7 @@ async fn start_sequencer_bare_on(
         storage_ref,
         bedrock_pool_ref,
         PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
+        PubSub::spawn(PubSub::new(DeliveryStrategy::BestEffort)),
         slasher_ref,
         channel_signer,
     )
@@ -864,6 +865,131 @@ async fn the_builder_orders_by_tip_without_breaking_a_nonce_sequence() {
     };
     assert!(position(&bob) < position(&alice_first));
     assert!(position(&alice_first) < position(&alice_second));
+}
+
+#[tokio::test]
+async fn an_evicted_or_expired_transaction_is_dropped_from_the_gossip_seen_cache() {
+    let config = SequencerConfig {
+        mempool_max_size: 1,
+        mempool_ttl: Duration::ZERO,
+        ..setup_sequencer_config()
+    };
+    let mut sequencer = start_sequencer(config).await;
+    let mut next_drop = subscribe_to_drops(&sequencer).await;
+
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let transfer = |from: usize, tip: u64| {
+        let (from_id, to_id) = (accounts[from].account_id, accounts[1 - from].account_id);
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
+            from_id,
+            0,
+            to_id,
+            1,
+            &TestSigner::from(&accounts[from].secret),
+            FeeDeclaration::new(from_id, 2_000_000, tip, u128::MAX >> 1),
+        )
+    };
+    let (cheap, rich) = (transfer(0, 0), transfer(1, 5));
+
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, cheap.clone())
+        .unwrap();
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, rich.clone())
+        .unwrap();
+    assert_eq!(next_drop().await, vec![cheap.hash()]);
+
+    sequencer.expire_mempool();
+    assert_eq!(next_drop().await, vec![rich.hash()]);
+}
+
+#[tokio::test]
+async fn a_replaced_or_unfundable_transaction_is_dropped_from_the_gossip_seen_cache() {
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
+    let mut next_drop = subscribe_to_drops(&sequencer).await;
+
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let transfer = |from: usize, payer: usize, tip: u64| {
+        let (from_id, to_id) = (accounts[from].account_id, accounts[1 - from].account_id);
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
+            from_id,
+            0,
+            to_id,
+            1,
+            &TestSigner::from(&accounts[from].secret),
+            FeeDeclaration::new(accounts[payer].account_id, 2_000_000, tip, u128::MAX >> 1),
+        )
+    };
+
+    // An orphan given back at a pending tx's nonce replaces it.
+    let pending = transfer(0, 0, 0);
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, pending.clone())
+        .unwrap();
+    sequencer.give_back(TransactionOrigin::User, transfer(0, 0, 1));
+    assert_eq!(next_drop().await, vec![pending.hash()]);
+
+    // Paid by an account that did not sign it, so the build's fee screen drops it.
+    let unfundable = transfer(1, 0, 0);
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, unfundable.clone()))
+        .unwrap();
+    sequencer.run_production_turn().await.unwrap();
+    assert_eq!(next_drop().await, vec![unfundable.hash()]);
+}
+
+/// Subscribes to the hashes the sequencer tells gossip to forget; each call of the returned
+/// closure waits for the next batch.
+async fn subscribe_to_drops(
+    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+) -> impl AsyncFnMut() -> Vec<HashType> + use<> {
+    /// Forwards every [`crate::MempoolDropped`] into a channel the test can assert on; stands in
+    /// for the gossip actor.
+    struct DroppedSink(tokio::sync::mpsc::UnboundedSender<Vec<HashType>>);
+
+    impl kameo::Actor for DroppedSink {
+        type Args = Self;
+        type Error = std::convert::Infallible;
+
+        async fn on_start(
+            args: Self::Args,
+            _actor_ref: kameo::actor::ActorRef<Self>,
+        ) -> Result<Self, Self::Error> {
+            Ok(args)
+        }
+    }
+
+    impl kameo::message::Message<crate::MempoolDropped> for DroppedSink {
+        type Reply = ();
+
+        async fn handle(
+            &mut self,
+            crate::MempoolDropped(hashes): crate::MempoolDropped,
+            _ctx: &mut kameo::message::Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            _ = self.0.send(hashes);
+        }
+    }
+
+    let (sink_tx, mut sink_rx) = tokio::sync::mpsc::unbounded_channel();
+    sequencer
+        .mempool_dropped_pubsub_ref
+        .ask(kameo_actors::pubsub::Subscribe(DroppedSink::spawn(
+            DroppedSink(sink_tx),
+        )))
+        .await
+        .unwrap();
+    async move || {
+        tokio::time::timeout(Duration::from_secs(5), sink_rx.recv())
+            .await
+            .expect("the pubsub should deliver the dropped hashes")
+            .expect("the sink stays subscribed")
+    }
 }
 
 #[test]
@@ -6685,7 +6811,10 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
         )
     };
 
-    assert!(apply(fee_less).unwrap().is_none());
+    assert_eq!(
+        apply(fee_less).unwrap().err(),
+        Some(crate::Skipped::FeeScreen)
+    );
     let receipt = apply(paying)
         .unwrap()
         .expect("a fee-paying stake is included");
@@ -6727,9 +6856,15 @@ async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
         )
     };
 
-    assert!(apply(TransactionOrigin::User).unwrap().is_none());
-    assert!(apply(TransactionOrigin::Gossip).unwrap().is_none());
-    assert!(apply(TransactionOrigin::Sequencer).unwrap().is_some());
+    assert_eq!(
+        apply(TransactionOrigin::User).unwrap().err(),
+        Some(crate::Skipped::Invalid)
+    );
+    assert_eq!(
+        apply(TransactionOrigin::Gossip).unwrap().err(),
+        Some(crate::Skipped::Invalid)
+    );
+    assert!(apply(TransactionOrigin::Sequencer).unwrap().is_ok());
 }
 
 #[tokio::test]
