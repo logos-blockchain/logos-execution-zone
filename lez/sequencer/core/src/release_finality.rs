@@ -160,7 +160,7 @@ async fn judge_finalized<B: BedrockActorTrait>(
             .final_slot
             .map_or(L1Position::Msg(held.msg), |descendant_slot| {
                 L1Position::FinalAncestor {
-                    msg: held.msg,
+                    inscribed: held.inscribed(),
                     descendant_slot,
                 }
             });
@@ -175,7 +175,10 @@ async fn judge_finalized<B: BedrockActorTrait>(
     }
     let at = entry
         .final_slot
-        .map_or(L1Position::Msg(entry.msg), L1Position::FinalSlot);
+        .map_or(L1Position::Msg(entry.msg), |slot| L1Position::Final {
+            inscribed: entry.inscribed(),
+            slot,
+        });
     judge_and_finalize(bedrock_pool_ref, channel_id, chain, at, entry).await;
     held_finally_absent_keys
 }

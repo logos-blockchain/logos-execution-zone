@@ -26,7 +26,7 @@ pub use self::config_index::ConfigIndex;
 use crate::{
     Result,
     error::Error,
-    protocol::{Ed25519PublicKey, L1Position},
+    protocol::{Ed25519PublicKey, InscribedBlock, L1Position},
 };
 
 mod config_index;
@@ -44,8 +44,8 @@ pub struct BlockSummary {
     pub id: HeaderId,
     pub parent: HeaderId,
     pub slot: u64,
-    /// Ids of the channel's inscriptions, in chain order.
-    pub inscription_msgs: Vec<MsgId>,
+    /// The channel's inscriptions, in chain order.
+    pub inscriptions: Vec<InscribedBlock>,
     /// Key lists of the channel's config ops, in chain order.
     pub config_keys: Vec<Vec<[u8; 32]>>,
 }
@@ -58,14 +58,15 @@ impl BlockSummary {
         transactions: &[SignedOps<Unverified, StandardMode>],
         channel_id: ChannelId,
     ) -> Self {
-        let inscription_msgs = transactions
+        let inscriptions = transactions
             .iter()
             .flat_map(SignedOps::op_refs)
             .filter_map(|op| {
                 if let OpRef::ChannelInscribe(inscription) = op
                     && inscription.channel_id == channel_id
                 {
-                    Some(inscription.id())
+                    let block = borsh::from_slice(inscription.inscription.as_ref()).ok();
+                    Some(InscribedBlock::new(inscription.id(), block.as_ref()))
                 } else {
                     None
                 }
@@ -88,7 +89,7 @@ impl BlockSummary {
             id,
             parent,
             slot,
-            inscription_msgs,
+            inscriptions,
             config_keys,
         }
     }
@@ -97,6 +98,17 @@ impl BlockSummary {
         BlockPoint {
             slot: self.slot,
             id: self.id,
+        }
+    }
+
+    /// Whether the block holds the inscription `inscribed.msg`, an error when it carries another
+    /// block than `inscribed`.
+    fn holds(&self, inscribed: InscribedBlock) -> Result<bool> {
+        let msg = inscribed.msg;
+        match self.inscriptions.iter().find(|held| held.msg == msg) {
+            Some(held) if *held == inscribed => Ok(true),
+            Some(_) => Err(Error::InscriptionMismatch(msg)),
+            None => Ok(false),
         }
     }
 
@@ -254,6 +266,9 @@ pub async fn filter_finally_absent<R: L1Reader>(
     if keys.is_empty() {
         return Ok(BTreeSet::new());
     }
+    // A node behind the same address may be another one by now, so what was read before counts only
+    // once the LIB it has now is linked to it.
+    index.move_to_lib(reader).await?;
     let mut block_summary = match at {
         L1Position::Unknown => reader.tip_block_summary().await?,
         L1Position::Msg(msg) => {
@@ -263,18 +278,30 @@ pub async fn filter_finally_absent<R: L1Reader>(
                 .await?
                 .unwrap_or(start_block_summary)
         }
-        L1Position::FinalSlot(slot) => index.final_block(reader, slot).await?,
+        L1Position::Final { inscribed, slot } => {
+            let block_summary = index.final_block(reader, slot).await?;
+            if !block_summary.holds(inscribed)? {
+                return Err(Error::InscriptionNotInSlot {
+                    msg: inscribed.msg,
+                    slot,
+                });
+            }
+            block_summary
+        }
         L1Position::FinalAncestor {
-            msg,
+            inscribed,
             descendant_slot,
         } => {
+            let msg = inscribed.msg;
             let start_block_summary = index.final_block(reader, descendant_slot).await?;
-            block_summary_holding(reader, &start_block_summary, msg, None)
+            let block_summary = block_summary_holding(reader, &start_block_summary, msg, None)
                 .await?
                 .ok_or(Error::FinalInscriptionMissing {
                     msg,
                     descendant_slot,
-                })?
+                })?;
+            block_summary.holds(inscribed)?;
+            block_summary
         }
     };
     let mut result = keys.clone();
@@ -320,7 +347,11 @@ async fn block_summary_holding<R: L1Reader>(
     let mut block_summary = start_block_summary.clone();
     let mut searched: u64 = 1;
     loop {
-        if block_summary.inscription_msgs.contains(&msg) {
+        if block_summary
+            .inscriptions
+            .iter()
+            .any(|held| held.msg == msg)
+        {
             return Ok(Some(block_summary));
         }
         if block_summary.slot == 0 || max_blocks.is_some_and(|max| searched >= max) {
@@ -333,6 +364,8 @@ async fn block_summary_holding<R: L1Reader>(
 
 #[cfg(test)]
 mod tests {
+    use common::HashType;
+
     use super::*;
 
     const DEPTH: u64 = 3;
@@ -354,7 +387,7 @@ mod tests {
                     id: header(h.saturating_add(1)),
                     parent: header(h),
                     slot: h.saturating_mul(2),
-                    inscription_msgs: vec![msg(h)],
+                    inscriptions: vec![inscribed(h)],
                     config_keys: Vec::new(),
                 })
                 .collect();
@@ -446,6 +479,13 @@ mod tests {
         MsgId::from(bytes)
     }
 
+    fn inscribed(n: u64) -> InscribedBlock {
+        InscribedBlock {
+            msg: msg(n),
+            block: Some(HashType([8; 32])),
+        }
+    }
+
     fn msg_at_height(height: u64) -> L1Position {
         L1Position::Msg(msg(height))
     }
@@ -476,7 +516,10 @@ mod tests {
     }
 
     fn at_height(height: u64) -> L1Position {
-        L1Position::FinalSlot(height.saturating_mul(2))
+        L1Position::Final {
+            inscribed: inscribed(height),
+            slot: height.saturating_mul(2),
+        }
     }
 
     #[test]
@@ -598,7 +641,7 @@ mod tests {
             .config_at(1, &[key(1), key(2)])
             .config_at(6, &[key(2)]);
         let ancestor = L1Position::FinalAncestor {
-            msg: msg(8),
+            inscribed: inscribed(8),
             descendant_slot: 24,
         };
         assert!(verdict(&mut chain, ancestor, &[key(1)]).is_empty());
@@ -609,13 +652,58 @@ mod tests {
         let mut chain = Chain::new(20);
         let mut index = read_through(&mut chain, 40);
         let ancestor = L1Position::FinalAncestor {
-            msg: msg(99),
+            inscribed: inscribed(99),
             descendant_slot: 24,
         };
         assert!(matches!(
             judge(&mut chain, &mut index, ancestor, &[key(1)]),
             Err(Error::FinalInscriptionMissing { .. })
         ));
+    }
+
+    #[test]
+    fn an_inscription_the_slot_does_not_hold_is_an_error() {
+        let mut chain = Chain::new(20)
+            .config_at(1, &[key(1), key(2)])
+            .config_at(4, &[key(2)]);
+        let mut index = read_through(&mut chain, 40);
+        // The removal is final at heights 8 and 9, whose inscriptions a mixed event swaps.
+        for (height, held) in [(8, 9), (9, 8)] {
+            let at = L1Position::Final {
+                inscribed: inscribed(held),
+                slot: height * 2,
+            };
+            assert!(matches!(
+                judge(&mut chain, &mut index, at, &[key(1)]),
+                Err(Error::InscriptionNotInSlot { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn another_block_than_the_inscription_carries_is_an_error() {
+        let mut chain = Chain::new(20)
+            .config_at(1, &[key(1), key(2)])
+            .config_at(4, &[key(2)]);
+        let mut index = read_through(&mut chain, 40);
+        for block in [None, Some(HashType([9; 32]))] {
+            let inscribed = InscribedBlock { msg: msg(8), block };
+            for at in [
+                L1Position::Final {
+                    inscribed,
+                    slot: 16,
+                },
+                L1Position::FinalAncestor {
+                    inscribed,
+                    descendant_slot: 24,
+                },
+            ] {
+                assert!(matches!(
+                    judge(&mut chain, &mut index, at, &[key(1)]),
+                    Err(Error::InscriptionMismatch(_))
+                ));
+            }
+        }
     }
 
     #[test]

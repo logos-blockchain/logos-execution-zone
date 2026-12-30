@@ -50,6 +50,12 @@ pub enum Error {
     #[error("Slot {0} is not final on the node yet")]
     SlotNotFinal(u64),
 
+    #[error("The final block at slot {slot} does not hold inscription {msg:?}")]
+    InscriptionNotInSlot { msg: MsgId, slot: u64 },
+
+    #[error("Inscription {0:?} carries another block on L1 than the one to judge")]
+    InscriptionMismatch(MsgId),
+
     #[error("No final block at or under slot {descendant_slot} holds inscription {msg:?}")]
     FinalInscriptionMissing { msg: MsgId, descendant_slot: u64 },
 

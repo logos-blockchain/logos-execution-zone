@@ -10,7 +10,7 @@ use std::{
 use borsh::{BorshDeserialize, BorshSerialize};
 use common::{
     HashType,
-    block::Block,
+    block::{Block, OwnHasher},
     transaction::{TxEvents, injected_deposit_op_id},
 };
 use lee::{DevProofs, V03State};
@@ -44,7 +44,35 @@ pub struct ChannelEntry {
     pub pinned_notes: BTreeSet<[u8; 32]>,
 }
 
+/// A channel inscription and the LEZ block it carries.
+///
+/// The id commits to the payload on L1. The block is compared all the same, as whoever asks has it
+/// apart from the id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InscribedBlock {
+    pub msg: MsgId,
+    /// The hash of the whole block, `None` when the payload is not one.
+    pub block: Option<HashType>,
+}
+
+impl InscribedBlock {
+    #[must_use]
+    pub fn new(msg: MsgId, block: Option<&Block>) -> Self {
+        // Encoded anew, as a payload may decode to a block in more than one encoding.
+        let block = block.map(|block| {
+            OwnHasher::hash(&borsh::to_vec(block).expect("encoding to memory does not fail"))
+        });
+        Self { msg, block }
+    }
+}
+
 impl ChannelEntry {
+    /// The entry's inscription, to find it on L1 by.
+    #[must_use]
+    pub fn inscribed(&self) -> InscribedBlock {
+        InscribedBlock::new(self.msg, self.block.as_ref())
+    }
+
     /// Where the entry sits on final L1, once reported final.
     #[must_use]
     pub fn final_order(&self) -> Option<L1Order> {

@@ -22,7 +22,11 @@ use logos_blockchain_zone_sdk::{
             ledger::verification_mode::StandardMode,
             ops::{
                 Op, OpProof,
-                channel::{MsgId, config::ChannelConfigOp},
+                channel::{
+                    MsgId,
+                    config::ChannelConfigOp,
+                    inscribe::{Inscription, InscriptionOp},
+                },
             },
             transactions::{states::Unverified, tx_list::ops::Ops},
         },
@@ -47,7 +51,7 @@ use super::{
 use crate::{
     Result, Url,
     error::Error,
-    protocol::{ChannelId, FilterFinallyAbsent, L1Position, SequencerKey},
+    protocol::{ChannelId, FilterFinallyAbsent, InscribedBlock, L1Position, SequencerKey},
     storage::{
         FinalConfigs, SCHEMA,
         final_configs::{DropV1, DropV2, v1},
@@ -94,7 +98,7 @@ struct Judge {
 impl L1 {
     /// A block `gap` slots after the last, configuring the channel for `keys` when given.
     fn block(&mut self, gap: u64, keys: Option<&[[u8; 32]]>) -> HeaderId {
-        let transactions: Vec<_> = keys.map(|keys| self.config(keys)).into_iter().collect();
+        let config = keys.map(|keys| self.config(keys));
         let (parent, slot) = self.blocks.last().map_or_else(
             || (HeaderId::from([0; 32]), 0),
             |last| {
@@ -104,6 +108,7 @@ impl L1 {
                 )
             },
         );
+        let transactions = config.into_iter().chain([inscription(slot)]).collect();
         let block = sealed(parent, slot, transactions);
         let id = block.header.id;
         self.blocks.push(block);
@@ -204,6 +209,11 @@ impl Judge {
 
     /// Whether the leaving key's stake may be released by a block at `slot`.
     async fn releases(&mut self, slot: u64) -> Result<bool> {
+        self.releases_in(inscribed(slot), slot).await
+    }
+
+    /// Whether the leaving key's stake may be released by `inscribed`, reported at `slot`.
+    async fn releases_in(&mut self, inscribed: InscribedBlock, slot: u64) -> Result<bool> {
         let key = Ed25519Key::from_bytes(&LEAVING).public_key().to_bytes();
         let keys = BTreeSet::from([SequencerKey::new(key).unwrap()]);
         let mut reader = NodeReader {
@@ -211,11 +221,33 @@ impl Judge {
             block_summary_cache: &mut self.block_summary_cache,
             channel_id: ChannelId::from(CHANNEL),
         };
-        let at = L1Position::FinalSlot(slot);
+        let at = L1Position::Final { inscribed, slot };
         finality::filter_finally_absent(&mut reader, &mut self.config_index, at, &keys, DEPTH)
             .await
             .map(|absent| !absent.is_empty())
     }
+}
+
+/// The inscription of the block at `slot`. It is the same on every chain, as one can land on two.
+fn inscription_op(slot: u64) -> InscriptionOp {
+    InscriptionOp {
+        channel_id: ChannelId::from(CHANNEL),
+        inscription: Inscription::new_unchecked(slot.to_le_bytes().to_vec()),
+        parent: MsgId::root(),
+        signer: Ed25519Key::from_bytes(&STAYING)
+            .public_key()
+            .into_unverified(),
+    }
+}
+
+fn inscription(slot: u64) -> SignedOps<Unverified, StandardMode> {
+    let proof = OpProof::Ed25519Sig(Ed25519Key::from_bytes(&STAYING).sign_payload(&[]));
+    let op = Op::ChannelInscribe(inscription_op(slot));
+    SignedOps::from_parts(Ops::new(None, [op]), [proof].into()).unwrap()
+}
+
+fn inscribed(slot: u64) -> InscribedBlock {
+    InscribedBlock::new(inscription_op(slot).id(), None)
 }
 
 fn sealed(
@@ -435,6 +467,108 @@ async fn a_served_block_of_another_branch_is_refused() {
     );
 }
 
+/// A chain on which the leaving key was removed, or removed and accredited again, `blocks` blocks
+/// after, all two slots apart. The two part above the first removal.
+fn removed(again: bool, blocks: u64) -> L1 {
+    let mut l1 = L1::default();
+    l1.block(0, None);
+    l1.block(2, Some(&[LEAVING, STAYING]));
+    l1.block(2, Some(&[STAYING]));
+    l1.block(2, again.then_some(&[LEAVING, STAYING]));
+    for _ in 0..blocks {
+        l1.block(2, None);
+    }
+    l1
+}
+
+#[tokio::test]
+async fn an_inscription_the_final_block_does_not_hold_gets_no_verdict() {
+    let l1 = shared(removed(false, 8));
+    let slot = l1.lock().unwrap().last_slot().saturating_sub(2);
+    let mut judge = Judge::new(&l1).await;
+    assert!(judge.releases(slot).await.unwrap());
+
+    // A report left from another chain or mixed with one of the next slot.
+    let verdict = judge.releases_in(inscribed(slot + 2), slot).await;
+    assert!(
+        matches!(verdict, Err(Error::InscriptionNotInSlot { slot: at, .. }) if at == slot),
+        "{verdict:?}"
+    );
+    let block = common::test_utils::produce_dummy_block(2, None, vec![]);
+    let mixed = InscribedBlock::new(inscribed(slot).msg, Some(&block));
+    let of_mixed = judge.releases_in(mixed, slot).await;
+    assert!(
+        matches!(of_mixed, Err(Error::InscriptionMismatch(msg)) if msg == mixed.msg),
+        "{of_mixed:?}"
+    );
+    assert!(judge.releases(slot).await.unwrap());
+}
+
+/// The node behind the address is swapped for one on another chain that holds the same inscription
+/// at the same slot, where the key is accredited.
+#[tokio::test]
+async fn what_was_read_of_another_node_gives_no_verdict() {
+    // The new node's LIB is above the old one's or at its slot.
+    for blocks in [12, 8] {
+        let l1 = shared(removed(false, 8));
+        let slot = l1.lock().unwrap().last_slot().saturating_sub(4);
+        let mut judge = Judge::new(&l1).await;
+        assert!(judge.releases(slot).await.unwrap());
+
+        *l1.lock().unwrap() = removed(true, blocks);
+        let verdict = judge.releases(slot).await;
+        assert!(matches!(verdict, Ok(false)), "{blocks}: {verdict:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_lib_under_the_slots_read_gives_no_verdict_until_it_is_past_them() {
+    let l1 = shared(removed(false, 8));
+    let top = l1.lock().unwrap().last_slot();
+    let slot = top.saturating_sub(6);
+    let mut judge = Judge::new(&l1).await;
+    assert!(judge.releases(slot).await.unwrap());
+
+    // The same node after a restart, its LIB still over the slot judged.
+    l1.lock().unwrap().lib = Some(10);
+    let verdict = judge.releases(slot).await;
+    assert!(
+        matches!(verdict, Err(Error::SlotNotFinal(at)) if at == top),
+        "{verdict:?}"
+    );
+    l1.lock().unwrap().lib = None;
+    assert!(judge.releases(slot).await.unwrap());
+
+    // Another node, behind.
+    *l1.lock().unwrap() = removed(true, 6);
+    assert!(judge.releases(slot).await.is_err());
+    *l1.lock().unwrap() = removed(true, 9);
+    assert!(!judge.releases(slot).await.unwrap());
+}
+
+/// The slots between two LIBs cannot be read on the old node, and are not of the new one's chain.
+#[tokio::test]
+async fn a_node_swapped_while_its_lib_was_being_linked_is_followed() {
+    let l1 = shared(removed(false, 8));
+    let slot = l1.lock().unwrap().last_slot().saturating_sub(4);
+    let mut judge = Judge::new(&l1).await;
+    assert!(judge.releases(slot).await.unwrap());
+
+    let mut later = removed(false, 12);
+    let lost = later.blocks[13].header.id;
+    later.left_out.insert(lost);
+    later.lost.insert(lost);
+    *l1.lock().unwrap() = later;
+    let verdict = judge.releases(slot).await;
+    assert!(
+        matches!(verdict, Err(Error::BlockMissing(id)) if id == lost),
+        "{verdict:?}"
+    );
+
+    *l1.lock().unwrap() = removed(true, 14);
+    assert!(!judge.releases(slot).await.unwrap());
+}
+
 #[tokio::test]
 async fn slots_past_the_lib_are_refused() {
     let (l1, _, slot) = accredited_again(DEPTH, 2);
@@ -481,7 +615,10 @@ async fn releases(bedrock_ref: &ActorRef<Bedrock>, slot: u64) -> std::result::Re
     bedrock_ref
         .ask(FilterFinallyAbsent {
             channel_id: ChannelId::from(CHANNEL),
-            at: L1Position::FinalSlot(slot),
+            at: L1Position::Final {
+                inscribed: inscribed(slot),
+                slot,
+            },
             keys: BTreeSet::from([SequencerKey::new(key).unwrap()]),
             depth: DEPTH,
         })

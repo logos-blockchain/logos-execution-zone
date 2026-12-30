@@ -243,6 +243,20 @@ impl ConfigIndex {
         self.link(reader, slot).await.map(|_| ())
     }
 
+    /// Links the LIB the node has now to the slots covered. A LIB under them is an error, as the
+    /// node has yet to show that it is on their chain, and slots a later one is not linked to
+    /// are dropped.
+    pub async fn move_to_lib<R: L1Reader>(&mut self, reader: &mut R) -> Result<()> {
+        let linked = self.link_older(reader).await;
+        let lib = reader.lib().await?;
+        if linked.is_err() && self.current.as_ref().and_then(Segment::top) != Some(lib) {
+            // The part being linked may be of a node that is gone.
+            self.current = None;
+        }
+        self.move_to(lib)?;
+        self.link_older(reader).await
+    }
+
     /// The id of the block at `slot`, `None` if the slot has none.
     async fn final_block_at<R: L1Reader>(
         &mut self,
