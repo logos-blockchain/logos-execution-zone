@@ -45,12 +45,25 @@ pub struct CannedChannel {
     pub pins: Arc<Mutex<Vec<Vec<NoteId>>>>,
     /// Keys whose removal config is reported not yet final; every other key's is.
     pub pending_removals: BTreeSet<SequencerKey>,
+    /// Whether the node has the blocks that show if removals are final.
+    pub removal_evidence: RemovalEvidence,
+    /// Reads of whether removals are final, failed ones included.
+    pub removal_reads: usize,
     /// [`FollowStart::lib_slot`] a follow reports.
     pub lib_slot: Option<Slot>,
     /// Publishers initialized so far.
     pub publisher_inits: u32,
     /// What an initialized publisher reports zone-sdk holds as pending.
     pub pending_blocks: Vec<PendingBlock>,
+}
+
+/// See [`CannedChannel::removal_evidence`].
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum RemovalEvidence {
+    #[default]
+    Served,
+    /// Every read of whether removals are final fails.
+    Missing,
 }
 
 impl CannedChannel {
@@ -84,6 +97,17 @@ impl SharedChannel {
     /// Makes every mock serve `channel` from now on.
     pub fn serve(&self, channel: CannedChannel) {
         *self.lock() = channel;
+    }
+
+    /// Makes reads of whether removals are final fail from now on, or succeed again.
+    pub fn set_removal_evidence(&self, evidence: RemovalEvidence) {
+        self.lock().removal_evidence = evidence;
+    }
+
+    /// Reads of whether removals are final so far.
+    #[must_use]
+    pub fn removal_reads(&self) -> usize {
+        self.lock().removal_reads
     }
 
     /// A mock serving this channel, with this node always on turn.
@@ -150,8 +174,15 @@ impl SharedChannel {
         mock.expect_handle_filter_finally_absent().returning({
             let channel = self.clone();
             move |FilterFinallyAbsent { keys, .. }, _ctx| {
+                let mut channel = channel.lock();
+                channel.removal_reads = channel.removal_reads.saturating_add(1);
+                if channel.removal_evidence == RemovalEvidence::Missing {
+                    return Err(Error::NodeRequestFailed(anyhow::anyhow!(
+                        "a block is missing"
+                    )));
+                }
                 Ok(keys
-                    .difference(&channel.lock().pending_removals)
+                    .difference(&channel.pending_removals)
                     .copied()
                     .collect())
             }
