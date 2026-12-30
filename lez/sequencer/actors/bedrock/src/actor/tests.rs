@@ -57,6 +57,9 @@ use crate::{
     },
 };
 
+mod checkpoint;
+pub(super) mod mock_node;
+
 type TestBedrockActor = BedrockActor<MockStorageActor>;
 
 /// Turns the followed channel into a publishing one, without waiting for zone-sdk to be ready.
