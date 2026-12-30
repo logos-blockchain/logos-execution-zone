@@ -272,7 +272,7 @@ mod tests {
     use crate::{
         check::{START_UP, check_code},
         guards::{BAD_JUMP, BAD_STACK, OUT_OF_GAS, STACK_OVERFLOW, TRAP},
-        layout::GLOBALS,
+        layout::{GLOBALS, STACK_BOTTOM},
         rewrite::{Code, rewrite},
         riscv::{ECALL, NOP, UNIMP, set_b, set_i, set_j, set_s},
     };
@@ -420,6 +420,33 @@ mod tests {
     /// What must hold for any code the checker accepts, whatever it does.
     fn assert_sound(words: &[u32], table: &[u8], what: &str) {
         let (end, machine) = run(words, table, 300);
+        assert_ended_well(&end, &machine, what);
+
+        // The rules hold by induction over run starts, so each must be safe to enter with any
+        // values in the registers a program may write.
+        let mut rng = Rng(words
+            .iter()
+            .fold(1_u32, |seed, word| seed.rotate_left(5) ^ word)
+            | 1);
+        let frames = STACK_TOP.wrapping_sub(STACK_BOTTOM) >> 4_u32;
+        for (addr, _) in (CODE.start..)
+            .step_by(4)
+            .zip(table)
+            .filter(|&(_, &starts)| starts == 1)
+        {
+            let mut entered = Machine::new(words, table, addr, 300);
+            for reg in (1..32).filter(|reg| ![GP, S10, TP, SP].contains(reg)) {
+                let near = rng.pick(&UPPER).wrapping_add(rng.below(64));
+                entered.set_reg(reg, if rng.below(2) == 0 { near } else { rng.draw() });
+            }
+            let frame = rng.below(frames.wrapping_add(1)) << 4_u32;
+            entered.set_reg(SP, STACK_BOTTOM.wrapping_add(frame));
+            let entered_end = entered.run(300 * 12 + 64);
+            assert_ended_well(&entered_end, &entered, &format!("{what}, from {addr:#x}"));
+        }
+    }
+
+    fn assert_ended_well(end: &End, machine: &Machine, what: &str) {
         assert!(!matches!(end, End::Fault(_)), "{what}: {end:?}");
         assert_eq!(machine.reg(GP), DATA.start, "{what}");
         assert_eq!(machine.reg(S10), 0x3fff_fffc, "{what}");

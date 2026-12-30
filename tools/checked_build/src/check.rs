@@ -5,7 +5,7 @@
 //! (11) and cost (12).
 
 use anyhow::{Context as _, Result};
-use elf::{ElfBytes, abi, endian::LittleEndian};
+use elf::{ElfBytes, abi, endian::LittleEndian, file::Class};
 
 use crate::{
     guards::{
@@ -292,6 +292,13 @@ pub fn check_code(words: &[u32], run_starts: &[u8], entry: u32) -> Result<()> {
 /// segments.
 pub fn check(elf: &[u8]) -> Result<()> {
     let file = ElfBytes::<LittleEndian>::minimal_parse(elf)?;
+    // As risc0's loader requires.
+    anyhow::ensure!(
+        file.ehdr.class == Class::ELF32
+            && file.ehdr.e_machine == abi::EM_RISCV
+            && file.ehdr.e_type == abi::ET_EXEC,
+        "not a 32-bit RISC-V executable"
+    );
     let mut code = None;
     let mut run_starts = None;
     let mut previous_end = 0_u64;

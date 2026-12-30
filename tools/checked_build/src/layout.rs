@@ -5,7 +5,8 @@ use std::ops::Range;
 pub const CODE: Range<u32> = 0x2000_0000..0x2040_0000;
 /// One byte per 4-byte code slot, 1 if a run starts there.
 pub const RUN_STARTS: Range<u32> = 0x3000_0000..0x3010_0000;
-/// The data window: stack, globals, read-only data and heap.
+/// The data window: stack, globals, read-only data and heap. A guard bounds an access's base, and
+/// the access adds its own offset, so nothing else may live within 2 KB of either end.
 pub const DATA: Range<u32> = 0x4000_0000..0x8000_0000;
 /// The lowest value `sp` may have. One page below it is spare, for offsets below `sp`.
 pub const STACK_BOTTOM: u32 = 0x4000_1000;

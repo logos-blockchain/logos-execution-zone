@@ -303,5 +303,9 @@ mod tests {
         ] {
             assert!(check::check(&program(addrs, data_size)).is_err());
         }
+        // A shared object, which risc0 does not load: `e_type` is at byte 16.
+        let mut shared = program(good, 8);
+        shared[16] = 3;
+        assert!(check::check(&shared).is_err());
     }
 }
