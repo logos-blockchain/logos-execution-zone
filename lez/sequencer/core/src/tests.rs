@@ -6954,6 +6954,172 @@ async fn a_held_block_finalized_by_its_child_is_judged_from_final_blocks() {
     );
 }
 
+/// A sequencer with `seed`'s whole stake pending release, and a block releasing it.
+async fn a_built_full_exit(
+    channel: SharedChannel,
+    seed: u8,
+) -> (
+    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    Block,
+) {
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel).await;
+    let bootstrap = sequencer.chain().lock().await.view().to_vec();
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            finalized: bootstrap,
+            ..empty_channel_update()
+        })
+        .await;
+    set_up_a_full_exit(&sequencer, seed).await;
+    let block = sequencer.build_block_from_mempool().await.unwrap().block;
+    assert!(
+        chain_state::full_stake_releases::finalize_unstake_keys(&block)
+            .contains(&test_sequencer_key(seed))
+    );
+    (sequencer, block)
+}
+
+#[tokio::test]
+async fn a_recovered_peer_release_is_judged() {
+    let leaving = test_sequencer_key(0x46);
+    let channel = CannedChannel::empty().share();
+    let (sequencer, block) = a_built_full_exit(channel.clone(), 0x46).await;
+    channel.serve(CannedChannel {
+        pending_removals: [leaving].into(),
+        ..CannedChannel::empty()
+    });
+
+    let chain = sequencer.chain();
+    let mut chain = chain.lock().await;
+    let head_before = chain.head_tip();
+    let msg = MsgId::from([0x77; 32]);
+    let peer_block = sequencer_bedrock_actor::protocol::PendingBlock {
+        block: Some(block),
+        outcome: PublishOutcome {
+            this_msg: msg,
+            parent: chain.pin(),
+            released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
+        },
+        signer: Some(Ed25519Key::from_bytes(&[9; 32]).public_key()),
+    };
+    crate::recovery::recover_pending_blocks(
+        &mut chain,
+        &sequencer.storage_ref,
+        &sequencer.bedrock_pool_ref,
+        sequencer.channel_id,
+        &sequencer.channel_signing_key.public_key(),
+        vec![peer_block],
+    )
+    .await
+    .unwrap();
+
+    let held = chain.view().last().expect("the peer's block is held");
+    assert_eq!(held.msg, msg);
+    assert!(held.finally_absent_keys.is_empty());
+    assert_eq!(chain.head_tip(), head_before, "the release must not apply");
+}
+
+/// Whether the store holds a withdrawal intent for `note`.
+async fn holds_withdrawal_intent(
+    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    note: &NoteId,
+) -> bool {
+    sequencer
+        .storage_ref
+        .ask(Get::<crate::storage::bridge::PendingWithdrawalRecord>::new(
+            crate::withdrawal_reconciliation_key(note),
+        ))
+        .await
+        .unwrap()
+        .is_some()
+}
+
+#[tokio::test]
+async fn only_a_recovered_block_of_ours_raises_withdrawal_intents() {
+    let mut sequencer =
+        start_sequencer_on(setup_sequencer_config(), CannedChannel::empty().share()).await;
+    let block = sequencer.build_block_from_mempool().await.unwrap().block;
+    let (peer_note, own_note) = (channel_note(1), channel_note(2));
+    let chain = sequencer.chain();
+    let mut chain = chain.lock().await;
+    let (peer_msg, own_msg) = (MsgId::from([0x71; 32]), MsgId::from([0x72; 32]));
+    let pending = |msg, parent, note, signer| sequencer_bedrock_actor::protocol::PendingBlock {
+        block: Some(block.clone()),
+        outcome: PublishOutcome {
+            this_msg: msg,
+            parent,
+            released_notes: vec![note],
+            pinned_notes: Vec::new(),
+        },
+        signer: Some(signer),
+    };
+    let own_key = sequencer.channel_signing_key.public_key();
+    let recovered = vec![
+        pending(own_msg, peer_msg, own_note, own_key),
+        pending(
+            peer_msg,
+            chain.pin(),
+            peer_note,
+            Ed25519Key::from_bytes(&[9; 32]).public_key(),
+        ),
+    ];
+    crate::recovery::recover_pending_blocks(
+        &mut chain,
+        &sequencer.storage_ref,
+        &sequencer.bedrock_pool_ref,
+        sequencer.channel_id,
+        &own_key,
+        recovered,
+    )
+    .await
+    .unwrap();
+    drop(chain);
+
+    assert!(holds_withdrawal_intent(&sequencer, &own_note).await);
+    assert!(!holds_withdrawal_intent(&sequencer, &peer_note).await);
+}
+
+#[tokio::test]
+async fn a_re_reported_release_refolds_with_judged_keys() {
+    let leaving = test_sequencer_key(0x46);
+    let (sequencer, block) = a_built_full_exit(CannedChannel::empty().share(), 0x46).await;
+    let chain = sequencer.chain();
+    let mut chain = chain.lock().await;
+    let head_before = chain.head_tip();
+    let outcome = PublishOutcome {
+        this_msg: mock_msg_of(&block),
+        parent: chain.pin(),
+        released_notes: Vec::new(),
+        pinned_notes: Vec::new(),
+    };
+    let mut reported = entry_of(&block, outcome.parent);
+    crate::record_published_block(
+        &mut chain,
+        &sequencer.storage_ref,
+        outcome,
+        block,
+        [leaving].into(),
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        chain.head_tip(),
+        head_before,
+        "trusted, the release applies"
+    );
+
+    reported.finally_absent_keys = BTreeSet::new();
+    chain.apply_extension(vec![reported]);
+
+    assert!(chain.view()[0].finally_absent_keys.is_empty());
+    assert_eq!(
+        chain.head_tip(),
+        head_before,
+        "judged, the release does not"
+    );
+}
+
 #[tokio::test]
 async fn a_slash_of_a_fully_pending_stake_is_not_a_release() {
     let channel = CannedChannel {

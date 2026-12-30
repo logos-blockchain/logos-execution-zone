@@ -437,8 +437,14 @@ impl ChainState {
     /// Entries that entered the view, on a channel update that dropped nothing.
     pub fn apply_extension(&mut self, adopted: Vec<ChannelEntry>) {
         for entry in adopted {
-            // The sdk re-reports held entries after a restart.
-            if self.view.iter().any(|held| held.msg == entry.msg) {
+            // Judged keys only narrow held ones, which may have been trusted at publish.
+            if let Some(held) = self.view.iter().find(|held| held.msg == entry.msg) {
+                let keys = held
+                    .finally_absent_keys
+                    .intersection(&entry.finally_absent_keys)
+                    .copied()
+                    .collect();
+                self.set_finally_absent_keys([(entry.msg, keys)]);
                 continue;
             }
             if entry.parent != self.pin() {
@@ -1175,6 +1181,42 @@ mod tests {
         assert_eq!(chain.pin(), msg(3));
         assert_eq!(chain.head_tip().unwrap().hash, more[2].header.hash);
         assert_head_is_the_fold(&chain);
+    }
+
+    #[test]
+    fn an_extension_adopts_judged_keys_for_a_held_entry() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let blocks = chain_of(2);
+        let signing = sequencer_stake_core::ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let key = SequencerKey::new(signing.verifying_key().to_bytes()).unwrap();
+        let mut trusted = entries_for(&blocks);
+        trusted[0].finally_absent_keys.insert(key);
+        chain.apply_extension(trusted);
+
+        chain.apply_extension(entries_for(&blocks));
+
+        assert!(
+            chain
+                .view()
+                .iter()
+                .all(|entry| entry.finally_absent_keys.is_empty())
+        );
+        assert_eq!(chain.view().len(), 2);
+    }
+
+    #[test]
+    fn an_extension_never_widens_the_keys_of_a_held_entry() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let blocks = chain_of(1);
+        chain.apply_extension(entries_for(&blocks));
+
+        let signing = sequencer_stake_core::ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let key = SequencerKey::new(signing.verifying_key().to_bytes()).unwrap();
+        let mut reported = entries_for(&blocks);
+        reported[0].finally_absent_keys.insert(key);
+        chain.apply_extension(reported);
+
+        assert!(chain.view()[0].finally_absent_keys.is_empty());
     }
 
     #[test]

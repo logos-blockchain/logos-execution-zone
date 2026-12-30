@@ -4,9 +4,7 @@ use kameo::actor::ActorRef;
 use sequencer_actors_common::SendErrorExt;
 use sequencer_bedrock_actor::{
     BedrockActorTrait,
-    protocol::{
-        ChannelId, Ed25519Key, Ed25519PublicKey, MsgId, PendingBlock, PublishOutcome, Slot,
-    },
+    protocol::{ChannelId, Ed25519Key, Ed25519PublicKey, MsgId, PublishOutcome, Slot},
 };
 use sequencer_core::{
     SequencerCore,
@@ -161,7 +159,16 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
             .map_err(SendErrorExt::flatten)?;
 
         if channel_exists {
-            Self::recover_pending_blocks(&mut chain, &storage_ref, pending_blocks).await?;
+            sequencer_core::recovery::recover_pending_blocks(
+                &mut chain,
+                &storage_ref,
+                &bedrock_pool_ref,
+                config.bedrock_config.channel_id,
+                &channel_signing_key.public_key(),
+                pending_blocks,
+            )
+            .await
+            .map_err(Error::SequencerStartFailed)?;
         } else {
             let holds_blocks = storage_ref
                 .ask(GetLast::<BlockRecord>::new())
@@ -257,20 +264,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> OnlineState<S,
             turn: Turn::new(is_our_turn),
             sequencer,
         })
-    }
-
-    /// Records the `pending_blocks` the store does not hold yet, so production chains on them.
-    async fn recover_pending_blocks(
-        chain: &mut ChainState,
-        storage_ref: &ActorRef<S>,
-        pending_blocks: Vec<PendingBlock>,
-    ) -> Result<()> {
-        for PendingBlock { block, outcome } in pending_blocks {
-            sequencer_core::record_published_block(chain, storage_ref, outcome, block)
-                .await
-                .map_err(Error::SequencerStartFailed)?;
-        }
-        Ok(())
     }
 
     async fn create_channel_with_genesis(

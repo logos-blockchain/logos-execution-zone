@@ -17,7 +17,8 @@ use sequencer_bedrock_actor::{
     mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
     protocol::{
         ChannelEntry, ChannelEvent, ChannelEventKind, ChannelId, ChannelUpdate, DepositInfo,
-        FollowStart, L1Order, MsgId, PendingBlock, PublishOutcome, Slot, ViewChange,
+        Ed25519Key, Ed25519PublicKey, FollowStart, L1Order, MsgId, PendingBlock, PublishOutcome,
+        Slot, ViewChange,
     },
 };
 use sequencer_core::{config::SequencerConfig, storage::blocks::BlockEventsRecord};
@@ -166,6 +167,32 @@ fn stored_ids(store: &SharedStore) -> Vec<BlockId> {
         .iter()
         .map(|block| block.header.block_id)
         .collect()
+}
+
+fn own_key(config: &SequencerConfig) -> Ed25519PublicKey {
+    sequencer_core::load_or_create_signing_key(
+        &config.home.join(sequencer_core::CHANNEL_SIGNING_KEY_FILE),
+    )
+    .expect("the node's key loads")
+    .public_key()
+}
+
+fn pending(
+    block: Option<&Block>,
+    msg: MsgId,
+    parent: MsgId,
+    signer: Option<Ed25519PublicKey>,
+) -> PendingBlock {
+    PendingBlock {
+        block: block.cloned(),
+        outcome: PublishOutcome {
+            this_msg: msg,
+            parent,
+            released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
+        },
+        signer,
+    }
 }
 
 #[test]
@@ -1058,15 +1085,12 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
     let [genesis, block2] = <[Block; 2]>::try_from(stored_blocks(&store.values()))
         .expect("genesis and block 2 are stored");
     *store.lock() = store_before_publish;
-    channel.lock().pending_blocks = vec![PendingBlock {
-        block: block2.clone(),
-        outcome: PublishOutcome {
-            this_msg: mock_msg_of(&block2),
-            parent: mock_msg_of(&genesis),
-            released_notes: Vec::new(),
-            pinned_notes: Vec::new(),
-        },
-    }];
+    channel.lock().pending_blocks = vec![pending(
+        Some(&block2),
+        mock_msg_of(&block2),
+        mock_msg_of(&genesis),
+        Some(own_key(&config)),
+    )];
 
     let executor = start(&config, &store, &channel).await?;
     replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
@@ -1095,6 +1119,105 @@ async fn a_restart_recovers_a_published_block_the_store_lost() -> Result<()> {
 }
 
 #[test]
+async fn a_restart_recovers_pending_blocks_handed_child_first() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let store = SharedStore::default();
+    let channel = CannedChannel::absent().share();
+
+    let store_before_publish = {
+        let executor = start(&config, &store, &channel).await?;
+        let store_before_publish = store.lock().clone();
+        executor.ask(ProduceBlock).await?;
+        executor.ask(ProduceBlock).await?;
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+        store_before_publish
+    };
+    let [genesis, block2, block3] = <[Block; 3]>::try_from(stored_blocks(&store.values()))
+        .expect("genesis and blocks 2 and 3 are stored");
+    *store.lock() = store_before_publish;
+    let key = Some(own_key(&config));
+    channel.lock().pending_blocks = vec![
+        pending(
+            Some(&block3),
+            mock_msg_of(&block3),
+            mock_msg_of(&block2),
+            key,
+        ),
+        pending(
+            Some(&block2),
+            mock_msg_of(&block2),
+            mock_msg_of(&genesis),
+            key,
+        ),
+    ];
+
+    let executor = start(&config, &store, &channel).await?;
+    replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
+    assert_eq!(
+        stored_ids(&store),
+        [1, 2, 3],
+        "blocks 2 and 3 must be recovered"
+    );
+
+    executor.ask(ProduceBlock).await?;
+    let block4 = stored_blocks(&store.values())
+        .pop()
+        .expect("block 4 is stored");
+    assert_eq!(block4.header.block_id, 4);
+    assert_eq!(block4.header.prev_block_hash, block3.header.hash);
+    Ok(())
+}
+
+#[test]
+async fn a_restart_walks_through_foreign_entries() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let store = SharedStore::default();
+    let channel = CannedChannel::absent().share();
+
+    let store_before_publish = {
+        let executor = start(&config, &store, &channel).await?;
+        let store_before_publish = store.lock().clone();
+        executor.ask(ProduceBlock).await?;
+        executor.ask(ProduceBlock).await?;
+        executor.stop_gracefully().await?;
+        executor.wait_for_shutdown().await;
+        store_before_publish
+    };
+    let [genesis, block2, block3] = <[Block; 3]>::try_from(stored_blocks(&store.values()))
+        .expect("genesis and blocks 2 and 3 are stored");
+    *store.lock() = store_before_publish;
+    let peer = Some(Ed25519Key::from_bytes(&[9; 32]).public_key());
+    let missed_turn = MsgId::from([7; 32]);
+    channel.lock().pending_blocks = vec![
+        pending(
+            Some(&block3),
+            mock_msg_of(&block3),
+            mock_msg_of(&block2),
+            Some(own_key(&config)),
+        ),
+        pending(None, missed_turn, mock_msg_of(&genesis), peer),
+        pending(Some(&block2), mock_msg_of(&block2), missed_turn, peer),
+    ];
+
+    let executor = start(&config, &store, &channel).await?;
+    replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
+    assert_eq!(
+        stored_ids(&store),
+        [1, 2, 3],
+        "blocks 2 and 3 must be recovered"
+    );
+
+    executor.ask(ProduceBlock).await?;
+    let block4 = stored_blocks(&store.values())
+        .pop()
+        .expect("block 4 is stored");
+    assert_eq!(block4.header.block_id, 4);
+    assert_eq!(block4.header.prev_block_hash, block3.header.hash);
+    Ok(())
+}
+
+#[test]
 async fn a_restart_keeps_a_pending_block_the_store_holds() -> Result<()> {
     let (config, _home) = sequencer_config();
     let store = SharedStore::default();
@@ -1108,15 +1231,12 @@ async fn a_restart_keeps_a_pending_block_the_store_holds() -> Result<()> {
     }
     let [genesis, block2] = <[Block; 2]>::try_from(stored_blocks(&store.values()))
         .expect("genesis and block 2 are stored");
-    channel.lock().pending_blocks = vec![PendingBlock {
-        block: block2.clone(),
-        outcome: PublishOutcome {
-            this_msg: mock_msg_of(&block2),
-            parent: mock_msg_of(&genesis),
-            released_notes: Vec::new(),
-            pinned_notes: Vec::new(),
-        },
-    }];
+    channel.lock().pending_blocks = vec![pending(
+        Some(&block2),
+        mock_msg_of(&block2),
+        mock_msg_of(&genesis),
+        Some(own_key(&config)),
+    )];
 
     let executor = start(&config, &store, &channel).await?;
     replay(&config, &executor, std::slice::from_ref(&genesis)).await?;
