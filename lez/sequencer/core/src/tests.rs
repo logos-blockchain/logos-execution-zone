@@ -48,7 +48,7 @@ use logos_blockchain_zone_sdk::{
     sequencer::DepositInfo,
 };
 use sequencer_bedrock_actor::{
-    mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
+    mock::{CannedChannel, MockBedrockActor, RemovalEvidence, SharedChannel, mock_msg_of},
     protocol::{ChannelUpdate, L1Order, LiveChannelConfig, PublishOutcome, ViewChange},
 };
 use sequencer_channel_signing_actor::ChannelSigningActor;
@@ -93,6 +93,9 @@ const SCHEMA: Schema = Schema::merge(&[storage::SCHEMA, sequencer_slasher_actor:
 /// always matches what's actually on disk.
 /// A final L1 position before any entry a test finalizes.
 const EARLY: L1Order = L1Order { slot: 0, index: 0 };
+
+/// Longer than the pause between two reads of a verdict.
+const TWO_VERDICT_READS: Duration = Duration::from_millis(2500);
 
 /// The genesis block a test store is seeded with, with its events and state.
 #[derive(Writes)]
@@ -322,6 +325,7 @@ async fn start_sequencer_bare_on(
         storage_ref,
         bedrock_pool_ref,
         PubSub::spawn(PubSub::new(DeliveryStrategy::Guaranteed)),
+        PubSub::spawn(PubSub::new(DeliveryStrategy::BestEffort)),
         slasher_ref,
         channel_signer,
     )
@@ -864,6 +868,131 @@ async fn the_builder_orders_by_tip_without_breaking_a_nonce_sequence() {
     };
     assert!(position(&bob) < position(&alice_first));
     assert!(position(&alice_first) < position(&alice_second));
+}
+
+#[tokio::test]
+async fn an_evicted_or_expired_transaction_is_dropped_from_the_gossip_seen_cache() {
+    let config = SequencerConfig {
+        mempool_max_size: 1,
+        mempool_ttl: Duration::ZERO,
+        ..setup_sequencer_config()
+    };
+    let mut sequencer = start_sequencer(config).await;
+    let mut next_drop = subscribe_to_drops(&sequencer).await;
+
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let transfer = |from: usize, tip: u64| {
+        let (from_id, to_id) = (accounts[from].account_id, accounts[1 - from].account_id);
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
+            from_id,
+            0,
+            to_id,
+            1,
+            &TestSigner::from(&accounts[from].secret),
+            FeeDeclaration::new(from_id, 2_000_000, tip, u128::MAX >> 1),
+        )
+    };
+    let (cheap, rich) = (transfer(0, 0), transfer(1, 5));
+
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, cheap.clone())
+        .unwrap();
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, rich.clone())
+        .unwrap();
+    assert_eq!(next_drop().await, vec![cheap.hash()]);
+
+    sequencer.expire_mempool();
+    assert_eq!(next_drop().await, vec![rich.hash()]);
+}
+
+#[tokio::test]
+async fn a_replaced_or_unfundable_transaction_is_dropped_from_the_gossip_seen_cache() {
+    let mut sequencer = start_sequencer(setup_sequencer_config()).await;
+    let mut next_drop = subscribe_to_drops(&sequencer).await;
+
+    let zone = head_zone(&sequencer).await;
+    let accounts = initial_pub_accounts_private_keys();
+    let transfer = |from: usize, payer: usize, tip: u64| {
+        let (from_id, to_id) = (accounts[from].account_id, accounts[1 - from].account_id);
+        common::test_utils::create_transaction_native_token_transfer_with_fees_in(
+            &zone,
+            from_id,
+            0,
+            to_id,
+            1,
+            &TestSigner::from(&accounts[from].secret),
+            FeeDeclaration::new(accounts[payer].account_id, 2_000_000, tip, u128::MAX >> 1),
+        )
+    };
+
+    // An orphan given back at a pending tx's nonce replaces it.
+    let pending = transfer(0, 0, 0);
+    sequencer
+        .admit_to_mempool(TransactionOrigin::User, pending.clone())
+        .unwrap();
+    sequencer.give_back(TransactionOrigin::User, transfer(0, 0, 1));
+    assert_eq!(next_drop().await, vec![pending.hash()]);
+
+    // Paid by an account that did not sign it, so the build's fee screen drops it.
+    let unfundable = transfer(1, 0, 0);
+    sequencer
+        .mempool
+        .insert((TransactionOrigin::User, unfundable.clone()))
+        .unwrap();
+    sequencer.run_production_turn().await.unwrap();
+    assert_eq!(next_drop().await, vec![unfundable.hash()]);
+}
+
+/// Subscribes to the hashes the sequencer tells gossip to forget; each call of the returned
+/// closure waits for the next batch.
+async fn subscribe_to_drops(
+    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+) -> impl AsyncFnMut() -> Vec<HashType> + use<> {
+    /// Forwards every [`crate::MempoolDropped`] into a channel the test can assert on; stands in
+    /// for the gossip actor.
+    struct DroppedSink(tokio::sync::mpsc::UnboundedSender<Vec<HashType>>);
+
+    impl kameo::Actor for DroppedSink {
+        type Args = Self;
+        type Error = std::convert::Infallible;
+
+        async fn on_start(
+            args: Self::Args,
+            _actor_ref: kameo::actor::ActorRef<Self>,
+        ) -> Result<Self, Self::Error> {
+            Ok(args)
+        }
+    }
+
+    impl kameo::message::Message<crate::MempoolDropped> for DroppedSink {
+        type Reply = ();
+
+        async fn handle(
+            &mut self,
+            crate::MempoolDropped(hashes): crate::MempoolDropped,
+            _ctx: &mut kameo::message::Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            _ = self.0.send(hashes);
+        }
+    }
+
+    let (sink_tx, mut sink_rx) = tokio::sync::mpsc::unbounded_channel();
+    sequencer
+        .mempool_dropped_pubsub_ref
+        .ask(kameo_actors::pubsub::Subscribe(DroppedSink::spawn(
+            DroppedSink(sink_tx),
+        )))
+        .await
+        .unwrap();
+    async move || {
+        tokio::time::timeout(Duration::from_secs(5), sink_rx.recv())
+            .await
+            .expect("the pubsub should deliver the dropped hashes")
+            .expect("the sink stays subscribed")
+    }
 }
 
 #[test]
@@ -6685,7 +6814,10 @@ async fn a_submitted_stake_is_included_only_when_it_pays_its_fee() {
         )
     };
 
-    assert!(apply(fee_less).unwrap().is_none());
+    assert_eq!(
+        apply(fee_less).unwrap().err(),
+        Some(crate::Skipped::FeeScreen)
+    );
     let receipt = apply(paying)
         .unwrap()
         .expect("a fee-paying stake is included");
@@ -6727,9 +6859,15 @@ async fn a_submitted_fee_exempt_stake_release_is_dropped_by_the_builder() {
         )
     };
 
-    assert!(apply(TransactionOrigin::User).unwrap().is_none());
-    assert!(apply(TransactionOrigin::Gossip).unwrap().is_none());
-    assert!(apply(TransactionOrigin::Sequencer).unwrap().is_some());
+    assert_eq!(
+        apply(TransactionOrigin::User).unwrap().err(),
+        Some(crate::Skipped::Invalid)
+    );
+    assert_eq!(
+        apply(TransactionOrigin::Gossip).unwrap().err(),
+        Some(crate::Skipped::Invalid)
+    );
+    assert!(apply(TransactionOrigin::Sequencer).unwrap().is_ok());
 }
 
 #[tokio::test]
@@ -6816,6 +6954,656 @@ async fn a_held_block_finalized_by_its_child_is_judged_from_final_blocks() {
     assert!(
         final_tip.is_none_or(|tip| tip.block_id < releasing),
         "the releasing block should not reach the final tier"
+    );
+}
+
+/// A sequencer with `seed`'s whole stake pending release, and a block releasing it.
+async fn a_built_full_exit(
+    channel: SharedChannel,
+    seed: u8,
+) -> (
+    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    Block,
+) {
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel).await;
+    let bootstrap = sequencer.chain().lock().await.view().to_vec();
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            finalized: bootstrap,
+            ..empty_channel_update()
+        })
+        .await;
+    set_up_a_full_exit(&sequencer, seed).await;
+    let block = sequencer.build_block_from_mempool().await.unwrap().block;
+    assert!(
+        chain_state::full_stake_releases::finalize_unstake_keys(&block)
+            .contains(&test_sequencer_key(seed))
+    );
+    (sequencer, block)
+}
+
+#[tokio::test]
+async fn a_recovered_peer_release_is_judged() {
+    let leaving = test_sequencer_key(0x46);
+    let channel = CannedChannel::empty().share();
+    let (sequencer, block) = a_built_full_exit(channel.clone(), 0x46).await;
+    channel.serve(CannedChannel {
+        pending_removals: [leaving].into(),
+        ..CannedChannel::empty()
+    });
+
+    let chain = sequencer.chain();
+    let mut chain = chain.lock().await;
+    let head_before = chain.head_tip();
+    let msg = MsgId::from([0x77; 32]);
+    let peer_block = sequencer_bedrock_actor::protocol::PendingBlock {
+        block: Some(block),
+        outcome: PublishOutcome {
+            this_msg: msg,
+            parent: chain.pin(),
+            released_notes: Vec::new(),
+            pinned_notes: Vec::new(),
+        },
+        signer: Some(Ed25519Key::from_bytes(&[9; 32]).public_key()),
+    };
+    crate::recovery::recover_pending_blocks(
+        &mut chain,
+        &sequencer.storage_ref,
+        &sequencer.bedrock_pool_ref,
+        sequencer.channel_id,
+        &sequencer.channel_signing_key.public_key(),
+        vec![peer_block],
+    )
+    .await
+    .unwrap();
+
+    let held = chain.view().last().expect("the peer's block is held");
+    assert_eq!(held.msg, msg);
+    assert!(held.finally_absent_keys.is_empty());
+    assert_eq!(chain.head_tip(), head_before, "the release must not apply");
+}
+
+/// Whether the store holds a withdrawal intent for `note`.
+async fn holds_withdrawal_intent(
+    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    note: &NoteId,
+) -> bool {
+    sequencer
+        .storage_ref
+        .ask(Get::<crate::storage::bridge::PendingWithdrawalRecord>::new(
+            crate::withdrawal_reconciliation_key(note),
+        ))
+        .await
+        .unwrap()
+        .is_some()
+}
+
+#[tokio::test]
+async fn only_a_recovered_block_of_ours_raises_withdrawal_intents() {
+    let mut sequencer =
+        start_sequencer_on(setup_sequencer_config(), CannedChannel::empty().share()).await;
+    let block = sequencer.build_block_from_mempool().await.unwrap().block;
+    let (peer_note, own_note) = (channel_note(1), channel_note(2));
+    let chain = sequencer.chain();
+    let mut chain = chain.lock().await;
+    let (peer_msg, own_msg) = (MsgId::from([0x71; 32]), MsgId::from([0x72; 32]));
+    let pending = |msg, parent, note, signer| sequencer_bedrock_actor::protocol::PendingBlock {
+        block: Some(block.clone()),
+        outcome: PublishOutcome {
+            this_msg: msg,
+            parent,
+            released_notes: vec![note],
+            pinned_notes: Vec::new(),
+        },
+        signer: Some(signer),
+    };
+    let own_key = sequencer.channel_signing_key.public_key();
+    let recovered = vec![
+        pending(own_msg, peer_msg, own_note, own_key),
+        pending(
+            peer_msg,
+            chain.pin(),
+            peer_note,
+            Ed25519Key::from_bytes(&[9; 32]).public_key(),
+        ),
+    ];
+    crate::recovery::recover_pending_blocks(
+        &mut chain,
+        &sequencer.storage_ref,
+        &sequencer.bedrock_pool_ref,
+        sequencer.channel_id,
+        &own_key,
+        recovered,
+    )
+    .await
+    .unwrap();
+    drop(chain);
+
+    assert!(holds_withdrawal_intent(&sequencer, &own_note).await);
+    assert!(!holds_withdrawal_intent(&sequencer, &peer_note).await);
+}
+
+#[tokio::test]
+async fn a_re_reported_release_refolds_with_judged_keys() {
+    let leaving = test_sequencer_key(0x46);
+    let (sequencer, block) = a_built_full_exit(CannedChannel::empty().share(), 0x46).await;
+    let chain = sequencer.chain();
+    let mut chain = chain.lock().await;
+    let head_before = chain.head_tip();
+    let outcome = PublishOutcome {
+        this_msg: mock_msg_of(&block),
+        parent: chain.pin(),
+        released_notes: Vec::new(),
+        pinned_notes: Vec::new(),
+    };
+    let mut reported = entry_of(&block, outcome.parent);
+    crate::record_published_block(
+        &mut chain,
+        &sequencer.storage_ref,
+        outcome,
+        block,
+        [leaving].into(),
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        chain.head_tip(),
+        head_before,
+        "trusted, the release applies"
+    );
+
+    reported.finally_absent_keys = BTreeSet::new();
+    chain.apply_extension(vec![reported]);
+
+    assert!(chain.view()[0].finally_absent_keys.is_empty());
+    assert_eq!(
+        chain.head_tip(),
+        head_before,
+        "judged, the release does not"
+    );
+}
+
+/// A sequencer over a final bootstrap, with the entry of a block it produced that releases a full
+/// stake and is not final yet, and no L1 evidence for any release.
+async fn sequencer_holding_a_release() -> (
+    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    SharedChannel,
+    ChannelEntry,
+) {
+    let channel = CannedChannel::empty().share();
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
+    let bootstrap = sequencer.chain().lock().await.view().to_vec();
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            finalized: bootstrap,
+            ..empty_channel_update()
+        })
+        .await;
+    set_up_a_full_exit(&sequencer, 0x46).await;
+    let releasing = sequencer.run_production_turn().await.unwrap();
+    let block = block_at(&sequencer, releasing).await.unwrap();
+    assert!(
+        chain_state::full_stake_releases::finalize_unstake_keys(&block)
+            .contains(&test_sequencer_key(0x46))
+    );
+    let entry = finalized_as_held(&sequencer.chain(), &block).await;
+    channel.set_removal_evidence(RemovalEvidence::Missing);
+    (sequencer, channel, entry)
+}
+
+async fn final_height(
+    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+) -> Option<u64> {
+    let tip = sequencer.chain().lock().await.final_tip();
+    tip.map(|tip| tip.block_id)
+}
+
+/// Whether `update` is taken in while L1 has no evidence for a release.
+async fn is_taken_in(
+    sequencer: &mut SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    update: &ChannelUpdate,
+) -> bool {
+    tokio::time::timeout(TWO_VERDICT_READS, sequencer.on_channel_update(update))
+        .await
+        .is_ok()
+}
+
+fn finalizing(entries: Vec<ChannelEntry>) -> ChannelUpdate {
+    ChannelUpdate {
+        finalized: entries,
+        ..empty_channel_update()
+    }
+}
+
+#[tokio::test]
+async fn a_final_release_waits_for_missing_evidence_then_applies() {
+    let (mut sequencer, channel, entry) = sequencer_holding_a_release().await;
+    let block_id = entry.block.as_ref().unwrap().header.block_id;
+    let before = final_height(&sequencer).await;
+    let chain = sequencer.chain();
+    let update = finalizing(vec![entry]);
+
+    tokio::join!(sequencer.on_channel_update(&update), async {
+        tokio::time::sleep(TWO_VERDICT_READS).await;
+        assert!(channel.removal_reads() > 1, "the evidence is read again");
+        assert_eq!(
+            chain.lock().await.final_tip().map(|tip| tip.block_id),
+            before,
+            "neither applied nor refused without evidence"
+        );
+        channel.set_removal_evidence(RemovalEvidence::Served);
+    });
+
+    assert_eq!(final_height(&sequencer).await, Some(block_id));
+}
+
+#[tokio::test]
+async fn a_final_release_waits_for_missing_evidence_then_is_refused() {
+    let (mut sequencer, channel, entry) = sequencer_holding_a_release().await;
+    let before = final_height(&sequencer).await;
+    let update = finalizing(vec![entry]);
+
+    tokio::join!(sequencer.on_channel_update(&update), async {
+        tokio::time::sleep(TWO_VERDICT_READS).await;
+        channel.serve(CannedChannel {
+            pending_removals: [test_sequencer_key(0x46)].into(),
+            ..CannedChannel::empty()
+        });
+    });
+
+    assert_eq!(final_height(&sequencer).await, before);
+}
+
+#[tokio::test]
+async fn a_duplicate_final_release_needs_no_evidence() {
+    let (mut sequencer, channel, entry) = sequencer_holding_a_release().await;
+    let block_id = entry.block.as_ref().unwrap().header.block_id;
+    channel.set_removal_evidence(RemovalEvidence::Served);
+    sequencer
+        .on_channel_update(&finalizing(vec![entry.clone()]))
+        .await;
+    assert_eq!(final_height(&sequencer).await, Some(block_id));
+    channel.set_removal_evidence(RemovalEvidence::Missing);
+    let mut next = entry.clone();
+    next.msg = MsgId::from([0xd1; 32]);
+    next.parent = entry.msg;
+
+    for duplicate in [entry, next] {
+        assert!(is_taken_in(&mut sequencer, &finalizing(vec![duplicate])).await);
+        assert_eq!(final_height(&sequencer).await, Some(block_id));
+    }
+}
+
+#[tokio::test]
+async fn an_invalid_final_release_needs_no_evidence() {
+    let (mut sequencer, _channel, entry) = sequencer_holding_a_release().await;
+    let before = final_height(&sequencer).await;
+    let valid = entry.block.clone().unwrap();
+    // Misplaced, then one whose hash is right over a body that does not apply.
+    let mut misplaced = valid.clone();
+    misplaced.header.prev_block_hash = HashType([7; 32]);
+    let mut unfunded = valid.clone();
+    let release = unfunded
+        .body
+        .transactions
+        .iter()
+        .find(|tx| chain_state::full_stake_releases::finalize_unstake_key(tx).is_some())
+        .cloned()
+        .unwrap();
+    unfunded.body.transactions.insert(0, release);
+    unfunded.header.hash = unfunded.recompute_hash();
+
+    let mut parent = entry.parent;
+    for (n, block) in [misplaced, unfunded].into_iter().enumerate() {
+        let msg = MsgId::from([0xe0 + u8::try_from(n).unwrap(); 32]);
+        let invalid = ChannelEntry {
+            msg,
+            parent,
+            block: Some(block),
+            ..entry.clone()
+        };
+        assert!(
+            is_taken_in(&mut sequencer, &finalizing(vec![invalid])).await,
+            "invalid release {n} should not wait for evidence"
+        );
+        assert_eq!(final_height(&sequencer).await, before);
+        assert_eq!(sequencer.chain().lock().await.final_msg(), msg);
+        parent = msg;
+    }
+}
+
+#[tokio::test]
+async fn a_release_final_off_the_lineage_needs_no_evidence() {
+    let (mut sequencer, _channel, entry) = sequencer_holding_a_release().await;
+    let before = final_height(&sequencer).await;
+    let stray = ChannelEntry {
+        msg: MsgId::from([0xd2; 32]),
+        parent: MsgId::from([0xd3; 32]),
+        ..entry
+    };
+
+    assert!(is_taken_in(&mut sequencer, &finalizing(vec![stray])).await);
+    assert_eq!(final_height(&sequencer).await, before);
+}
+
+#[tokio::test]
+async fn view_entries_that_cannot_extend_the_head_need_no_evidence() {
+    let (mut sequencer, _channel, entry) = sequencer_holding_a_release().await;
+    let head = sequencer.chain().lock().await.head_tip().unwrap();
+    // Its block is in the head already.
+    let duplicate = ChannelEntry {
+        msg: MsgId::from([0xd4; 32]),
+        parent: entry.msg,
+        ..entry
+    };
+
+    // Held once taken in, it still does not.
+    for view in [vec![duplicate.clone()], vec![duplicate]] {
+        let update = ChannelUpdate {
+            view: ViewChange::Extension(view),
+            ..empty_channel_update()
+        };
+        assert!(is_taken_in(&mut sequencer, &update).await);
+        assert_eq!(
+            sequencer.chain().lock().await.head_tip().unwrap().block_id,
+            head.block_id
+        );
+    }
+}
+
+/// Reporting a held release again can only take its block out of the head, which L1 decides.
+#[tokio::test]
+async fn a_held_release_reported_again_waits_for_missing_evidence_then_is_judged() {
+    for is_final in [true, false] {
+        let (mut sequencer, channel, entry) = sequencer_holding_a_release().await;
+        let release = entry.block.as_ref().unwrap().header.block_id;
+        let update = ChannelUpdate {
+            view: ViewChange::Extension(vec![entry]),
+            ..empty_channel_update()
+        };
+        let chain = sequencer.chain();
+
+        tokio::join!(sequencer.on_channel_update(&update), async {
+            tokio::time::sleep(TWO_VERDICT_READS).await;
+            assert!(channel.removal_reads() > 1, "the evidence is read again");
+            let head = chain.lock().await.head_tip().unwrap();
+            assert_eq!(head.block_id, release, "kept without evidence");
+            channel.serve(CannedChannel {
+                pending_removals: (!is_final)
+                    .then(|| test_sequencer_key(0x46))
+                    .into_iter()
+                    .collect(),
+                ..CannedChannel::empty()
+            });
+        });
+
+        let head = chain.lock().await.head_tip().unwrap();
+        assert_eq!(head.block_id == release, is_final, "final: {is_final}");
+    }
+}
+
+/// A sequencer over a final bootstrap, with a block it built that mints an observed deposit and
+/// releases a full stake, on the pin it was built on.
+async fn a_built_mint_and_release() -> (
+    SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    SharedChannel,
+    DepositInfo,
+    ChannelEntry,
+) {
+    let note = channel_note(1);
+    let canned = || CannedChannel {
+        channel_notes: HashSet::from([note]),
+        ..CannedChannel::empty()
+    };
+    let channel = canned().share();
+    let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
+    let bootstrap = sequencer.chain().lock().await.view().to_vec();
+    sequencer
+        .on_channel_update(&ChannelUpdate {
+            finalized: bootstrap,
+            ..empty_channel_update()
+        })
+        .await;
+    set_up_a_full_exit(&sequencer, 0x46).await;
+    let deposit = deposit_info([0x5d; 32], 5, &[note]);
+    sequencer
+        .on_observed_deposits(std::slice::from_ref(&deposit))
+        .await;
+    let block = sequencer.build_block_from_mempool().await.unwrap().block;
+    assert_eq!(mint_count(&block, [0x5d; 32], 5), 1);
+    assert!(
+        chain_state::full_stake_releases::finalize_unstake_keys(&block)
+            .contains(&test_sequencer_key(0x46))
+    );
+    let entry = entry_of(&block, sequencer.chain().lock().await.pin());
+    (sequencer, channel, deposit, entry)
+}
+
+/// Whether the head holds the block of `entry`.
+async fn heads(
+    sequencer: &SequencerCore<StorageActor, MockBedrockActor, SlasherActor<StorageActor>>,
+    entry: &ChannelEntry,
+) -> bool {
+    let hash = entry.block.as_ref().unwrap().header.hash;
+    let chain = sequencer.chain();
+    let chain = chain.lock().await;
+    chain.head_blocks().any(|block| block.header.hash == hash)
+}
+
+fn extending(entries: Vec<ChannelEntry>) -> ChannelUpdate {
+    ChannelUpdate {
+        view: ViewChange::Extension(entries),
+        ..empty_channel_update()
+    }
+}
+
+fn pending_removals(channel: &SharedChannel, seeds: &[u8]) {
+    channel.serve(CannedChannel {
+        channel_notes: HashSet::from([channel_note(1)]),
+        pending_removals: seeds.iter().map(|&seed| test_sequencer_key(seed)).collect(),
+        ..CannedChannel::empty()
+    });
+}
+
+/// A release out of the head when it is reported again is applied by a later deposit only as L1
+/// judged it, not as it was trusted at publish.
+#[tokio::test]
+async fn a_deposit_applies_a_held_release_only_as_judged() {
+    for is_final in [true, false] {
+        let (mut sequencer, channel, deposit, entry) = a_built_mint_and_release().await;
+        // A reorg drops the deposit between the build and the record of the publish.
+        sequencer.observed_deposits.clear();
+        {
+            let chain = sequencer.chain();
+            let mut chain = chain.lock().await;
+            chain.retain_unfinal_l1_deposits(|_| false);
+            let outcome = PublishOutcome {
+                this_msg: entry.msg,
+                parent: entry.parent,
+                released_notes: Vec::new(),
+                pinned_notes: vec![channel_note(1)],
+            };
+            crate::record_published_block(
+                &mut chain,
+                &sequencer.storage_ref,
+                outcome,
+                entry.block.clone().unwrap(),
+                [test_sequencer_key(0x46)].into(),
+            )
+            .await
+            .unwrap();
+        }
+        assert!(!heads(&sequencer, &entry).await, "its mint is not backed");
+        pending_removals(&channel, if is_final { &[] } else { &[0x46] });
+        sequencer
+            .on_channel_update(&extending(vec![entry.clone()]))
+            .await;
+
+        sequencer.on_observed_deposits(&[deposit]).await;
+
+        assert_eq!(
+            heads(&sequencer, &entry).await,
+            is_final,
+            "final: {is_final}"
+        );
+    }
+}
+
+/// A peer's release seen before the deposit its block mints is final enters the head with it.
+#[tokio::test]
+async fn a_release_reported_before_its_deposit_is_final_enters_the_head_once_it_is() {
+    for is_final in [true, false] {
+        let (mut sequencer, channel, deposit, entry) = a_built_mint_and_release().await;
+        pending_removals(&channel, if is_final { &[] } else { &[0x46] });
+        sequencer
+            .on_channel_update(&extending(vec![entry.clone()]))
+            .await;
+        assert!(!heads(&sequencer, &entry).await, "its mint is not backed");
+
+        sequencer
+            .on_channel_update(&ChannelUpdate {
+                deposits: vec![(EARLY, deposit)],
+                ..empty_channel_update()
+            })
+            .await;
+
+        assert_eq!(
+            heads(&sequencer, &entry).await,
+            is_final,
+            "final: {is_final}"
+        );
+    }
+}
+
+/// A release whose parent leaves the head and comes back, once final, comes back only as judged.
+#[tokio::test]
+async fn a_release_follows_its_parent_back_into_the_head_only_as_judged() {
+    for is_final in [true, false] {
+        let channel = CannedChannel::empty().share();
+        let mut sequencer = start_sequencer_on(setup_sequencer_config(), channel.clone()).await;
+        let bootstrap = sequencer.chain().lock().await.view().to_vec();
+        sequencer
+            .on_channel_update(&ChannelUpdate {
+                finalized: bootstrap,
+                ..empty_channel_update()
+            })
+            .await;
+        let mut entries = Vec::new();
+        set_up_a_full_exit(&sequencer, 0x46).await;
+        set_up_a_full_exit(&sequencer, 0x47).await;
+        // The parent releases the first key, the child the second.
+        for not_yet in [&[0x47][..], &[]] {
+            pending_removals(&channel, not_yet);
+            let id = sequencer.run_production_turn().await.unwrap();
+            let block = block_at(&sequencer, id).await.unwrap();
+            entries.push(finalized_as_held(&sequencer.chain(), &block).await);
+        }
+        let [parent, child] = <[ChannelEntry; 2]>::try_from(entries).unwrap();
+        let releases = |entry: &ChannelEntry| {
+            chain_state::full_stake_releases::finalize_unstake_keys(entry.block.as_ref().unwrap())
+        };
+        assert_eq!(releases(&parent), [test_sequencer_key(0x46)].into());
+        assert_eq!(releases(&child), [test_sequencer_key(0x47)].into());
+        assert!(heads(&sequencer, &child).await);
+
+        // The parent's removal is not final where it is judged now.
+        let child_pending: &[u8] = if is_final { &[] } else { &[0x47] };
+        pending_removals(&channel, &[&[0x46], child_pending].concat());
+        sequencer
+            .on_channel_update(&extending(vec![parent.clone(), child.clone()]))
+            .await;
+        assert!(!heads(&sequencer, &parent).await);
+        assert!(!heads(&sequencer, &child).await);
+
+        // It is where the parent becomes final.
+        pending_removals(&channel, child_pending);
+        sequencer.on_channel_update(&finalizing(vec![parent])).await;
+
+        assert_eq!(
+            heads(&sequencer, &child).await,
+            is_final,
+            "final: {is_final}"
+        );
+    }
+}
+
+/// Missing evidence neither holds up a release that can't enter the head yet nor lets it in later.
+#[tokio::test]
+async fn a_release_reported_before_its_deposit_is_final_needs_evidence_to_enter_the_head() {
+    let (mut sequencer, channel, deposit, entry) = a_built_mint_and_release().await;
+    channel.set_removal_evidence(RemovalEvidence::Missing);
+    let reads = channel.removal_reads();
+    assert!(is_taken_in(&mut sequencer, &extending(vec![entry.clone()])).await);
+    assert_eq!(
+        channel.removal_reads(),
+        reads.saturating_add(1),
+        "read once, not waited for"
+    );
+
+    let backing = ChannelUpdate {
+        deposits: vec![(EARLY, deposit)],
+        ..empty_channel_update()
+    };
+    assert!(is_taken_in(&mut sequencer, &backing).await);
+
+    assert!(!heads(&sequencer, &entry).await);
+}
+
+#[tokio::test]
+async fn a_view_release_waits_for_missing_evidence() {
+    let (mut sequencer, channel, entry) = sequencer_holding_a_release().await;
+    let block_id = entry.block.as_ref().unwrap().header.block_id;
+    let update = ChannelUpdate {
+        view: ViewChange::Conflict {
+            canonical: vec![entry.clone()],
+            orphaned: Vec::new(),
+        },
+        ..empty_channel_update()
+    };
+    let chain = sequencer.chain();
+
+    tokio::join!(sequencer.on_channel_update(&update), async {
+        tokio::time::sleep(TWO_VERDICT_READS).await;
+        assert!(channel.removal_reads() > 1, "the evidence is read again");
+        channel.set_removal_evidence(RemovalEvidence::Served);
+    });
+
+    let head = chain.lock().await.head_tip().unwrap();
+    assert_eq!(head.block_id, block_id);
+}
+
+/// A child finalizing the release along with it, a duplicate after it in the same update.
+#[tokio::test]
+async fn a_held_release_finalized_by_its_child_waits_for_missing_evidence() {
+    let (mut sequencer, channel, entry) = sequencer_holding_a_release().await;
+    let before = final_height(&sequencer).await;
+    let child_id = sequencer.run_production_turn().await.unwrap();
+    let child = block_at(&sequencer, child_id).await.unwrap();
+    let child = finalized_as_held(&sequencer.chain(), &child).await;
+    let duplicate = ChannelEntry {
+        msg: MsgId::from([0xd5; 32]),
+        parent: child.msg,
+        ..entry
+    };
+    let update = finalizing(vec![child, duplicate]);
+    let chain = sequencer.chain();
+    let reads = std::cell::Cell::new(0);
+
+    tokio::join!(sequencer.on_channel_update(&update), async {
+        tokio::time::sleep(TWO_VERDICT_READS).await;
+        assert_eq!(
+            chain.lock().await.final_tip().map(|tip| tip.block_id),
+            before
+        );
+        reads.set(channel.removal_reads());
+        channel.set_removal_evidence(RemovalEvidence::Served);
+    });
+
+    assert_eq!(final_height(&sequencer).await, Some(child_id));
+    assert_eq!(
+        channel.removal_reads(),
+        reads.get().saturating_add(1),
+        "only the held release is asked about"
     );
 }
 

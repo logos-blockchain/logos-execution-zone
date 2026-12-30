@@ -319,11 +319,13 @@ impl ShardingKey for PublishPin {
     }
 }
 
-/// A block of ours that zone-sdk holds as published, its inscription not finalized yet.
+/// A pending channel inscription, ours or a peer's.
 #[derive(Debug, Clone)]
 pub struct PendingBlock {
-    pub block: Block,
+    /// `None` for an empty or undecodable payload.
+    pub block: Option<Block>,
     pub outcome: PublishOutcome,
+    pub signer: Option<Ed25519PublicKey>,
 }
 
 /// Outcome of a publish operation.

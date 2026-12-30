@@ -38,6 +38,11 @@ impl<T> BoundedVecDeque<T> {
         std::mem::take(&mut self.items)
     }
 
+    /// Keeps only the elements `keep` returns true for, oldest first.
+    pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
+        self.items.retain(keep);
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.items.len()

@@ -122,6 +122,7 @@ struct StoredEntry {
 /// Each entry keeps the head it folded to, so a view that changes past an
 /// entry refolds from there rather than from `final_state`. The states share
 /// structure, so keeping one per entry costs only what each block changed.
+#[derive(Clone)]
 pub struct ChainState {
     final_state: V03State,
     final_tip: Option<Tip>,
@@ -143,6 +144,7 @@ pub struct ChainState {
 }
 
 /// The head after folding one view entry.
+#[derive(Clone)]
 struct Fold {
     state: V03State,
     tip: Option<Tip>,
@@ -321,6 +323,58 @@ impl ChainState {
         }
     }
 
+    /// Whether L1 decides if finalizing `entry` applies its block: it does only if the block may
+    /// release `released`.
+    ///
+    /// One already applied, not next, or invalid even with every release allowed is not decided by
+    /// L1.
+    #[must_use]
+    pub fn finalizing_depends_on_releases(
+        &self,
+        entry: &ChannelEntry,
+        released: &BTreeSet<SequencerKey>,
+    ) -> bool {
+        let applies = |finally_absent_keys: &BTreeSet<SequencerKey>| {
+            let outcome = self.clone().apply_finalized_at(
+                entry.msg,
+                entry.parent,
+                entry.block.as_ref(),
+                finally_absent_keys,
+                entry.final_order(),
+            );
+            matches!(outcome, Some(AcceptOutcome::Applied(_)))
+        };
+        !applies(&BTreeSet::new()) && applies(released)
+    }
+
+    /// Whether L1 decides if the head has the block of `entry` once the view has the entry, as
+    /// [`Self::finalizing_depends_on_releases`].
+    ///
+    /// It does for a held entry too when only the releases it holds keep its block in the head, as
+    /// [`Self::apply_extension`] narrows them.
+    #[must_use]
+    pub fn viewing_depends_on_releases(
+        &self,
+        entry: &ChannelEntry,
+        released: &BTreeSet<SequencerKey>,
+    ) -> bool {
+        if let Some(idx) = self.view.iter().position(|held| held.msg == entry.msg) {
+            return self.folds[idx].applied.is_some() && {
+                let mut without = self.clone();
+                without.set_finally_absent_keys([(entry.msg, BTreeSet::new())]);
+                without.folds[idx].applied.is_none()
+            };
+        }
+        let applies = |finally_absent_keys: &BTreeSet<SequencerKey>| {
+            let fold = self.fold_next(&ChannelEntry {
+                finally_absent_keys: finally_absent_keys.clone(),
+                ..entry.clone()
+            });
+            fold.applied.is_some()
+        };
+        !applies(&BTreeSet::new()) && applies(released)
+    }
+
     /// Records deposits seen on L1, refolding the view from the first entry that mints one that is
     /// new or just became final.
     pub fn record_l1_deposits(&mut self, deposits: impl IntoIterator<Item = L1DepositRecord>) {
@@ -437,8 +491,14 @@ impl ChainState {
     /// Entries that entered the view, on a channel update that dropped nothing.
     pub fn apply_extension(&mut self, adopted: Vec<ChannelEntry>) {
         for entry in adopted {
-            // The sdk re-reports held entries after a restart.
-            if self.view.iter().any(|held| held.msg == entry.msg) {
+            // Judged keys only narrow held ones, which may have been trusted at publish.
+            if let Some(held) = self.view.iter().find(|held| held.msg == entry.msg) {
+                let keys = held
+                    .finally_absent_keys
+                    .intersection(&entry.finally_absent_keys)
+                    .copied()
+                    .collect();
+                self.set_finally_absent_keys([(entry.msg, keys)]);
                 continue;
             }
             if entry.parent != self.pin() {
@@ -1175,6 +1235,42 @@ mod tests {
         assert_eq!(chain.pin(), msg(3));
         assert_eq!(chain.head_tip().unwrap().hash, more[2].header.hash);
         assert_head_is_the_fold(&chain);
+    }
+
+    #[test]
+    fn an_extension_adopts_judged_keys_for_a_held_entry() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let blocks = chain_of(2);
+        let signing = sequencer_stake_core::ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let key = SequencerKey::new(signing.verifying_key().to_bytes()).unwrap();
+        let mut trusted = entries_for(&blocks);
+        trusted[0].finally_absent_keys.insert(key);
+        chain.apply_extension(trusted);
+
+        chain.apply_extension(entries_for(&blocks));
+
+        assert!(
+            chain
+                .view()
+                .iter()
+                .all(|entry| entry.finally_absent_keys.is_empty())
+        );
+        assert_eq!(chain.view().len(), 2);
+    }
+
+    #[test]
+    fn an_extension_never_widens_the_keys_of_a_held_entry() {
+        let mut chain = ChainState::new(claimed_initial_state());
+        let blocks = chain_of(1);
+        chain.apply_extension(entries_for(&blocks));
+
+        let signing = sequencer_stake_core::ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let key = SequencerKey::new(signing.verifying_key().to_bytes()).unwrap();
+        let mut reported = entries_for(&blocks);
+        reported[0].finally_absent_keys.insert(key);
+        chain.apply_extension(reported);
+
+        assert!(chain.view()[0].finally_absent_keys.is_empty());
     }
 
     #[test]
