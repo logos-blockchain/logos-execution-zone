@@ -369,6 +369,13 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
                 ViewChange::Conflict { .. } => true,
             };
 
+        // A final deposit is minted from its store record from here on.
+        self.observed_deposits.retain(|observed_deposit| {
+            deposits
+                .iter()
+                .all(|(_, deposit)| deposit.op_id != observed_deposit.op_id)
+        });
+
         // Read off L1 before the lock is taken.
         let release_finality::JudgedUpdate {
             finalized,
@@ -378,6 +385,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             &self.bedrock_pool_ref,
             self.channel_id,
             &self.chain,
+            |chain| record_l1_deposits(chain, deposits, &self.observed_deposits),
             finalized,
             view,
         )
@@ -390,13 +398,6 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> SequencerCore<
             .iter()
             .map(|(_, deposit)| pending_deposit_event_record(deposit))
             .collect();
-        // A final deposit is minted from its store record from here on.
-        self.observed_deposits.retain(|observed_deposit| {
-            deposits
-                .iter()
-                .all(|(_, deposit)| deposit.op_id != observed_deposit.op_id)
-        });
-
         // A set, because a released note identifies its withdrawal outright: the
         // chain releases a note once, so a repeat here is a re-delivery, not a
         // second withdrawal.

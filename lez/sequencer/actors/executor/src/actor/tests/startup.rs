@@ -1,6 +1,6 @@
 //! Starting the executor: creating the channel, and restarting over a store it already holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use common::{Finality, block::Block, transaction::LeeTransaction};
@@ -14,7 +14,7 @@ use logos_blockchain_zone_sdk::core::{
     mantle::{TxHash, ledger::Inputs, ops::channel::deposit::Metadata},
 };
 use sequencer_bedrock_actor::{
-    mock::{CannedChannel, MockBedrockActor, SharedChannel, mock_msg_of},
+    mock::{CannedChannel, MockBedrockActor, RemovalEvidence, SharedChannel, mock_msg_of},
     protocol::{
         ChannelEntry, ChannelEvent, ChannelEventKind, ChannelId, ChannelUpdate, DepositInfo,
         Ed25519Key, Ed25519PublicKey, FollowStart, L1Order, MsgId, PendingBlock, PublishOutcome,
@@ -615,6 +615,52 @@ async fn finalizing_the_genesis_keeps_the_blocks_above_it_unfinalized() -> Resul
     );
     assert_eq!(final_height(&store), Some(1));
     assert_eq!(stored_view(&store), [mock_msg_of(&second)]);
+    Ok(())
+}
+
+/// History holding a full stake release that is misplaced whatever L1 shows is read on past it,
+/// though the node lacks the evidence for a verdict.
+#[test]
+async fn a_misplaced_release_in_the_history_needs_no_evidence() -> Result<()> {
+    let (config, _home) = sequencer_config();
+    let genesis = genesis();
+    let stake_config = lee::Actor::new(
+        system_accounts::sequencer_stake_config_account_id(),
+        programs::sequencer_stake_account_id(),
+    );
+    let key = Ed25519Key::from_bytes(&[0x46; 32]).public_key().to_bytes();
+    let message = lee::public_transaction::Message::try_new(
+        stake_config,
+        [(stake_config, lee::Authority::None)],
+        BTreeMap::new(),
+        sequencer_stake_core::Message::FinalizeUnstake {
+            sequencer_key: sequencer_stake_core::SequencerKey::new(key).unwrap(),
+        },
+    )?;
+    let witness_set = lee::public_transaction::WitnessSet::from_raw_parts(vec![]);
+    let release = LeeTransaction::Public(lee::PublicTransaction::new(message, witness_set));
+    let misplaced =
+        common::test_utils::produce_dummy_block(2, Some(common::HashType([9; 32])), vec![release]);
+    assert!(!chain_state::full_stake_releases::finalize_unstake_keys(&misplaced).is_empty());
+    let second = common::test_utils::produce_dummy_block(2, Some(genesis.header.hash), vec![]);
+    let channel = CannedChannel {
+        tip: Some(mock_msg_of(&second)),
+        removal_evidence: RemovalEvidence::Missing,
+        ..CannedChannel::empty()
+    }
+    .share();
+    let store = SharedStore::default();
+    let executor = start(&config, &store, &channel).await?;
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        replay(&config, &executor, &[genesis, misplaced, second]),
+    )
+    .await
+    .expect("no evidence should be waited for")?;
+
+    assert_eq!(final_height(&store), Some(2));
+    assert_eq!(channel.removal_reads(), 0);
     Ok(())
 }
 
