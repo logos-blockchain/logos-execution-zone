@@ -71,6 +71,12 @@ pub enum FfiOperationError {
     Unapplicable = 27,
     /// Invalid Hex string.
     InvalidHex = 28,
+    /// The sequencer is not online yet (still bootstrapping from its channel); retry later.
+    SequencerNotReady = 29,
+    /// The sequencer's reply decoded but contradicts itself or the protocol: a record for
+    /// another key, a block whose hash does not recompute, or one that breaks the block layout.
+    /// A security signal, not a transient failure.
+    InconsistentResponse = 30,
     /// Internal error (catch-all).
     InternalError = 99,
 }
