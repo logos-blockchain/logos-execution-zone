@@ -83,3 +83,13 @@ pub const fn live_payout() -> Program {
 
     Program::new_unchecked(LIVE_PAYOUT_ID, Cow::Borrowed(LIVE_PAYOUT_ELF))
 }
+
+#[must_use]
+#[inline]
+pub const fn event_poster() -> Program {
+    use guests::{EVENT_POSTER_ELF, EVENT_POSTER_ID, EVENT_POSTER_PATH};
+
+    let _unused = EVENT_POSTER_PATH;
+
+    Program::new_unchecked(EVENT_POSTER_ID, Cow::Borrowed(EVENT_POSTER_ELF))
+}

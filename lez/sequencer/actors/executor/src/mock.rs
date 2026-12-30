@@ -5,6 +5,7 @@
 
 use common::{
     block::{Block, TransactionReceipt},
+    event_filter::EventRecord,
     transaction::LeeTransaction,
 };
 use kameo::{
@@ -27,10 +28,10 @@ use crate::{
     protocol::{
         AccountSummary, AccountTransactionsPage, ChannelId, ExecutorStatus, FeeStateQuote,
         GetAccount, GetAccountBalance, GetAccountNonces, GetAccountSummary, GetAccountTransactions,
-        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetFeeQuote,
-        GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath, GetProofsAndRoot,
-        GetProofsAndRootReply, GetPublications, GetPublicationsReply, GetRecoveryBinding,
-        GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
+        GetAccountView, GetBlock, GetBlockByHash, GetBlockRange, GetChannelId, GetEventsAtBlock,
+        GetEventsRange, GetFeeQuote, GetLastBlockId, GetLastFinalizedBlockId, GetMessagePath,
+        GetProofsAndRoot, GetProofsAndRootReply, GetPublications, GetPublicationsReply,
+        GetRecoveryBinding, GetStatus, GetSystemProposals, GetSystemProposalsReply, GetTransaction,
         GetTransactionReceipt, GetZoneId, ProduceBlock, SubmitSystemApproval, Transaction,
     },
 };
@@ -186,6 +187,18 @@ mockall::mock! {
             msg: GetFeeQuote,
             ctx: &mut Context<Self, Result<FeeStateQuote>>
         ) -> Result<FeeStateQuote>;
+
+        pub fn handle_get_events_at_block(
+            &mut self,
+            msg: GetEventsAtBlock,
+            ctx: &mut Context<Self, Result<Vec<EventRecord>>>
+        ) -> Result<Vec<EventRecord>>;
+
+        pub fn handle_get_events_range(
+            &mut self,
+            msg: GetEventsRange,
+            ctx: &mut Context<Self, DelegatedReply<Result<Vec<EventRecord>>>>
+        ) -> DelegatedReply<Result<Vec<EventRecord>>>;
     }
 }
 
@@ -518,5 +531,29 @@ impl Message<GetFeeQuote> for MockExecutorActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.handle_get_fee_quote(msg, ctx)
+    }
+}
+
+impl Message<GetEventsAtBlock> for MockExecutorActor {
+    type Reply = Result<Vec<EventRecord>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetEventsAtBlock,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_events_at_block(msg, ctx)
+    }
+}
+
+impl Message<GetEventsRange> for MockExecutorActor {
+    type Reply = DelegatedReply<Result<Vec<EventRecord>>>;
+
+    async fn handle(
+        &mut self,
+        msg: GetEventsRange,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.handle_get_events_range(msg, ctx)
     }
 }

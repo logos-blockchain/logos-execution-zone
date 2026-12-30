@@ -1,4 +1,4 @@
-use sequencer_core::event_filter::EventRecord;
+use common::event_filter::EventRecord;
 
 use crate::primitives::types::{
     FfiAccountId, FfiBlockId, FfiHashType, FfiSelector, FfiVec, vectors::FfiVecU8,
@@ -32,7 +32,7 @@ impl From<EventRecord> for FfiEventRecord {
             tx_hash: tx_hash.into(),
             program_account_id: program_account_id.into(),
             selector: selector.into(),
-            data: data.into(),
+            data: data.0.into(),
         }
     }
 }

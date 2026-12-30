@@ -44,6 +44,8 @@ const CHANNEL_PROBE_DELAY: Duration = Duration::from_secs(2);
 const CHANNEL_PROBE_RETRIES: u32 = 29;
 /// How many stored blocks one read takes when going over all of them.
 const STORED_BLOCKS_PAGE: usize = 64;
+/// How many stored blocks one events read takes when going over all of them.
+pub const STORED_EVENTS_PAGE: usize = 50;
 
 pub enum State<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
     /// An error or future cancellation happened during [`Self::modify()`].

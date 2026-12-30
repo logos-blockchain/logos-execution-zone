@@ -1,6 +1,6 @@
 use core::slice;
 
-use common::HashType;
+use common::{HashType, event_filter::Selector};
 use lee::{AccountId, FeeDeclaration, ProgramId, PublicKey, SharedSecretKey, Signature};
 use lee_core::{
     NullifierPublicKey,
@@ -9,7 +9,6 @@ use lee_core::{
     program::PdaSeed,
     signing_key::{KeyType, SigningKeyState},
 };
-use sequencer_core::event_filter::Selector;
 
 use crate::primitives::{errors::PrimitiveOperationStatus, types::vectors::FfiVecU8};
 

@@ -1,9 +1,7 @@
-use sequencer_core::{
-    event_filter::{
-        EventFilter, EventRecord, MAX_EVENT_QUERY_RESPONSE_BYTES, Selector, record_charge,
-    },
-    storage::blocks::{BlockEventsRecord, BlockIdByTransactionRecord},
+use common::event_filter::{
+    EventFilter, EventRecord, MAX_EVENT_QUERY_RESPONSE_BYTES, Selector, record_charge,
 };
+use sequencer_core::storage::blocks::{BlockEventsRecord, BlockIdByTransactionRecord};
 use sequencer_executor_actor::protocol::{
     AccountTransactionsCursor, ExecutorStatus, GetAccountTransactions, GetBlockByHash, GetStatus,
     MAX_ACCOUNT_TRANSACTIONS_PAGE, MAX_BLOCK_RANGE_LEN, Slot,
@@ -841,7 +839,7 @@ pub unsafe extern "C" fn sequencer_ffi_query_events(
         }
         let block_id = unsafe { block_id_res.value.read() };
 
-        if !sequencer_core::event_filter::covered_over_range(
+        if !common::event_filter::covered_over_range(
             &[(event_filter, block_id)],
             block_id,
             block_id,
@@ -899,16 +897,15 @@ pub unsafe extern "C" fn sequencer_ffi_query_events(
             return PointerResult::from_error(FfiOperationError::InvalidArgument);
         }
         let to_block = to_block.is_some.then(|| unsafe { *to_block.value });
-        let (from_block, to_block) = match sequencer_core::event_filter::resolve_event_block_range(
-            from_block, to_block, tip,
-        ) {
-            Ok(range) => range,
-            Err(err) => {
-                tracing::error!(error = ?err, "query_events");
-                return PointerResult::from_error(FfiOperationError::InvalidArgument);
-            }
-        };
-        if !sequencer_core::event_filter::covered_over_range(
+        let (from_block, to_block) =
+            match common::event_filter::resolve_event_block_range(from_block, to_block, tip) {
+                Ok(range) => range,
+                Err(err) => {
+                    tracing::error!(error = ?err, "query_events");
+                    return PointerResult::from_error(FfiOperationError::InvalidArgument);
+                }
+            };
+        if !common::event_filter::covered_over_range(
             (from_block..=to_block)
                 .map(|block_id| (event_filter.clone(), block_id))
                 .collect::<Vec<_>>()

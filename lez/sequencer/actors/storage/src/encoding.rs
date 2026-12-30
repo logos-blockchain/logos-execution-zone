@@ -19,6 +19,12 @@ impl<T: num_traits::ToBytes> BigEndian<T> {
     }
 }
 
+impl<B, T: num_traits::ToBytes<Bytes = B> + num_traits::FromBytes<Bytes = B>> BigEndian<T> {
+    pub fn decode(self) -> T {
+        T::from_be_bytes(&self.bytes)
+    }
+}
+
 impl<T: num_traits::ToBytes<Bytes: Clone>> Clone for BigEndian<T> {
     fn clone(&self) -> Self {
         Self {
