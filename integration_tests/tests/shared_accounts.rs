@@ -148,10 +148,10 @@ async fn group_invite_join_key_agreement() -> Result<()> {
     let seed = [42_u8; 32];
     let alice_npk = alice_holder
         .derive_keys_for_shared_account(&seed)
-        .generate_nullifier_public_key();
+        .nullifier_public_key;
     let bob_npk = bob_holder
         .derive_keys_for_shared_account(&seed)
-        .generate_nullifier_public_key();
+        .nullifier_public_key;
 
     assert_eq!(
         alice_npk, bob_npk,

@@ -236,7 +236,7 @@ impl NewSubcommand {
         println!("With npk {}", hex::encode(key_chain.nullifier_public_key.0));
         println!(
             "With vpk {}",
-            hex::encode(key_chain.viewing_public_key.to_bytes())
+            hex::encode(key_chain.viewing.public_key.to_bytes())
         );
 
         wallet_core.store_persistent_data()?;
@@ -313,7 +313,7 @@ impl NewSubcommand {
         println!("With npk {}", hex::encode(key_chain.nullifier_public_key.0));
         println!(
             "With vpk {}",
-            hex::encode(key_chain.viewing_public_key.to_bytes())
+            hex::encode(key_chain.viewing.public_key.to_bytes())
         );
 
         wallet_core.store_persistent_data()?;
@@ -457,7 +457,7 @@ impl AccountSubcommand {
                     println!("npk {}", hex::encode(acc.key_chain.nullifier_public_key.0));
                     println!(
                         "vpk {}",
-                        hex::encode(acc.key_chain.viewing_public_key.to_bytes())
+                        hex::encode(acc.key_chain.viewing.public_key.to_bytes())
                     );
                 }
             }
@@ -619,7 +619,7 @@ impl AccountSubcommand {
         println!("{}", hex::encode(entry.key_chain.nullifier_public_key.0));
         println!(
             "{}",
-            hex::encode(entry.key_chain.viewing_public_key.to_bytes())
+            hex::encode(entry.key_chain.viewing.public_key.to_bytes())
         );
         Ok(SubcommandReturnValue::Empty)
     }
@@ -731,7 +731,7 @@ impl WalletSubcommand for ImportSubcommand {
                 let account = lee::Account::from(account_state);
                 let account_id = lee::AccountId::from((
                     &key_chain.nullifier_public_key,
-                    &key_chain.viewing_public_key,
+                    &key_chain.viewing.public_key,
                 ));
 
                 wallet_core

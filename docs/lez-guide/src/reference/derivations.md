@@ -44,7 +44,7 @@ One mnemonic feeds two trees that share only the BIP-39 seed. Both are hardened-
 | public tree child secret | `first32(HMAC-SHA512("/LEE-Keys/v1/Child/Public" ‖ index_be)` keyed by the parent secret`)`. Hardened only, and there is no chain code: the parent secret is the HMAC key |
 | a public account's key | derived per nonce from that secret, so the signing key rotates with use. See [Keys and rotation](../build/keys-and-rotation.md) |
 | private tree root `ssk`, `ccc` | `HMAC-SHA512` keyed `"/LEE-Keys/v1/Master/Private"` over the seed, split in two: `ssk` the first 32 bytes, chain code `ccc` the last 32 |
-| private tree child `ssk`, `ccc` | `HMAC-SHA512("/LEE-Keys/v1/Seed/Private" ‖ SHA256("/LEE-Keys/v1/Parent/Private" ‖ nsk ‖ d ‖ z) ‖ index_be)` keyed by the parent's `ccc`, split the same way. `nsk`, `d`, `z` are the parent's |
+| private tree child `ssk`, `ccc` | `HMAC-SHA512("/LEE-Keys/v1/Seed/Private" ‖ SHA256("/LEE-Keys/v1/Parent/Private" ‖ ask) ‖ index_be)` keyed by the parent's `ccc`, split the same way. `ask` is the parent's |
 | `ask` | `SHA256("/LEE-Keys/v1/Authorization/Secret" ‖ ssk ‖ index_be)`, where `index` is the node's child index (0 at the root) |
 | `nsk` | `SHA256("/LEE-Keys/v1/Nullifier/Secret" ‖ ask)` |
 | `npk` | `SHA256("/LEE-Keys/v1/Nullifier/Public" ‖ nsk)` |

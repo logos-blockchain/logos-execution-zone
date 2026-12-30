@@ -55,7 +55,7 @@ impl PrivateAccountPrivateInitialData {
     pub fn recipient(&self) -> Recipient {
         Recipient {
             npk: self.key_chain.nullifier_public_key,
-            vpk: self.key_chain.viewing_public_key.clone(),
+            vpk: self.key_chain.viewing.public_key.clone(),
             kind: self.kind.clone(),
             opening: None,
         }
