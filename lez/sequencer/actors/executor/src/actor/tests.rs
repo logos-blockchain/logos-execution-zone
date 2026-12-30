@@ -52,6 +52,9 @@ use crate::{
     protocol::{self, ChannelId, TransactionOrigin},
 };
 
+/// Proof of audit finding 20261229T100753-54d204/1.
+#[path = "../../tests/20261229T100753-54d204/1/bootstrap_orphans.rs"]
+mod proof_20261229t100753_54d204_1;
 mod reconstruction;
 mod startup;
 pub(super) mod stored_chain;
