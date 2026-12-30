@@ -4,8 +4,8 @@ use common::HashType;
 
 /// Bounded, FIFO-eviction membership cache over transaction hashes.
 ///
-/// The mempool only dedups signed transactions, by nonce, so the gossip layer tracks
-/// recently seen transactions here to avoid re-admitting duplicates that
+/// The mempool only dedups transactions that hold a nonce or nullifier slot, so the gossip layer
+/// tracks recently seen transactions here to avoid re-admitting duplicates that
 /// arrive from multiple peers or echo back after a local publish.
 ///
 /// TODO: expose counters to `metrics` later.
@@ -48,6 +48,18 @@ impl SeenCache {
         self.order.push_back(hash);
         self.inserts = self.inserts.saturating_add(1);
         true
+    }
+
+    /// Forgets `hashes`, so they are admitted again. O(capacity) per call with any present.
+    pub fn forget(&mut self, hashes: &[HashType]) {
+        let before = self.set.len();
+        for hash in hashes {
+            self.set.remove(hash);
+        }
+        if self.set.len() != before {
+            let set = &self.set;
+            self.order.retain(|hash| set.contains(hash));
+        }
     }
 
     #[must_use]
@@ -111,5 +123,19 @@ mod tests {
         assert!(cache.contains(&h(3)));
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.evictions(), 1);
+    }
+
+    #[test]
+    fn a_forgotten_hash_is_new_again_and_fifo_holds() {
+        let mut cache = SeenCache::new(2);
+        cache.insert(h(1));
+        cache.insert(h(2));
+        cache.forget(&[h(1), h(9)]);
+        assert!(!cache.contains(&h(1)));
+        assert!(cache.insert(h(1)));
+        assert!(cache.insert(h(3))); // evicts the oldest live one, h(2)
+        assert!(!cache.contains(&h(2)));
+        assert!(cache.contains(&h(1)) && cache.contains(&h(3)));
+        assert_eq!(cache.len(), 2);
     }
 }

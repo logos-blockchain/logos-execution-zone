@@ -26,7 +26,7 @@ use sequencer_bedrock_actor::{
 };
 use sequencer_channel_signing_actor::{ChannelSigningActor, protocol as channel_signing_protocol};
 use sequencer_core::{
-    Rejected, StakeConfigUpdate,
+    MempoolDropped, Rejected, StakeConfigUpdate,
     config::SequencerConfig,
     storage::{
         CoreStorage,
@@ -74,6 +74,7 @@ pub struct Args<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> {
     pub storage_ref: ActorRef<S>,
     pub bedrock_pool_ref: ActorRef<ShardingPoolActor<B, ChannelId>>,
     pub stake_config_pubsub_ref: ActorRef<PubSub<StakeConfigUpdate>>,
+    pub mempool_dropped_pubsub_ref: ActorRef<PubSub<MempoolDropped>>,
     pub slasher_ref: ActorRef<Sl>,
     pub channel_signer_ref: ActorRef<ChannelSigningActor>,
 }
@@ -86,6 +87,7 @@ impl<S: CoreStorage, B: BedrockActorTrait, Sl: SlasherActorTrait> Clone for Args
             storage_ref: self.storage_ref.clone(),
             bedrock_pool_ref: self.bedrock_pool_ref.clone(),
             stake_config_pubsub_ref: self.stake_config_pubsub_ref.clone(),
+            mempool_dropped_pubsub_ref: self.mempool_dropped_pubsub_ref.clone(),
             slasher_ref: self.slasher_ref.clone(),
             channel_signer_ref: self.channel_signer_ref.clone(),
         }
