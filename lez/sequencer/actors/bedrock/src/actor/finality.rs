@@ -3,7 +3,10 @@
 //! A removal is final under block `B` when no config in `B` or its `depth - 1` ancestors names
 //! the key, and the newest config at or below the `depth`-th ancestor does not name it.
 
-use std::{collections::BTreeSet, future::Future};
+use std::{
+    collections::{BTreeSet, HashMap},
+    future::Future,
+};
 
 use logos_blockchain_zone_sdk::{
     core::mantle::{
@@ -27,6 +30,13 @@ use crate::{
 };
 
 mod config_index;
+
+/// A block's place on L1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockPoint {
+    pub slot: u64,
+    pub id: HeaderId,
+}
 
 /// The parts of an L1 block the walk reads.
 #[derive(Clone, Debug)]
@@ -83,6 +93,13 @@ impl BlockSummary {
         }
     }
 
+    pub const fn point(&self) -> BlockPoint {
+        BlockPoint {
+            slot: self.slot,
+            id: self.id,
+        }
+    }
+
     fn names(&self, key: SequencerKey) -> bool {
         self.config_keys
             .iter()
@@ -98,12 +115,120 @@ pub trait L1Reader: Send {
     /// The summary of the block `id`, an error when the node has none.
     fn block_summary(&mut self, id: HeaderId) -> impl Future<Output = Result<BlockSummary>> + Send;
 
-    /// The summaries of the final blocks in the slot range, inclusive.
-    fn final_block_summaries(
+    /// The node's LIB.
+    fn lib(&mut self) -> impl Future<Output = Result<BlockPoint>> + Send;
+
+    /// The blocks from `top` down to slot `from`. `below` is a block known to be on the chain of
+    /// `top` if one of them, or the first block under them, has its id.
+    fn chain_down_to(
+        &mut self,
+        top: BlockPoint,
+        from: u64,
+        below: Option<BlockPoint>,
+    ) -> impl Future<Output = Result<ChainPart>> + Send;
+}
+
+/// Part of a chain, read from its top down.
+#[derive(Debug)]
+pub struct ChainPart {
+    /// Every block from the top down to the lowest one read, in chain order.
+    pub block_summaries: Vec<BlockSummary>,
+    /// What is under them.
+    pub below: Below,
+}
+
+/// What is under the blocks of a [`ChainPart`].
+#[derive(Debug)]
+pub enum Below {
+    /// The first block under the slots asked for.
+    Block(BlockPoint),
+    /// Nothing, as slot 0 was read.
+    Nothing,
+    /// A block in the slots asked for, or the first under them, could not be read.
+    ///
+    /// Also the case when only genesis is left: the node keeps no body of it, and nothing tells it
+    /// apart from a block that was lost.
+    Unread(Error),
+}
+
+/// The node's answers [`linked_blocks`] checks against each other.
+pub trait FinalRangeReader: L1Reader {
+    /// The final blocks the node serves in the slot range, inclusive. The node may leave out a
+    /// block without an error, or serve one that is not final.
+    fn served_final_blocks(
         &mut self,
         from: u64,
         to: u64,
     ) -> impl Future<Output = Result<Vec<BlockSummary>>> + Send;
+}
+
+/// [`L1Reader::chain_down_to`] over slot ranges.
+///
+/// Only the parent links from `top` say which blocks there are. A block the range left out is read
+/// by id, and one they do not lead to is on another chain, so nothing in the range is trusted.
+pub async fn linked_blocks<R: FinalRangeReader>(
+    reader: &mut R,
+    top: BlockPoint,
+    from: u64,
+    below: Option<BlockPoint>,
+) -> Result<ChainPart> {
+    let to = top.slot;
+    let inconsistent = || Error::FinalRangeInconsistent { from, to };
+    let mut served = HashMap::new();
+    for block_summary in reader.served_final_blocks(from, to).await? {
+        let slot = block_summary.slot;
+        if !(from..=to).contains(&slot) || served.insert(block_summary.id, block_summary).is_some()
+        {
+            return Err(inconsistent());
+        }
+    }
+    let mut next = top.id;
+    let mut above = None;
+    let mut chain = Vec::new();
+    let below = loop {
+        if let Some(below) = below
+            && below.id == next
+            && below.slot < from
+            && above.is_some()
+        {
+            break Below::Block(below);
+        }
+        let block_summary = match served.remove(&next) {
+            Some(block_summary) => block_summary,
+            None => match reader.block_summary(next).await {
+                Ok(block_summary) => block_summary,
+                Err(err @ Error::BlockMissing(_)) => {
+                    // What the range serves further down cannot be told to be on this chain.
+                    served.retain(|_, block_summary| {
+                        above.is_some_and(|above| block_summary.slot >= above)
+                    });
+                    break Below::Unread(err);
+                }
+                Err(err) => return Err(err),
+            },
+        };
+        let slot = block_summary.slot;
+        if above.map_or(slot != to, |above| slot >= above) {
+            return Err(inconsistent());
+        }
+        if slot < from {
+            break Below::Block(block_summary.point());
+        }
+        next = block_summary.parent;
+        above = Some(slot);
+        chain.push(block_summary);
+        if slot == 0 {
+            break Below::Nothing;
+        }
+    };
+    if !served.is_empty() {
+        return Err(inconsistent());
+    }
+    chain.reverse();
+    Ok(ChainPart {
+        block_summaries: chain,
+        below,
+    })
 }
 
 /// The keys `config` accredits.
@@ -138,12 +263,12 @@ pub async fn filter_finally_absent<R: L1Reader>(
                 .await?
                 .unwrap_or(start_block_summary)
         }
-        L1Position::FinalSlot(slot) => final_block_summary(reader, slot).await?,
+        L1Position::FinalSlot(slot) => index.final_block(reader, slot).await?,
         L1Position::FinalAncestor {
             msg,
             descendant_slot,
         } => {
-            let start_block_summary = final_block_summary(reader, descendant_slot).await?;
+            let start_block_summary = index.final_block(reader, descendant_slot).await?;
             block_summary_holding(reader, &start_block_summary, msg, None)
                 .await?
                 .ok_or(Error::FinalInscriptionMissing {
@@ -162,10 +287,10 @@ pub async fn filter_finally_absent<R: L1Reader>(
         if block_summary.slot == 0 {
             return Ok(BTreeSet::new());
         }
-        block_summary = reader.block_summary(block_summary.parent).await?;
+        block_summary = parent(reader, &block_summary).await?;
     }
     let Some(config_keys) = index
-        .config_keys_in_effect(reader, block_summary.slot)
+        .config_keys_in_effect(reader, block_summary.point())
         .await?
     else {
         return Ok(BTreeSet::new());
@@ -174,14 +299,14 @@ pub async fn filter_finally_absent<R: L1Reader>(
     Ok(result)
 }
 
-/// The summary of the final block at `slot`.
-async fn final_block_summary<R: L1Reader>(reader: &mut R, slot: u64) -> Result<BlockSummary> {
-    reader
-        .final_block_summaries(slot, slot)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(Error::FinalBlockMissing(slot))
+/// The parent of `block_summary`'s block.
+async fn parent<R: L1Reader>(reader: &mut R, block_summary: &BlockSummary) -> Result<BlockSummary> {
+    let parent = reader.block_summary(block_summary.parent).await?;
+    // Else the walk might not end.
+    if parent.slot >= block_summary.slot {
+        return Err(Error::BlockInvalid(parent.id));
+    }
+    Ok(parent)
 }
 
 /// The summary of the block holding the inscription `msg`, among `start_block_summary`'s block and
@@ -201,7 +326,7 @@ async fn block_summary_holding<R: L1Reader>(
         if block_summary.slot == 0 || max_blocks.is_some_and(|max| searched >= max) {
             return Ok(None);
         }
-        block_summary = reader.block_summary(block_summary.parent).await?;
+        block_summary = parent(reader, &block_summary).await?;
         searched = searched.saturating_add(1);
     }
 }
@@ -217,6 +342,7 @@ mod tests {
     struct Chain {
         block_summaries: Vec<BlockSummary>,
         reads: usize,
+        lib_slot: u64,
         /// The read that fails once, counted from 1.
         failing_read: Option<usize>,
     }
@@ -234,6 +360,7 @@ mod tests {
                 .collect();
             Self {
                 block_summaries,
+                lib_slot: height.saturating_mul(2),
                 reads: 0,
                 failing_read: None,
             }
@@ -271,14 +398,33 @@ mod tests {
                 .ok_or(Error::BlockMissing(id))
         }
 
-        async fn final_block_summaries(&mut self, from: u64, to: u64) -> Result<Vec<BlockSummary>> {
-            self.count_read()?;
-            Ok(self
+        async fn lib(&mut self) -> Result<BlockPoint> {
+            let lib = self
                 .block_summaries
                 .iter()
-                .filter(|block_summary| (from..=to).contains(&block_summary.slot))
+                .rfind(|block_summary| block_summary.slot <= self.lib_slot);
+            Ok(lib.unwrap().point())
+        }
+
+        async fn chain_down_to(
+            &mut self,
+            top: BlockPoint,
+            from: u64,
+            _below: Option<BlockPoint>,
+        ) -> Result<ChainPart> {
+            self.count_read()?;
+            let (under, rest): (Vec<_>, Vec<_>) = self
+                .block_summaries
+                .iter()
+                .filter(|block_summary| block_summary.slot <= top.slot)
                 .cloned()
-                .collect())
+                .partition(|block_summary| block_summary.slot < from);
+            Ok(ChainPart {
+                block_summaries: rest,
+                below: under.last().map_or(Below::Nothing, |block_summary| {
+                    Below::Block(block_summary.point())
+                }),
+            })
         }
     }
 
@@ -314,25 +460,18 @@ mod tests {
         futures::executor::block_on(filter_finally_absent(chain, index, at, &keys, DEPTH))
     }
 
-    /// The index zone-sdk's events build after a cold start, final through `lib_slot`.
-    fn reported_through(chain: &Chain, lib_slot: u64) -> ConfigIndex {
-        let mut index = ConfigIndex::starting_at(0);
-        let config_keys = chain
-            .block_summaries
-            .iter()
-            .filter(|block_summary| block_summary.slot <= lib_slot)
-            .flat_map(|block_summary| {
-                block_summary
-                    .config_keys
-                    .iter()
-                    .map(|keys| (block_summary.slot, keys.clone()))
-            });
-        index.extend_final(config_keys, lib_slot);
+    /// The index of a chain read through `lib_slot`, with the reads that took uncounted.
+    fn read_through(chain: &mut Chain, lib_slot: u64) -> ConfigIndex {
+        let mut index = ConfigIndex::sample(0..1, [], (0, header(1).into()), None);
+        chain.lib_slot = lib_slot;
+        futures::executor::block_on(index.follow_lib(chain, lib_slot)).unwrap();
+        chain.lib_slot = chain.block_summaries.last().unwrap().slot;
+        chain.reads = 0;
         index
     }
 
     fn verdict(chain: &mut Chain, at: L1Position, keys: &[SequencerKey]) -> BTreeSet<SequencerKey> {
-        let mut index = reported_through(chain, chain.block_summaries.last().unwrap().slot);
+        let mut index = read_through(chain, chain.block_summaries.last().unwrap().slot);
         judge(chain, &mut index, at, keys).unwrap()
     }
 
@@ -404,7 +543,7 @@ mod tests {
             .config_at(1, &[key(1), key(2)])
             .config_at(5, &[key(2)]);
         chain.block_summaries.remove(6);
-        let mut index = reported_through(&chain, 20);
+        let mut index = read_through(&mut chain, 20);
         assert!(matches!(
             judge(&mut chain, &mut index, at_height(8), &[key(1)]),
             Err(Error::BlockMissing(_))
@@ -447,8 +586,9 @@ mod tests {
             [key(1)].into()
         );
         assert_eq!(
-            chain.reads, 6,
-            "the tip, two blocks searched under it and three parents of the tip should be read"
+            chain.reads, 7,
+            "the tip, two blocks searched under it, three parents of the tip and the last one's slot \
+             should be read"
         );
     }
 
@@ -467,7 +607,7 @@ mod tests {
     #[test]
     fn a_final_ancestor_held_by_no_block_under_its_descendant_is_an_error() {
         let mut chain = Chain::new(20);
-        let mut index = reported_through(&chain, 40);
+        let mut index = read_through(&mut chain, 40);
         let ancestor = L1Position::FinalAncestor {
             msg: msg(99),
             descendant_slot: 24,
@@ -479,26 +619,26 @@ mod tests {
     }
 
     #[test]
-    fn reported_configs_need_no_read() {
+    fn covered_configs_need_no_read() {
         let mut chain = Chain::new(400).config_at(1, &[key(2)]);
-        let mut index = reported_through(&chain, 800);
+        let mut index = read_through(&mut chain, 800);
         assert_eq!(
             judge(&mut chain, &mut index, at_height(300), &[key(1)]).unwrap(),
             [key(1)].into()
         );
         assert_eq!(
-            chain.reads, 4,
-            "the anchor and three parents should be read"
+            chain.reads, 5,
+            "the anchor, three parents and the last one's slot should be read"
         );
     }
 
     #[test]
-    fn a_config_past_the_reported_slots_is_read_from_l1() {
-        // The re-add at height 200 is final but not reported yet.
+    fn a_config_past_the_covered_slots_is_read_from_l1() {
+        // The re-add at height 200 was not final when the index was read.
         let mut chain = Chain::new(400)
             .config_at(1, &[key(2)])
             .config_at(200, &[key(1), key(2)]);
-        let mut index = reported_through(&chain, 300);
+        let mut index = read_through(&mut chain, 300);
         assert!(
             judge(&mut chain, &mut index, at_height(250), &[key(1)])
                 .unwrap()
@@ -507,10 +647,9 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_reads_each_slot_once() {
+    fn an_empty_index_reads_each_slot_once() {
         let mut chain = Chain::new(400).config_at(1, &[key(2)]);
-        // The checkpoint was final through slot 600.
-        let mut index = ConfigIndex::starting_at(601);
+        let mut index = ConfigIndex::empty();
         let keys = [key(1)];
 
         assert_eq!(
@@ -518,8 +657,9 @@ mod tests {
             keys.into()
         );
         assert_eq!(
-            chain.reads, 10,
-            "the anchor, three parents and six scans down to the config should be read"
+            chain.reads, 13,
+            "three scans from the LIB to the anchor, the anchor, three parents, the last one's \
+             slot and five scans down to the config should be read"
         );
 
         chain.reads = 0;
@@ -528,8 +668,8 @@ mod tests {
             keys.into()
         );
         assert_eq!(
-            chain.reads, 4,
-            "the anchor and three parents should be read"
+            chain.reads, 5,
+            "the anchor, three parents and the last one's slot should be read"
         );
     }
 
@@ -537,8 +677,8 @@ mod tests {
     fn a_search_cut_short_resumes_where_it_stopped() {
         let mut chain = Chain::new(400).config_at(1, &[key(2)]);
         // The third scan down fails.
-        chain.failing_read = Some(7);
-        let mut index = ConfigIndex::starting_at(601);
+        chain.failing_read = Some(11);
+        let mut index = ConfigIndex::empty();
         let keys = [key(1)];
 
         assert!(judge(&mut chain, &mut index, at_height(300), &keys).is_err());
@@ -550,17 +690,19 @@ mod tests {
         );
         assert_eq!(
             chain.reads, 8,
-            "the anchor, three parents and the four scans not made yet should be read"
+            "the anchor, three parents, the last one's slot and the three scans not made yet should \
+             be read"
         );
     }
 
     #[test]
     fn a_restored_index_reads_only_the_slots_after_it() {
         let mut chain = Chain::new(400).config_at(1, &[key(2)]);
-        let bytes = borsh::to_vec(&reported_through(&chain, 500)).unwrap();
+        let bytes = borsh::to_vec(&read_through(&mut chain, 500)).unwrap();
         // The checkpoint was final through slot 600.
         let mut index: ConfigIndex = borsh::from_slice(&bytes).unwrap();
-        futures::executor::block_on(index.cover_through(&mut chain, 600)).unwrap();
+        chain.lib_slot = 600;
+        futures::executor::block_on(index.follow_lib(&mut chain, 600)).unwrap();
         assert_eq!(chain.reads, 1, "slots 501 to 600 should be read");
 
         chain.reads = 0;
@@ -570,8 +712,8 @@ mod tests {
             keys.into()
         );
         assert_eq!(
-            chain.reads, 4,
-            "the anchor and three parents should be read"
+            chain.reads, 5,
+            "the anchor, three parents and the last one's slot should be read"
         );
     }
 

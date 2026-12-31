@@ -36,11 +36,8 @@ use tracing::info;
 use crate::{
     Result,
     actor::{
-        block_from_inscription,
-        delivery::Deliveries,
-        finality::{self, ConfigIndex},
-        node::NodeBackend,
-        released_notes, verified_keys,
+        block_from_inscription, delivery::Deliveries, node::NodeBackend, released_notes,
+        verified_keys,
     },
     error::Error,
     protocol::{
@@ -183,14 +180,8 @@ impl FollowedChannel {
         self.sequencer.next_event().await
     }
 
-    /// Queues what `event` reports to `deliveries`, after adding the configs it reports final to
-    /// `config_index`.
-    pub fn on_event(
-        &mut self,
-        event: Event,
-        config_index: &mut ConfigIndex,
-        deliveries: &mut Deliveries,
-    ) -> Result<()> {
+    /// Queues what `event` reports to `deliveries`.
+    pub fn on_event(&mut self, event: Event, deliveries: &mut Deliveries) -> Result<()> {
         match event {
             Event::BlocksProcessed {
                 checkpoint,
@@ -198,19 +189,6 @@ impl FollowedChannel {
                 finalized,
                 deposits: pending_deposits,
             } => {
-                let config_keys = finalized.iter().flat_map(|item| {
-                    item.ops.iter().filter_map(|op| {
-                        if let FinalizedOp::Config(info) = op {
-                            Some((
-                                item.l1_slot.into_inner(),
-                                finality::config_key_bytes(&info.config),
-                            ))
-                        } else {
-                            None
-                        }
-                    })
-                });
-                config_index.extend_final(config_keys, checkpoint.lib_slot.into_inner());
                 self.last_checkpoint = Some(checkpoint.clone());
                 self.on_blocks_processed(
                     checkpoint,
@@ -361,17 +339,12 @@ impl FollowedChannel {
 }
 
 impl PublishingChannel {
-    /// Follows the channel until zone-sdk is ready, so callers can publish right away, feeding the
-    /// configs it reports final to `config_index`. The events on the way are queued to
-    /// `deliveries`, as the recipient may be waiting for this.
-    pub async fn wait_until_ready(
-        &mut self,
-        config_index: &mut ConfigIndex,
-        deliveries: &mut Deliveries,
-    ) -> Result<()> {
+    /// Follows the channel until zone-sdk is ready, so callers can publish right away. The events
+    /// on the way are queued to `deliveries`, as the recipient may be waiting for this.
+    pub async fn wait_until_ready(&mut self, deliveries: &mut Deliveries) -> Result<()> {
         while !self.followed.sequencer.is_ready() {
             let event = self.followed.sequencer.next_event().await;
-            self.followed.on_event(event, config_index, deliveries)?;
+            self.followed.on_event(event, deliveries)?;
         }
         Ok(())
     }
@@ -908,6 +881,14 @@ pub const fn span_name(event: &Event) -> &'static str {
         Event::BlocksProcessed { .. } => "bedrock.blocks_processed",
         Event::TurnNotification { .. } => "bedrock.turn_notification",
         Event::Ready => "bedrock.ready",
+    }
+}
+
+/// The LIB slot `event` moved to, `None` when it reports no block.
+pub const fn lib_slot(event: &Event) -> Option<Slot> {
+    match event {
+        Event::BlocksProcessed { checkpoint, .. } => Some(checkpoint.lib_slot),
+        Event::TurnNotification { .. } | Event::Ready => None,
     }
 }
 
