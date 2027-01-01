@@ -1,0 +1,9 @@
+[package]
+name = "rv32_asm"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

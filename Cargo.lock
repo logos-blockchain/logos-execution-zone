@@ -1502,6 +1502,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "checked_build"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "elf",
+ "risc0-binfmt",
+ "risc0-zkos-v1compat",
+ "rv32_asm",
+]
+
+[[package]]
 name = "chkstk_stub"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10713,6 +10724,10 @@ checksum = "fad02996bfc73da3e301efe90b1837be9ed8f4a462b6ed410aa35d00381de89f"
 dependencies = [
  "twox-hash",
 ]
+
+[[package]]
+name = "rv32_asm"
+version = "0.1.0"
 
 [[package]]
 name = "rw-stream-sink"
