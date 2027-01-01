@@ -241,6 +241,19 @@ impl LezScenarioContext {
             .map_err(StepError::query_failed_boxed)
     }
 
+    /// Deploys `program` at runtime through the scenario wallet, paid by
+    /// `payer`, and returns the header account the deployment claimed.
+    pub async fn deploy_program(
+        &self,
+        program: lee::program::Program,
+        payer: AccountId,
+    ) -> Result<AccountId, StepError> {
+        self.wallet()
+            .deploy_program(program, payer)
+            .await
+            .map_err(StepError::query_failed_boxed)
+    }
+
     /// Executes an authenticated public transfer using wallet-resolved labels.
     pub async fn public_transfer_by_labels(
         &self,
